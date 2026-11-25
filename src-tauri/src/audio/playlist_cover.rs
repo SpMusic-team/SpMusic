@@ -14,9 +14,10 @@ use lofty::{
     error::{ErrorKind, LoftyError},
     file::TaggedFileExt,
     probe::Probe,
+    tag::Tag,
 };
 use super::{
-    cover_cache::bounded_playlist_cover_from_tag,
+    cover_cache::{bounded_playlist_cover_from_tag, take_playlist_cover_bytes},
     error::{audio_error, AudioCommandError, AudioErrorCode},
     source::{input_path, track_id, validate_existing_file},
     types::{AudioCoverArt, AudioLoadFileInput, AudioPlaylistCoverSource},
@@ -27,8 +28,8 @@ const MAX_REQUESTS: usize = 32;
 /// Upper bound for *concurrently running* tag probes.
 ///
 /// Tag probing is a short, read-only, thread-safe operation: `Probe::open`
-/// followed by reading a small header/tag block. Nothing in
-/// [`probe_playlist_cover_blocking`] mutates shared state, so serializing it was
+/// followed by reading a small header/tag block. The tag reader owns its
+/// file handle and parsed metadata, so serializing this work was
 /// never required for correctness; the previous single mutex made a cold
 /// playlist start pay roughly `probe_count * probe_latency` instead of
 /// `probe_count / workers * probe_latency`.
@@ -220,8 +221,8 @@ pub(crate) async fn probe_playlist_cover(
         })
         .await
 }
-// Embedded-only primitive for thumbnail indexing and folder BFS. The public
-// async command adds effective same-directory artwork outside the tag cache.
+// Embedded-only reference for the public probe contract and its tests.
+#[cfg(test)]
 pub(crate) fn probe_playlist_cover_blocking(
     app_cache_dir: &Path,
     requested_path: &str,
@@ -565,13 +566,33 @@ fn probe_playlist_cover_coalesced_with(
     })
 }
 
-/// Shared tag-read step used by both the plain and coalesced probe paths.
+/// Public source callers receive a durable original path or a data URL.
 fn probe_cover_art(
     app_cache_dir: &Path,
     path: &Path,
 ) -> Result<Option<AudioCoverArt>, AudioCommandError> {
+    read_cover_tag(path)?
+        .as_ref()
+        .map(|tag| bounded_playlist_cover_from_tag(tag, app_cache_dir))
+        .transpose()
+        .map(Option::flatten)
+}
 
-    let tagged = Probe::open(path)        .and_then(|probe| probe.guess_file_type().map_err(LoftyError::from))
+/// The thumbnail encoder is in-process and can take ownership of the picture.
+pub(super) fn probe_thumbnail_cover_bytes(
+    requested_path: &str,
+) -> Result<Option<Vec<u8>>, AudioCommandError> {
+    let path = input_path(requested_path)?;
+    validate_existing_file(&path)?;
+    match read_cover_tag(&path)? {
+        Some(tag) => take_playlist_cover_bytes(tag),
+        None => Ok(None),
+    }
+}
+
+fn read_cover_tag(path: &Path) -> Result<Option<Tag>, AudioCommandError> {
+    let mut tagged = Probe::open(path)
+        .and_then(|probe| probe.guess_file_type().map_err(LoftyError::from))
         .and_then(|probe| {
             probe
                 .options(
@@ -582,12 +603,11 @@ fn probe_cover_art(
                 .read()
         })
         .map_err(tag_error)?;
-    tagged
+    let selected = tagged
         .primary_tag()
         .or_else(|| tagged.first_tag())
-        .map(|tag| bounded_playlist_cover_from_tag(tag, app_cache_dir))
-        .transpose()
-        .map(Option::flatten)
+        .map(Tag::tag_type);
+    Ok(selected.and_then(|kind| tagged.remove(kind)))
 }
 
 fn tag_error(error: LoftyError) -> AudioCommandError {

@@ -7,6 +7,7 @@ type Viewport = { first: number; end: number }
 type TrackWindow = { first: number; end: number }
 type Options = {
   enabled: boolean
+  level: number
   present: boolean
   panelRef: RefObject<HTMLElement | null>
   gridRef: RefObject<HTMLDivElement | null>
@@ -105,30 +106,29 @@ function buildWindows(viewport: Viewport, columns: number, count: number, extra:
 }
 
 export function usePlaylistTileRenderWindow(options: Options) {
-  const { enabled, present, panelRef, gridRef, tracks, trackIdsKey, firstFocusable, lastFocusable, appearance } = options
-  const [measurement, setMeasurement] = useState<{ appearance: object; geometry: Geometry }>()
+  const { enabled, level, present, panelRef, gridRef, tracks, trackIdsKey, firstFocusable, lastFocusable, appearance } = options
+  const [measurement, setMeasurement] = useState<{ appearance: object; level: number; geometry: Geometry }>()
   const [viewport, setViewport] = useState(EMPTY_VIEWPORT)
   const committedViewport = useRef(EMPTY_VIEWPORT)
   useLayoutEffect(() => { committedViewport.current = viewport }, [viewport])
   const [focusedId, setFocusedId] = useState<string>()
   const pendingFocus = useRef<string>(undefined)
-  const geometry = enabled && measurement?.appearance === appearance ? measurement.geometry : undefined
+  const geometry = enabled && measurement?.appearance === appearance && measurement.level === level ? measurement.geometry : undefined
   const shapes = useMemo(() => enabled ? tracks.map(tileHeightSample).join('') : '', [enabled, tracks])
   const offsets = useMemo(() => geometry?.columns ? rowOffsets(shapes, geometry) : undefined, [geometry, shapes])
   const indexById = useMemo(() => enabled ? new Map(tracks.map((track, index) => [track.id, index])) : new Map<string, number>(), [enabled, tracks])
   const latestOffsets = useRef(offsets)
   useLayoutEffect(() => { latestOffsets.current = offsets }, [offsets])
 
-  const refresh = useCallback((synchronous = false) => {
+  const refresh = useCallback((synchronous = false, viewports = 1) => {
     const panel = panelRef.current
     const grid = gridRef.current
     const currentOffsets = latestOffsets.current
     if (!panel || !grid || !currentOffsets) return
     const top = -gridTop(panel, grid)
     const height = panel.clientHeight
-    // Layout transitions snapshot two viewport heights on each side.
-    const first = Math.max(0, rowAfter(currentOffsets, top - height * 2) - 1)
-    const end = rowAfter(currentOffsets, top + height * 3)
+    const first = Math.max(0, rowAfter(currentOffsets, top - height * viewports) - 1)
+    const end = rowAfter(currentOffsets, top + height * (viewports + 1))
     if (synchronous) {
       const committed = committedViewport.current
       if (committed.first === first && committed.end === end) return
@@ -139,14 +139,20 @@ export function usePlaylistTileRenderWindow(options: Options) {
     }
     setViewport(previous => previous.first === first && previous.end === end ? previous : { first, end })
   }, [panelRef, gridRef])
+  const prepareLayoutSnapshot = () => {
+    if (!enabled || !present || !offsets) return
+    // FLIP captures source cards up to two viewport heights on each side.
+    refresh(true, 2)
+    return () => refresh()
+  }
   const measure = useCallback(() => {
     const grid = gridRef.current
     if (!grid) return
     const next = readGeometry(grid)
-    setMeasurement(previous => previous?.appearance === appearance && previous.geometry.columns === next.columns
+    setMeasurement(previous => previous?.level === level && previous.appearance === appearance && previous.geometry.columns === next.columns
       && previous.geometry.gap === next.gap && next.heights.every((height, index) => height === previous.geometry.heights[index])
-      ? previous : { appearance, geometry: next })
-  }, [appearance, gridRef])
+      ? previous : { appearance, level, geometry: next })
+  }, [appearance, gridRef, level])
   useLayoutEffect(() => {
     const panel = panelRef.current
     const grid = gridRef.current
@@ -215,7 +221,7 @@ export function usePlaylistTileRenderWindow(options: Options) {
     return true
   }
   return {
-    windows, spacerHeight, indexById, moveToIndex, focusIndex, refresh,
+    windows, spacerHeight, indexById, moveToIndex, focusIndex, refresh, prepareLayoutSnapshot,
     bounded: Boolean(offsets), measuring: enabled && geometry === undefined,
   }
 }

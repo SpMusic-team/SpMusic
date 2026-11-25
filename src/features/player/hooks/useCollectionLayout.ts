@@ -18,6 +18,7 @@ type Options<Layout extends { label: string }> = {
   gestureArea?: 'grid' | 'panel'
   wheelGestureArea?: 'grid' | 'panel'
   announce: (layout: Layout) => string
+  onBeforeSnapshot?: () => (() => void) | undefined
   onBeforeTransition?: (snapshot: ReadonlyMap<string, CollectionLayoutSnapshot> | null, grid: HTMLElement) => void
   onSettled?: () => void
 }
@@ -95,7 +96,15 @@ export function useCollectionLayout<Layout extends { label: string }>(options: O
       const grid = gridRef.current
       const panel = panelRef.current
       // Capture painted geometry before cancelling interrupted animations.
-      const snapshot = grid && panel && !appearanceMotion.disabled ? snapshotCardLayout(grid, panel, selectors) : null
+      let snapshot: Map<string, CollectionLayoutSnapshot> | null = null
+      if (grid && panel && !appearanceMotion.disabled) {
+        const releaseSnapshot = callbacksRef.current.onBeforeSnapshot?.()
+        try {
+          snapshot = snapshotCardLayout(grid, panel, selectors)
+        } finally {
+          releaseSnapshot?.()
+        }
+      }
       pendingLayoutSnapshotRef.current = snapshot
       if (grid) callbacksRef.current.onBeforeTransition?.(snapshot, grid)
       layoutTransitionGenerationRef.current += 1
@@ -111,7 +120,8 @@ export function useCollectionLayout<Layout extends { label: string }>(options: O
     const snapshots = pendingLayoutSnapshotRef.current
     pendingLayoutSnapshotRef.current = null
     const grid = gridRef.current
-    if (!snapshots || !grid || appearanceMotion.disabled) return
+    if (!snapshots) return
+    if (!grid || appearanceMotion.disabled) { callbacksRef.current.onSettled?.(); return }
     const duration = Number(appearanceMotion.layoutTransition.duration ?? 0) * 1000
     if (duration <= 0) { callbacksRef.current.onSettled?.(); return }
     const ease = appearanceMotion.layoutTransition.ease

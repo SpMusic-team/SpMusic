@@ -27,13 +27,7 @@ pub(super) fn bounded_playlist_cover_from_tag(
         return Ok(None);
     };
     let data = picture.data();
-    if data.is_empty() || data.len() > MAX_PLAYLIST_COVER_BYTES {
-        return Err(audio_error(
-            AudioErrorCode::UnsupportedFormat,
-            "Playlist cover must contain 1 to 16777216 bytes",
-            true,
-        ));
-    }
+    validate_playlist_cover_bytes(data)?;
     let mime_type = picture
         .mime_type()
         .map(ToString::to_string)
@@ -47,6 +41,27 @@ pub(super) fn bounded_playlist_cover_from_tag(
         mime_type,
         byte_len: data.len(),
     }))
+}
+
+fn validate_playlist_cover_bytes(data: &[u8]) -> Result<(), AudioCommandError> {
+    if data.is_empty() || data.len() > MAX_PLAYLIST_COVER_BYTES {
+        return Err(audio_error(
+            AudioErrorCode::UnsupportedFormat,
+            "Playlist cover must contain 1 to 16777216 bytes",
+            true,
+        ));
+    }
+    Ok(())
+}
+
+/// Transfer the selected image out of the tag for an in-process derivative.
+pub(super) fn take_playlist_cover_bytes(mut tag: Tag) -> Result<Option<Vec<u8>>, AudioCommandError> {
+    let Some(index) = selected_cover_index(&tag) else {
+        return Ok(None);
+    };
+    let picture = tag.remove_picture(index);
+    validate_playlist_cover_bytes(picture.data())?;
+    Ok(Some(picture.into_data()))
 }
 
 fn ordinary(metadata: &fs::Metadata) -> bool {
@@ -189,8 +204,13 @@ fn cache_playlist_cover_in_directory(directory: PlaylistCoverDirectory, mime_typ
 }
 
 fn select_cover_art(tag: &Tag) -> Option<&Picture> {
-    tag.get_picture_type(PictureType::CoverFront)
-        .or_else(|| tag.pictures().first())
+    selected_cover_index(tag).map(|index| &tag.pictures()[index])
+}
+
+fn selected_cover_index(tag: &Tag) -> Option<usize> {
+    let pictures = tag.pictures();
+    pictures.iter().position(|picture| picture.pic_type() == PictureType::CoverFront)
+        .or_else(|| (!pictures.is_empty()).then_some(0))
 }
 
 /// A validated directory image uses the same bounded, content-addressed

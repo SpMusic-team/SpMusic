@@ -339,12 +339,14 @@
 .playlist-grid[data-layout-columns="3"] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .playlist-grid[data-layout-columns="4"] { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .playlist-grid[data-layout-level="0"] {
-  grid-template-columns: repeat(auto-fill, 270px);
+  --playlist-tile-column-width: 270px;
+  grid-template-columns: repeat(auto-fill, var(--playlist-tile-column-width));
   gap: 20px;
   justify-content: center;
 }
 .playlist-grid[data-layout-level="1"] {
-  grid-template-columns: repeat(auto-fill, 165px);
+  --playlist-tile-column-width: 165px;
+  grid-template-columns: repeat(auto-fill, var(--playlist-tile-column-width));
   gap: 20px 28px;
   justify-content: center;
 }

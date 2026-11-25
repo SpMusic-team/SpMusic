@@ -1,4 +1,4 @@
-// Isolated real-shell regression for level-2 tile root virtualization.
+// Isolated real-shell regression for tile root virtualization.
 // Start the worktree's Vite server and set SPMUSIC_PLAYWRIGHT/SPMUSIC_TEST_ORIGIN.
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
@@ -28,7 +28,9 @@ const html = (await (await fetch(origin)).text()).replace(/src="\/src\/[^\"]+"/,
 const browser = await chromium.launch({ headless: true, channel: 'msedge' })
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' })
 page.setDefaultTimeout(15000)
-const tracks = 620
+const tracks = 1821
+const level = Number(process.env.SPMUSIC_TILE_TEST_LEVEL ?? 2)
+assert([0, 1, 2].includes(level))
 const errors = []
 page.on('pageerror', error => { errors.push(error.message); console.error('PAGEERROR', error.message) })
 
@@ -99,10 +101,10 @@ function assertWindow(observation, index, geometry) {
 }
 
 try {
-  await page.addInitScript(() => {
+  await page.addInitScript(level => {
     localStorage.setItem('spmusic.player.startup-page.v1', 'player')
-    localStorage.setItem('spmusic.playlist.layout-level.v1', '2')
-  })
+    localStorage.setItem('spmusic.playlist.layout-level.v1', String(level))
+  }, level)
   await page.route('**/src/features/player/services/audioCommands.ts*', route => route.fulfill({ contentType: 'text/javascript', body: service }))
   await page.route('**/src/features/player/components/PlayerSurface.tsx*', route => route.fulfill({ contentType: 'text/javascript', body: surface }))
   await page.route('**/__tile_window_surface.js', route => route.fulfill({ contentType: 'text/javascript', body: realSurface }))
@@ -126,6 +128,7 @@ try {
         return box.bottom > clip.top && box.top < Math.min(innerHeight, clip.bottom)
       })
       return {
+        mounted: cards.length,
         firstId: cards[0]?.dataset.playlistTrackId,
         firstTitle: cards[0]?.querySelector('.playlist-card-title')?.textContent,
         visibleCount: visible.length,
@@ -135,18 +138,19 @@ try {
     throw new Error('no playlist grid within the first-paint capture window')
   })
   assert.equal(firstPaint.firstId, 'a-0')
+  assert(firstPaint.mounted <= 100, 'first paint does not mount the full collection')
   assert.equal(firstPaint.firstTitle, 'Song a 0')
   assert(firstPaint.visibleCount > 0, 'the first painted viewport contains visible cards')
   assert.equal(firstPaint.blankVisible, 0, 'visible cards have titles on the first paint')
-  await page.locator('.playlist-grid[data-layout-level="2"][data-content-window="bounded"]').waitFor()
+  await page.locator(`.playlist-grid[data-layout-level="${level}"][data-content-window="bounded"]`).waitFor()
   await page.evaluate(async () => { await document.fonts.ready })
   const first = await measureAtTop()
   assert.equal(first.mode, 'bounded')
   assert(first.count < tracks / 2, 'initial viewport mounts a bounded number of actual card roots')
 
-  const deep = await jump(525, first)
-  assertWindow(deep.firstFrame, 525, first)
-  assertWindow(deep.settled, 525, first)
+  const deep = await jump(1550, first)
+  assertWindow(deep.firstFrame, 1550, first)
+  assertWindow(deep.settled, 1550, first)
   assert(Math.abs(deep.settled.top - deep.firstFrame.top) <= 1, 'updating mounted rows does not move the scroll position')
 
   await jump(330, first)
@@ -168,7 +172,7 @@ try {
 
   await page.setViewportSize({ width: 1130, height: 820 })
   const resized = await measureAtTop()
-  assert.notEqual(resized.columns, first.columns, 'fixture exercises a real level-2 column change')
+  assert.notEqual(resized.columns, first.columns, 'fixture exercises a real tile column change')
   assert(resized.count < tracks / 2, 'resize does not expand to whole-list mounting')
   const reverse = await jump(570, resized)
   assertWindow(reverse.firstFrame, 570, resized)
@@ -182,7 +186,7 @@ try {
   await selected.click()
   assert.equal(await selected.getAttribute('aria-pressed'), 'true', 'regular selection semantics still apply')
   assert.deepEqual(errors, [], 'no browser errors while scrolling, resizing or entering selection')
-  console.log(JSON.stringify({ case: 'level-2 actual card window', tracks, initialColumns: first.columns, resizedColumns: resized.columns, initialMounted: first.count, farMounted: deep.settled.mounted, passed: true }))
+  console.log(JSON.stringify({ case: 'tile card window', level, tracks, initialColumns: first.columns, resizedColumns: resized.columns, firstPaintMounted: firstPaint.mounted, initialMounted: first.count, farMounted: deep.settled.mounted, passed: true }))
 } finally {
   await browser.close()
 }

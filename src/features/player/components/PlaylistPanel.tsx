@@ -575,6 +575,7 @@ export function PlaylistPanel({
     panelRef, gridRef, layouts: PLAYLIST_SONG_LAYOUTS, storageKey: PLAYLIST_LAYOUT_STORAGE_KEY,
     defaultLevel: defaultPlaylistSongLevel, selectors: DETAIL_LAYOUT_SELECTORS, gestureArea: 'panel',
     announce: (nextLayout) => `歌曲视图已切换为${nextLayout.label}`,
+    onBeforeSnapshot: () => tileWindow.prepareLayoutSnapshot(),
     onBeforeTransition: (snapshot, grid) => {
       // The destination must be ready when useCollectionLayout measures FLIP.
       if (layoutWindowFrame.current) cancelAnimationFrame(layoutWindowFrame.current)
@@ -632,7 +633,7 @@ export function PlaylistPanel({
     () => unavailableTrackIds ?? new Set<string>(),
     [unavailableTrackIds],
   )
-  const tileWindowEnabled = layout.level === 2 && displayedTracks.length > 100
+  const tileWindowEnabled = layout.flow === 'tile' && displayedTracks.length > 100
     && metadataStatus !== 'loading' && !selectMode && !reorderPreviewKeys && !tileWindowSuspended
     && (appearance.metadata.tier === 'standard' || !appearance.advanced.customCss.trim())
     && (appearance.metadata.tier !== 'experimental' || !appearance.experimental.layoutCss.trim())
@@ -643,7 +644,7 @@ export function PlaylistPanel({
     ? displayedTracks.findLastIndex(track => !unavailable.has(track.id)) : -1,
   [tileWindowEnabled, onTrackSelect, displayedTracks, unavailable])
   const tileWindow = usePlaylistTileRenderWindow({
-    enabled: tileWindowEnabled, present: isPresent, panelRef, gridRef, tracks: displayedTracks,
+    enabled: tileWindowEnabled, level: layout.level, present: isPresent, panelRef, gridRef, tracks: displayedTracks,
     trackIdsKey: filteredTrackIdsKey, firstFocusable, lastFocusable, appearance,
   })
   const { measuring: measuringTileWindow, moveToIndex: moveToTileIndex, indexById: tileIndexById, refresh: refreshTileWindow } = tileWindow
@@ -708,9 +709,18 @@ export function PlaylistPanel({
       return !previous
     })
   }, [globalSearch])
-  const selectableTracks = filteredTracks.filter((track) => !unavailable.has(track.id))
-  const selectedPlayableTracks = tracks.filter((track) => selectedIds.has(track.id) && !unavailable.has(track.id))
-  const allSelected = selectableTracks.length > 0 && selectableTracks.every((track) => selectedIds.has(track.id))
+  const selectableTracks = useMemo(
+    () => unavailable.size === 0 ? filteredTracks : filteredTracks.filter((track) => !unavailable.has(track.id)),
+    [filteredTracks, unavailable],
+  )
+  const selectedPlayableTracks = useMemo(
+    () => selectedIds.size === 0 ? [] : tracks.filter((track) => selectedIds.has(track.id) && !unavailable.has(track.id)),
+    [tracks, selectedIds, unavailable],
+  )
+  const allSelected = useMemo(
+    () => selectedIds.size > 0 && selectableTracks.length > 0 && selectableTracks.every((track) => selectedIds.has(track.id)),
+    [selectableTracks, selectedIds],
+  )
   const dockSelection = {
     scope: deleteScope ?? dockRouteKey,
     active: selectMode, count: selectedIds.size, total: tracks.length, allSelected,

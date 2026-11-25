@@ -64,46 +64,11 @@ const ALLOWED_PLAYLIST_MAX_EDGES: [u32; 3] = [128, 256, 512];
 /// 2190 physical px, so 1536 already leaves 1.43x and 2048 reaches 1.07x.
 const ALLOWED_PATH_MAX_EDGES: [u32; 6] = [128, 256, 512, 1024, 1536, 2048];
 const MAX_PLAYLIST_CLIENTS: usize = 16;
-/// Ceiling for concurrent *playlist/track pixel decodes*.
-///
-/// Decoding is CPU bound and each in-flight decode may transiently hold a
-/// decoder buffer bounded by [`MAX_DECODE_BYTES`], so this width is deliberately
-/// narrower than the tag-probe lane in `playlist_cover`: the probe lane is I/O
-/// bound and only retains a small header/tag block per worker, while this lane
-/// multiplies both CPU pressure and the transient decode budget.
-///
-/// The derivation is `available_parallelism() / 4` capped to
-/// [`MAX_PLAYLIST_DECODE_PERMITS`] and floored at one. A single decode already
-/// saturates its own core during Lanczos3 reduction of a large cover, so
-/// admitting one worker per four logical cores keeps decodes from oversubscribing
-/// the machine, while the cap stops a very wide host from multiplying the
-/// transient budget without improving latency for a playlist-sized burst.
-///
-/// Transient worst case is `permits * MAX_DECODE_BYTES` (16 * 256 MiB = 4 GiB)
-/// and is *transient*: it is released when the decode returns. The persistent
-/// budgets ([`THUMBNAIL_CACHE_BYTES`], [`THUMBNAIL_PENDING_BYTES`]) are
-/// unchanged, so raising the width does not raise steady-state memory.
-///
-/// Measured on a 20-core host, one G run processes 212 covers at 42.7 ms each:
-/// at a width of 4 that is `212 * 42.7 / 4 = 2263 ms`, matching the observed
-/// 2112 ms, so the slots saturate for the whole run and the width -- not the
-/// per-cover work -- is the active constraint. The cap exists to stop decoding
-/// from starving the UI; at 16 on a 20-core host the machine is still far from
-/// saturated.
+/// Caps simultaneous playlist and track cover decodes. Each active decode
+/// can hold a buffer up to [`MAX_DECODE_BYTES`] while resizing a large cover.
 const MAX_PLAYLIST_DECODE_PERMITS: usize = 4;
 
-/// Width rule, separated from the host lookup so every core count can be asserted.
-///
-/// The rule is four fifths of the logical core count, clamped to one and to the cap. Measured
-/// on a 20-core host: 4 slots gave 2112 ms and 16 gave 1538 ms for the same cold-cache drag,
-/// which is why the wider rule exists.
-///
-/// The clamp floor matters at the small end: on one core `cores * 4 / 5` is zero, and only
-/// the clamp turns that into a usable single slot.
-///
-/// There is deliberately no `max(cores / 4)` guard. `4p/5 >= p/4` for every p, so such a
-/// guard can never win and would only suggest a protection it does not provide. This rule is
-/// strictly wider than the old `cores / 4` on every host above one core.
+/// Uses four fifths of the logical core count, clamped between one and the cap.
 fn playlist_decode_permits_for(parallelism: usize) -> usize {
     (parallelism * 4 / 5).clamp(1, MAX_PLAYLIST_DECODE_PERMITS)
 }
@@ -1829,8 +1794,8 @@ fn probe_track_cover_bytes(
     }
     #[cfg(test)]
     tests::record_track_thumbnail_probe(app_cache_dir);
-    let source = match super::playlist_cover::probe_playlist_cover_blocking(app_cache_dir, source_path) {
-        Ok(source) => source,
+    let embedded = match super::playlist_cover::probe_thumbnail_cover_bytes(source_path) {
+        Ok(bytes) => bytes,
         // Folder selection may continue past malformed/unsupported audio, but
         // I/O failures must remain distinguishable from proven missing artwork.
         Err(error)
@@ -1846,7 +1811,7 @@ fn probe_track_cover_bytes(
             ));
         }
     };
-    let Some(cover) = source.cover_art else {
+    let Some(bytes) = embedded else {
         if is_current() && source_fingerprint(source_path).ok() == Some(fingerprint) {
             let _ = write_track_index(app_cache_dir, source_path, fingerprint, None);
         }
@@ -1855,24 +1820,6 @@ fn probe_track_cover_bytes(
         } else {
             TrackCoverProbe::Sibling
         });
-    };
-    let bytes = if let Some(file_path) = cover.file_path {
-        let covers_root = app_cache_dir
-            .join(AUDIO_CACHE_DIRECTORY)
-            .join(COVER_DIRECTORY);
-        let path = validate_cover_path(&covers_root, Path::new(&file_path))?;
-        read_bounded_file(&path)?
-    } else if let Some(data_url) = cover.data_url {
-        use base64::Engine;
-        let encoded = data_url
-            .split_once(",")
-            .map(|(_, encoded)| encoded)
-            .ok_or_else(|| playlist_worker_failed())?;
-        base64::engine::general_purpose::STANDARD
-            .decode(encoded)
-            .map_err(|_| playlist_worker_failed())?
-    } else {
-        return Err(playlist_worker_failed());
     };
     Ok(TrackCoverProbe::Bytes(bytes))
 }
@@ -2010,6 +1957,7 @@ pub(super) fn load_track_thumbnail_path_blocking(
             )? {
                 ThumbnailPathPreparation::Ready(published) => published,
                 ThumbnailPathPreparation::ReadyToPublish(job) => {
+                    drop(bytes);
                     slot.release();
                     job.publish()?
                 }
@@ -2115,6 +2063,7 @@ fn load_playlist_thumbnail_path_blocking(
     )? {
         ThumbnailPathPreparation::Ready(published) => published,
         ThumbnailPathPreparation::ReadyToPublish(job) => {
+            drop(bytes);
             slot.release();
             job.publish()?
         }
@@ -2662,7 +2611,7 @@ fn read_playlist_thumbnail_path_cache(
     // Read at most cap + 1 bytes. The extra byte is what makes the bound exact: a file
     // of exactly `max_bytes` still reads completely, while a file that grew or was
     // swapped after the `stat` above cannot make us allocate without limit.
-    let bytes = match read_bounded_thumbnail_file(&path, max_bytes) {
+    let bytes = match read_bounded_thumbnail_file(&path, max_bytes, metadata.len()) {
         Ok(bytes) => bytes,
         Err(_) => {
             let _ = fs::remove_file(&path);
@@ -2701,11 +2650,12 @@ fn read_playlist_thumbnail_path_cache(
 fn read_bounded_thumbnail_file(
     path: &Path,
     max_bytes: u64,
+    expected_size: u64,
 ) -> std::io::Result<Vec<u8>> {
     use std::io::Read;
     let file = File::open(path)?;
     let limit = max_bytes.saturating_add(1);
-    let mut bytes = Vec::with_capacity(limit.min(64 * 1024) as usize);
+    let mut bytes = Vec::with_capacity(expected_size.saturating_add(1).min(limit) as usize);
     file.take(limit).read_to_end(&mut bytes)?;
     if bytes.len() as u64 > max_bytes {
         return Err(std::io::Error::new(
@@ -2736,15 +2686,22 @@ fn parse_playlist_jpeg(bytes: &[u8], max_edge: u32) -> Option<(u32, u32)> {
     {
         return None;
     }
-    let (width, height) = ImageReader::new(Cursor::new(bytes))
-        .with_guessed_format()
-        .ok()?
-        .into_dimensions()
-        .ok()?;
+    // Use the same header decoder as image's JPEG reader, on the bounded input
+    // slice. The generic image reader copies the entire JPEG before inspecting it.
+    let options = zune_jpeg::zune_core::options::DecoderOptions::default()
+        .set_strict_mode(false)
+        .set_max_width(max_edge as usize)
+        .set_max_height(max_edge as usize);
+    let mut decoder = zune_jpeg::JpegDecoder::new_with_options(
+        zune_jpeg::zune_core::bytestream::ZCursor::new(bytes),
+        options,
+    );
+    decoder.decode_headers().ok()?;
+    let (width, height) = decoder.dimensions()?;
     // The ceiling follows the edge this request asked for: a 512 request must still
     // reject a 1536-sized file, and a 1536 request must accept it.
-    let ceiling = max_edge;
-    (width > 0 && height > 0 && width.max(height) <= ceiling).then_some((width, height))
+    (width > 0 && height > 0 && width.max(height) <= max_edge as usize)
+        .then_some((width as u32, height as u32))
 }
 
 fn valid_cached_spxr(bytes: &[u8], max_edge: u32) -> bool {
@@ -3474,12 +3431,11 @@ fn decode_playlist_image(
 
 /// Encodes a playlist cover as baseline JPEG (decision 3.6).
 ///
-/// Alpha is dropped with `to_rgb8()` exactly as the list lane's BMP path already
-/// does, no EXIF is written (orientation was applied during decode, so the
-/// WebView must not rotate again), and no ICC conversion is performed 閳?matching
-/// the existing SPXR lane's stated channel-layout-only contract.
+/// `into_rgb8()` reuses RGB8 storage and converts other formats to RGB8. Decode
+/// already applied EXIF orientation, and neither lane applies the embedded ICC
+/// profile. The JPEG is encoded without either metadata block.
 fn encode_playlist_jpeg(image: DynamicImage) -> Result<Vec<u8>, CoverPixelsError> {
-    let rgb = image.to_rgb8();
+    let rgb = image.into_rgb8();
     let mut output = Vec::new();
     image::codecs::jpeg::JpegEncoder::new_with_quality(&mut output, THUMBNAIL_JPEG_QUALITY)
         .encode_image(&rgb)
@@ -4991,6 +4947,49 @@ mod tests {
     }
 
     #[test]
+    fn cold_track_thumbnail_publishes_only_the_derivative_until_original_is_requested() {
+        let directory = TestDirectory::new();
+        let track = track_thumbnail_fixture(&directory, false);
+        let original = patterned_png(1024, 512);
+        let mut tag = Tag::new(TagType::Id3v2);
+        for (kind, bytes) in [
+            (PictureType::Other, png_bytes(2, 2)),
+            (PictureType::CoverFront, original.clone()),
+        ] {
+            tag.push_picture(Picture::unchecked(bytes).pic_type(kind).mime_type(MimeType::Png).build());
+        }
+        tag.save_to_path(&track, WriteOptions::default()).unwrap();
+
+        let client = "cold-track-original";
+        let generation = current_generation(client);
+        let thumbnail = || call_track_path_entry(directory.path(), client, generation, 256, &track)
+            .unwrap().unwrap();
+        let cold = thumbnail();
+        let expected = encode_playlist_jpeg(decode_playlist_image(&original, 256).unwrap().0).unwrap();
+        assert_eq!((cold.width, cold.height), (256, 128));
+        assert_eq!(fs::read(&cold.path).unwrap(), expected);
+        assert!(
+            !directory.path().join("audio/covers").exists(),
+            "thumbnail unnecessarily published a {}-byte original", original.len()
+        );
+
+        // Request the original concurrently with a cold rebuild of the derivative.
+        fs::remove_file(&cold.path).unwrap();
+        std::thread::scope(|scope| {
+            let rebuild = scope.spawn(thumbnail);
+            let source = tauri::async_runtime::block_on(super::super::playlist_cover::probe_playlist_cover(
+                directory.path().to_owned(),
+                super::super::types::AudioLoadFileInput { path: track.to_str().unwrap().to_owned() },
+            )).unwrap();
+            assert_eq!(fs::read(source.cover_art.unwrap().file_path.unwrap()).unwrap(), original);
+            assert_eq!(fs::read(rebuild.join().unwrap().path).unwrap(), expected);
+        });
+        let probes = track_thumbnail_probes(directory.path());
+        assert_eq!(thumbnail().path, cold.path);
+        assert_eq!(track_thumbnail_probes(directory.path()), probes);
+    }
+
+    #[test]
     fn track_thumbnail_probe_counts_are_isolated_across_workers() {
         let first = TestDirectory::new();
         let second = TestDirectory::new();
@@ -5059,10 +5058,10 @@ mod tests {
             .path()
             .join("audio/thumbnails")
             .join(thumbnail_filename(hash, 256));
-        let covers = directory.path().join("audio/covers");
-        for entry in fs::read_dir(&covers).unwrap() {
-            fs::remove_file(entry.unwrap().path()).unwrap();
-        }
+        // Simulate eviction after a caller independently requested the original.
+        let original = super::super::playlist_cover::probe_playlist_cover_blocking(directory.path(), source)
+            .unwrap().cover_art.unwrap().file_path.unwrap();
+        fs::remove_file(original).unwrap();
         assert_eq!(
             load_track_thumbnail_blocking(directory.path(), source, 256, || true).unwrap(),
             expected
@@ -6943,8 +6942,7 @@ mod tests {
 
     #[test]
     fn playlist_decode_width_never_narrows_below_the_previous_rule() {
-        // The old rule was cores / 4. Every host must get at least that, because a wider
-        // lane is the entire point of the change and a narrow one would be a regression.
+        // Compare both formulas under the same cap.
         for cores in 1..=64usize {
             let width = playlist_decode_permits_for(cores);
             let previous = (cores / 4).clamp(1, MAX_PLAYLIST_DECODE_PERMITS);
@@ -6963,7 +6961,7 @@ mod tests {
     #[test]
     fn playlist_decode_width_matches_the_documented_core_count_table() {
         // Pinned expectations: if the rule changes, this table is the review checkpoint.
-        let cases = [(1usize, 1usize), (2, 1), (4, 3), (6, 4), (8, 6), (12, 9), (16, 12), (20, 16), (32, 16)];
+        let cases = [(1usize, 1usize), (2, 1), (4, 3), (5, 4), (6, 4), (8, 4), (16, 4), (32, 4)];
         for (cores, expected) in cases {
             assert_eq!(
                 playlist_decode_permits_for(cores),

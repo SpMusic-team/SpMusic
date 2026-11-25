@@ -5,7 +5,10 @@ use tauri::WindowEvent;
 
 #[cfg(target_os = "windows")]
 mod platform {
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    };
 
     use tauri::WebviewWindow;
     use webview2_com::Microsoft::Web::WebView2::Win32::{
@@ -25,15 +28,32 @@ mod platform {
         Low,
     }
 
-    impl MemoryTarget {
-        fn for_focus(focused: bool) -> Self {
-            if focused {
-                Self::Normal
-            } else {
-                Self::Low
-            }
+    #[derive(Default)]
+    pub(super) struct Policy {
+        unfocused: AtomicBool,
+        playlist_visible: AtomicBool,
+    }
+
+    impl Policy {
+        pub(super) fn set_focused(&self, focused: bool) -> bool {
+            self.unfocused.swap(!focused, Ordering::SeqCst) != !focused
         }
 
+        pub(super) fn set_playlist_visible(&self, visible: bool) -> bool {
+            self.playlist_visible.swap(visible, Ordering::SeqCst) != visible
+        }
+
+        fn target(&self) -> MemoryTarget {
+            if self.unfocused.load(Ordering::SeqCst) || self.playlist_visible.load(Ordering::SeqCst)
+            {
+                MemoryTarget::Low
+            } else {
+                MemoryTarget::Normal
+            }
+        }
+    }
+
+    impl MemoryTarget {
         fn native(self) -> COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL {
             match self {
                 Self::Normal => COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
@@ -49,14 +69,16 @@ mod platform {
         }
     }
 
-    pub(super) fn request_focus_target(window: &WebviewWindow, label: &str, focused: bool) {
+    pub(super) fn apply(window: &WebviewWindow, policy: Arc<Policy>) {
         if MEMORY_TARGET_UNSUPPORTED.load(Ordering::Acquire) {
             return;
         }
-        let target = MemoryTarget::for_focus(focused);
-        let target_name = target.as_str();
+        let label = window.label();
         let label_for_callback = label.to_owned();
         if let Err(error) = window.with_webview(move |platform_webview| {
+            // Both routes and window focus can change before the UI thread runs this callback.
+            let target = policy.target();
+            let target_name = target.as_str();
             match set_memory_target(&platform_webview, target) {
                 Ok(()) => tracing::debug!(
                     operation = "webview.memory_target.set",
@@ -71,7 +93,7 @@ mod platform {
                             operation = "webview.memory_target.unsupported",
                             window = %label_for_callback,
                             error_code = error.code().0,
-                            "WebView2 runtime does not expose ICoreWebView2_19; focus memory policy is disabled",
+                            "WebView2 runtime does not expose ICoreWebView2_19",
                         );
                     }
                 }
@@ -88,7 +110,6 @@ mod platform {
             tracing::warn!(
                 operation = "webview.memory_target.enqueue",
                 window = label,
-                target = target_name,
                 error = %error,
                 "failed to enqueue WebView2 memory usage target update",
             );
@@ -107,36 +128,62 @@ mod platform {
 
     #[cfg(test)]
     mod tests {
-        use super::MemoryTarget;
+        use super::{MemoryTarget, Policy};
 
         #[test]
-        fn focused_windows_use_normal_and_unfocused_windows_use_low() {
-            assert_eq!(MemoryTarget::for_focus(true), MemoryTarget::Normal);
-            assert_eq!(MemoryTarget::for_focus(false), MemoryTarget::Low);
+        fn closing_the_list_uses_the_current_focus() {
+            let policy = Policy::default();
+            assert_eq!(policy.target(), MemoryTarget::Normal);
+            assert!(policy.set_playlist_visible(true));
+            assert!(!policy.set_playlist_visible(true));
+            assert_eq!(policy.target(), MemoryTarget::Low);
+            policy.set_focused(false);
+            policy.set_playlist_visible(false);
+            assert_eq!(policy.target(), MemoryTarget::Low);
+            policy.set_focused(true);
+            assert_eq!(policy.target(), MemoryTarget::Normal);
+        }
+
+        #[test]
+        fn refocusing_the_window_respects_an_open_list() {
+            let policy = Policy::default();
+            policy.set_focused(false);
+            policy.set_playlist_visible(true);
+            policy.set_focused(true);
+            assert_eq!(policy.target(), MemoryTarget::Low);
+            policy.set_playlist_visible(false);
+            assert_eq!(policy.target(), MemoryTarget::Normal);
         }
     }
 }
 
-#[derive(Clone, Copy, Default)]
-pub struct WebviewMemoryCoordinator;
+#[derive(Default)]
+pub struct WebviewMemoryCoordinator {
+    #[cfg(target_os = "windows")]
+    policy: std::sync::Arc<platform::Policy>,
+}
 
 impl WebviewMemoryCoordinator {
     pub fn install(window: &WebviewWindow) -> Self {
+        let coordinator = Self::default();
         #[cfg(target_os = "windows")]
         {
             let focused = window.is_focused().unwrap_or(true);
             let webview = window.clone();
-            let label = window.label().to_owned();
+            let policy = coordinator.policy.clone();
+            policy.set_focused(focused);
             window.on_window_event(move |event| {
                 if let WindowEvent::Focused(focused) = event {
-                    platform::request_focus_target(&webview, &label, *focused);
+                    if policy.set_focused(*focused) {
+                        platform::apply(&webview, policy.clone());
+                    }
                 }
             });
-            platform::request_focus_target(window, window.label(), focused);
+            platform::apply(window, coordinator.policy.clone());
             tracing::info!(
                 operation = "webview.memory_policy.install",
                 window = window.label(),
-                "installed WebView2 focus memory-target policy",
+                "installed WebView2 memory-target policy",
             );
         }
 
@@ -145,10 +192,19 @@ impl WebviewMemoryCoordinator {
             let _ = window;
         }
 
-        Self
+        coordinator
+    }
+
+    pub fn set_playlist_visible(&self, window: &WebviewWindow, visible: bool) {
+        #[cfg(target_os = "windows")]
+        if window.label() == "main" && self.policy.set_playlist_visible(visible) {
+            platform::apply(window, self.policy.clone());
+        }
+        #[cfg(not(target_os = "windows"))]
+        let _ = (window, visible);
     }
 
     pub fn unsupported() -> Self {
-        Self
+        Self::default()
     }
 }

@@ -22,6 +22,7 @@ import { DevAudioToolsAvailability, DevAudioToolsSlot } from '@/features/player/
 import { PlayerSurface } from '@/features/player/components/PlayerSurface'
 import { playlistScope, useAudioPlayer } from '@/features/player/hooks/useAudioPlayer'
 import { usePlaylistLibraryDurations } from '@/features/player/hooks/usePlaylistDuration'
+import { usePlaylistMemoryTarget } from '@/features/player/hooks/usePlaylistMemoryTarget'
 import { useLibraryArtwork } from '@/features/player/hooks/useLibraryArtwork'
 import { playlistDisplayName } from '@/features/player/model/audioTrackModel'
 import { formatPlaylistDurationLabel } from '@/features/player/model/playlistDuration'
@@ -105,6 +106,7 @@ export function PlayerShell() {
     return kind === 'queue' || kind === 'streams' || kind === 'lowest-rated' || kind === 'highest-rated' || kind === 'most-played' || kind === 'all-songs' || kind === 'recent-played' || kind === 'recent-added' || kind === 'long-tracks'
       ? { view: 'category', categoryId: kind === 'queue' ? 'queue' : kind === 'lowest-rated' ? 'lowest-rated' : kind === 'highest-rated' ? 'highest-rated' : kind === 'streams' ? 'streams' : kind === 'most-played' ? 'most-played' : kind === 'long-tracks' ? 'long-tracks' : kind === 'recent-added' ? 'recent-added' : kind === 'recent-played' ? 'recent-played' : 'songs' } : { view: 'tracks' }
   })
+  usePlaylistMemoryTarget(isPlaylistOpen && !isSearchOpen && libraryRoute.view === 'tracks')
   const [flatFolderLocation, setFlatFolderLocation] = useState<{ rootPath: string; directoryPath: string } | null>(null)
   const [albumLocation, setAlbumLocation] = useState<string | null>(null)
   const [artistLocation, setArtistLocation] = useState<ArtistLocation>(null)

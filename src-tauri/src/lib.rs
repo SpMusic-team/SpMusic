@@ -875,6 +875,15 @@ fn audio_playlist_decode_permit_width() -> u32 {
     audio::playlist_decode_permit_width()
 }
 
+#[tauri::command]
+fn set_playlist_list_visible(
+    window: tauri::WebviewWindow,
+    memory: State<'_, WebviewMemoryCoordinator>,
+    visible: bool,
+) {
+    memory.set_playlist_visible(&window, visible);
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     init_tracing();
@@ -972,6 +981,7 @@ pub fn run() {
             audio_load_cover_pixels,
             audio_begin_playlist_cover_window,
             audio_playlist_decode_permit_width,
+            set_playlist_list_visible,
             audio_load_playlist_cover_pixels,
             audio_load_track_thumbnail,
             audio_load_folder_thumbnail,

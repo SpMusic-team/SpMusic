@@ -8,6 +8,7 @@ type TrackWindow = { first: number; end: number }
 type Options = {
   enabled: boolean
   level: number
+  fixedCardHeight: boolean
   present: boolean
   panelRef: RefObject<HTMLElement | null>
   gridRef: RefObject<HTMLDivElement | null>
@@ -40,7 +41,7 @@ function tileHeightSample(track: PlaylistTrackItemViewModel) {
   return (artist ? 2 : 0) + title
 }
 
-function readGeometry(grid: HTMLElement): Geometry {
+function readGeometry(grid: HTMLElement, expectedSamples: number): Geometry {
   const style = getComputedStyle(grid)
   // Chromium resolves repeat(auto-fill, <length>) to the actual track list.
   const columns = style.gridTemplateColumns.trim().split(/\s+/)
@@ -51,7 +52,7 @@ function readGeometry(grid: HTMLElement): Geometry {
   // Normalize the height read against a ruler in the same transformed subtree.
   // Retain Chromium's fractional layout pixels so long spacers do not drift.
   const heights = [...measure!.children].map(element => Math.round(element.getBoundingClientRect().height / scale * 64) / 64)
-  if (heights.length !== TILE_HEIGHT_SAMPLES.length || heights.some(height => !Number.isFinite(height) || height <= 0)) return FALLBACK
+  if (heights.length !== expectedSamples || heights.some(height => !Number.isFinite(height) || height <= 0)) return FALLBACK
   return { columns: columns.length, gap, heights }
 }
 
@@ -106,7 +107,7 @@ function buildWindows(viewport: Viewport, columns: number, count: number, extra:
 }
 
 export function usePlaylistTileRenderWindow(options: Options) {
-  const { enabled, level, present, panelRef, gridRef, tracks, trackIdsKey, firstFocusable, lastFocusable, appearance } = options
+  const { enabled, level, fixedCardHeight, present, panelRef, gridRef, tracks, trackIdsKey, firstFocusable, lastFocusable, appearance } = options
   const [measurement, setMeasurement] = useState<{ appearance: object; level: number; geometry: Geometry }>()
   const [viewport, setViewport] = useState(EMPTY_VIEWPORT)
   const committedViewport = useRef(EMPTY_VIEWPORT)
@@ -114,7 +115,12 @@ export function usePlaylistTileRenderWindow(options: Options) {
   const [focusedId, setFocusedId] = useState<string>()
   const pendingFocus = useRef<string>(undefined)
   const geometry = enabled && measurement?.appearance === appearance && measurement.level === level ? measurement.geometry : undefined
-  const shapes = useMemo(() => enabled ? tracks.map(tileHeightSample).join('') : '', [enabled, tracks])
+  // Cover rows have an explicit track height. Compact text fits within the
+  // layout's minimum height because title, format and stream labels never wrap.
+  const shapes = useMemo(() => {
+    if (!enabled) return ''
+    return fixedCardHeight ? '0'.repeat(tracks.length) : tracks.map(tileHeightSample).join('')
+  }, [enabled, fixedCardHeight, tracks])
   const offsets = useMemo(() => geometry?.columns ? rowOffsets(shapes, geometry) : undefined, [geometry, shapes])
   const indexById = useMemo(() => enabled ? new Map(tracks.map((track, index) => [track.id, index])) : new Map<string, number>(), [enabled, tracks])
   const latestOffsets = useRef(offsets)
@@ -148,11 +154,11 @@ export function usePlaylistTileRenderWindow(options: Options) {
   const measure = useCallback(() => {
     const grid = gridRef.current
     if (!grid) return
-    const next = readGeometry(grid)
+    const next = readGeometry(grid, fixedCardHeight ? 1 : TILE_HEIGHT_SAMPLES.length)
     setMeasurement(previous => previous?.level === level && previous.appearance === appearance && previous.geometry.columns === next.columns
       && previous.geometry.gap === next.gap && next.heights.every((height, index) => height === previous.geometry.heights[index])
       ? previous : { appearance, level, geometry: next })
-  }, [appearance, gridRef, level])
+  }, [appearance, fixedCardHeight, gridRef, level])
   useLayoutEffect(() => {
     const panel = panelRef.current
     const grid = gridRef.current

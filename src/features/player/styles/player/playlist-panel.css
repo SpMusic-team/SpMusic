@@ -362,7 +362,7 @@
   position: absolute;
   top: 0;
   left: 0;
-  width: var(--playlist-tile-column-width);
+  width: var(--playlist-tile-column-width, 100%);
   height: 64px;
   overflow: hidden;
   visibility: hidden;

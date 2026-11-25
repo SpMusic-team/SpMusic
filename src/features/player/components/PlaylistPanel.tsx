@@ -633,7 +633,7 @@ export function PlaylistPanel({
     () => unavailableTrackIds ?? new Set<string>(),
     [unavailableTrackIds],
   )
-  const tileWindowEnabled = layout.flow === 'tile' && displayedTracks.length > 100
+  const tileWindowEnabled = displayedTracks.length > 100
     && metadataStatus !== 'loading' && !selectMode && !reorderPreviewKeys && !tileWindowSuspended
     && (appearance.metadata.tier === 'standard' || !appearance.advanced.customCss.trim())
     && (appearance.metadata.tier !== 'experimental' || !appearance.experimental.layoutCss.trim())
@@ -644,7 +644,8 @@ export function PlaylistPanel({
     ? displayedTracks.findLastIndex(track => !unavailable.has(track.id)) : -1,
   [tileWindowEnabled, onTrackSelect, displayedTracks, unavailable])
   const tileWindow = usePlaylistTileRenderWindow({
-    enabled: tileWindowEnabled, level: layout.level, present: isPresent, panelRef, gridRef, tracks: displayedTracks,
+    enabled: tileWindowEnabled, level: layout.level, fixedCardHeight: layout.flow !== 'tile',
+    present: isPresent, panelRef, gridRef, tracks: displayedTracks,
     trackIdsKey: filteredTrackIdsKey, firstFocusable, lastFocusable, appearance,
   })
   const { measuring: measuringTileWindow, moveToIndex: moveToTileIndex, indexById: tileIndexById, refresh: refreshTileWindow } = tileWindow
@@ -1330,7 +1331,7 @@ export function PlaylistPanel({
             style={{ ...layout.style, touchAction: 'pan-y' }}
           >
             {tileWindowEnabled ? <div className="playlist-tile-measure" aria-hidden="true" inert>
-              {TILE_HEIGHT_SAMPLES.map((sample, index) => <button key={index} type="button" className="playlist-card" tabIndex={-1}>
+              {(layout.flow === 'tile' ? TILE_HEIGHT_SAMPLES : TILE_HEIGHT_SAMPLES.slice(0, 1)).map((sample, index) => <button key={index} type="button" className="playlist-card" tabIndex={-1}>
                 <span className="playlist-card-cover" />
                 <span className="playlist-card-copy">
                   <span className="playlist-card-title">{sample.title}</span>

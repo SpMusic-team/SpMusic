@@ -17,20 +17,27 @@ const dependency = name => {
 const shared = readFileSync(new URL('./playlistOffscreenReturn.browser.test.mjs', import.meta.url), 'utf8')
 const literal = shared.match(/const fixture = (`[\s\S]*?`)\r?\nconst html/)
 assert(literal, 'reuse deterministic real shell fixture')
-const fixture = runInNewContext(literal[1], { dependency })
+const level = Number(process.env.SPMUSIC_TILE_TEST_LEVEL ?? 2)
+assert(Number.isInteger(level) && level >= 0 && level <= 9)
+const shellFixture = runInNewContext(literal[1], { dependency })
+const fixture = level < 3 ? shellFixture : shellFixture
+  .replaceAll("artist:'Artist '+scope", "artist:i%3===0?'':i%3===1?'Artist '+scope:'Long artist '.repeat(25)")
+  .replace('bitDepth:24,sampleRateHz:96000', 'bitDepth:i%2===0?24:null,sampleRateHz:i%2===0?96000:null')
+  .replace("available:true});\nconst playlist", "available:true,...i%7===1?{sourcePath:'https://fixture.invalid/'+scope+'/'+i+'.flac',sourceKind:'stream',stationName:'Song '+scope+' '+i}:{}});\nconst playlist")
 const service = (await (await fetch(origin + '/src/features/player/services/audioCommands.ts')).text())
   .replace(/import \{ convertFileSrc, invoke \} from [^;]+;/, 'const invoke=(...args)=>window.backendInvoke(...args);const convertFileSrc=path=>path;')
   .replace(/import \{ listen \} from [^;]+;/, 'const listen=async(name,callback)=>{(window.listeners??={})[name]=callback;return ()=>delete window.listeners[name];};')
 assert(service.includes('window.backendInvoke'), 'replace transport and retain command parsing')
 const realSurface = await (await fetch(origin + '/src/features/player/components/PlayerSurface.tsx')).text()
-const surface = `import React from '${dependency('react.js')}';import {PlayerSurface as Surface} from '/__tile_window_surface.js';export function PlayerSurface(props){window.viewModel=props.viewModel;return React.createElement(Surface,props)}`
+const surface = `import React from '${dependency('react.js')}';import {PlayerSurface as Surface} from '/__tile_window_surface.js';
+const ratings = ${level < 3 ? 'null' : "Object.fromEntries(Array.from({length:1821},(_,i)=>['a-'+i,i%4===1?5:i%4===2?1:0]))"};
+export function PlayerSurface(props){window.viewModel=props.viewModel;
+return React.createElement(Surface, ratings ? {...props,viewModel:{...props.viewModel, feedback:{...props.viewModel.feedback,ratingsByTrackId:ratings}}} : props)}`
 const html = (await (await fetch(origin)).text()).replace(/src="\/src\/[^\"]+"/, 'src="/__tile_window_fixture.js"')
 const browser = await chromium.launch({ headless: true, channel: 'msedge' })
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' })
 page.setDefaultTimeout(15000)
 const tracks = 1821
-const level = Number(process.env.SPMUSIC_TILE_TEST_LEVEL ?? 2)
-assert([0, 1, 2].includes(level))
 const errors = []
 page.on('pageerror', error => { errors.push(error.message); console.error('PAGEERROR', error.message) })
 
@@ -89,6 +96,16 @@ async function jump(index, geometry) {
     for (let frame = 0; frame < 3; frame += 1) await new Promise(requestAnimationFrame)
     return { firstFrame, settled: observe() }
   }, { index, geometry, tracks })
+}
+
+async function changeLevel(direction, next, mode) {
+  const panel = page.locator('.playlist-panel').first()
+  await panel.evaluate((target, deltaY) => {
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Control', code: 'ControlLeft' }))
+    target.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, ctrlKey: true, deltaY }))
+    window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Control', code: 'ControlLeft' }))
+  }, direction * 140)
+  await page.locator(`.playlist-grid[data-layout-level="${next}"][data-content-window="${mode}"]`).waitFor()
 }
 
 function assertWindow(observation, index, geometry) {
@@ -172,16 +189,43 @@ try {
 
   await page.setViewportSize({ width: 1130, height: 820 })
   const resized = await measureAtTop()
-  assert.notEqual(resized.columns, first.columns, 'fixture exercises a real tile column change')
+  if (level < 3) assert.notEqual(resized.columns, first.columns, 'fixture exercises a real tile column change')
+  else assert.equal(resized.columns, level === 9 ? 2 : 1, 'text and cover rows retain their columns')
   assert(resized.count < tracks / 2, 'resize does not expand to whole-list mounting')
   const reverse = await jump(570, resized)
   assertWindow(reverse.firstFrame, 570, resized)
   assertWindow(reverse.settled, 570, resized)
 
-  await measureAtTop()
+  if (level === 3 || level === 5) {
+    const direction = level === 3 ? -1 : 1
+    await changeLevel(direction, level + direction, 'bounded')
+    await page.waitForTimeout(320)
+    await changeLevel(-direction, level, 'bounded')
+    const returned = await measureAtTop()
+    assert.equal(returned.height, resized.height, 'returning to the row layout restores the original scroll extent')
+    assert.equal(returned.stride, resized.stride, 'row measurement is refreshed after leaving the layout')
+  }
+
+  const beforeSelection = await measureAtTop()
   await page.getByRole('button', { name: '选择', exact: true }).first().click()
   await page.locator('.playlist-grid[data-content-window="full"] .playlist-card[data-select-mode="true"]').first().waitFor()
   assert.equal(await page.locator('.playlist-grid button[data-playlist-track-id]').count(), tracks, 'selection restores complete card roots and reorder targets')
+  if (level >= 3) {
+    const heights = await page.locator('.playlist-grid').evaluate(grid => {
+      const cards = [...grid.querySelectorAll('button[data-playlist-track-id]')]
+      const first = cards[0].getBoundingClientRect()
+      const last = cards.at(-1).getBoundingClientRect()
+      return {
+        span: last.top - first.top,
+        distinct: [...new Set(cards.map(card => card.getBoundingClientRect().height))],
+        streams: cards.filter(card => card.dataset.sourceKind === 'stream').length,
+        badges: cards.filter(card => card.hasAttribute('data-has-play-count')).length,
+      }
+    })
+    assert(Math.abs(heights.span - Math.floor((tracks - 1) / beforeSelection.columns) * beforeSelection.stride) <= 1, 'virtual stride matches unbounded geometry')
+    assert.deepEqual(heights.distinct, [beforeSelection.cardHeight], 'all unbounded rows have the measured height')
+    assert(heights.streams > 100 && heights.badges > 100, 'fixture exercises stream and rating variants')
+  }
   const selected = page.locator('.playlist-grid button[data-playlist-track-id="a-1"]')
   await selected.click()
   assert.equal(await selected.getAttribute('aria-pressed'), 'true', 'regular selection semantics still apply')

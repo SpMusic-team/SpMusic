@@ -3899,7 +3899,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
     for (const direction of [-1, 1] as const) {
       let cursorIndex = originIndex
       let cursorTrackId = trackId
-      for (const distance of [1, 2, 3] as const) {
+      for (const distance of [1, 2] as const) {
         const resolved = resolveAvailablePlaylistTarget(
           playlist,
           queueTracks,
@@ -3949,9 +3949,9 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
       const prime = artworkPrimeDirectionRef.current
       ready.sort((left, right) => left.distance - right.distance
         || Number(right.direction === prime) - Number(left.direction === prime))
-      // Keep the previous window pinned until all six new descriptors settle,
+      // Keep the previous window pinned until all four new descriptors settle,
       // then swap the complete window in one state publication.
-      setArtworkPrefetchCandidates(ready.slice(0, 6))
+      setArtworkPrefetchCandidates(ready.slice(0, 4))
     })()
   }, [playbackTrackIndex, queueTracks, requestHydratedAudioTrack, shuffleMode])
 
@@ -3961,7 +3961,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
       if (current[0]?.direction === direction) return current
       const preferred = current.filter((candidate) => candidate.direction === direction)
       return preferred.length
-        ? [...preferred, ...current.filter((candidate) => candidate.direction !== direction)].slice(0, 6)
+        ? [...preferred, ...current.filter((candidate) => candidate.direction !== direction)].slice(0, 4)
         : current
     })
   }, [])

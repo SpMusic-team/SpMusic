@@ -6,6 +6,7 @@ type ArtworkCanvasProps = {
   className?: string
   label?: string
   hidden?: boolean
+  retainWhenEmpty?: boolean
   maxBackingEdge?: number
   onReady?: () => void
   onError?: () => void
@@ -70,6 +71,7 @@ export function ArtworkCanvas({
   className,
   label,
   hidden = false,
+  retainWhenEmpty = false,
   maxBackingEdge,
   onReady,
   onError,
@@ -86,22 +88,33 @@ export function ArtworkCanvas({
     const canvas = canvasRef.current
     if (!canvas) return
     if (!source) {
+      if (retainWhenEmpty) return
       canvas.width = 0
       canvas.height = 0
       return
     }
     let disposed = false
     let frameId: number | null = null
+    let drawnWidth = -1
+    let drawnHeight = -1
+    let drawnDpr = -1
     const draw = () => {
       frameId = null
       if (disposed) return
       try {
+        drawnWidth = canvas.clientWidth
+        drawnHeight = canvas.clientHeight
+        drawnDpr = window.devicePixelRatio
         if (drawCover(canvas, source, maxBackingEdge)) callbacksRef.current.onReady?.()
       } catch {
         callbacksRef.current.onError?.()
       }
     }
     const scheduleDraw = () => {
+      // The initial notification repeats the synchronous draw unless the
+      // element actually resized before the observer delivered it.
+      if (canvas.clientWidth === drawnWidth && canvas.clientHeight === drawnHeight
+        && window.devicePixelRatio === drawnDpr) return
       if (frameId !== null) cancelAnimationFrame(frameId)
       frameId = requestAnimationFrame(draw)
     }
@@ -118,7 +131,7 @@ export function ArtworkCanvas({
       // Motion may still retain the outgoing visual element for projection.
       // Keep its last pixels; the detached display canvas is collected with it.
     }
-  }, [contentRevision, maxBackingEdge, source])
+  }, [contentRevision, maxBackingEdge, retainWhenEmpty, source])
 
   return (
     <canvas

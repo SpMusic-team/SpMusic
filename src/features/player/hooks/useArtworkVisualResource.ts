@@ -80,7 +80,18 @@ type ArtworkLoadQueueJob = {
   consumers: Set<ArtworkLoadQueueConsumer>
   active: boolean
   settled: boolean
-  execute: (getPurpose: () => 'foreground' | 'prefetch') => Promise<LoadedArtworkResource | null>
+  /**
+   * Runs the decode for this job.
+   *
+   * `isWanted` lets the executor abandon work that nobody is waiting for any more.
+   * Rapid drags retire a prefetch consumer long before its decode finishes; without
+   * this check the job still transferred and decoded a full cover (about 4 MB at the
+   * 1024 tier) purely to hand it to zero consumers.
+   */
+  execute: (
+    getPurpose: () => 'foreground' | 'prefetch',
+    isWanted: () => boolean,
+  ) => Promise<LoadedArtworkResource | null>
 }
 
 const artworkLoadQueue: ArtworkLoadQueueJob[] = []
@@ -129,7 +140,9 @@ function pumpArtworkLoadQueue() {
   artworkLoadQueueActive = true
   job.active = true
   if (isPlayerDragDiagnosticsRecording()) recordPlayerDragDiagnostic('artwork.job.start', { id: playerDragDiagnosticId(job.key), priority: job.priority, consumers: job.consumers.size, queued: artworkLoadQueue.length })
-  void job.execute(() => job.priority === 0 ? 'foreground' : 'prefetch').then((loaded) => {
+  // 无消费者时不再把已经花掉的工作扩大：执行器可以在关键节点提前放弃。
+  const isWanted = () => job.consumers.size > 0 && !job.settled
+  void job.execute(() => job.priority === 0 ? 'foreground' : 'prefetch', isWanted).then((loaded) => {
     const consumers = settleArtworkLoadJob(job)
     const deliveries = consumers.map(() => loaded ? forkLoadedArtworkResource(loaded) : null)
     loaded?.resource.releaseCache()
@@ -253,9 +266,7 @@ function scheduleArtworkLoad(
 }
 
 function createArtworkCanvasPool(): ArtworkCanvasPool {
-  // current±3 stay decoded; the eighth lease stages the incoming outer edge
-  // while an overlapping window remains pinned during rapid navigation.
-  const entries = Array.from({ length: 8 }, (): ArtworkCanvasPoolEntry => ({
+  const entries = Array.from({ length: ARTWORK_CANVAS_POOL_SIZE }, (): ArtworkCanvasPoolEntry => ({
     canvas: document.createElement('canvas'),
     backingEdge: 0,
     idleResetTimer: null,
@@ -282,6 +293,13 @@ function createArtworkCanvasPool(): ArtworkCanvasPool {
       window.clearTimeout(entry.idleResetTimer)
       entry.idleResetTimer = null
     }
+    // 只在"需要更大"时扩容。
+    //
+    // 为什么不做向下收缩：release() 会把槽**直接转租**给等待者（见下方 release
+    // 分支），这时槽里仍是上一张图、且可能正在显示。给 canvas 赋更小的尺寸会
+    // 立即清空内容，因此收缩必须限定在"槽已空闲且无人等待"的时机——也就是
+    // idle 重置路径。曾经升到 1536 的槽会在空闲 2.5 秒后归零，下次按需重新分配，
+    // 因此不需要在这里额外收缩。
     if (entry.backingEdge >= requestedEdge) return
     entry.canvas.width = requestedEdge
     entry.canvas.height = requestedEdge
@@ -516,8 +534,12 @@ async function fetchArtworkBlob(source: string, signal: AbortSignal): Promise<Bl
   return response.blob()
 }
 
-const COVER_EDGE_BUCKETS: AudioLoadCoverPixelsInput['maxEdge'][] = [1024, 1536]
-const MAX_ARTWORK_BACKING_EDGE: AudioLoadCoverPixelsInput['maxEdge'] = 1536
+const SMALL_COVER_EDGE_BUCKETS = [512, 768] as const
+const MAX_ARTWORK_BACKING_EDGE = 1536
+// Leave one of the eight canvas slots for producing the next resource.
+const ARTWORK_CANVAS_POOL_SIZE = 8
+const ARTWORK_REGISTRY_LIMIT = ARTWORK_CANVAS_POOL_SIZE - 1
+
 const ARTWORK_CANVAS_IDLE_RESET_MS = 2500
 // Only subsequent cold selections in a rapid burst need a trailing debounce.
 // A deliberate first cut must start its artwork I/O without a fixed delay.
@@ -549,6 +571,10 @@ function nextCoverRequestId(): number {
   return next
 }
 
+// A small overshoot at 1024 would otherwise require a 2.25x larger backing.
+const LARGE_COVER_BUCKET = 1024
+const LARGE_COVER_PROMOTE_SLACK = 0.05
+
 function selectCoverMaxEdge(): AudioLoadCoverPixelsInput['maxEdge'] {
   const frames = Array.from(document.querySelectorAll<HTMLElement>('.cover-frame'))
   const measuredCssEdge = frames.reduce(
@@ -557,7 +583,10 @@ function selectCoverMaxEdge(): AudioLoadCoverPixelsInput['maxEdge'] {
   )
   const estimatedCssEdge = measuredCssEdge || Math.min(window.innerWidth, window.innerHeight) * 0.8
   const physicalEdge = Math.ceil(estimatedCssEdge * Math.max(1, window.devicePixelRatio || 1))
-  return COVER_EDGE_BUCKETS.find((bucket) => bucket >= physicalEdge) ?? MAX_ARTWORK_BACKING_EDGE
+  // The smaller tiers must cover the full physical edge.
+  const smallBucket = SMALL_COVER_EDGE_BUCKETS.find((bucket) => bucket >= physicalEdge)
+  return smallBucket ?? (physicalEdge <= LARGE_COVER_BUCKET * (1 + LARGE_COVER_PROMOTE_SLACK)
+    ? LARGE_COVER_BUCKET : MAX_ARTWORK_BACKING_EDGE)
 }
 
 function waitForColdArtworkRapidSelection(signal: AbortSignal): Promise<boolean> {
@@ -728,10 +757,8 @@ export function useArtworkVisualResource(
   }, [effectiveArtwork, effectiveTrack, layers, prefetchCandidates, previewToken])
   useLayoutEffect(() => {
     pinnedIdentitiesRef.current = pinnedIdentities
-    // Seven steady-state resources cover current±3. If an older window left an
-    // eighth idle entry behind, release that now so the eighth canvas remains
-    // available as the staging lease for the next outer-edge decode.
-    if (resourceRegistryRef.current.size < 8) return
+    // Clear an idle registry entry if it occupies the staging slot.
+    if (resourceRegistryRef.current.size < ARTWORK_CANVAS_POOL_SIZE) return
     const preparedResource = preparedArtworkRef.current?.resource
     const promotedResource = promotedArtworkRef.current?.resource
     for (const [identity, entry] of resourceRegistryRef.current) {
@@ -741,7 +768,7 @@ export function useArtworkVisualResource(
       if (queuedLayerRef.current?.identity === identity) continue
       if (!entry.resource.releaseCacheIfIdle()) continue
       resourceRegistryRef.current.delete(identity)
-      if (resourceRegistryRef.current.size < 8) break
+      if (resourceRegistryRef.current.size < ARTWORK_CANVAS_POOL_SIZE) break
     }
   }, [pinnedIdentities])
 
@@ -788,6 +815,7 @@ export function useArtworkVisualResource(
   const loadArtworkResourceRaw = useCallback(async (
     artwork: TrackArtwork,
     getPurpose: () => 'foreground' | 'prefetch',
+    isWanted: () => boolean = () => true,
   ): Promise<LoadedArtworkResource | null> => {
     const requestFilePath = artwork.coverFilePath
     const primary = artwork.coverImage ?? artwork.coverImageFallback
@@ -807,8 +835,15 @@ export function useArtworkVisualResource(
       // Acquiring before invoking also bounds decoded RGBA to the one active job.
       return canvasPool.acquire(new AbortController().signal, coverMaxEdge, getPurpose())
     }
+    // 排队等 canvas 期间消费者可能已经全部离开（快速连拖时的常态）。
+    // 此时既不该占槽，也不该发起解码。
+    if (!isWanted()) return null
     const lease = await acquireLease()
     if (!lease) return null
+    if (!isWanted()) {
+      lease.release()
+      return null
+    }
     const internalController = new AbortController()
     const { signal } = internalController
     const loadImageFallback = async (): Promise<LoadedArtworkResource | null> => {
@@ -851,7 +886,9 @@ export function useArtworkVisualResource(
         requestId: nextCoverRequestId(),
       })
       if (isPlayerDragDiagnosticsRecording()) recordPlayerDragDiagnostic('artwork.decode.ready', { fileId: playerDragDiagnosticId(requestFilePath), active: lease.isActive() })
-      if (!lease.isActive()) {
+      // 这条检查发生在像素已经过 IPC 之后：丢弃它省不下这次传输，
+      // 但能避免继续写 canvas、提交资源、进而让落点无人消费的上层状态。
+      if (!lease.isActive() || !isWanted()) {
         lease.release()
         return null
       }
@@ -892,7 +929,7 @@ export function useArtworkVisualResource(
       identity,
       controller.signal,
       purpose,
-      (getPurpose) => loadArtworkResourceRaw(artwork, getPurpose),
+      (getPurpose, isWanted) => loadArtworkResourceRaw(artwork, getPurpose, isWanted),
     )
   }, [coverMaxEdge, loadArtworkResourceRaw])
 
@@ -990,10 +1027,7 @@ export function useArtworkVisualResource(
     if (previous && previous.resource !== entry.resource) previous.resource.releaseCache()
     registry.delete(identity)
     registry.set(identity, entry)
-    // Keep one of the eight canvases free for staging whenever only the
-    // seven-item current±3 window is pinned. Extra visible/preview resources
-    // remain protected by their layer refs and can temporarily fill slot 8.
-    while (registry.size > 7) {
+    while (registry.size > ARTWORK_REGISTRY_LIMIT) {
       const preparedResource = preparedArtworkRef.current?.resource
       const promotedResource = promotedArtworkRef.current?.resource
       const evictable = [...registry].find(([candidateIdentity, candidateEntry]) => (

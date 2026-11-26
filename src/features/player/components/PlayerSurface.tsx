@@ -348,11 +348,12 @@ type AmbientArtworkProps = {
   layer: ArtworkVisualLayer | null
   role: TrackCardRole | null
   progress: MotionValue<number>
+  maxBackingEdge: number
   outgoingHandoffOpacity?: number
   outgoingReturnToCenter?: boolean
 }
 
-const AmbientArtwork = memo(function AmbientArtwork({ layer, role, progress, outgoingHandoffOpacity, outgoingReturnToCenter }: AmbientArtworkProps) {
+const AmbientArtwork = memo(function AmbientArtwork({ layer, role, progress, maxBackingEdge, outgoingHandoffOpacity, outgoingReturnToCenter }: AmbientArtworkProps) {
   useArtworkResourceConsumer(layer?.resource)
   const opacity = useMotionValue(0)
   useLayoutEffect(() => {
@@ -360,9 +361,10 @@ const AmbientArtwork = memo(function AmbientArtwork({ layer, role, progress, out
       const regular = role === 'outgoing'
         ? outgoingReturnToCenter ? 1 : 1 - value
         : role === 'incoming' ? value : layer?.phase === 'active' ? 1 : 0
-      opacity.set(role === 'outgoing' && outgoingHandoffOpacity !== undefined
+      const next = role === 'outgoing' && outgoingHandoffOpacity !== undefined
         ? outgoingHandoffOpacity + (regular - outgoingHandoffOpacity) * value
-        : regular)
+        : regular
+      if (next !== opacity.get()) opacity.set(next)
     }
     update(progress.get())
     return progress.on('change', update)
@@ -378,7 +380,8 @@ const AmbientArtwork = memo(function AmbientArtwork({ layer, role, progress, out
         className="ambient-cover-image"
         source={layer?.resource.view}
         hidden
-        maxBackingEdge={1024}
+        retainWhenEmpty
+        maxBackingEdge={maxBackingEdge}
       />
     </motion.div>
   )
@@ -915,6 +918,13 @@ export function PlayerSurface({
   }, [playlist.library?.allSongs, playlist.currentTrackId])
   useAllSongsWindow(warmSongs, preloadPanelRef, preloadListRef, preloadAllSongs, true, allSongsCoverStore, 16)
   const { appearance } = useAppearance()
+  // The default heavily blurred decoration can use a small backing store.
+  // A weaker blur or user CSS can expose detail from that store.
+  const ambientBackingEdge = appearance.player.backgroundEffect === 'cover-ambient'
+    && appearance.player.backgroundBlur === 100
+    && (appearance.metadata.tier === 'standard' || !appearance.advanced.customCss.trim())
+    && (appearance.metadata.tier !== 'experimental' || !appearance.experimental.layoutCss.trim())
+    ? 256 : 1024
   const appearanceMotion = useAppearanceMotion()
   const trackCardSettleDeadlineMs = useMemo(() => {
     const returnDuration = createTrackCardOvershootReturn(
@@ -3183,6 +3193,7 @@ export function PlayerSurface({
         {artworkSlots.map((layer, slot) => (
           <AmbientArtwork
             key={`ambient-slot:${slot}`}
+            maxBackingEdge={ambientBackingEdge}
             layer={layer?.phase === 'exiting' && retiredExitingLayerIds.has(layer.id) ? null : layer}
             role={layer && retiringTrackCardSession?.outgoingLayerId === layer.id && layer.phase === 'exiting'
               ? 'outgoing'

@@ -106,9 +106,18 @@ export type AudioPlaylistCoverSource = {
   coverArt: AudioCoverArt | null
 }
 
+/**
+ * 播放页封面允许的解码档位。必须与 Rust 侧 `ALLOWED_MAX_EDGES` 保持一致
+ * （`cover_pixels.rs`，其自身有 `assert_eq!` 测试锚定）。
+ *
+ * 包含 512 / 768 是为了小窗口：播放页封面在 1120x720 窗口下只有 362 px，
+ * 若最小档位是 1024，会为它分配 4 MB backing（约 8 倍像素浪费）。
+ */
+export type AudioCoverPixelsMaxEdge = 256 | 512 | 768 | 1024 | 1536 | 2048 | 3072
+
 export type AudioLoadCoverPixelsInput = {
   filePath: string
-  maxEdge: 1024 | 1536 | 2048 | 3072
+  maxEdge: AudioCoverPixelsMaxEdge
   requestId: number
 }
 

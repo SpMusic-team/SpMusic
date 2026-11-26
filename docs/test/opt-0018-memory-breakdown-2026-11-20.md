@@ -1,3 +1,15 @@
+---
+doc_id: "TEST-OPT-0018-MEMORY-BREAKDOWN-2026-11-20"
+title: "内存开销分解与不可压缩的边界（第 19-21 轮）"
+doc_type: "test"
+status: "active"
+owner_agent: "lead"
+version_scope: "project"
+created: "2026-11-20"
+updated: "2026-11-27"
+source_documents:
+  - "user request: 拉取并语义合并远程文档规范与本地研究和性能记录"
+---
 # 内存开销分解与不可压缩的边界（第 19-21 轮）
 
 ## 使用的测量手段

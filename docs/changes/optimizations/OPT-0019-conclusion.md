@@ -1,12 +1,12 @@
 ---
 doc_id: "OPT-0019-CONCLUSION"
-title: "OPT-0017 内存优化阶段性结论（第 48–129 轮）"
-doc_type: "optimization-conclusion"
-owner_agent: "PM Agent"
-module: "播放页内存构成 / WebView2 架构成本 / JS 堆增长归因"
-version_scope: "Windows Release 播放页拖动切歌"
+title: "OPT-0017 内存优化阶段性结论"
+doc_type: "change"
+status: "active"
+owner_agent: "lead"
+version_scope: "project"
 created: "2026-11-19"
-updated: "2026-11-19"
+updated: "2026-11-27"
 source_documents:
   - "docs/changes/optimizations/OPT-0019.md"
   - "src/features/player/hooks/useArtworkVisualResource.ts"
@@ -15,6 +15,8 @@ source_documents:
 ---
 
 # OPT-0017 内存优化阶段性结论
+
+> 归档口径：原适用范围：Windows Release 播放页拖动切歌；模块：播放页内存构成 / WebView2 架构成本 / JS 堆增长归因。
 
 > **本文档是 OPT-0019 的阶段性收尾。** OPT-0019 记录了全程 129 轮的过程数据；
 > 本文档抽取第 48–129 轮（本次会话）的**可复用结论**，供后续接手者快速掌握现状。

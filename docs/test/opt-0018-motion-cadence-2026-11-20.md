@@ -1,12 +1,12 @@
 ---
 doc_id: "TEST-OPT-0018-MOTION-2026-11-20"
-title: "磁贴窗口粘性与封面节奏节流：三臂 A/B（均为负结果）"
+title: "磁贴窗口粘性与封面节奏节流"
 doc_type: "test"
-status: "已完成；两个候选均未降低整组峰值，回访反而恶化"
-owner_agent: "Test Agent"
-version_scope: "Windows Release / WebView2 / 播放列表 110px 卡片视图"
+status: "done"
+owner_agent: "lead"
+version_scope: "project"
 created: "2026-11-20"
-updated: "2026-11-20"
+updated: "2026-11-27"
 source_documents:
   - "docs/test/opt-0018-width-concurrency-2026-11-20.md"
   - "docs/test/opt-0018-browser-mode-2026-11-20.md"
@@ -14,6 +14,8 @@ source_documents:
 ---
 
 # 磁贴窗口粘性与封面节奏节流
+
+> 归档口径：原状态：已完成；两个候选均未降低整组峰值，回访反而恶化；原适用范围：Windows Release / WebView2 / 播放列表 110px 卡片视图。
 
 ## 0. 为什么要测这两个
 

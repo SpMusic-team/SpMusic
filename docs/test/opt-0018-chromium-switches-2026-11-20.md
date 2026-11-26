@@ -1,3 +1,15 @@
+---
+doc_id: "TEST-OPT-0018-CHROMIUM-SWITCHES-2026-11-20"
+title: "Chromium 子系统开关的实测（第 29 轮）"
+doc_type: "test"
+status: "active"
+owner_agent: "lead"
+version_scope: "project"
+created: "2026-11-20"
+updated: "2026-11-27"
+source_documents:
+  - "user request: 拉取并语义合并远程文档规范与本地研究和性能记录"
+---
 # Chromium 子系统开关的实测（第 29 轮）
 
 ## 动机

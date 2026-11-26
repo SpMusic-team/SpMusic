@@ -1,19 +1,23 @@
 ---
 doc_id: "ARCH-SUBSONG-IDENTITY-CONTRACT"
 title: "分轨身份三层模型契约（P2-A）"
-doc_type: "architecture-contract"
+doc_type: "architecture"
 status: "draft"
-owner_agent: "Architecture Agent"
-version_scope: "v0.2-candidate"
+owner_agent: "lead"
+version_scope: "research"
 created: "2026-11-14"
-updated: "2026-11-14"
+updated: "2026-11-27"
 source_documents:
   - "docs/architecture/foobaka-findings-backlog.md"
-  - "docs/architecture/foobaka-delta-from-vanilla.md"
-  - "docs/architecture/foobar2000-core-mechanisms.md"
+  - "docs/corpus/foobaka-delta-from-vanilla.md"
+  - "docs/corpus/foobar2000-core-mechanisms.md"
 ---
 
 # 分轨身份三层模型契约（P2-A）
+
+> 归档说明：本文来自研究分支 `recover/foobaka-research-2026-11-15@c20ff0c`，实施状态和代码位置以该历史快照为准，不代表当前 `develop` 的能力。完整来源见[研究归档](../corpus/foobaka-research-archive.md)。
+
+> 归档口径：原适用范围：v0.2-candidate。
 
 ## 一、问题陈述
 
@@ -231,7 +235,7 @@ subsong > 1         →  id = "local-" + blake3(path + "#" + subsong)[..16]
 | 章节解析器 | `src-tauri/src/audio/chapters.rs` |
 | 当前曲目身份 | `src-tauri/src/audio/types.rs:8` `AudioTrackRef` |
 | id 生成 | `src-tauri/src/audio/source.rs` `track_id()` |
-| B 的三层模型 | `docs/architecture/foobaka-delta-from-vanilla.md` |
+| B 的三层模型 | `docs/corpus/foobaka-delta-from-vanilla.md` |
 
 ---
 

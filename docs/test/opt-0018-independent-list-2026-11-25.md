@@ -1,3 +1,15 @@
+---
+doc_id: "TEST-OPT-0018-INDEPENDENT-LIST-2026-11-25"
+title: "列表拖动内存独立复测"
+doc_type: "test"
+status: "active"
+owner_agent: "lead"
+version_scope: "project"
+created: "2026-11-25"
+updated: "2026-11-27"
+source_documents:
+  - "user request: 拉取并语义合并远程文档规范与本地研究和性能记录"
+---
 # 列表拖动内存独立复测
 
 独立分支为 `codex/playlist-drag-memory`，从 `develop` 的 `f2e7e90` 建立。列表测量使用默认 WebView2 启动参数和 256 px 缩略图。峰值为应用及 WebView2 子进程在同一采样时刻的 Private Working Set 之和，1 MB 为 1,000,000 字节。

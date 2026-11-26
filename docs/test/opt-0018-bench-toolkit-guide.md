@@ -1,3 +1,15 @@
+---
+doc_id: "TEST-OPT-0018-BENCH-TOOLKIT-GUIDE"
+title: "SpMusic 播放列表拖动内存 · 测试工具包使用说明"
+doc_type: "test"
+status: "active"
+owner_agent: "lead"
+version_scope: "project"
+created: "2026-11-26"
+updated: "2026-11-27"
+source_documents:
+  - "user request: 拉取并语义合并远程文档规范与本地研究和性能记录"
+---
 # SpMusic 播放列表拖动内存 · 测试工具包使用说明
 
 这套工具用于复现和验收 OPT-0018（播放列表拖动内存）的测量。

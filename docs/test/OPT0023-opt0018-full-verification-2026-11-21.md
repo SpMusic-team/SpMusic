@@ -1,3 +1,15 @@
+---
+doc_id: "TEST-OPT0023-OPT0018-FULL-VERIFICATION-2026-11-21"
+title: "OPT-0018 完整核对报告（2026-11-21）"
+doc_type: "test"
+status: "active"
+owner_agent: "lead"
+version_scope: "project"
+created: "2026-11-21"
+updated: "2026-11-27"
+source_documents:
+  - "user request: 拉取并语义合并远程文档规范与本地研究和性能记录"
+---
 # OPT-0018 完整核对报告（2026-11-21）
 
 > 范围：opt-0018 优化是否真实生效、十档视图逐档核对、交付版 20 轮稳定性验证

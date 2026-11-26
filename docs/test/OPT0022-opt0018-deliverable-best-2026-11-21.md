@@ -1,3 +1,15 @@
+---
+doc_id: "TEST-OPT0022-OPT0018-DELIVERABLE-BEST-2026-11-21"
+title: "OPT-0018 交付效果验证（2026-11-21）"
+doc_type: "test"
+status: "active"
+owner_agent: "lead"
+version_scope: "project"
+created: "2026-11-21"
+updated: "2026-11-27"
+source_documents:
+  - "user request: 拉取并语义合并远程文档规范与本地研究和性能记录"
+---
 # OPT-0018 交付效果验证（2026-11-21）
 
 > 结论先行：**可达 324.1 MiB（两次均值），仍超判据 38 MiB。相对产品默认 443.2 MiB 已降 27%。**

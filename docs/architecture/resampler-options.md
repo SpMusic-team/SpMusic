@@ -1,20 +1,24 @@
 ---
 doc_id: "ARCH-RESAMPLER-OPTIONS"
-title: "重采样改造方案对比与决策依据"
-doc_type: "architecture-options"
+title: "重采样改造方案对比与决策依据（P1-D）"
+doc_type: "architecture"
 status: "draft"
-owner_agent: "Architecture Agent"
-version_scope: "v0.2-candidate"
+owner_agent: "lead"
+version_scope: "research"
 created: "2026-11-14"
-updated: "2026-11-14"
+updated: "2026-11-27"
 source_documents:
   - "docs/architecture/foobaka-findings-backlog.md"
   - "docs/architecture/pcm-precision-contract.md"
-  - "docs/architecture/foobar2000-core-mechanisms.md"
-  - "docs/architecture/foobar2000-2-26-research.md"
+  - "docs/corpus/foobar2000-core-mechanisms.md"
+  - "docs/corpus/foobar2000-2-26-research.md"
 ---
 
 # 重采样改造方案对比与决策依据（P1-D）
+
+> 归档说明：本文来自研究分支 `recover/foobaka-research-2026-11-15@c20ff0c`，实施状态和代码位置以该历史快照为准，不代表当前 `develop` 的能力。完整来源见[研究归档](../corpus/foobaka-research-archive.md)。
+
+> 归档口径：原适用范围：v0.2-candidate。
 
 **本文只做方案分析，不含代码改动。** 待决策后再实施。
 

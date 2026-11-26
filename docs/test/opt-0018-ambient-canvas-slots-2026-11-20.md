@@ -1,3 +1,15 @@
+---
+doc_id: "TEST-OPT-0018-AMBIENT-CANVAS-SLOTS-2026-11-20"
+title: "三个 ambient canvas slot 的实测（第 26 轮）"
+doc_type: "test"
+status: "active"
+owner_agent: "lead"
+version_scope: "project"
+created: "2026-11-20"
+updated: "2026-11-27"
+source_documents:
+  - "user request: 拉取并语义合并远程文档规范与本地研究和性能记录"
+---
 # 三个 ambient canvas slot 的实测（第 26 轮）
 
 ## 发现过程

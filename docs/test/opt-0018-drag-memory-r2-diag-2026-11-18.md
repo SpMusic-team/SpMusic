@@ -2,10 +2,15 @@
 doc_id: "TASK-OPT-0018-DRAG-MEMORY-R2-DIAG"
 title: "OPT-0018 拖动内存第二轮诊断报告"
 doc_type: "test"
-status: "【2026-11-21 更正】原文「拖动阶段 223-249 MiB、100% 达标」不成立：该组数据的前提是未交付到产品代码的实验 worktree + LOW 档位。产品代码实测主活动增量 443 MiB（NORMAL）/ 362 MiB（LOW），均未达 <300 MB 判据。详见文首更正说明与 docs/test/OPT0021-opt0018-verdict-2026-11-21.md"
-version_scope: "Windows / WebView2 / 播放列表四列封面"
+status: "superseded"
+version_scope: "project"
 created: "2026-11-18"
-updated: "2026-11-18"
+updated: "2026-11-27"
+owner_agent: "lead"
+source_documents:
+  - "docs/test/OPT0021-opt0018-verdict-2026-11-21.md"
+  - "docs/tasks/opt-0018-drag-memory-r2-ds-plan.md（父任务卡）"
+  - "docs/test/opt-0018-drag-memory-r1-2026-11-17.md（R1 结论）"
 ---
 
 # OPT-0018 拖动内存第二轮诊断报告

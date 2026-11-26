@@ -1,3 +1,15 @@
+---
+doc_id: "TEST-OPT0020-DRAG-MEMORY-REPLICATION-2026-11-21"
+title: "OPT-0020 拖动内存复现报告（对 opt-0018 结论的独立复核）"
+doc_type: "test"
+status: "active"
+owner_agent: "lead"
+version_scope: "project"
+created: "2026-11-21"
+updated: "2026-11-27"
+source_documents:
+  - "user request: 拉取并语义合并远程文档规范与本地研究和性能记录"
+---
 # OPT-0020 拖动内存复现报告（对 opt-0018 结论的独立复核）
 
 > 生成时间：2026-11-21

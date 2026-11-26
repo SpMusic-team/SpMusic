@@ -1,3 +1,15 @@
+---
+doc_id: "TEST-OPT-0018-STARTUP-PEAK-BOTTLENECK-2026-11-20"
+title: "W=4 配置的启动峰瓶颈（第 3 轮实测）"
+doc_type: "test"
+status: "active"
+owner_agent: "lead"
+version_scope: "project"
+created: "2026-11-20"
+updated: "2026-11-27"
+source_documents:
+  - "user request: 拉取并语义合并远程文档规范与本地研究和性能记录"
+---
 # W=4 配置的启动峰瓶颈（第 3 轮实测）
 
 ## 配置

@@ -1,12 +1,12 @@
 ---
 doc_id: "TEST-OPT-0018-WIDTH-2026-11-20"
-title: "播放列表拖动：解码并发宽度的独立影响（4 / 8 / 16）"
+title: "解码并发宽度的独立影响"
 doc_type: "test"
-status: "已完成（含 A/A 噪声基线）"
-owner_agent: "Test Agent"
-version_scope: "Windows Release / WebView2 / 播放列表 110px 卡片视图"
+status: "done"
+owner_agent: "lead"
+version_scope: "project"
 created: "2026-11-20"
-updated: "2026-11-20"
+updated: "2026-11-27"
 source_documents:
   - "docs/test/opt-0018-loading-flow-2026-11-19.md"
   - "docs/tasks/opt-0018-drag-memory-r2-ds-plan.md"
@@ -14,6 +14,8 @@ source_documents:
 ---
 
 # 解码并发宽度的独立影响
+
+> 归档口径：原状态：已完成（含 A/A 噪声基线）；原适用范围：Windows Release / WebView2 / 播放列表 110px 卡片视图。
 
 ## 0. 目的
 

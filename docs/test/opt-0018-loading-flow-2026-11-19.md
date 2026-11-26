@@ -3,10 +3,10 @@ doc_id: "TEST-OPT-0018-LOADING-FLOW-2026-11-19"
 title: "播放列表拖动时的封面加载流程与内存峰值"
 doc_type: "test"
 status: "active"
-owner_agent: "Test Agent"
-version_scope: "Windows Release / WebView2 / 播放列表磁贴"
+owner_agent: "lead"
+version_scope: "project"
 created: "2026-11-19"
-updated: "2026-11-19"
+updated: "2026-11-27"
 source_documents:
   - "docs/changes/optimizations/OPT-0018.md"
   - "SpMusic-opt0018-r2-diag/private-loading-evidence"
@@ -14,6 +14,8 @@ source_documents:
 ---
 
 # 播放列表拖动时的封面加载流程与内存峰值
+
+> 归档口径：原适用范围：Windows Release / WebView2 / 播放列表磁贴。
 
 加载流程修复减少了原图落盘、暖缓存 JPEG 校验分配和列表订阅读取。暖缓存下，两次对照的首访按住峰值均降低，回访按住峰值分别升高 51.6 MB、74.1 MB。**整组进程在回访时仍超过 700 MB，300 MB 目标未达到。**
 

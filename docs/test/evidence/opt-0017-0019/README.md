@@ -3,10 +3,10 @@ doc_id: "TEST-OPT-0017-0019-EVIDENCE"
 title: "列表与播放页性能测试证据"
 doc_type: "test"
 status: "active"
-owner_agent: "Test Agent"
-version_scope: "OPT-0017 / OPT-0018 / OPT-0019 Windows 桌面归档"
+owner_agent: "lead"
+version_scope: "project"
 created: "2026-11-26"
-updated: "2026-11-26"
+updated: "2026-11-27"
 source_documents:
   - "../../opt-0018-0019-integration-2026-11-26.md"
   - "../../opt-0018-independent-list-2026-11-25.md"
@@ -16,6 +16,8 @@ source_documents:
 ---
 
 # 列表与播放页性能测试证据
+
+> 归档口径：原适用范围：OPT-0017 / OPT-0018 / OPT-0019 Windows 桌面归档。
 
 归档保留与整合报告、早期实验和独立播放分支对应的测量。历史配置、探针和候选结论适用于各自记录的构建及输入条件。当前交付选择见[整合测试报告](../../opt-0018-0019-integration-2026-11-26.md)。
 

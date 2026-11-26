@@ -1,21 +1,25 @@
 ---
 doc_id: "ARCH-FOOBAKA-FINDINGS-BACKLOG"
-title: "foobaka 逆向结论转实施清单（15 项候选）"
-doc_type: "architecture-backlog"
+title: "foobaka 逆向结论转实施清单"
+doc_type: "architecture"
 status: "draft"
-owner_agent: "Architecture Agent"
-version_scope: "v0.2-candidate"
+owner_agent: "lead"
+version_scope: "research"
 created: "2026-11-13"
-updated: "2026-11-13"
+updated: "2026-11-27"
 source_documents:
-  - "docs/architecture/foobar2000-foobaka-comparative-research.md"
-  - "docs/architecture/foobaka-delta-from-vanilla.md"
-  - "docs/architecture/foobar2000-2-26-research.md"
-  - "docs/test/foobar2000-foobaka-comparison.md"
+  - "docs/corpus/foobar2000-foobaka-comparative-research.md"
+  - "docs/corpus/foobaka-delta-from-vanilla.md"
+  - "docs/corpus/foobar2000-2-26-research.md"
+  - "docs/corpus/foobar2000-foobaka-comparison.md"
   - "docs/architecture/degradation-and-failure-isolation.md"
 ---
 
 # foobaka 逆向结论转实施清单
+
+> 归档说明：本文来自研究分支 `recover/foobaka-research-2026-11-15@c20ff0c`，实施状态和代码位置以该历史快照为准，不代表当前 `develop` 的能力。完整来源见[研究归档](../corpus/foobaka-research-archive.md)。
+
+> 归档口径：原适用范围：v0.2-candidate。
 
 把散落在 6 份研究文档里的 **15 项候选**整理成可直接排期的实施清单。
 
@@ -986,12 +990,12 @@ pub struct AudioFolderPlaylist {
 
 | 结论类型 | 主文档 |
 | --- | --- |
-| 15 项候选的完整论证 | [foobar2000-foobaka-comparative-research.md](foobar2000-foobaka-comparative-research.md) |
-| 实验记录（R1–R23） | [foobar2000-foobaka-comparison.md](../test/foobar2000-foobaka-comparison.md) |
-| foobaka 相对原版的改动 | [foobaka-delta-from-vanilla.md](foobaka-delta-from-vanilla.md) |
-| 官方 2.24→2.26 演进 | [foobar2000-2-26-research.md](foobar2000-2-26-research.md) |
+| 15 项候选的完整论证 | [foobar2000-foobaka-comparative-research.md](../corpus/foobar2000-foobaka-comparative-research.md) |
+| 实验记录（R1–R23） | [foobar2000-foobaka-comparison.md](../corpus/foobar2000-foobaka-comparison.md) |
+| foobaka 相对原版的改动 | [foobaka-delta-from-vanilla.md](../corpus/foobaka-delta-from-vanilla.md) |
+| 官方 2.24→2.26 演进 | [foobar2000-2-26-research.md](../corpus/foobar2000-2-26-research.md) |
 | P0 三项的契约与实施 | [degradation-and-failure-isolation.md](degradation-and-failure-isolation.md) |
-| 环境能力边界（E-001–E-011） | [foobar2000-foobaka-ds-capabilities.md](../test/foobar2000-foobaka-ds-capabilities.md) |
+| 环境能力边界（E-001–E-011） | [foobar2000-foobaka-ds-capabilities.md](../corpus/foobar2000-foobaka-ds-capabilities.md) |
 
 ## 九、合规
 

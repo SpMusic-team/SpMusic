@@ -1,3 +1,15 @@
+---
+doc_id: "TEST-OPT-0020-HANDOFF-PLAYBACK-DRAG"
+title: "播放拖动优化交接文档"
+doc_type: "change"
+status: "active"
+owner_agent: "lead"
+version_scope: "project"
+created: "2026-11-21"
+updated: "2026-11-27"
+source_documents:
+  - "user request: 拉取并语义合并远程文档规范与本地研究和性能记录"
+---
 # 播放拖动优化交接文档
 
 > 生成时间：2026-11-21

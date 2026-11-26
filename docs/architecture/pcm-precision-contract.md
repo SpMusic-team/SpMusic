@@ -1,19 +1,23 @@
 ---
 doc_id: "ARCH-PCM-PRECISION-CONTRACT"
-title: "内部 PCM 精度分层契约"
-doc_type: "architecture-contract"
+title: "内部 PCM 精度分层契约（P1-E）"
+doc_type: "architecture"
 status: "draft"
-owner_agent: "Architecture Agent"
-version_scope: "v0.2-candidate"
+owner_agent: "lead"
+version_scope: "research"
 created: "2026-11-14"
-updated: "2026-11-14"
+updated: "2026-11-27"
 source_documents:
   - "docs/architecture/foobaka-findings-backlog.md"
-  - "docs/architecture/foobar2000-core-mechanisms.md"
-  - "docs/architecture/foobaka-delta-from-vanilla.md"
+  - "docs/corpus/foobar2000-core-mechanisms.md"
+  - "docs/corpus/foobaka-delta-from-vanilla.md"
 ---
 
 # 内部 PCM 精度分层契约（P1-E）
+
+> 归档说明：本文来自研究分支 `recover/foobaka-research-2026-11-15@c20ff0c`，实施状态和代码位置以该历史快照为准，不代表当前 `develop` 的能力。完整来源见[研究归档](../corpus/foobaka-research-archive.md)。
+
+> 归档口径：原适用范围：v0.2-candidate。
 
 ## 一、问题陈述（已实测，非推断）
 
@@ -298,7 +302,7 @@ pub(crate) type AudioSource = Box<dyn Source<Item = f32> + Send>;
 | 核心合约 | `src-tauri/src/audio/source.rs:18` |
 | cpal 转换语义 | `dasp_sample-0.11.0/src/conv.rs:535` |
 | rodio 泛型支持 | `rodio-0.19.0/src/sink.rs` `append<S>` |
-| foobar2000 精度 | `docs/architecture/foobar2000-core-mechanisms.md` §7 |
+| foobar2000 精度 | `docs/corpus/foobar2000-core-mechanisms.md` §7 |
 
 ---
 

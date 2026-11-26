@@ -1,3 +1,15 @@
+---
+doc_id: "TEST-OPT-0018-VIEW-COMPARISON-2026-11-20"
+title: "视图对比结论：renderer 内存由就绪封面数决定（第 49-55 轮）"
+doc_type: "test"
+status: "active"
+owner_agent: "lead"
+version_scope: "project"
+created: "2026-11-20"
+updated: "2026-11-27"
+source_documents:
+  - "user request: 拉取并语义合并远程文档规范与本地研究和性能记录"
+---
 # 视图对比结论：renderer 内存由就绪封面数决定（第 49-55 轮）
 
 ## 测量方法的修复（9 项）

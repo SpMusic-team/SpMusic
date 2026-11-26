@@ -1,23 +1,27 @@
 ---
 doc_id: "ARCH-FOOBAKA-HANDOVER"
 title: "foobaka 逆向项目交接清单"
-doc_type: "architecture-handover"
-status: "final"
-owner_agent: "Architecture Agent"
-version_scope: "v0.2-candidate"
+doc_type: "architecture"
+status: "done"
+owner_agent: "lead"
+version_scope: "research"
 created: "2026-11-14"
-updated: "2026-11-14"
+updated: "2026-11-27"
 source_documents:
   - "docs/architecture/foobaka-findings-backlog.md"
   - "docs/architecture/degradation-and-failure-isolation.md"
-  - "docs/architecture/foobar2000-foobaka-comparative-research.md"
-  - "docs/architecture/foobaka-delta-from-vanilla.md"
-  - "docs/architecture/foobar2000-2-26-research.md"
-  - "docs/test/foobar2000-foobaka-comparison.md"
-  - "docs/test/foobar2000-foobaka-ds-capabilities.md"
+  - "docs/corpus/foobar2000-foobaka-comparative-research.md"
+  - "docs/corpus/foobaka-delta-from-vanilla.md"
+  - "docs/corpus/foobar2000-2-26-research.md"
+  - "docs/corpus/foobar2000-foobaka-comparison.md"
+  - "docs/corpus/foobar2000-foobaka-ds-capabilities.md"
 ---
 
 # foobaka 逆向项目交接清单
+
+> 归档说明：本文来自研究分支 `recover/foobaka-research-2026-11-15@c20ff0c`，实施状态和代码位置以该历史快照为准，不代表当前 `develop` 的能力。完整来源见[研究归档](../corpus/foobaka-research-archive.md)。
+
+> 归档口径：原状态：final；原适用范围：v0.2-candidate。
 
 **日期**：2026-11-14
 **范围**：foobaka Mixture 1.7.12 逆向 → foobar2000 官方演进 → SpMusic 改进实施
@@ -241,12 +245,12 @@ B 的三个文本文件**自洽地**宣称 `v1.6.10`，实际是 `2.24.6`。这�
 | `docs/architecture/pcm-precision-contract.md` | 14 KB | 408 | **P1-E 精度分层契约与实施结果** |
 | `docs/architecture/resampler-options.md` | 16 KB | 426 | **P1-D 三方案对比与原型验证** |
 | `docs/architecture/subsong-identity-contract.md` | 18 KB | 434 | **P2-A 分轨三层模型契约与实施** |
-| `docs/architecture/foobar2000-foobaka-comparative-research.md` | 77 KB | 1,360 | 主研究报告（15 项候选的完整论证） |
-| `docs/architecture/foobaka-delta-from-vanilla.md` | 19 KB | 404 | foobaka 相对原版的增删改 |
-| `docs/architecture/foobar2000-2-26-research.md` | 30 KB | 727 | **版本间**演进（2.24→2.26） |
-| `docs/architecture/foobar2000-core-mechanisms.md` | 39 KB | 1036 | **原版自身**的核心机制（含解码管线） |
-| `docs/test/foobar2000-foobaka-comparison.md` | 109 KB | 2,267 | 实验记录 R1–R23 |
-| `docs/test/foobar2000-foobaka-ds-capabilities.md` | 14 KB | 194 | 环境能力边界 E-001–E-011 |
+| `docs/corpus/foobar2000-foobaka-comparative-research.md` | 77 KB | 1,360 | 主研究报告（15 项候选的完整论证） |
+| `docs/corpus/foobaka-delta-from-vanilla.md` | 19 KB | 404 | foobaka 相对原版的增删改 |
+| `docs/corpus/foobar2000-2-26-research.md` | 30 KB | 727 | **版本间**演进（2.24→2.26） |
+| `docs/corpus/foobar2000-core-mechanisms.md` | 39 KB | 1036 | **原版自身**的核心机制（含解码管线） |
+| `docs/corpus/foobar2000-foobaka-comparison.md` | 109 KB | 2,267 | 实验记录 R1–R23 |
+| `docs/corpus/foobar2000-foobaka-ds-capabilities.md` | 14 KB | 194 | 环境能力边界 E-001–E-011 |
 
 **12 份共 9,181 行**，全部 valid UTF-8，H2/H3 重复均为 0。
 

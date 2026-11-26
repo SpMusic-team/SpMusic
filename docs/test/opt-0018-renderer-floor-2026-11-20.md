@@ -1,3 +1,15 @@
+---
+doc_id: "TEST-OPT-0018-RENDERER-FLOOR-2026-11-20"
+title: "renderer 已到理论下限的证据（第 28 轮）"
+doc_type: "test"
+status: "active"
+owner_agent: "lead"
+version_scope: "project"
+created: "2026-11-20"
+updated: "2026-11-27"
+source_documents:
+  - "user request: 拉取并语义合并远程文档规范与本地研究和性能记录"
+---
 # renderer 已到理论下限的证据（第 28 轮）
 
 ## 关键等式

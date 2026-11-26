@@ -1,12 +1,12 @@
 ---
 doc_id: "TEST-OPT-0018-BROWSER-MODE-2026-11-20"
-title: "低端设备模式对播放列表拖动内存的影响：独立复现（未复现）"
+title: "低端设备模式：独立复现结果"
 doc_type: "test"
-status: "未复现 codex 报告的降幅；标志经 argv 核实已生效"
-owner_agent: "Test Agent"
-version_scope: "Windows Release / WebView2 157.0.4341.60 / 播放列表 110px 卡片视图"
+status: "active"
+owner_agent: "lead"
+version_scope: "project"
 created: "2026-11-20"
-updated: "2026-11-20"
+updated: "2026-11-27"
 source_documents:
   - "docs/test/opt-0018-width-concurrency-2026-11-20.md"
   - "D:/SpMusic-opt0018-r2-diag/codex-runs.md"
@@ -14,6 +14,8 @@ source_documents:
 ---
 
 # 低端设备模式：独立复现结果
+
+> 归档口径：原状态：未复现 codex 报告的降幅；标志经 argv 核实已生效；原适用范围：Windows Release / WebView2 157.0.4341.60 / 播放列表 110px 卡片视图。
 
 ## 0. 背景
 

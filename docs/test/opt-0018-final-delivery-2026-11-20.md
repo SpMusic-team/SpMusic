@@ -1,3 +1,15 @@
+---
+doc_id: "TEST-OPT-0018-FINAL-DELIVERY-2026-11-20"
+title: "OPT-0018 播放列表拖动内存优化 · 最终交付"
+doc_type: "test"
+status: "active"
+owner_agent: "lead"
+version_scope: "project"
+created: "2026-11-20"
+updated: "2026-11-27"
+source_documents:
+  - "user request: 拉取并语义合并远程文档规范与本地研究和性能记录"
+---
 # OPT-0018 播放列表拖动内存优化 · 最终交付
 
 日期：2026-11-20　分支：`fix/opt-0018-playlist-drag-memory`（基于 `develop f2e7e90`）

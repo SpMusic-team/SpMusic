@@ -1,12 +1,12 @@
 ---
 doc_id: "DOC-OPT-0017-0019-ARCHIVE"
 title: "列表与播放内存优化资料归档"
-doc_type: "test-evidence-index"
+doc_type: "test"
 status: "active"
-owner_agent: "Documentation Agent"
-version_scope: "OPT-0017、OPT-0018、OPT-0019 的 Windows 验证及分支收尾"
+owner_agent: "lead"
+version_scope: "project"
 created: "2026-11-26"
-updated: "2026-11-26"
+updated: "2026-11-27"
 source_documents:
   - "docs/test/opt-0018-0019-integration-2026-11-26.md"
   - "docs/test/opt-0018-independent-list-2026-11-25.md"
@@ -18,6 +18,8 @@ source_documents:
 ---
 
 # 列表与播放内存优化资料归档
+
+> 归档口径：原适用范围：OPT-0017、OPT-0018、OPT-0019 的 Windows 验证及分支收尾。
 
 当前交付参数、可复现测试结果和已知限制见[列表与播放页性能整合](opt-0018-0019-integration-2026-11-26.md)。十档窗口化、列表 LOW 策略和延迟预解码候选另见[独立列表分支实测](opt-0018-independent-list-2026-11-25.md)。归档的采样、对照汇总及文件清单见[原始证据索引](evidence/opt-0017-0019/README.md)。
 

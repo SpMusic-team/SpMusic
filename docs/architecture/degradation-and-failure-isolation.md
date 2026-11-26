@@ -2,18 +2,22 @@
 doc_id: "ARCH-DEGRADATION-AND-FAILURE-ISOLATION"
 title: "降级边界与失败隔离：P0 三项的架构评审"
 doc_type: "architecture"
-status: "in-progress"
-owner_agent: "Architecture Agent"
-version_scope: "v0.2-candidate"
+status: "active"
+owner_agent: "lead"
+version_scope: "research"
 created: "2026-11-13"
-updated: "2026-11-13"
+updated: "2026-11-27"
 source_documents:
-  - "docs/architecture/foobar2000-foobaka-comparative-research.md"
-  - "docs/test/foobar2000-foobaka-comparison.md"
+  - "docs/corpus/foobar2000-foobaka-comparative-research.md"
+  - "docs/corpus/foobar2000-foobaka-comparison.md"
   - ".rea-analysis/foobaka-reverse-findings-01.md"
 ---
 
 # 降级边界与失败隔离：P0 三项的架构评审
+
+> 归档说明：本文来自研究分支 `recover/foobaka-research-2026-11-15@c20ff0c`，实施状态和代码位置以该历史快照为准，不代表当前 `develop` 的能力。完整来源见[研究归档](../corpus/foobaka-research-archive.md)。
+
+> 归档口径：原状态：in-progress；原适用范围：v0.2-candidate。
 
 ## 实施进度
 
@@ -24,7 +28,7 @@ source_documents:
 | **P0-2 空闲态收敛** | **已实施并实测** | 见 §九 |
 
 
-本文为 foobar2000/foobaka 逆向研究（[comparative-research.md](foobar2000-foobaka-comparative-research.md)）中 **P0 三项候选**的落地评审。三项都涉及**跨模块契约**，按 [AGENTS.md](../../AGENTS.md)「架构评审触发条件」必须先定边界再实施。
+本文为 foobar2000/foobaka 逆向研究（[comparative-research.md](../corpus/foobar2000-foobaka-comparative-research.md)）中 **P0 三项候选**的落地评审。三项都涉及**跨模块契约**，按 [AGENTS.md](../../AGENTS.md)「架构评审触发条件」必须先定边界再实施。
 
 ## 一、来自逆向的三条实证教训
 

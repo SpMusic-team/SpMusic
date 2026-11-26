@@ -1,3 +1,15 @@
+---
+doc_id: "TEST-OPT-0018-FINAL-WORKING-POINT-2026-11-20"
+title: "最终工作点选择"
+doc_type: "test"
+status: "active"
+owner_agent: "lead"
+version_scope: "project"
+created: "2026-11-20"
+updated: "2026-11-27"
+source_documents:
+  - "user request: 拉取并语义合并远程文档规范与本地研究和性能记录"
+---
 # 最终工作点选择
 
 ## 验收口径（来自 docs/tasks/opt-0018-drag-memory-r1-plan.md）

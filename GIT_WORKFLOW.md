@@ -40,11 +40,11 @@ feature/*（可选）
 
 要求：
 
-* 日常提交直接推送到这里，不需要额外审批流程
+* 日常开发以此为集成分支。提交和推送是独立操作，按本次任务范围执行
 * 禁止强制推送
 * 禁止删除
 * 推送前本地 `npm run lint` 和 `npm run build` 应通过
-* 完成任务并跑完验证后默认提交，不需要逐次征询；一次任务按主题拆成若干提交，不要把不相关的改动塞进同一个提交
+* 需要提交时先验证，只暂存属于本任务的改动；一次任务按主题拆成若干提交，不要把不相关的改动塞进同一个提交
 
 ### 3.2 `feature/*`
 
@@ -84,18 +84,20 @@ feature/playlist-import
 
 ### 4.1 开始开发前
 
-```bash
-git checkout develop
-git pull origin develop
+```powershell
+git status --short
+git fetch origin
+# 需要同步时，先检查分支差异并保护已有改动，再合并 origin/develop
 ```
 
 ### 4.2 提交代码
 
 保持小步提交，一个提交只做一件事：
 
-```bash
+```powershell
 git status
-git add .
+# 示例。将路径换成本任务实际修改的文件。
+git add -- README.md
 git commit -m "feat(player): 新增播放进度拖动"
 git push
 ```
@@ -104,7 +106,7 @@ git push
 
 改动面大、需要多次试验、或可能与主干并行时：
 
-```bash
+```powershell
 git checkout -b feature/xxx
 # 开发
 git push -u origin feature/xxx
@@ -112,7 +114,7 @@ git push -u origin feature/xxx
 
 完成并验证后合回 `develop`：
 
-```bash
+```powershell
 git checkout develop
 git pull origin develop
 git merge --no-ff feature/xxx
@@ -121,7 +123,7 @@ git push
 
 清理分支：
 
-```bash
+```powershell
 git branch -d feature/xxx
 git push origin --delete feature/xxx
 ```
@@ -195,7 +197,7 @@ ci            构建与 CI
 
 * 主题后空一行，再写正文。
 * 需要引用任务卡、决策或 Bug 编号时，使用仓库内稳定标识，例如 `SP-018`、`BUG-0004`、`docs/decisions/...`。
-* 多行提交信息使用多个 `-m` 参数或 heredoc，不使用单行拼接换行符。
+* 多行提交信息使用多个 `-m` 参数，不使用单行拼接换行符。
 
 ### 5.5 页脚（footer，可选）
 
@@ -204,7 +206,7 @@ ci            构建与 CI
 
 ### 5.6 示例
 
-```bash
+```powershell
 git commit -m "feat(player): 新增播放进度拖动"
 git commit -m "docs: 更新项目启动说明"
 git commit -m "fix(audio): 修复输出设备切换后无声音"
@@ -212,10 +214,8 @@ git commit -m "fix(audio): 修复输出设备切换后无声音"
 
 带正文与引用：
 
-```bash
-git commit -m "fix(player): 修复歌词行点击跳转位置偏移" \
-  -m "点击歌词行时按行时间戳执行 seek，使进度与歌词高亮保持同步。" \
-  -m "Refs BUG-0004"
+```powershell
+git commit -m "fix(player): 修复歌词行点击跳转位置偏移" -m "点击歌词行时按行时间戳执行 seek，使进度与歌词高亮保持同步。" -m "Refs BUG-0004"
 ```
 
 带破坏性变更：
@@ -259,8 +259,9 @@ BREAKING CHANGE: AudioPlaybackState 字段调整。
 
 解决完成后：
 
-```bash
-git add .
+```powershell
+# 示例。将路径换成本任务实际修改的文件。
+git add -- README.md
 git commit -m "fix: 解决合并冲突"
 git push
 ```
@@ -287,25 +288,4 @@ git push --force 到 develop
 
 ## 8. 协作约定
 
-以下文件属于高冲突、高风险文件，修改前应先在群里沟通：
-
-```text
-package.json
-package-lock.json
-Cargo.toml
-Cargo.lock
-tauri.conf.json
-路由总入口
-权限与鉴权模块
-CI/CD 配置
-.github/
-```
-
-建议沟通格式：
-
-```text
-我准备修改：用户鉴权模块
-预计影响：登录、注册、Token 校验
-预计时间：今晚完成
-分支：feature/auth-refactor
-```
+保留其他任务的工作区修改。共享配置和锁文件如有重叠改动，先看差异并协调修改范围。部分文件同时包含多项工作时，可分块暂存。

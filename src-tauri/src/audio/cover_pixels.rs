@@ -1982,14 +1982,13 @@ pub(super) fn load_track_thumbnail_path_blocking(
 // returning its RGBA payload. Taking only an immediately available slot keeps
 // this work out of the foreground decode queue.
 #[cfg(test)]
-pub(crate) async fn try_warm_playlist_cover_pixels(
+async fn try_warm_playlist_cover_pixels(
+    coordinator: &PlaylistCoverRequestCoordinator,
     app_cache_dir: PathBuf,
     file_path: String,
     max_edge: u32,
 ) -> Result<Option<bool>, CoverPixelsError> {
     validate_playlist_max_edge(max_edge)?;
-    let coordinator = PLAYLIST_REQUEST_COORDINATOR
-        .get_or_init(|| Arc::new(PlaylistCoverRequestCoordinator::new()));
     if coordinator.requests.load(Ordering::Acquire) != 0 {
         return Ok(None);
     }
@@ -4848,6 +4847,9 @@ mod tests {
 
     #[test]
     fn background_warmup_persists_both_thumbnail_edges() {
+        // This test-only helper must not compete with unrelated foreground
+        // tests using the process-wide coordinator.
+        let coordinator = PlaylistCoverRequestCoordinator::new();
         let directory = TestDirectory::new();
         let covers = directory
             .path()
@@ -4858,21 +4860,19 @@ mod tests {
         fs::write(&source, png_bytes(400, 400)).unwrap();
 
         for edge in [128, 256] {
-            let mut persisted = None;
-            for _ in 0..100 {
-                let result = tauri::async_runtime::block_on(try_warm_playlist_cover_pixels(
+            let foreground = coordinator.reserve_request().unwrap();
+            let warm = || {
+                tauri::async_runtime::block_on(try_warm_playlist_cover_pixels(
+                    &coordinator,
                     directory.path().to_path_buf(),
                     source.to_string_lossy().into_owned(),
                     edge,
                 ))
-                .unwrap();
-                if result.is_some() {
-                    persisted = result;
-                    break;
-                }
-                std::thread::sleep(std::time::Duration::from_millis(10));
-            }
-            assert_eq!(persisted, Some(true), "{edge}px thumbnail reaches disk");
+                .unwrap()
+            };
+            assert_eq!(warm(), None, "warmup yields to a foreground request");
+            drop(foreground);
+            assert_eq!(warm(), Some(true), "{edge}px thumbnail reaches disk");
         }
 
         let thumbnails = directory

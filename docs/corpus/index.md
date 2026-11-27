@@ -13,13 +13,13 @@ source_documents:
 
 # 逆向语料索引
 
-144 篇（含本次合并的 6 篇研究快照）。Poweramp 与 foobar2000 的逆向取证存档：这里只存**证据和结论**，不定义 SpMusic 该怎么做。
+Poweramp 与 foobar2000 的逆向取证存档：这里只存**证据和结论**，不定义 SpMusic 该怎么做。
 
 引用语料结论时先读 [poweramp-corpus-conventions.md](./poweramp-corpus-conventions.md)：它说明版本域（build-1025 / build-1035）、证据口径和命名映射，不读会遇到「名字对得上但文件不存在」的假故障。
 
 ## 分组
 
-### 插件系统（12）
+### 插件系统
 
 插件类型发现链、实例绑定、输出选择与设备 opts 处理。
 
@@ -36,7 +36,7 @@ source_documents:
 - [插件系统逆向：40 篇专文总览](./poweramp-plugin-system-index.md) · `ARCH-POWERAMP-PLUGIN-SYSTEM-INDEX`
 - [Poweramp 插件系统：页面、声明清单与发现链](./poweramp-plugin-system.md) · `ARCH-POWERAMP-PLUGIN-SYSTEM`
 
-### 版本变更日志（8）
+### 版本变更日志
 
 12 个版本区块 149 条更新的逐条落地。
 
@@ -49,7 +49,7 @@ source_documents:
 - [Poweramp changelog「UI 与皮肤」29 条逐条逆向（build-1025 主域 / build-1035 补域）](./poweramp-changelog-ui-skin.md) · `ARCH-POWERAMP-CHANGELOG-UI-SKIN`
 - [Poweramp 版本更新记录（build 971–103x，含设置深链与逆向入口）](./poweramp-release-changelog.md) · `ARCH-POWERAMP-RELEASE-CHANGELOG`
 
-### 设置体系（11）
+### 设置体系
 
 根结构、fragment 分发、搜索与 faststaticprefs 机制。
 
@@ -65,7 +65,7 @@ source_documents:
 - [插件系统（三十五）：w() 的条件可用性机制（含第三十三篇订正）](./poweramp-w-conditional-enable.md) · `ARCH-POWERAMP-W-CONDITIONAL-ENABLE`
 - [插件系统（三十三）：w() 开关装配与掩码语义](./poweramp-w-switch-assembly.md) · `ARCH-POWERAMP-W-SWITCH-ASSEMBLY`
 
-### 列表选项（6）
+### 列表选项
 
 列表选项矩阵与 SQL builder 构造。
 
@@ -76,7 +76,7 @@ source_documents:
 - [Poweramp 列表选项 ORDER BY 构建器全解（含三个隐藏排序开关）](./poweramp-list-options-sql-builders.md) · `ARCH-POWERAMP-LIST-OPTIONS-SQL-BUILDERS`
 - [Poweramp 列表选项弹窗参考（动态分组 + 每分类能力探测）](./poweramp-list-options.md) · `ARCH-POWERAMP-LIST-OPTIONS`
 
-### 官方论坛取证（6）
+### 官方论坛取证
 
 开发者回复与用户诉求的原始取证。
 
@@ -87,7 +87,7 @@ source_documents:
 - [Poweramp 官方论坛取证：队列 / 插入（Queue / Insert）](./poweramp-forum-queue-insert.md) · `ARCH-POWERAMP-FORUM-QUEUE-INSERT`
 - [Poweramp 论坛取证：睡眠定时 / 界面交互 / EQ 声道平衡（开发者回复实录）](./poweramp-forum-ui-sleep-eq.md) · `ARCH-POWERAMP-FORUM-UI-SLEEP-EQ`
 
-### 已实现投票（10）
+### 已实现投票
 
 社区投票前八项的实现方式。
 
@@ -102,7 +102,7 @@ source_documents:
 - [已实现投票逐条逆向 #1：Add to Playlist/Queue at Start or Shuffled（idea 58）](./poweramp-impl-idea58-insert-position.md) · `ARCH-POWERAMP-IMPL-IDEA58-INSERT-POS`
 - [已实现投票逐条逆向：八篇专文总览](./poweramp-impl-index.md) · `ARCH-POWERAMP-IMPL-INDEX`
 
-### 音频输出与音效（7）
+### 音频输出与音效
 
 输出管线、参数级联与位标志位域。
 
@@ -114,7 +114,7 @@ source_documents:
 - [插件系统（二十四）：OutputOpts flags 位域与 0x1010 语义](./poweramp-output-opts-bitfield.md) · `ARCH-POWERAMP-OUTPUT-OPTS-BITFIELD`
 - [插件系统（四十）：OutputOpts 八字段语义闭合](./poweramp-output-opts-fields.md) · `ARCH-POWERAMP-OUTPUT-OPTS-FIELDS`
 
-### 曲库与列表视图（11）
+### 曲库与列表视图
 
 Library 三视图、队列、最近播放与书签。
 
@@ -130,7 +130,7 @@ Library 三视图、队列、最近播放与书签。
 - [Poweramp 搜索逻辑及其对播放队列的影响（外部实现）](./poweramp-search-and-queue-impact.md) · `ARCH-POWERAMP-SEARCH-AND-QUEUE-IMPACT`
 - [Poweramp 流参考（从创建到消费的完整链路）](./poweramp-streams-view.md) · `ARCH-POWERAMP-STREAMS-VIEW`
 
-### 皮肤与外观（6）
+### 皮肤与外观
 
 皮肤解析链、重叠应用与可视化设置。
 
@@ -141,7 +141,7 @@ Library 三视图、队列、最近播放与书签。
 - [插件系统（六）：皮肤体系与 meta-data 发现](./poweramp-skin-system.md) · `ARCH-POWERAMP-SKIN-SYSTEM`
 - [Poweramp「设置 → 可视化」偏好结构（build-1035）](./poweramp-visualization-settings.md) · `poweramp-visualization-settings`
 
-### 锁屏与耳机（10）
+### 锁屏与耳机
 
 锁屏媒体动作与耳机按键子树。
 
@@ -156,7 +156,7 @@ Library 三视图、队列、最近播放与书签。
 - [Poweramp 自绘锁屏（Poweramp Lock Screen）运行时完整实现](./poweramp-lockscreen-runtime.md) · `ARCH-POWERAMP-LOCKSCREEN-RUNTIME`
 - [Poweramp「设置 → 锁屏」偏好结构（build-1035）](./poweramp-lockscreen-settings.md) · `poweramp-lockscreen-settings`
 
-### 关于与授权（7）
+### 关于与授权
 
 关于页分支、许可状态机与运行时依赖。
 
@@ -168,7 +168,7 @@ Library 三视图、队列、最近播放与书签。
 - [Poweramp「设置 → 关于」子页完整实现（feature_packages / translations）](./poweramp-about-subpages.md) · `ARCH-POWERAMP-ABOUT-SUBPAGES`
 - [Poweramp「已购买/购买方式」两页完整实现（付费解锁与恢复购买）](./poweramp-purchase-restore-settings.md) · `poweramp-purchase-restore-settings`
 
-### 包与资源（10）
+### 包与资源
 
 pak 容器格式、URI scheme 与跨包资源解析。
 
@@ -183,7 +183,7 @@ pak 容器格式、URI scheme 与跨包资源解析。
 - [插件系统（五）：pak 资源定位的四种 URI scheme](./poweramp-pak-uri-schemes.md) · `ARCH-POWERAMP-PAK-URI-SCHEMES`
 - [插件系统（十四）：pak zip 扫描与条目入库](./poweramp-pak-zip-scanning.md) · `ARCH-POWERAMP-PAK-ZIP-SCANNING`
 
-### 背景与杂项（10）
+### 背景与杂项
 
 背景设置、扫描容器分派、封面与收尾台账。
 
@@ -198,13 +198,13 @@ pak 容器格式、URI scheme 与跨包资源解析。
 - [插件系统（三十二）：四项残余批量闭合](./poweramp-residual-batch-closure.md) · `ARCH-POWERAMP-RESIDUAL-BATCH-CLOSURE`
 - [插件系统（二十七）：scanContainer 完整分派与兜底行为](./poweramp-scan-container-dispatch.md) · `ARCH-POWERAMP-SCAN-CONTAINER-DISPATCH`
 
-### 语料规范与总览（1）
+### 语料规范与总览
 
 证据制度、版本域与命名映射（读任何语料前先读）。
 
 - [Poweramp 逆向语料的可复验约定（证据制度 / 版本域 / 命名映射）](./poweramp-corpus-conventions.md) · `ARCH-POWERAMP-CORPUS-CONVENTIONS`
 
-### foobar2000 研究（23）
+### foobar2000 研究
 
 查询语法、曲库机制、foobaka 反汇编与阶段结论。
 

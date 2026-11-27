@@ -1,0 +1,32 @@
+{
+  "doc_type": [
+    "requirement",
+    "architecture",
+    "implementation",
+    "decision",
+    "task",
+    "test",
+    "change",
+    "ui",
+    "plan",
+    "index"
+  ],
+  "status": [
+    "active",
+    "draft",
+    "ready",
+    "in-review",
+    "done",
+    "superseded",
+    "blocked"
+  ],
+  "version_scope": [
+    "project",
+    "v0.1",
+    "v0.2",
+    "research",
+    "future",
+    "corpus"
+  ],
+  "defaultOwner": "lead"
+}

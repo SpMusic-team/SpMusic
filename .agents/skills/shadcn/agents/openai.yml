@@ -1,0 +1,5 @@
+interface:
+  display_name: "shadcn/ui"
+  short_description: "Manage shadcn UI primitives, registries, and presets."
+  icon_small: "./assets/shadcn-small.png"
+  icon_large: "./assets/shadcn.png"

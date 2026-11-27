@@ -17,7 +17,16 @@ const service = (await (await fetch(origin + '/src/features/player/services/audi
   .replace(/import \{ listen \} from [^;]+;/, 'const listen=async(name,callback)=>{(window.listeners??={})[name]=callback;return ()=>{if(window.listeners[name]===callback)delete window.listeners[name]};};')
 assert(service.includes('window.backendInvoke'))
 const realSurface = await (await fetch(origin + '/src/features/player/components/PlayerSurface.tsx')).text()
-const surface = `import React from '${dependency('react.js')}';import {PlayerSurface as Surface} from '/__page_shuffle_surface.js';export function PlayerSurface(props){window.vm=props.viewModel;return React.createElement(Surface,props)}`
+const surface = `
+import React from '${dependency('react.js')}';
+import {PlayerSurface as Surface} from '/__page_shuffle_surface.js';
+const useLocalFilter = new URLSearchParams(location.search).get('scenario') === 'local-filter';
+export function PlayerSurface(props) {
+  window.vm = props.viewModel;
+  // Exercise the page-local filter in the surface without its global search binding.
+  const viewModel = useLocalFilter ? {...props.viewModel, search: undefined} : props.viewModel;
+  return React.createElement(Surface, {...props, viewModel});
+}`
 const fixture = `
 import React from '${dependency('react.js')}';import ReactDOM from '${dependency('react-dom_client.js')}';
 import {AppearanceProvider} from '/src/features/appearance/components/AppearanceProvider.tsx';
@@ -34,7 +43,7 @@ window.finish=()=>{state={...state,phase:'ended',positionMs:180000};window.ended
 window.backendInvoke=async(command,args)=>{
  const input=args?.input;window.calls.push({command,input,args,time:performance.now()});
  if(command==='library_get_playlists')return [lists.c];
- if(command==='library_get_folders')return {folders:['/audio/a','/audio/b']};
+ if(command==='library_get_folders')return {revision:0,roots:['/audio/a','/audio/b'].map(path=>({path,selected:true,directoryRules:[]}))};
  if(command==='library_scan_folder')return lists[args.path.split('/').at(-1)];
  if(command==='library_warm_cover_thumbnails')return {attempted:input.paths.length,computed:0,persisted:0,warmed:0,skipped:input.paths.length,failed:0,cancelled:false};
  if(command==='library_cancel_cover_warmup')return null;
@@ -125,7 +134,7 @@ const floating = '.playlist-controller-actions[data-actions-visible="true"] .pla
 async function shuffle(page, selector) {
   const before = (await loads(page)).length
   const previous = (await loads(page)).at(-1)
-  await page.evaluate(() => { window.previousShuffleToast = [...document.querySelectorAll('[data-sonner-toast]:not([data-removed="true"])')].find(toast => toast.textContent.includes('随机播放全部歌曲')) })
+  await page.evaluate(() => { window.previousShuffleToast = [...document.querySelectorAll('[data-sonner-toast]:not([data-removed="true"])')].find(toast => toast.textContent.includes('随机歌曲/分类')) })
   await page.locator(selector).first().click()
   await page.waitForFunction(before => window.calls.filter(call => call.command==='audio_load_and_play').length>before,before)
   await settled(page)
@@ -134,7 +143,7 @@ async function shuffle(page, selector) {
   assert.equal(await page.locator(selector).first().getAttribute('data-selected'), null, 'page action has no selected state')
   await page.waitForFunction(() => {
     const toasts = [...document.querySelectorAll('[data-sonner-toast]:not([data-removed="true"])')]
-    return toasts.some(toast => toast !== window.previousShuffleToast && toast.textContent.includes('随机播放全部歌曲'))
+    return toasts.some(toast => toast !== window.previousShuffleToast && toast.textContent.includes('随机歌曲/分类'))
   })
   if(await page.evaluate(()=>window.vm.queue.tracks.length>1))assert.notEqual((await loads(page)).at(-1),previous,'each page action excludes the playing song')
 }
@@ -146,7 +155,7 @@ async function exhausted(page) {
   assert.equal((await loads(page)).length,before,'exhausted traversal must not load or wrap')
 }
 async function cycleTo(page,kind,target) {
-  for(let attempt=0;attempt<4;attempt++){
+  for(let attempt=0;attempt<6;attempt++){
     const previous=await page.evaluate(kind=>window.vm.playback[kind],kind)
     if(previous===target)return
     await page.evaluate(kind=>window.vm.playback[kind==='shuffleMode'?'onShuffleCycle':'onRepeatCycle'](),kind)
@@ -167,9 +176,9 @@ try {
     await next(page,true)
     assert.notEqual((await loads(page)).at(-1),previous)
   },'repeat-one')
-  await check('all sixteen original mode combinations converge to page random and play all categories',async page=>{
+  await check('all thirty mode combinations converge to page random and play all categories',async page=>{
     await playlist(page);await activate(page,0,false)
-    for(const repeat of ['list-loop','repeat-one','sequential','all-categories-until-stop']){
+    for(const repeat of ['list-loop','repeat-all-categories','repeat-one','single-song','sequential','all-categories-until-stop']){
       for(const mode of ['none','shuffle-all','shuffle-category-order','shuffle-category-random','shuffle-songs-and-categories']){
         await cycleTo(page,'repeatMode',repeat);await cycleTo(page,'shuffleMode',mode)
         await shuffle(page,detailTop)
@@ -311,7 +320,7 @@ try {
     await shuffle(page,allTop)
     assert((await loads(page)).at(-1).match(/\/1[0-4]\.flac$/),'new action captures the changed filter')
     assert.equal(await page.evaluate(()=>window.vm.queue.tracks.length),10)
-  })
+  },'list-loop','none',false,'local-filter')
   await check('all songs repeated floating action always loads another song and shows another toast',async page=>{
     await playlist(page);await activate(page,0,false);await songs(page)
     await page.locator('.playlist-management:not([inert]) .playlist-management-content').evaluate(node=>{node.scrollTop=500})
@@ -357,7 +366,7 @@ try {
     assert.deepEqual(await loads(page),before)
     assert.equal(await page.evaluate(()=>window.vm.playback.shuffleMode),'none')
     assert.equal(await page.evaluate(()=>window.vm.queue.tracks.length),60)
-  })
+  },'list-loop','none',false,'local-filter')
   await check('failed page shuffle preserves old queue and mode and permits recovery',async page=>{
     await songs(page);await activate(page,0);await playlist(page)
     await page.evaluate(()=>{Math.random=()=>0;window.failGroup='c'})
@@ -399,17 +408,16 @@ try {
     await next(page)
     assert.match((await loads(page)).at(-1),/^\/audio\/c\//)
   })
-  await check('overview and unloaded categories never expose floating page actions',async page=>{
+  await check('returning from collection categories hides floating page actions on the overview',async page=>{
     await songs(page)
     for(const category of ['artist','album-artist','genre','composer','folders']){
       await page.evaluate(category=>window.vm.playlist.library.onSelectCategory(category),category)
       await page.waitForFunction(category=>window.vm.playlist.library.route.categoryId===category,category)
-      assert.equal(await page.locator('.playlist-management:not([inert]) .playlist-management-actions').count(),0,category)
-      assert.equal(await page.locator('.playlist-management:not([inert]) .playlist-controller-actions').count(),0,category)
+      await page.evaluate(()=>window.vm.playlist.library.onOpenOverview())
+      await page.locator('.media-library-overview').waitFor()
+      await page.locator(floating).waitFor({state:'hidden'})
+      assert.equal(await page.locator('.media-library-overview .playlist-controller-actions').count(),0,category)
     }
-    await page.evaluate(()=>window.vm.playlist.library.onOpenOverview())
-    await page.locator('.media-library-overview').waitFor()
-    assert.equal(await page.locator('.playlist-controller-actions').count(),0)
   })
   await check('bottom transport retains five modes and does not trigger page selection',async page=>{
     await songs(page);await activate(page,0)

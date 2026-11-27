@@ -13,9 +13,9 @@ source_documents:
 
 # 架构文档索引
 
-39 篇。这里记录模块边界、数据契约和跨层约定；改 command / event / 共享类型之前先在这里落记录。
+这里记录模块边界、数据契约和跨层约定；新增能力及不兼容契约变化先在这里记录。
 
-## 当前有效（23）
+## 当前有效
 
 - [专辑分类的数据、导航与复用契约](./album-library.md) · `ARCH-ALBUM-LIBRARY` · active
 - [架构目标：所有业务能力插件化与完整宿主](./all-business-plugin-system.md) · `ARCH-ALL-BUSINESS-PLUGIN-SYSTEM` · active
@@ -25,6 +25,7 @@ source_documents:
 - [架构说明：歌词缓存与显式内嵌歌词边界](./lyrics-cache-and-embed-boundary.md) · `ARCH-LYRICS-CACHE-EMBED-BOUNDARY` · active
 - [媒体库三页面（所有歌曲/文件夹/文件夹层次结构）数据关系与并包关系现状](./media-library-page-relationships.md) · `ARCH-MEDIA-LIBRARY-PAGE-RELATIONSHIPS` · active
 - [最常播放分类与累计播放次数契约](./most-played-library.md) · `ARCH-MOST-PLAYED-LIBRARY` · active
+- [媒体库播放列表与播放模式契约](./library-playlist-playback.md) · `ARCH-LIBRARY-PLAYLIST-PLAYBACK` · active
 - [播放列表封面加载现状与性能优化边界](./playlist-artwork-loading.md) · `ARCH-PLAYLIST-ARTWORK-LOADING` · active
 - [播放列表曲目标签摘要批量读取契约](./playlist-track-summaries.md) · `ARCH-PLAYLIST-TRACK-SUMMARIES` · active
 - [架构设计：插件宿主与跨端契约](./plugin-host-design.md) · `ARCH-PLUGIN-HOST-DESIGN` · active
@@ -41,7 +42,7 @@ source_documents:
 - [曲目评分与赞踩持久化契约](./track-rating-persistence.md) · `ARCH-TRACK-RATING-PERSISTENCE` · active
 - [年份分类双路径与导航契约](./year-library.md) · `ARCH-YEAR-LIBRARY` · active
 
-## 草案中（7）
+## 草案中
 
 - [动态播放列表的持久化格式设计（SpMusic 自定）](./dynamic-playlist-format.md) · `ARCH-DYNAMIC-PLAYLIST-FORMAT` · draft
 - [列表头图（hero）清晰度实施计划：解除 512 上限与跨通道档位统一](./hero-cover-sharpness-plan.md) · `ARCH-HERO-COVER-SHARPNESS-PLAN` · draft
@@ -51,7 +52,7 @@ source_documents:
 - [播放列表总时长缓存与增量重算契约](./playlist-duration-cache.md) · `ARCH-PLAYLIST-DURATION-CACHE` · draft
 - [foobar2000 查询语法与 SpMusic 现状的差距分析](./search-grammar-gap-analysis.md) · `ARCH-SEARCH-GRAMMAR-GAP-ANALYSIS` · draft
 
-## 已作废（3）
+## 已作废
 
 - [封面清晰度对比：SpMusic 播放列表头图 vs Poweramp](./cover-sharpness-comparison.md) · `ARCH-COVER-SHARPNESS` · superseded
 - [架构说明：总体架构蓝图](./overall-architecture.md) · `ARCH-OVERALL` · superseded

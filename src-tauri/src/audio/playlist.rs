@@ -729,7 +729,7 @@ fn directory_display_name(directory: &Path) -> String {
         .unwrap_or_else(|| directory.to_string_lossy().into_owned())
 }
 
-pub(super) fn has_supported_audio_extension(path: &Path) -> bool {
+pub(crate) fn has_supported_audio_extension(path: &Path) -> bool {
     path.extension()
         .and_then(|extension| extension.to_str())
         .is_some_and(|extension| {

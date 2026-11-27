@@ -810,6 +810,27 @@ export async function deleteLibraryTracks(input: {
   return result
 }
 
+export type LibraryRescanPlaylistsResult = {
+  playlists: AudioFolderPlaylist[]
+  scannedPlaylists: number
+  updatedPlaylists: number
+  resolvedEntries: number
+  unresolvedEntries: number
+}
+
+export async function rescanLibraryPlaylists(input: { sourcePath?: string } = {}): Promise<LibraryRescanPlaylistsResult> {
+  const result = await invoke<LibraryRescanPlaylistsResult>('library_rescan_playlists', { input })
+  if (!result || !Array.isArray(result.playlists)
+    || result.playlists.some(item => !item || item.sourceKind !== 'm3u8' || typeof item.sourcePath !== 'string' || !Array.isArray(item.tracks))
+    || !Number.isSafeInteger(result.scannedPlaylists) || result.scannedPlaylists < 0
+    || !Number.isSafeInteger(result.updatedPlaylists) || result.updatedPlaylists < 0
+    || !Number.isSafeInteger(result.resolvedEntries) || result.resolvedEntries < 0
+    || !Number.isSafeInteger(result.unresolvedEntries) || result.unresolvedEntries < 0) {
+    throw new Error('播放列表重新扫描结果格式错误，请重新打开列表检查。')
+  }
+  return result
+}
+
 export async function selectLibraryFolders(): Promise<string[] | null> {
   return invoke<string[] | null>('library_select_folders')
 }

@@ -7,6 +7,7 @@ mod library_deletion;
 mod library_folder_directories;
 mod library_folders;
 mod library_playlist_addition;
+mod library_playlist_resolution;
 mod library_playlists;
 mod library_streams;
 mod player_drag_diagnostics;
@@ -343,6 +344,21 @@ async fn library_reorder_playlist_tracks(
     })
     .await
     .map_err(|error| LibraryError::storage(format!("排序任务意外中断，请检查播放列表：{error}")))?
+}
+
+#[tauri::command]
+async fn library_rescan_playlists(
+    input: library_playlist_resolution::RescanPlaylistsInput,
+    app: tauri::AppHandle,
+) -> Result<library_playlist_resolution::RescanPlaylistsResult, LibraryError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let audio = app.state::<AudioController>();
+        let folders = app.state::<LibraryFolderRegistry>();
+        let playlists = app.state::<LibraryPlaylistRegistry>();
+        library_playlist_resolution::rescan_playlists(input, &audio, &folders, &playlists)
+    })
+    .await
+    .map_err(|error| LibraryError::storage(format!("播放列表重新扫描任务意外中断：{error}")))?
 }
 
 #[tauri::command]
@@ -960,6 +976,7 @@ pub fn run() {
             library_delete_tracks,
             library_add_playlist_tracks,
             library_reorder_playlist_tracks,
+            library_rescan_playlists,
             library_select_folders,
             library_add_folder,
             library_clear_folders,

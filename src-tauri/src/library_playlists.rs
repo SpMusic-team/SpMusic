@@ -67,6 +67,15 @@ pub enum PlaylistInsertPosition {
     Random,
 }
 
+#[derive(Debug)]
+pub(crate) struct ResolvedPlaylistBatch {
+    pub playlists: Vec<AudioFolderPlaylist>,
+    pub scanned_playlists: usize,
+    pub updated_playlists: usize,
+    pub resolved_entries: usize,
+    pub unresolved_entries: usize,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct StoredPlaylists {
@@ -502,6 +511,106 @@ impl LibraryPlaylistRegistry {
             self.write(&stored)?;
         }
         Ok(stored.playlists.remove(index).restore())
+    }
+
+    pub(crate) fn resolve_entries<F>(
+        &self,
+        target_source_path: Option<&str>,
+        mut resolver: F,
+    ) -> Result<ResolvedPlaylistBatch, LibraryError>
+    where
+        F: FnMut(&str, &str, &HashSet<String>) -> Option<String>,
+    {
+        if let Some(target) = target_source_path {
+            if !valid_path(target) {
+                return Err(LibraryError::invalid("播放列表来源必须是规范的绝对路径"));
+            }
+        }
+        let _guard = self
+            .lock
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        let mut stored = self.read()?;
+        let indices: Vec<usize> = match target_source_path {
+            Some(target) => {
+                let target_key = deletion_path_key(target);
+                let index = stored
+                    .playlists
+                    .iter()
+                    .position(|playlist| deletion_path_key(&playlist.source_path) == target_key)
+                    .ok_or_else(|| LibraryError::invalid("仅支持重新扫描已导入的播放列表"))?;
+                vec![index]
+            }
+            None => (0..stored.playlists.len()).collect(),
+        };
+
+        let mut scanned_playlists = 0usize;
+        let mut updated_playlists = 0usize;
+        let mut resolved_entries = 0usize;
+        let mut unresolved_entries = 0usize;
+        let mut any_changed = false;
+
+        for index in indices {
+            scanned_playlists += 1;
+            let playlist = &mut stored.playlists[index];
+            let mut occupied_keys: HashSet<String> = playlist
+                .tracks
+                .iter()
+                .map(|track| path_key(&track.source_path))
+                .collect();
+            let directory_path = playlist.directory_path.clone();
+            let mut playlist_changed = false;
+
+            for track in &mut playlist.tracks {
+                if crate::audio::network::is_stream(&track.source_path) {
+                    continue;
+                }
+                if fs::metadata(Path::new(&track.source_path)).is_ok_and(|meta| meta.is_file()) {
+                    continue;
+                }
+
+                let old_key = path_key(&track.source_path);
+                if let Some(new_path) = resolver(&directory_path, &track.source_path, &occupied_keys)
+                {
+                    if valid_track_path(&new_path) {
+                        let new_key = path_key(&new_path);
+                        if new_key == old_key || !occupied_keys.contains(&new_key) {
+                            occupied_keys.remove(&old_key);
+                            occupied_keys.insert(new_key);
+                            if track.source_path != new_path {
+                                track.source_path = new_path;
+                                playlist_changed = true;
+                            }
+                            resolved_entries += 1;
+                            continue;
+                        }
+                    }
+                }
+                unresolved_entries += 1;
+            }
+
+            if playlist_changed {
+                playlist.validate()?;
+                updated_playlists += 1;
+                any_changed = true;
+            }
+        }
+
+        if any_changed {
+            self.write(&stored)?;
+        }
+
+        Ok(ResolvedPlaylistBatch {
+            playlists: stored
+                .playlists
+                .into_iter()
+                .map(StoredPlaylist::restore)
+                .collect(),
+            scanned_playlists,
+            updated_playlists,
+            resolved_entries,
+            unresolved_entries,
+        })
     }
 
     fn observe_legacy_additions(&self, stored: &mut StoredPlaylists) {

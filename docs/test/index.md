@@ -13,9 +13,13 @@ source_documents:
 
 # 测试记录索引
 
-98 篇。验证报告、性能基线与验收记录；结论要能追溯到具体命令与数据。
+验证报告、性能基线与验收记录；结论要能追溯到具体命令与数据。
 
-## 按能力分类（34）
+## 资料归档与清理
+
+- [项目外协作资料归档与磁盘清理](./external-artifact-cleanup-2026-11-27.md) · `TEST-EXTERNAL-ARTIFACT-CLEANUP-2026-11-27` · done
+
+## 按能力分类
 
 - [媒体库年份双路径独立验证](./year-library.md) · `TEST-YEAR-LIBRARY` · active
 - [歌曲评级持久化独立验证](./track-rating-persistence.md) · `TEST-TRACK-RATING-PERSISTENCE` · active
@@ -52,7 +56,7 @@ source_documents:
 - [列表内容留白缩放与流控制器验证](./blank-content-zoom.md) · `TEST-BLANK-CONTENT-ZOOM` · active
 - [媒体库艺术家分类独立验证](./artist-library.md) · `TEST-ARTIST-LIBRARY` · active
 
-## sp-022 系列（7）
+## sp-022 系列
 
 - [测试报告：停滚后的可见封面加载](./sp-022-visible-cover-latency.md) · `TEST-SP-022-VISIBLE-COVER-LATENCY` · in-review
 - [测试报告：缩略图基线与三阶段优化对照](./sp-022-thumbnail-optimization-comparison.md) · `TEST-SP-022-THUMBNAIL-OPTIMIZATION-COMPARISON` · in-review
@@ -62,7 +66,7 @@ source_documents:
 - [测试报告：后端有界并发 A/B 代理测量（A=N1 / B=N2）](./sp-022-backend-cover-concurrency-p2-ab-report.md) · `TEST-SP-022-BACKEND-COVER-CONCURRENCY-P2` · in-review
 - [测试报告：后端有界并发测试计划闸门复核与 A0 复跑](./sp-022-backend-cover-concurrency-gate-review.md) · `TEST-SP-022-BACKEND-COVER-CONCURRENCY-GATE` · in-review
 
-## opt-0018 系列（25）
+## opt-0018 系列
 
 - [OPT-0018 v2 收尾验收与封面加载性能实验方案](./opt-0018-v2-closeout-and-performance-plan.md) · `TEST-OPT-0018-V2-CLOSEOUT-PERFORMANCE` · draft
 - [OPT-0018 阶段拆分（修订版，候选 3847bcc）](./opt-0018-stage-analysis-2026-11-08.md) · `TEST-OPT-0018-STAGE-ANALYSIS-2026-11-08` · done
@@ -90,12 +94,12 @@ source_documents:
 - [owner 并发实验：并发 2 vs 3 vs 4（基线 3847bcc）](./opt-0018-concurrency-experiment-2026-11-09.md) · `TEST-OPT-0018-CONCURRENCY-EXPERIMENT-2026-11-09` · done
 - [A/B 正式比较：旧像素版 vs 路径版（多点往返拖动，20 对）](./opt-0018-ab-multistop-formal-2026-11-09.md) · `TEST-OPT-0018-AB-MULTISTOP-FORMAL-2026-11-09` · done
 
-## 2026-11（2）
+## 2026-11
 
 - [Poweramp 逆向研究资料整体体检报告](./2026-11-17-poweramp-reverse-engineering-corpus-audit.md) · `TEST-POWERAMP-RE-CORPUS-AUDIT` · done
 - [播放期内存增长根因诊断与优化建议](./2026-11-10-player-memory-growth-diagnosis.md) · `TEST-2026-11-10-PLAYER-MEMORY` · done
 
-## 2026-10（5）
+## 2026-10
 
 - [专辑艺术家与作曲家分类独立验证](./2026-10-29-contributor-library.md) · `TEST-2026-10-29-CONTRIBUTOR-LIBRARY` · active
 - [平铺文件夹分类与分类根索引验证](./2026-10-28-flat-folders.md) · `TEST-2026-10-28-FLAT-FOLDERS` · active

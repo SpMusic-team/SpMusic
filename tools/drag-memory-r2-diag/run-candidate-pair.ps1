@@ -19,7 +19,8 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'process-guard.ps1')
-$Diag = 'D:\SpMusic-opt0018-r2-diag'
+$ProjectRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+$Diag = Join-Path $ProjectRoot '.local-handoff/drag-memory-r2'
 $Root = Join-Path $Diag ('pairs\' + $Candidate)
 if (Test-Path -LiteralPath $Root) { throw "pair root already exists: $Root" }
 New-Item -ItemType Directory -Force -Path $Root | Out-Null

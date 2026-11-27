@@ -21,7 +21,7 @@ export default defineConfig({
       // Exclude stale dependencies, scratch files, and Rust build output.
       // Watching target/debug while Cargo links app_lib.dll can make chokidar
       // throw EBUSY and stop the dev server mid-session.
-      ignored: ['**/node_modules_old/**', '**/tmp-cover-explore/**', '**/src-tauri/target/**'],
+      ignored: ['**/node_modules_old/**', '**/tmp-cover-explore/**', '**/src-tauri/target/**', '**/.local-handoff/**', '**/.rea-analysis/**'],
     },
   },
   resolve: {

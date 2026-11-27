@@ -6,25 +6,30 @@
   并在启动前后对真实用户目录做元数据快照，用差异证明未污染用户数据。
 
   用法：
-    ./spm-run.ps1 -Arm A -Exe 'D:\...\app.exe' -Root 'D:\spm-opt0017-runs\A-G1' -Protocol window
+    ./spm-run.ps1 -Arm A -Exe '<app.exe 路径>' -Protocol window
   产出：<Root>\evidence\{launch.json,memory-*.csv,memory-*.ticks.csv,gestures.jsonl,probe.jsonl,drive.json,summary.json}
 
   采样与驱动并行：采样器按 PID 归属整棵树，驱动只发输入与读探针，两者不共享状态。
 #>
 param(
   [Parameter(Mandatory = $true)][string]$Exe,
-  [Parameter(Mandatory = $true)][string]$Root,
+  [string]$Root,
   [string]$Arm = 'A',
   [ValidateSet('smoke', 'window', 'regression')][string]$Protocol = 'window',
   [int]$Port = 9401,
   [int]$IntervalMs = 50,
-  [string]$Playwright = 'C:/Users/winkeses/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright',
+  [string]$Playwright = $env:SPMUSIC_PLAYWRIGHT,
   [switch]$SkipAnalysis
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'lib\process-guard.ps1')
 . (Join-Path $PSScriptRoot 'lib\directory-snapshot.ps1')
 
+if (-not $Playwright) { throw '请设置 SPMUSIC_PLAYWRIGHT 或传入 -Playwright。' }
+if (-not $Root) {
+  $ProjectRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+  $Root = Join-Path $ProjectRoot ('.local-handoff/opt-0017/' + [guid]::NewGuid().ToString('N'))
+}
 $Root = [System.IO.Path]::GetFullPath($Root)
 if (-not (Test-Path -LiteralPath $Root)) { New-Item -ItemType Directory -Force -Path $Root | Out-Null }
 [void](Assert-NoForeignSpmusic -OwnedRoots @($Root))

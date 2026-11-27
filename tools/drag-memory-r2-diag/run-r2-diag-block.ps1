@@ -31,9 +31,12 @@ $ErrorActionPreference = 'Stop'
 # Process-safety guard: never kill by image name, never touch a SpMusic this script did
 # not start. Refuses to run while any foreign SpMusic instance exists.
 . (Join-Path $PSScriptRoot 'process-guard.ps1')
-$Diag = 'D:\SpMusic-opt0018-r2-diag'
-$Kit  = 'D:\_work\SpMusic-drag-memory-r1-kit'
-$Base = 'D:\SpMusic-opt0018-r1'
+$ProjectRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+$Diag = Join-Path $ProjectRoot '.local-handoff/drag-memory-r2'
+$Kit = $env:SPMUSIC_R1_KIT
+if (-not $Kit) { $Kit = Join-Path $ProjectRoot '.local-handoff/external-cleanup-2026-11-27/retained/D/SpMusic-drag-memory-r1-kit' }
+$Base = $env:SPMUSIC_R1_INPUT
+if (-not $Base) { $Base = Join-Path $ProjectRoot '.local-handoff/drag-memory-r1' }
 $Playlist = Join-Path $Base 'inputs\list.m3u8'
 $Expected = Join-Path $Base 'inputs\expected-t2-with-first-variant.json'
 $Sampler  = Join-Path $Base 'tools\memory-tree-r1.ps1'

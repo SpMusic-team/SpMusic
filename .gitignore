@@ -102,3 +102,6 @@ dist-ssr
 # 否则会把整个工具目录重新纳入跟踪。
 .rea-analysis/**
 !.rea-analysis/*.md
+
+# 项目内本地实验、浏览器截图与诊断归档
+/.local-handoff/

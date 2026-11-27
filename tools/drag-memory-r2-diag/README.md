@@ -43,3 +43,6 @@ node probe-selftest.mjs
 
 runner 侧（`D:/SpMusic-opt0018-r1/tools/memory-drag-r1.mjs`）为接入探针新增了 `--r2-diag` 与
 `--r2-diag-sample-ms` 两个开关，**默认关闭**；关闭时与原 R1 行为完全一致。
+
+
+诊断输出默认保存在项目内 `.local-handoff/drag-memory-r2/`。复跑历史实验时，设置 `SPMUSIC_R1_INPUT` 指向恢复后的 R1 输入目录，设置 `SPMUSIC_R1_KIT` 指向工具包。

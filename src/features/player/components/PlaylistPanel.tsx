@@ -1,5 +1,6 @@
 import { useLibrarySearch } from '../hooks/useLibrarySearch'
 import { playlistCardContentShape } from '../model/playlistTrackSummary'
+import { playlistReadyMargin } from '../model/playlistScrollReadiness'
 import { useCollectionDetailPresence } from '../hooks/useCollectionDetailPresence'
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type SyntheticEvent } from 'react'
 import { PLAYLIST_SONG_LAYOUTS, PLAYLIST_LAYOUT_STORAGE_KEY, defaultPlaylistSongLevel, type PlaylistSongLayoutDescriptor } from '@/features/player/model/playlistSongLayouts'
@@ -566,37 +567,26 @@ export function PlaylistPanel({
   }, [filteredTracks, reorderPreviewKeys])
   const firstFilteredTrackId = filteredTracks[0]?.id
   const contentShapes = useMemo(() => new Map(filteredTracks.map(track => [track.id, playlistCardContentShape(track)])), [filteredTracks])
-  const [tileWindowSuspended, setTileWindowSuspended] = useState(false)
-  const layoutWindowFrame = useRef(0)
-  useLayoutEffect(() => () => {
-    if (layoutWindowFrame.current) cancelAnimationFrame(layoutWindowFrame.current)
-  }, [])
-  const { level: layoutLevel, layout, announcement: layoutAnnouncement } = useCollectionLayout({
+  const { level: layoutLevel, layout, announcement: layoutAnnouncement, flushTransition } = useCollectionLayout({
     panelRef, gridRef, layouts: PLAYLIST_SONG_LAYOUTS, storageKey: PLAYLIST_LAYOUT_STORAGE_KEY,
     defaultLevel: defaultPlaylistSongLevel, selectors: DETAIL_LAYOUT_SELECTORS, gestureArea: 'panel',
+    deferTransition: true,
     announce: (nextLayout) => `歌曲视图已切换为${nextLayout.label}`,
-    onBeforeSnapshot: () => tileWindow.prepareLayoutSnapshot(),
     onBeforeTransition: (snapshot, grid) => {
-      // The destination must be ready when useCollectionLayout measures FLIP.
-      if (layoutWindowFrame.current) cancelAnimationFrame(layoutWindowFrame.current)
-      setTileWindowSuspended(true)
-      if (!snapshot) layoutWindowFrame.current = requestAnimationFrame(() => {
-        layoutWindowFrame.current = 0
-        setTileWindowSuspended(false)
-      })
+      // Keep only currently loaded covers retained during the layout transition.
       artworkHoldIdsRef.current = snapshot ? new Set(
         [...grid.querySelectorAll<HTMLElement>('[data-playlist-track-id]')].flatMap((card) => {
           const trackId = card.dataset.playlistTrackId
+          if (!trackId || !snapshot.get(trackId)?.cover) return []
           const image = card.querySelector<HTMLImageElement>('.playlist-card-cover-image')
-          return trackId && snapshot.get(trackId)?.cover && image?.complete && image.naturalWidth > 0
-            && image.src.startsWith('blob:') ? [trackId] : []
+          return image?.complete && image.naturalWidth > 0 && image.src.startsWith('blob:') ? [trackId] : []
         }),
       ) : null
     },
     onSettled: () => {
+      const hadHold = artworkHoldIdsRef.current !== null
       artworkHoldIdsRef.current = null
-      setTileWindowSuspended(false)
-      setArtworkWindowRevision((previous) => previous + 1)
+      if (hadHold) setArtworkWindowRevision((previous) => previous + 1)
     },
   })
 
@@ -634,7 +624,7 @@ export function PlaylistPanel({
     [unavailableTrackIds],
   )
   const tileWindowEnabled = displayedTracks.length > 100
-    && metadataStatus !== 'loading' && !selectMode && !reorderPreviewKeys && !tileWindowSuspended
+    && metadataStatus !== 'loading' && !selectMode && !reorderPreviewKeys
     && (appearance.metadata.tier === 'standard' || !appearance.advanced.customCss.trim())
     && (appearance.metadata.tier !== 'experimental' || !appearance.experimental.layoutCss.trim())
   const firstFocusable = useMemo(() => tileWindowEnabled && onTrackSelect
@@ -648,6 +638,9 @@ export function PlaylistPanel({
     present: isPresent, panelRef, gridRef, tracks: displayedTracks,
     trackIdsKey: filteredTrackIdsKey, firstFocusable, lastFocusable, appearance,
   })
+  useLayoutEffect(() => {
+    if (!tileWindow.measuring) flushTransition()
+  }, [layoutLevel, tileWindow.measuring, flushTransition])
   const { measuring: measuringTileWindow, moveToIndex: moveToTileIndex, indexById: tileIndexById, refresh: refreshTileWindow } = tileWindow
   const totalClock = formatPlaylistDurationLabel({
     status: totalDurationStatus, totalSeconds: totalDurationSeconds,
@@ -891,12 +884,15 @@ export function PlaylistPanel({
       // shorten it. Covers behind it remain physical viewport demand so they
       // are ready as the dock moves or a card emerges from underneath it.
       const viewportBottom = panelRect.bottom
+      const sample = grid.querySelector<HTMLElement>('[data-playlist-track-id]')
+      const rowStride = (sample?.getBoundingClientRect().height ?? 0) + (Number.parseFloat(getComputedStyle(grid).rowGap) || 0)
+      const readyMargin = playlistReadyMargin(panelRect.height, rowStride)
       if (indexDirty) {
         cardIndex = buildPlaylistCardIndex(grid, panel)
         indexDirty = false
       }
       const candidates = cardIndex && transformingCards.size === 0
-        ? indexedPlaylistCandidates(cardIndex, grid, panel, panelRect.top - panelRect.height, viewportBottom + panelRect.height)
+        ? indexedPlaylistCandidates(cardIndex, grid, panel, panelRect.top - readyMargin, viewportBottom + readyMargin)
         : null
       if (cardIndex && !candidates && transformingCards.size === 0
         && !grid.querySelector('.playlist-card:active')) indexDirty = true
@@ -906,7 +902,7 @@ export function PlaylistPanel({
           const trackId = card.dataset.playlistTrackId
           if (!trackId) return null
           const rect = card.getBoundingClientRect()
-          if (rect.bottom <= panelRect.top - panelRect.height || rect.top >= viewportBottom + panelRect.height) return null
+          if (rect.bottom <= panelRect.top - readyMargin || rect.top >= viewportBottom + readyMargin) return null
           const inViewport = rect.bottom > panelRect.top && rect.top < viewportBottom
           const viewportDistance = inViewport
             ? 0
@@ -965,9 +961,13 @@ export function PlaylistPanel({
       const windowKey = `${coverCssPixels}\u0000${dpr}\u0000${heroTier ?? 0}\u0000${artworkOwnerId}\u0000${visibleTrackIds.join('\u0000')}\u0001${orderedIds.join('\u0000')}`
       if (artworkWindowKeyRef.current === windowKey) return
       const nextWindow = new Set(orderedIds)
+      const previousWindow = artworkWindowIdsRef.current
+      const windowChanged = nextWindow.size !== previousWindow.size || [...nextWindow].some(id => !previousWindow.has(id))
       artworkWindowKeyRef.current = windowKey
-      artworkWindowIdsRef.current = nextWindow
-      setArtworkWindowIds(nextWindow)
+      if (windowChanged) {
+        artworkWindowIdsRef.current = nextWindow
+        setArtworkWindowIds(nextWindow)
+      }
       onVisibleTrackIdsChange(orderedIds, true, true, {
         visibleIds: visibleTrackIds,
         prefetchIds: prefetchTrackIds,
@@ -1162,6 +1162,19 @@ export function PlaylistPanel({
     return children
   }, [displayedTracks, renderCard, spacerHeight, windows])
 
+  const currentCollectionItem = useMemo(
+    () => library?.currentScope ? library.items.find(item => item.scope === library.currentScope) : undefined,
+    [library],
+  )
+  const currentTrack = useMemo(
+    () => tracks.find((track) => track.id === currentTrackId),
+    [tracks, currentTrackId],
+  )
+  const currentPlaylistRescanScope = currentCollectionItem?.sourceKind === 'm3u8'
+    ? currentCollectionItem.scope
+    : undefined
+  const rescanPlaylistDisabled = Boolean(library?.isImportPending || library?.isFolderRescanPending || library?.isPlaylistRescanPending)
+
   function renderPlaylistActions(compact = false) {
     const returning = compact && !isPresent && chromeTransition.offscreenReturn && controllerActionsVisible
     const returnGeometry = () => {
@@ -1203,6 +1216,8 @@ export function PlaylistPanel({
           searchOpen={searchOpen} onSearch={handleSearchToggle}
           selectMode={selectMode} onSelect={handleSelectModeToggle}
           more={<PlaylistHeroMoreMenu title={playlistName ?? appCopy.playlistPage.title} count={tracks.length} totalClock={totalClock} durationDetail={totalDurationDetail}
+            onRescan={currentPlaylistRescanScope && library?.onRescanPlaylists ? () => library.onRescanPlaylists?.(currentPlaylistRescanScope) : undefined}
+            rescanDisabled={rescanPlaylistDisabled}
             artwork={heroImage ? <PlaylistCoverImage image={heroImage} presentation={heroPresentation} onError={handleHeroPublicationError} />
               : firstTrackCoverSource ? <img src={firstTrackCoverSource} alt="" decoding="async" onError={handleHeroCoverError} /> : null} />}
         />
@@ -1362,7 +1377,7 @@ export function PlaylistPanel({
         visualIsPlaying={visualIsPlaying}
         playbackTransitionPending={playbackTransitionPending}
         playlistTracks={tracks}
-        playlistTrack={tracks.find((track) => track.id === currentTrackId)}
+        playlistTrack={currentTrack}
         onPlayToggle={onPlayToggle}
         searchOpen={searchOpen}
         onSearchToggle={handleSearchToggle}

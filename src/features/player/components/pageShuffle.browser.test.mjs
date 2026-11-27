@@ -125,7 +125,7 @@ const floating = '.playlist-controller-actions[data-actions-visible="true"] .pla
 async function shuffle(page, selector) {
   const before = (await loads(page)).length
   const previous = (await loads(page)).at(-1)
-  await page.evaluate(() => { window.previousShuffleToast = [...document.querySelectorAll('[data-sonner-toast]:not([data-removed="true"])')].find(toast => toast.textContent.includes('随机歌曲/分类')) })
+  await page.evaluate(() => { window.previousShuffleToast = [...document.querySelectorAll('[data-sonner-toast]:not([data-removed="true"])')].find(toast => toast.textContent.includes('随机播放全部歌曲')) })
   await page.locator(selector).first().click()
   await page.waitForFunction(before => window.calls.filter(call => call.command==='audio_load_and_play').length>before,before)
   await settled(page)
@@ -134,7 +134,7 @@ async function shuffle(page, selector) {
   assert.equal(await page.locator(selector).first().getAttribute('data-selected'), null, 'page action has no selected state')
   await page.waitForFunction(() => {
     const toasts = [...document.querySelectorAll('[data-sonner-toast]:not([data-removed="true"])')]
-    return toasts.some(toast => toast !== window.previousShuffleToast && toast.textContent.includes('随机歌曲/分类'))
+    return toasts.some(toast => toast !== window.previousShuffleToast && toast.textContent.includes('随机播放全部歌曲'))
   })
   if(await page.evaluate(()=>window.vm.queue.tracks.length>1))assert.notEqual((await loads(page)).at(-1),previous,'each page action excludes the playing song')
 }
@@ -170,7 +170,7 @@ try {
   await check('all sixteen original mode combinations converge to page random and play all categories',async page=>{
     await playlist(page);await activate(page,0,false)
     for(const repeat of ['list-loop','repeat-one','sequential','all-categories-until-stop']){
-      for(const mode of ['none','shuffle-all','shuffle-category-order','shuffle-category-random']){
+      for(const mode of ['none','shuffle-all','shuffle-category-order','shuffle-category-random','shuffle-songs-and-categories']){
         await cycleTo(page,'repeatMode',repeat);await cycleTo(page,'shuffleMode',mode)
         await shuffle(page,detailTop)
         assert.equal(await page.evaluate(()=>window.vm.playback.repeatMode),'all-categories-until-stop')
@@ -251,7 +251,7 @@ try {
     await page.waitForFunction(current=>window.vm?.playback.track?.id===current&&!window.vm.playback.isAudioBusy&&!window.vm.playback.isSelectionPending,current)
     assert.deepEqual(await page.evaluate(()=>[window.vm.playback.shuffleMode,window.vm.playback.repeatMode]),['shuffle-all','all-categories-until-stop'])
     await page.evaluate(()=>window.vm.playlist.onOpenChange(false))
-    for(const label of ['随机歌曲/分类','播放所有分类']){
+    for(const label of ['随机播放全部歌曲','播放所有分类']){
       const button=page.getByRole('button',{name:label,exact:true}).first()
       await button.waitFor()
       assert.equal(await button.getAttribute('aria-pressed'),'true')
@@ -411,10 +411,10 @@ try {
     await page.locator('.media-library-overview').waitFor()
     assert.equal(await page.locator('.playlist-controller-actions').count(),0)
   })
-  await check('bottom transport retains four modes and does not trigger page selection',async page=>{
+  await check('bottom transport retains five modes and does not trigger page selection',async page=>{
     await songs(page);await activate(page,0)
     const before=await loads(page)
-    for(const mode of ['shuffle-all','shuffle-category-order','shuffle-category-random','none']){
+    for(const mode of ['shuffle-all','shuffle-category-order','shuffle-category-random','shuffle-songs-and-categories','none']){
       await page.evaluate(()=>window.vm.playback.onShuffleCycle())
       await page.waitForFunction(mode=>window.vm.playback.shuffleMode===mode,mode)
       assert.deepEqual(await loads(page),before)

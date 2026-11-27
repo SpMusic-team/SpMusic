@@ -1,7 +1,7 @@
 import { useLibrarySearch } from '../hooks/useLibrarySearch'
 import type { AudioThumbnailPathMaxEdge } from '@/features/player/services/audioCommands'
 import { useHeroTier } from '@/features/player/hooks/useHeroTier'
-import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { AnimatePresence, motion, useIsPresent } from 'motion/react'
 import { CollectionReturnIcon } from './CollectionReturnIcon'
 import { Button } from '@/components/ui/button'
@@ -39,6 +39,7 @@ import { useCollectionCoverPresentation, useAllSongsCoverPresentation, useAllSon
 import { COVER_IMAGE_ERROR_EVENT, COVER_IMAGE_LOAD_EVENT, coverAbsoluteUrl, type CoverPresentationOutcome } from '../model/playlistCoverReadiness'
 import { albumEntries, type AlbumEntry } from '../model/albumLibrary'
 import { COLLECTION_ROOT_SORT_OPTIONS, readCollectionRootListOptions, sortCollectionRoot, writeCollectionRootListOptions } from '../model/collectionRootListOptions'
+import type { PlaybackCategoryContext } from '../model/playbackQueue'
 import { formatDurationClock } from '../model/playlistDuration'
 import { artistEntries, artistAlbums, artistRoute, uniqueArtistSongs, CONTRIBUTOR_LABELS, type ContributorCategoryId } from '../model/artistLibrary'
 import { yearEntries, yearAlbums, yearRoute, sortYearAlbums, sortYearSongs, type YearSortScope } from '../model/yearLibrary'
@@ -73,10 +74,20 @@ function contributorNavigation(library: NonNullable<PlayerPlaylistViewModel['lib
   return { location: library.artistLocation, change: library.onArtistLocationChange }
 }
 
+const clockCache = new WeakMap<readonly AllSongsItem[], string | null>()
+
 function clock(songs: readonly AllSongsItem[]) {
-  if (songs.some(item => item.available && !(Number(item.track.durationSeconds) > 0))) return null
-  const seconds = Math.floor(songs.reduce((sum, item) => sum + (item.available ? item.track.durationSeconds ?? 0 : 0), 0))
-  return formatDurationClock(seconds)
+  const cached = clockCache.get(songs)
+  if (cached !== undefined) return cached
+  let result: string | null
+  if (songs.some(item => item.available && !(Number(item.track.durationSeconds) > 0))) {
+    result = null
+  } else {
+    const seconds = Math.floor(songs.reduce((sum, item) => sum + (item.available ? item.track.durationSeconds ?? 0 : 0), 0))
+    result = formatDurationClock(seconds)
+  }
+  clockCache.set(songs, result)
+  return result
 }
 
 /**
@@ -155,9 +166,9 @@ function ArtistMenuArtwork({ item, store }: { item?: AllSongsCoverItem; store: A
   return <span ref={frame} className="artist-menu-cover"><span className="artist-menu-cover" data-cover-key={item?.key}><AlbumCover song={item} store={store} artist /></span></span>
 }
 
-function AlbumCard({ album, coverItem, store, level, selected, selectMode, sharedProjection, projectionKey, transition, onActivate, onEnterSelectMode, artist = false, year = false, genre = false, titleOnly = false, categoryLabel = '艺术家', identityPrefix = 'album' }: {
+const AlbumCard = memo(function AlbumCard({ album, coverItem, store, level, selected, selectMode, sharedProjection, projectionKey, transition, onActivate, onEnterSelectMode, artist = false, year = false, genre = false, titleOnly = false, categoryLabel = '艺术家', identityPrefix = 'album' }: {
   identityPrefix?: string; artist?: boolean; year?: boolean; genre?: boolean; titleOnly?: boolean; categoryLabel?: string; album: AlbumEntry; coverItem: TrackCandidatesCoverItem; store: AllSongsCoverStore; level: number; selected: boolean; selectMode: boolean;
-  sharedProjection: boolean; projectionKey: string; transition: ReturnType<typeof useAppearanceMotion>['layoutTransition']; onActivate: () => void; onEnterSelectMode?: (key: string) => void
+  sharedProjection: boolean; projectionKey: string; transition: ReturnType<typeof useAppearanceMotion>['layoutTransition']; onActivate: (entry: AlbumEntry) => void; onEnterSelectMode?: (key: string) => void
 }) {
   const layout = FOLDER_CARD_LAYOUTS[level]
   const longPress = usePlaylistCardLongPress({ identity: album.key, disabled: false, selectMode, onEnterSelectMode })
@@ -167,29 +178,30 @@ function AlbumCard({ album, coverItem, store, level, selected, selectMode, share
   return <Button variant="ghost" className={`folder-row album-card${artist ? ' artist-card' : ''}${year ? ' year-card' : ''}${genre ? ' genre-card' : ''}`} data-genre-key={genre ? album.key : undefined} data-year-key={year ? album.year ?? 'unknown' : undefined} data-artist-key={artist ? album.key : undefined} data-album-key={album.key} data-collection-key={album.key}
     data-song-key={album.coverSong?.key} data-cover-key={coverItem.key} data-folder-variant={layout.variant} data-folder-size={layout.size} data-folder-level={level}
     style={artist ? { ...layout.style, ...artistStyle } as React.CSSProperties : layout.style}
-    aria-label={`${selectMode ? '选择' : '打开'}${genre ? '流派' : year ? '年份' : artist ? categoryLabel : '专辑'} ${album.name}`} aria-pressed={selectMode ? selected : undefined} onClick={event => { if (!longPress.consumeClick(event)) onActivate() }} onPointerDown={longPress.onPointerDown} onContextMenu={longPress.onContextMenu}>
-    {layout.coverWidth ? <motion.span className="folder-cover" key={`cover:${projectionKey}`} layoutId={sharedProjection ? `${identityPrefix}-cover:${album.key}` : undefined} layoutCrossfade={false} transition={{ layout: transition }}>
+    aria-label={`${selectMode ? '选择' : '打开'}${genre ? '流派' : year ? '年份' : artist ? categoryLabel : '专辑'} ${album.name}`} aria-pressed={selectMode ? selected : undefined} onClick={event => { if (!longPress.consumeClick(event)) onActivate(album) }} onPointerDown={longPress.onPointerDown} onContextMenu={longPress.onContextMenu}>
+    {layout.coverWidth ? <motion.span className="folder-cover" key={`cover:${projectionKey}`} layoutDependency={album.key} layoutId={sharedProjection ? `${identityPrefix}-cover:${album.key}` : undefined} layoutCrossfade={false} transition={{ layout: transition }}>
       <AlbumCover song={coverItem} store={store} artist={artist} />
       {selectMode && onEnterSelectMode && !artist ? <SongCardCheckbox /> : null}
     </motion.span> : null}
     <span className="folder-copy">
-      <motion.span key={`title:${projectionKey}`} className="folder-name" title={album.name} layout={sharedProjection ? 'position' : undefined} layoutId={sharedProjection ? `${identityPrefix}-name:${album.key}` : undefined} transition={{ layout: transition }}>{album.name}</motion.span>
+      <motion.span key={`title:${projectionKey}`} className="folder-name" title={album.name} layoutDependency={album.key} layout={sharedProjection ? 'position' : undefined} layoutId={sharedProjection ? `${identityPrefix}-name:${album.key}` : undefined} transition={{ layout: transition }}>{album.name}</motion.span>
       {year || genre ? <span className={genre ? "genre-card-meta" : "year-card-meta"}><span className={genre ? "genre-card-music" : "year-card-music"} style={{ maskImage: `url("${genre ? genreMusicNote : yearMusicNote}")` }} aria-hidden="true" /><span>{album.songs.length} | {clock(album.songs) ?? '读取中'}</span></span> : !artist && !titleOnly ? <span className="folder-parent-name" title={album.artist}>{album.artist}</span> : null}
     </span>
     {selectMode && onEnterSelectMode && (!layout.coverWidth || artist) ? <SongCardCheckbox /> : null}
   </Button>
-}
+})
 
-function AlbumSong({ item, store, playlist, selected, selectMode, artworkVisible, onSelect, onPlay, onEnterSelectMode }: { item: AllSongsItem; store: AllSongsCoverStore; playlist: PlayerPlaylistViewModel; selected: boolean; selectMode: boolean; artworkVisible: boolean; onSelect: (key: string) => void; onPlay: (key: string) => void; onEnterSelectMode?: (key: string) => void }) {
+const AlbumSong = memo(function AlbumSong({ item, store, current, canActivate, selected, selectMode, artworkVisible, showExtendedMetadata, onSelect, onPlay, onEnterSelectMode }: { item: AllSongsItem; store: AllSongsCoverStore; current: boolean; canActivate: boolean; selected: boolean; selectMode: boolean; artworkVisible: boolean; showExtendedMetadata: boolean; onSelect: (key: string) => void; onPlay: (key: string) => void; onEnterSelectMode?: (key: string) => void }) {
   const cover = useAllSongsCoverPresentation(store, item.key, item.trackId, item.sourcePath)
   const [failedSource, setFailedSource] = useState<string | undefined>()
   const coverUrl = cover?.src
-  return <PlaylistCard songKey={item.key} track={item.track} coverUrl={coverUrl} coverPresentation={cover} current={playlist.currentTrackId === item.trackId}
-    unavailable={!item.available} canSelectUnavailable canActivate={!playlist.isOpenAudioDisabled}
-    selectMode={selectMode} showReorderHandle={!onEnterSelectMode} selected={selected} artworkVisible={artworkVisible} showExtendedMetadata
+  const handleCoverFailed = useCallback(() => setFailedSource(coverUrl), [coverUrl])
+  return <PlaylistCard songKey={item.key} track={item.track} coverUrl={coverUrl} coverPresentation={cover} current={current}
+    unavailable={!item.available} canSelectUnavailable canActivate={canActivate}
+    selectMode={selectMode} showReorderHandle={!onEnterSelectMode} selected={selected} artworkVisible={artworkVisible} showExtendedMetadata={showExtendedMetadata}
     contentVisible contentRepresentative={false} contentShape={15} coverFailed={Boolean(coverUrl && failedSource === coverUrl)}
-    onCoverFailed={() => setFailedSource(coverUrl)} onActivate={onPlay} onToggleSelect={onSelect} onEnterSelectMode={onEnterSelectMode} />
-}
+    onCoverFailed={handleCoverFailed} onActivate={onPlay} onToggleSelect={onSelect} onEnterSelectMode={onEnterSelectMode} />
+})
 
 export function AlbumLibraryPanel(props: Props) {
   const { playlist, librarySidebarOpen, onLibrarySidebarOpenChange, categoryId = 'album' } = props
@@ -325,12 +337,12 @@ function AlbumScene({ albums: rootEntries, categoryId = 'album', playlist, allSo
   const managementChrome = useCollectionManagementChrome(categoryId, present && !hasHero)
   const { atomicOverview, navigationMotion } = managementChrome
   const { offscreenEntry, sharedProjection, projectionKey, entryControls } = useCollectionEntryProjection(present, chrome.offscreenReturn)
-  const { layout, announcement, selectLevel } = useCollectionLayout({ panelRef, gridRef, layouts: PLAYLIST_SONG_LAYOUTS,
+  const { layout, announcement, selectLevel, flushTransition } = useCollectionLayout({ panelRef, gridRef, layouts: PLAYLIST_SONG_LAYOUTS,
     storageKey: genreMode ? `spmusic.genre-${sortScope}.layout-level.v1` : yearMode ? `spmusic.year-${sortScope}.layout-level.v1` : artistMode ? `spmusic.${categoryId}-${artistRoot ? 'root' : artistOverview ? 'albums' : 'tracks'}.layout-level.v1` : detail ? 'spmusic.album-tracks.layout-level.v1' : 'spmusic.albums.layout-level.v1', defaultLevel: !hasHero ? () => ROOT_LEVELS[categoryId] : detail ? detailLevel : () => 0,
-    selectors: SELECTORS, gestureArea: detail ? 'grid' : 'panel', wheelGestureArea: 'panel', announce: next => `${categoryLabel}视图已切换为${next.label}` })
+    selectors: SELECTORS, gestureArea: 'panel', wheelGestureArea: 'panel', deferTransition: true, announce: next => `${categoryLabel}视图已切换为${next.label}` })
   const folderLayout = FOLDER_CARD_LAYOUTS[layout.level]
   const cardGridStyle = artistRoot && layout.level === 0 ? { ...folderLayout.style, '--folder-card-width': '310px' } : folderLayout.style
-  const albumWindow = useAlbumRenderWindow(detail ? 0 : visibleAlbums.length, layout.level, panelRef, albumListRef, albumSpaceRef)
+  const albumWindow = useAlbumRenderWindow(detail ? 0 : visibleAlbums.length, layout.level, panelRef, albumListRef, albumSpaceRef, { threshold: 24, measureKey: String(!hasHero && categoryId === 'album' && rootOptions.titleOnly) })
   const renderedAlbums = useMemo(() => visibleAlbums.slice(albumWindow.first, albumWindow.end), [visibleAlbums, albumWindow.first, albumWindow.end])
   const scrollToAlbum = (index: number) => {
     if (panelRef.current && albumSpaceRef.current) panelRef.current.scrollTop += albumSpaceRef.current.getBoundingClientRect().top - panelRef.current.getBoundingClientRect().top + Math.floor(index / albumWindow.columns) * albumWindow.stride
@@ -346,6 +358,10 @@ function AlbumScene({ albums: rootEntries, categoryId = 'album', playlist, allSo
     controllerEnabled: present && (!dock || dock.activeRouteKey === `category:${categoryId}`), actionsPassed,
     rowSelector: '.album-song-slot' })
   const songWindow = useAllSongsRenderWindow(visibleSongs.length, layout, panelRef, songsRef, spaceRef, loading)
+  const layoutWindowsReady = detail ? (!songWindow.enabled || songWindow.measured) : (!albumWindow.enabled || albumWindow.measured)
+  useLayoutEffect(() => {
+    if (layoutWindowsReady) flushTransition()
+  }, [layout.level, layoutWindowsReady, flushTransition])
   const renderedSongs = useMemo(() => visibleSongs.slice(songWindow.first, songWindow.end), [visibleSongs, songWindow.first, songWindow.end])
   const jumpToSongIndex = (key: string, index: number | undefined) => {
     const panel = panelRef.current
@@ -353,18 +369,16 @@ function AlbumScene({ albums: rootEntries, categoryId = 'album', playlist, allSo
     if (key === 'top') { panel.scrollTop = 0; return }
     if (index === undefined) return
     if (songWindow.enabled && spaceRef.current) {
-      panel.scrollTop += spaceRef.current.getBoundingClientRect().top - panel.getBoundingClientRect().top + Math.floor(index / layout.columns) * songWindow.stride
+      panel.scrollTop += spaceRef.current.getBoundingClientRect().top - panel.getBoundingClientRect().top + Math.floor(index / songWindow.columns) * songWindow.stride
       return
     }
     const row = songsRef.current?.children.item(index)
     if (row) panel.scrollTop += row.getBoundingClientRect().top - panel.getBoundingClientRect().top - 8
   }
   const heroCover = hasHero ? album?.coverSong : undefined
-  // The hero's tier is measured after commit (never during render: reading a ref while
-  // rendering would neither re-render on resize nor satisfy the React rules). Offscreen drops
-  // it to the cheap lane, which changes the item identity and therefore re-fetches — the
-  // plan's exit downgrade (§7.4 (c)).
-  const heroTier = useHeroTier(hasHero && !heroOffscreen)
+  // The single hero stays warm while scrolling within this detail. Only an
+  // exiting panel withdraws demand.
+  const heroTier = useHeroTier(present && hasHero)
   const heroCoverItem = useMemo(
     () => hasHero && album ? collectionCover(album, heroPrefix, heroTier) : undefined,
     [hasHero, album, heroPrefix, heroTier],
@@ -380,13 +394,21 @@ function AlbumScene({ albums: rootEntries, categoryId = 'album', playlist, allSo
     () => hasHero && album ? collectionCover(album, heroPrefix) : undefined,
     [hasHero, album, heroPrefix],
   )
+  const showAllSongsTile = genreOverview || yearOverview || artistOverview
   useAllSongsCoverLease(store, heroCoverItem?.key)
+  useAllSongsCoverLease(store, showAllSongsTile ? heroThumbItem?.key : undefined)
   useAllSongsCoverLease(store, present ? undefined : departureCover)
-  const coverItems = useMemo(() => uniqueCovers([...(heroCoverItem ? [heroCoverItem] : []),
-    ...(layout.showArtwork ? detail ? visibleSongs : [...entryCovers.values()] : [])]), [heroCoverItem, detail, visibleSongs, entryCovers, layout.showArtwork])
-  const renderedCovers = useMemo(() => uniqueCovers([...(heroCoverItem ? [heroCoverItem] : []),
-    ...(layout.showArtwork ? detail ? renderedSongs : renderedAlbums.flatMap(item => entryCovers.get(item.key) ?? []) : [])]), [heroCoverItem, detail, layout.showArtwork, renderedSongs, renderedAlbums, entryCovers])
-  useAllSongsWindow(coverItems, panelRef, panelRef, present, loading, store, 8, renderedCovers)
+  const coverItems = useMemo(() => uniqueCovers([
+    ...(heroCoverItem ? [heroCoverItem] : []),
+    ...(showAllSongsTile && heroThumbItem ? [heroThumbItem] : []),
+    ...(detail ? visibleSongs : [...entryCovers.values()]),
+  ]), [heroCoverItem, showAllSongsTile, heroThumbItem, detail, visibleSongs, entryCovers])
+  const renderedCovers = useMemo(() => uniqueCovers([
+    ...(heroCoverItem ? [heroCoverItem] : []),
+    ...(showAllSongsTile && heroThumbItem ? [heroThumbItem] : []),
+    ...(layout.showArtwork ? detail ? renderedSongs : renderedAlbums.flatMap(item => entryCovers.get(item.key) ?? []) : []),
+  ]), [heroCoverItem, showAllSongsTile, heroThumbItem, detail, layout.showArtwork, renderedSongs, renderedAlbums, entryCovers])
+  useAllSongsWindow(coverItems, panelRef, panelRef, present, loading, store, layout.showArtwork ? 8 : 0, renderedCovers)
   const { sectionControls } = useCollectionDetailPresence(chrome.offscreenReturn, returnTransition, undefined, hasHero)
   useEffect(() => {
     if (!present || loading || library.isFolderRestorePending || library.isFolderRescanPending || library.isImportPending) return
@@ -417,10 +439,16 @@ function AlbumScene({ albums: rootEntries, categoryId = 'album', playlist, allSo
   const goUp = () => genreMode ? changeGenreLocation?.(genreLocation && genreLocation.view !== 'albums' ? { genreKey: genreLocation.genreKey, view: 'albums' } : null) : yearMode ? changeYearLocation?.(yearLocation && yearLocation.view !== 'albums' ? { year: yearLocation.year, view: 'albums' } : null) : artistMode ? changeArtistLocation?.(artistLocation && artistLocation.view !== 'albums' ? { artistKey: artistLocation.artistKey, view: 'albums' } : null) : detail ? library.onAlbumLocationChange?.(null) : library.onOpenOverview?.()
   const goBack = () => genreRoot || yearRoot || artistRoot ? library.onOpenOverview?.() : goUp()
   const openEntry = (entry: AlbumEntry) => genreMode ? changeGenreLocation?.(genreRoot ? { genreKey: entry.key, view: 'albums' } : { genreKey: genreLocation!.genreKey, view: 'album', albumKey: entry.key }) : yearMode ? changeYearLocation?.(yearRoot ? { year: entry.year, view: 'albums' } : { year: yearLocation!.year, view: 'album', albumKey: entry.key }) : artistMode ? changeArtistLocation?.(artistRoot ? { artistKey: entry.key, view: 'albums' } : { artistKey: artistLocation!.artistKey, view: 'album', albumKey: entry.key }) : library.onAlbumLocationChange?.(entry.key)
-  const toggleSelect = (key: string) => setSelected(previous => { const next = new Set(previous); if (next.has(key)) next.delete(key); else next.add(key); return next })
-  const enterSelectMode = (key: string) => { setSelectMode(true); setSelected(previous => new Set(previous).add(key)) }
-  const selectableKeys = detail ? visibleSongs.map(item => item.key) : visibleAlbums.map(item => item.key)
-  const selectedSongKeys = uniqueArtistSongs(detail ? songs.filter(item => selected.has(item.key)) : orderedAlbums.filter(item => selected.has(item.key)).flatMap(item => item.songs)).map(item => item.key)
+  const toggleSelect = useCallback((key: string) => setSelected(previous => { const next = new Set(previous); if (next.has(key)) next.delete(key); else next.add(key); return next }), [])
+  const enterSelectMode = useCallback((key: string) => { setSelectMode(true); setSelected(previous => new Set(previous).add(key)) }, [])
+  const selectableKeys = useMemo(
+    () => detail ? visibleSongs.map(item => item.key) : visibleAlbums.map(item => item.key),
+    [detail, visibleSongs, visibleAlbums],
+  )
+  const selectedSongKeys = useMemo(() => {
+    if (selected.size === 0) return []
+    return uniqueArtistSongs(detail ? songs.filter(item => selected.has(item.key)) : orderedAlbums.filter(item => selected.has(item.key)).flatMap(item => item.songs)).map(item => item.key)
+  }, [selected, detail, songs, orderedAlbums])
   useLibraryDockBinding(`category:${categoryId}`, {
     searchOpen: showSearch, onSearchToggle: toggleSearch,
     controllerOffsetY: controllerMotion.offsetY, controllerHidden: selectionEnabled && selectMode ? false : controllerMotion.hidden,
@@ -454,8 +482,75 @@ function AlbumScene({ albums: rootEntries, categoryId = 'album', playlist, allSo
   const play = (key?: string) => {
     const entries = key ? visibleSongs.filter(item => item.available) : candidates
     const target = key ? entries.find(item => item.key === key) : entries[0]
-    if (target && !loading && !playlist.isOpenAudioDisabled) library.onPlaySong?.(target.scope, target.trackId, entries.map(({ scope, trackId }) => ({ scope, trackId })))
+    if (!target || loading || playlist.isOpenAudioDisabled) return
+    let categoryContext: PlaybackCategoryContext | undefined
+    const isCollectionLevel = artistSongs || artistOverview || genreSongs || genreOverview || yearSongs || yearOverview
+    const activeCategory = isCollectionLevel
+      ? (genreMode ? currentGenre : yearMode ? currentYear : currentArtist)
+      : album
+    if ((detail || isCollectionLevel) && activeCategory && !query.trim() && !(selectionEnabled && selectMode)) {
+      if (!isCollectionLevel && (artistMode || genreMode || yearMode)) {
+        const activeParent = genreMode ? currentGenre : yearMode ? currentYear : currentArtist
+        const sortedRoots = sortCollectionRoot(rootEntries, categoryId, rootOptions)
+        const categories = sortedRoots.flatMap(parent => {
+          const childAlbums = genreMode
+            ? sortGenreAlbums(genreAlbums(parent), genreSort)
+            : yearMode
+            ? sortYearAlbums(yearAlbums(allAlbums, parent.year), { field: 'name', direction: 'asc' })
+            : artistAlbums(parent)
+          return childAlbums.map(childAlbum => {
+            const key = `${parent.key}\u0000${childAlbum.key}`
+            const isCurrentSlice = Boolean(activeParent && parent.key === activeParent.key && childAlbum.key === activeCategory.key)
+            const baseSongs = isCurrentSlice
+              ? entries
+              : (() => {
+                  const available = uniqueArtistSongs(childAlbum.songs).filter(item => item.available)
+                  return genreMode
+                    ? sortGenreSongs(available, genreSort)
+                    : yearMode
+                    ? sortYearSongs(available, { field: 'title', direction: 'asc' })
+                    : available
+                })()
+            return {
+              key,
+              name: childAlbum.name,
+              groupKey: parent.key,
+              selection: { kind: 'all-songs' as const, entries: baseSongs.map(({ scope, trackId }) => ({ scope, trackId })) },
+            }
+          })
+        }).filter(slice => slice.selection.entries.length > 0)
+        const currentCategoryKey = activeParent ? `${activeParent.key}\u0000${activeCategory.key}` : ''
+        if (categories.length >= 2 && categories.some(slice => slice.key === currentCategoryKey)) {
+          categoryContext = { categories, currentCategoryKey }
+        }
+      } else {
+        const siblingList = sortCollectionRoot(rootEntries, categoryId, rootOptions)
+        const categories = siblingList.map(entry => {
+          const sliceEntries = (entry.key === activeCategory.key ? entries : uniqueArtistSongs(entry.songs).filter(item => item.available))
+            .map(({ scope, trackId }) => ({ scope, trackId }))
+          return { key: entry.key, name: entry.name, selection: { kind: 'all-songs' as const, entries: sliceEntries } }
+        }).filter(slice => slice.selection.entries.length > 0)
+        if (categories.length >= 2 && categories.some(slice => slice.key === activeCategory.key)) {
+          categoryContext = { categories, currentCategoryKey: activeCategory.key }
+        }
+      }
+    }
+    library.onPlaySong?.(target.scope, target.trackId, entries.map(({ scope, trackId }) => ({ scope, trackId })), undefined, undefined, categoryContext)
   }
+  const playRef = useRef(play)
+  useLayoutEffect(() => { playRef.current = play })
+  const handlePlaySong = useCallback((key: string) => { playRef.current(key) }, [])
+  const activateAlbumRef = useRef<(entry: AlbumEntry) => void>(() => {})
+  useLayoutEffect(() => {
+    activateAlbumRef.current = (entry: AlbumEntry) => {
+      if (selectMode) toggleSelect(entry.key)
+      else {
+        setDepartureCover(entryCovers.get(entry.key)?.key)
+        openEntry(entry)
+      }
+    }
+  })
+  const handleActivateAlbum = useCallback((entry: AlbumEntry) => { activateAlbumRef.current(entry) }, [])
   const toggleSelection = () => { setSelectMode(!selectMode); setSelected(new Set()) }
   const renderMore = (rootToolbar = false) => <LibraryRootMenu categoryId={categoryId} library={library} rootToolbar={rootToolbar} onListOptions={trigger => { optionsTrigger.current = trigger; setOptionsOpen(true) }} />
   const menuCategoryId = categoryId
@@ -469,7 +564,10 @@ function AlbumScene({ albums: rootEntries, categoryId = 'album', playlist, allSo
     { label: menuPinned ? '取消侧栏置顶' : '在侧栏置顶', icon: pinIcon, disabled: !library.onToggleCategoryPin, pressed: menuPinned, onSelect: () => library.onToggleCategoryPin?.(menuCategoryId) },
     { label: '列表选项', icon: listOptionsIcon, flip: true, onSelect: genreMode ? () => setOptionsOpen(true) : undefined, description: '此分类的列表选项尚未接入，后续可在这里调整列表显示。' },
   ]
-  const menuSongs = genreMode ? genreOverview ? uniqueArtistSongs(albums.flatMap(item => item.songs)) : songs : yearMode ? yearOverview ? uniqueArtistSongs(albums.flatMap(item => item.songs)) : songs : artistMode ? currentArtist?.songs ?? EMPTY : songs
+  const menuSongs = useMemo(
+    () => genreMode ? genreOverview ? uniqueArtistSongs(albums.flatMap(item => item.songs)) : songs : yearMode ? yearOverview ? uniqueArtistSongs(albums.flatMap(item => item.songs)) : songs : artistMode ? currentArtist?.songs ?? EMPTY : songs,
+    [genreMode, genreOverview, yearMode, yearOverview, artistMode, albums, currentArtist?.songs, songs],
+  )
   const heroMore = hasHero ? <PlaylistHeroMoreMenu contextLabel={categoryLabel} title={genreMode ? albumDetail ? album?.name ?? '未知专辑' : currentGenre?.name ?? '未知流派' : yearMode ? albumDetail ? album?.name ?? '未知专辑' : currentYear?.name ?? '未知年份' : artistMode ? currentArtist?.name ?? `未知${categoryLabel}` : album?.name ?? '未知专辑'}
     count={menuSongs.length} totalClock={clock(menuSongs) ?? '读取中'} actions={artistMenuActions}
     artwork={<ArtistMenuArtwork item={artistMode ? artistCoverItem : heroThumbItem} store={store} />} /> : renderMore()
@@ -514,8 +612,8 @@ function AlbumScene({ albums: rootEntries, categoryId = 'album', playlist, allSo
         {showSearch ? <motion.div className="playlist-management-search" variants={navigationMotion.chrome} initial={atomicOverview ? 'initial' : false} animate="animate" exit={atomicOverview ? 'exit' : 'animate'} transition={navigationMotion.transition}><Input ref={searchRef} type="search" aria-label={`搜索${categoryLabel}和歌曲`} placeholder={detail ? '搜索集合中的歌曲' : genreRoot ? '搜索流派' : artistRoot ? `搜索${categoryLabel}` : '搜索专辑或专辑作者'} value={query} onChange={event => setQuery(event.target.value)} onKeyDown={event => { if (event.key === 'Escape') { setQuery(''); setSearchOpen(false); setDismissedRequest(searchRequestId) } }} /></motion.div> : null}
         <span className="sr-only" role="status">{announcement}</span>
         {detail && selectMode && !selectionEnabled ? <p className="folder-selection-status" role="status">已选择 {selected.size} 项</p> : null}
-        {genreOverview ? <Button variant="ghost" className="artist-all-songs genre-all-songs" disabled={loading || selectMode} onClick={() => changeGenreLocation?.({ genreKey: genreLocation!.genreKey, view: 'songs' })}><span className="artist-all-songs-cover" aria-hidden="true"><AlbumCover song={heroThumbItem} store={store} /></span><span className="artist-all-songs-copy"><span className="artist-all-songs-title">所有流派歌曲</span><span className="artist-song-count">{currentGenre?.songs.length ?? 0} 首歌曲</span></span></Button> : null}
-        {yearOverview ? <Button variant="ghost" className="artist-all-songs year-all-songs" disabled={loading || selectMode} onClick={() => changeYearLocation?.({ year: yearLocation!.year, view: 'songs' })}><span className="artist-all-songs-cover" aria-hidden="true"><AlbumCover song={heroThumbItem} store={store} /></span><span className="artist-all-songs-copy"><span className="artist-all-songs-title">所有年份歌曲</span><span className="artist-song-count">{currentYear?.songs.length ?? 0} 首歌曲</span></span></Button> : null}
+        {genreOverview ? <Button variant="ghost" className="artist-all-songs genre-all-songs" data-song-key={heroCover?.key} data-cover-key={heroThumbItem?.key} disabled={loading || selectMode} onClick={() => changeGenreLocation?.({ genreKey: genreLocation!.genreKey, view: 'songs' })}><span className="artist-all-songs-cover" aria-hidden="true"><AlbumCover song={heroThumbItem} store={store} /></span><span className="artist-all-songs-copy"><span className="artist-all-songs-title">所有流派歌曲</span><span className="artist-song-count">{currentGenre?.songs.length ?? 0} 首歌曲</span></span></Button> : null}
+        {yearOverview ? <Button variant="ghost" className="artist-all-songs year-all-songs" data-song-key={heroCover?.key} data-cover-key={heroThumbItem?.key} disabled={loading || selectMode} onClick={() => changeYearLocation?.({ year: yearLocation!.year, view: 'songs' })}><span className="artist-all-songs-cover" aria-hidden="true"><AlbumCover song={heroThumbItem} store={store} /></span><span className="artist-all-songs-copy"><span className="artist-all-songs-title">所有年份歌曲</span><span className="artist-song-count">{currentYear?.songs.length ?? 0} 首歌曲</span></span></Button> : null}
         {artistOverview ? <Button variant="ghost" className="artist-all-songs" data-song-key={heroCover?.key} data-cover-key={heroThumbItem?.key} disabled={loading || selectMode}
           onClick={() => changeArtistLocation?.({ artistKey: artistLocation!.artistKey, view: 'songs' })}>
           <span className="artist-all-songs-cover" aria-hidden="true"><AlbumCover song={heroThumbItem} store={store} artist /></span>
@@ -534,7 +632,7 @@ function AlbumScene({ albums: rootEntries, categoryId = 'album', playlist, allSo
           }} className="folder-directory-list album-list" aria-label={`${listLabel}列表`} data-folder-flow={folderLayout.flow} data-folder-level={layout.level} style={{ ...cardGridStyle, ...albumWindow.gridStyle }}>
             {renderedAlbums.map(item => <motion.div key={item.key} style={{ minWidth: 0, transformOrigin: 'left top' }} variants={navigationMotion.cover}
               initial={atomicOverview ? 'initial' : false} animate="animate" exit={atomicOverview ? 'exit' : 'animate'} transition={navigationMotion.transition}><AlbumCard album={item} coverItem={entryCovers.get(item.key)!} store={store} level={layout.level} sharedProjection={sharedProjection} projectionKey={projectionKey} transition={returnTransition} selected={selected.has(item.key)} selectMode={selectMode}
-              genre={genreRoot} year={yearRoot} artist={artistRoot} titleOnly={!hasHero && categoryId === 'album' && rootOptions.titleOnly} categoryLabel={categoryLabel} identityPrefix={identityPrefix} onEnterSelectMode={selectionEnabled ? enterSelectMode : undefined} onActivate={() => { if (selectMode) toggleSelect(item.key); else { setDepartureCover(entryCovers.get(item.key)?.key); openEntry(item) } }} /></motion.div>)}
+              genre={genreRoot} year={yearRoot} artist={artistRoot} titleOnly={!hasHero && categoryId === 'album' && rootOptions.titleOnly} categoryLabel={categoryLabel} identityPrefix={identityPrefix} onEnterSelectMode={selectionEnabled ? enterSelectMode : undefined} onActivate={handleActivateAlbum} /></motion.div>)}
           </div></div> : <div ref={spaceRef} className={genreMode || yearMode ? 'album-song-space' : undefined} style={songWindow.spaceStyle}>
             <div ref={songsRef} className="playlist-grid folder-songs album-songs" data-layout-level={layout.level} data-layout-flow={layout.flow} data-layout-columns={layout.columns} style={{ ...layout.style, ...songWindow.gridStyle }} onKeyDown={event => {
               if (!songWindow.enabled || event.key !== 'Tab') return
@@ -544,8 +642,8 @@ function AlbumScene({ albums: rootEntries, categoryId = 'album', playlist, allSo
               while (next >= 0 && next < visibleSongs.length && !selectMode && (!visibleSongs[next].available || playlist.isOpenAudioDisabled)) next += event.shiftKey ? -1 : 1
               if (next < 0 || next >= visibleSongs.length || next >= songWindow.first && next < songWindow.end || !panelRef.current || !spaceRef.current) return
               event.preventDefault(); pendingFocus.current = visibleSongs[next].key
-              panelRef.current.scrollTop += spaceRef.current.getBoundingClientRect().top - panelRef.current.getBoundingClientRect().top + Math.floor(next / layout.columns) * songWindow.stride
-            }}>{renderedSongs.map(item => <div key={item.key} className="folder-song-slot album-song-slot" data-collection-key={item.key}><AlbumSong item={item} store={store} playlist={playlist} selected={selected.has(item.key)} selectMode={selectMode} artworkVisible={layout.showArtwork} onSelect={toggleSelect} onPlay={play} onEnterSelectMode={selectionEnabled ? enterSelectMode : undefined} /></div>)}</div>
+              panelRef.current.scrollTop += spaceRef.current.getBoundingClientRect().top - panelRef.current.getBoundingClientRect().top + Math.floor(next / songWindow.columns) * songWindow.stride
+            }}>{renderedSongs.map(item => <div key={item.key} className="folder-song-slot album-song-slot" data-collection-key={item.key}><AlbumSong item={item} store={store} current={playlist.currentTrackId === item.trackId} canActivate={!playlist.isOpenAudioDisabled} selected={selected.has(item.key)} selectMode={selectMode} artworkVisible={layout.showArtwork} showExtendedMetadata={layout.flow !== 'tile'} onSelect={toggleSelect} onPlay={handlePlaySong} onEnterSelectMode={selectionEnabled ? enterSelectMode : undefined} /></div>)}</div>
           </div>}
         {!loading && (detail ? !visibleSongs.length : !visibleAlbums.length) ? <MotionEmpty className="playlist-management-empty" variants={navigationMotion.chrome} initial={atomicOverview ? 'initial' : false} animate="animate" exit={atomicOverview ? 'exit' : 'animate'} transition={navigationMotion.transition}><EmptyHeader><EmptyTitle>{query ? `没有匹配的${artistRoot || genreRoot || yearRoot ? categoryLabel : detail ? '歌曲' : '专辑'}` : detail ? '集合中没有歌曲' : `暂无${categoryLabel}`}</EmptyTitle><EmptyDescription>{query ? '尝试其他名称，或清空搜索。' : `选择音乐文件夹后，按歌曲的${categoryLabel}标签浏览。`}</EmptyDescription></EmptyHeader>{!detail && !query ? <Button onClick={library.onSelectFolders} disabled={library.isImportPending || library.isFolderRestorePending}>选择文件夹</Button> : null}</MotionEmpty> : null}
       </div>

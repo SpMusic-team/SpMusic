@@ -15,6 +15,7 @@ async function loadTestModule(url) {
 }
 
 const readiness = await loadTestModule(new URL('../model/playlistCoverReadiness.ts', import.meta.url))
+const scrollReadiness = await loadTestModule(new URL('../model/playlistScrollReadiness.ts', import.meta.url))
 
 async function harness(count = 100, prepareItems = (items) => items) {
   const effects = []
@@ -53,7 +54,7 @@ async function harness(count = 100, prepareItems = (items) => items) {
   const nodeFor = (item, index) => {
     let node = nodes.get(item.key)
     if (!node) {
-      node = { dataset: { songKey: item.key }, index, isConnected: true,
+      node = { dataset: { songKey: item.key }, index, isConnected: true, offsetHeight: 80,
         get offsetTop() { return Math.floor(node.index / 2) * 80 },
         getBoundingClientRect: () => {
           const top = Math.floor(node.index / 2) * 80 - panel.scrollTop
@@ -73,6 +74,7 @@ async function harness(count = 100, prepareItems = (items) => items) {
   }
   globalThis.__allSongsWindowTest = {
     ...readiness,
+    ...scrollReadiness,
     ...orderExports,
     window: coverEvents,
     useRef: value => refs[refIndex++] ?? (refs[refIndex - 1] = { current: value }),
@@ -115,8 +117,9 @@ async function harness(count = 100, prepareItems = (items) => items) {
     },
     releasePlaylistCoverUrl: url => { if (url?.startsWith('blob:')) revoked.push(url) },
     IntersectionObserver: class {
-      constructor(callback) { observer = callback }
+      constructor(callback) { observer = entries => callback(entries, this) }
       observe() {}
+      unobserve() {}
       disconnect() {}
     },
     ResizeObserver: class { observe() {} disconnect() {} },
@@ -127,7 +130,7 @@ async function harness(count = 100, prepareItems = (items) => items) {
     compilerOptions: { target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext },
   }).outputText
   const imports = compiled.match(/^import .+;$/gm)
-  assert.equal(imports.length, source.includes('orderPlaylistArtworkRows') ? 8 : 7, 'all runtime boundaries are explicitly supplied, including the real ordering helper')
+  assert.equal(imports.length, 9, 'all runtime boundaries are explicitly supplied, including ordering and scroll readiness')
   const bindings = Object.keys(globalThis.__allSongsWindowTest).join(', ')
   const patched = `const { ${bindings} } = globalThis.__allSongsWindowTest;\n${compiled.replace(/^import .+;$/gm, '')}\n//# sourceURL=useAllSongsWindow.test-module.mjs`
   const module = await import(`data:text/javascript;base64,${Buffer.from(patched).toString('base64')}#${Math.random()}`)

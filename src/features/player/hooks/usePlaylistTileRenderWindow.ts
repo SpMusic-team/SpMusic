@@ -1,6 +1,7 @@
 import { flushSync } from 'react-dom'
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import type { PlaylistTrackItemViewModel } from '../model/playerUiViewModel'
+import { playlistReadyMargin } from '../model/playlistScrollReadiness'
 
 type Geometry = { columns: number; gap: number; heights: readonly number[] }
 type Viewport = { first: number; end: number }
@@ -61,7 +62,7 @@ function rowOffsets(shapes: string, geometry: Geometry) {
   for (let start = 0; start < shapes.length; start += geometry.columns) {
     let height = 0
     for (let index = start; index < Math.min(shapes.length, start + geometry.columns); index += 1) {
-      height = Math.max(height, geometry.heights[Number(shapes[index])])
+      height = Math.max(height, geometry.heights[Number(shapes[index])] ?? geometry.heights[0])
     }
     offsets.push(offsets[offsets.length - 1] + height + geometry.gap)
   }
@@ -114,7 +115,10 @@ export function usePlaylistTileRenderWindow(options: Options) {
   useLayoutEffect(() => { committedViewport.current = viewport }, [viewport])
   const [focusedId, setFocusedId] = useState<string>()
   const pendingFocus = useRef<string>(undefined)
-  const geometry = enabled && measurement?.appearance === appearance && measurement.level === level ? measurement.geometry : undefined
+  const isCurrentMeasurement = Boolean(enabled && measurement?.appearance === appearance && measurement.level === level)
+  const geometry = enabled && measurement?.geometry.columns ? measurement.geometry : undefined
+  const geometryRef = useRef(geometry)
+  useLayoutEffect(() => { geometryRef.current = geometry }, [geometry])
   // Cover rows have an explicit track height. Compact text fits within the
   // layout's minimum height because title, format and stream labels never wrap.
   const shapes = useMemo(() => {
@@ -125,6 +129,11 @@ export function usePlaylistTileRenderWindow(options: Options) {
   const indexById = useMemo(() => enabled ? new Map(tracks.map((track, index) => [track.id, index])) : new Map<string, number>(), [enabled, tracks])
   const latestOffsets = useRef(offsets)
   useLayoutEffect(() => { latestOffsets.current = offsets }, [offsets])
+  const shapesRef = useRef(shapes)
+  useLayoutEffect(() => { shapesRef.current = shapes }, [shapes])
+  const lastSizeRef = useRef<{ panelW: number; panelH: number; gridW: number }>({ panelW: -1, panelH: -1, gridW: -1 })
+  const measureRef = useRef<() => void>(() => {})
+  const refreshRef = useRef<(synchronous?: boolean, viewports?: number) => void>(() => {})
 
   const refresh = useCallback((synchronous = false, viewports = 1) => {
     const panel = panelRef.current
@@ -133,8 +142,9 @@ export function usePlaylistTileRenderWindow(options: Options) {
     if (!panel || !grid || !currentOffsets) return
     const top = -gridTop(panel, grid)
     const height = panel.clientHeight
-    const first = Math.max(0, rowAfter(currentOffsets, top - height * viewports) - 1)
-    const end = rowAfter(currentOffsets, top + height * (viewports + 1))
+    const margin = playlistReadyMargin(height * viewports, Math.max(...(geometryRef.current?.heights ?? [0])) + (geometryRef.current?.gap ?? 0))
+    const first = Math.max(0, rowAfter(currentOffsets, top - margin) - 1)
+    const end = rowAfter(currentOffsets, top + height + margin)
     if (synchronous) {
       const committed = committedViewport.current
       if (committed.first === first && committed.end === end) return
@@ -145,25 +155,45 @@ export function usePlaylistTileRenderWindow(options: Options) {
     }
     setViewport(previous => previous.first === first && previous.end === end ? previous : { first, end })
   }, [panelRef, gridRef])
-  const prepareLayoutSnapshot = () => {
-    if (!enabled || !present || !offsets) return
-    // FLIP captures source cards up to two viewport heights on each side.
-    refresh(true, 2)
-    return () => refresh()
-  }
   const measure = useCallback(() => {
+    const panel = panelRef.current
     const grid = gridRef.current
     if (!grid) return
+    if (panel) lastSizeRef.current = { panelW: panel.clientWidth, panelH: panel.clientHeight, gridW: grid.clientWidth }
     const next = readGeometry(grid, fixedCardHeight ? 1 : TILE_HEIGHT_SAMPLES.length)
     setMeasurement(previous => previous?.level === level && previous.appearance === appearance && previous.geometry.columns === next.columns
       && previous.geometry.gap === next.gap && next.heights.every((height, index) => height === previous.geometry.heights[index])
       ? previous : { appearance, level, geometry: next })
-  }, [appearance, fixedCardHeight, gridRef, level])
+    if (panel && next.columns > 0) {
+      const nextOffsets = rowOffsets(shapesRef.current, next)
+      latestOffsets.current = nextOffsets
+      geometryRef.current = next
+      const top = -gridTop(panel, grid)
+      const height = panel.clientHeight
+      const totalHeight = nextOffsets.length > 1 ? nextOffsets[nextOffsets.length - 1] - next.gap : 0
+      const clampedTop = Math.max(0, Math.min(top, Math.max(0, totalHeight - height)))
+      const margin = playlistReadyMargin(height, Math.max(...next.heights) + next.gap)
+      const first = Math.max(0, rowAfter(nextOffsets, clampedTop - margin) - 1)
+      const end = rowAfter(nextOffsets, clampedTop + height + margin)
+      setViewport(previous => previous.first === first && previous.end === end ? previous : { first, end })
+    }
+  }, [appearance, fixedCardHeight, gridRef, level, panelRef])
+  useLayoutEffect(() => {
+    measureRef.current = measure
+    refreshRef.current = refresh
+  }, [measure, refresh])
+  useLayoutEffect(() => {
+    if (!enabled || !present) {
+      lastSizeRef.current = { panelW: -1, panelH: -1, gridW: -1 }
+      return
+    }
+    measure()
+  }, [enabled, present, measure])
   useLayoutEffect(() => {
     const panel = panelRef.current
     const grid = gridRef.current
     if (!enabled || !present || !panel || !grid) return
-    const onScroll = () => refresh(true)
+    const onScroll = () => refreshRef.current(true)
     const onFocusIn = (event: FocusEvent) => {
       const target = event.target instanceof HTMLElement ? event.target : null
       setFocusedId(target?.dataset.playlistTrackId)
@@ -171,23 +201,29 @@ export function usePlaylistTileRenderWindow(options: Options) {
     const onFocusOut = (event: FocusEvent) => {
       if (!(event.relatedTarget instanceof Node) || !grid.contains(event.relatedTarget)) setFocusedId(undefined)
     }
-    measure()
-    const observer = new ResizeObserver(() => { measure(); refresh() })
+    const onResize = () => {
+      const last = lastSizeRef.current
+      if (panel.clientWidth === last.panelW && panel.clientHeight === last.panelH && grid.clientWidth === last.gridW) return
+      measureRef.current()
+      refreshRef.current()
+    }
+    const onFontLoad = () => measureRef.current()
+    const observer = new ResizeObserver(onResize)
     observer.observe(panel)
     observer.observe(grid)
     panel.addEventListener('scroll', onScroll, { passive: true })
     grid.addEventListener('focusin', onFocusIn)
     grid.addEventListener('focusout', onFocusOut)
     if (document.activeElement instanceof HTMLElement && grid.contains(document.activeElement)) setFocusedId(document.activeElement.dataset.playlistTrackId)
-    document.fonts.addEventListener('loadingdone', measure)
+    document.fonts.addEventListener('loadingdone', onFontLoad)
     return () => {
       observer.disconnect()
       panel.removeEventListener('scroll', onScroll)
       grid.removeEventListener('focusin', onFocusIn)
       grid.removeEventListener('focusout', onFocusOut)
-      document.fonts.removeEventListener('loadingdone', measure)
+      document.fonts.removeEventListener('loadingdone', onFontLoad)
     }
-  }, [enabled, present, gridRef, panelRef, measure, refresh])
+  }, [enabled, present, gridRef, panelRef])
   // Track/filter changes can relocate the grid without resizing the panel.
   useLayoutEffect(() => { if (enabled && present) refresh() }, [enabled, present, offsets, trackIdsKey, refresh])
   const focusedIndex = focusedId === undefined ? -1 : indexById.get(focusedId) ?? -1
@@ -227,7 +263,7 @@ export function usePlaylistTileRenderWindow(options: Options) {
     return true
   }
   return {
-    windows, spacerHeight, indexById, moveToIndex, focusIndex, refresh, prepareLayoutSnapshot,
-    bounded: Boolean(offsets), measuring: enabled && geometry === undefined,
+    windows, spacerHeight, indexById, moveToIndex, focusIndex, refresh,
+    bounded: Boolean(offsets && isCurrentMeasurement), measuring: enabled && !isCurrentMeasurement,
   }
 }

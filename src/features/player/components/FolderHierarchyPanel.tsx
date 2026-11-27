@@ -13,7 +13,7 @@ import { FolderHierarchyRootMenu } from './FolderHierarchyRootMenu'
 import { FOLDER_CARD_LAYOUTS } from '../model/folderCardLayouts'
 import { CollectionManagementHeader } from './CollectionManagementHeader'
 import { useCollectionManagementChrome } from '../hooks/useCollectionManagementChrome'
-import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react'
+import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react'
 import { AnimatePresence, motion, useIsPresent } from 'motion/react'
 import { CollectionReturnIcon } from './CollectionReturnIcon'
 import { Button } from '@/components/ui/button'
@@ -32,12 +32,14 @@ import { PlaylistActionButtons } from './PlaylistActionButtons'
 import { getShuffleModePresentation } from './playbackModePresentation'
 import { useCollectionLayout } from '../hooks/useCollectionLayout'
 import { useAllSongsRenderWindow } from '../hooks/useAllSongsRenderWindow'
+import { useAlbumRenderWindow } from '../hooks/useAlbumRenderWindow'
 import { folderCoverRevisions, useAllSongsCoverPresentation, useCollectionCoverPresentation, useAllSongsCoverLease, useAllSongsWindow, type AllSongsCoverStore, type AllSongsCoverItem, type TrackCandidatesCoverItem } from '../hooks/useAllSongsWindow'
 import { reportCoverPresentation } from '../model/playlistCoverReadiness'
 import { flatFolderEntries, folderNavigationKey, folderEntries, folderRootSongs, folderName, folderPath, insideFolder, parentFolder, type FolderHierarchyEntry } from '../model/folderHierarchy'
 import { FLAT_FOLDER_SORT_OPTIONS, readFolderRootListOptions, sortFlatFolderEntries, writeFolderRootListOptions, type FolderRootListOptions } from '../model/folderRootListOptions'
 import { PLAYLIST_SONG_LAYOUTS } from '../model/playlistSongLayouts'
 import { mediaLibraryCategories, type MediaLibraryCategoryId } from '../model/mediaLibraryCategories'
+import type { PlaybackCategoryContext } from '../model/playbackQueue'
 import type { AllSongsItem, PlayerPlaylistViewModel } from '../model/playerUiViewModel'
 import type { PlaylistControllerMode } from '../model/playlistControllerMode'
 import type { PlayerTimelineViewModel } from '../model/playerUiViewModel'
@@ -61,7 +63,7 @@ function flatFolderCover(directoryPath: string, songs: readonly AllSongsItem[], 
   return { kind: 'track-candidates', key,
     candidates: songs.map(({ key, trackId, sourcePath, available, artworkRevision }) => ({ key, trackId, sourcePath, available, artworkRevision })),
     available: songs.some(song => song.available),
-    ...(heroEdge === undefined ? {} : { heroEdge }) }
+    ...(heroEdge === undefined ? { fairCandidateSearch: true } : { heroEdge }) }
 }
 const defaultFlatDetailLevel = () => 0
 const defaultRootLevel = () => 4
@@ -83,15 +85,16 @@ function Cover({ item, store, hero = false }: { item?: AllSongsCoverItem; store:
     onError={event => reportCoverPresentation(cover.token, event.currentTarget, 'failed')} /> : <img className="folder-cover-placeholder" src={folderIcon} alt="" />
 }
 
-function Song({ item, store, playlist, selectMode, selected, artworkVisible, showExtendedMetadata, onSelect, onPlay, onEnterSelectMode }: { item: AllSongsItem; store: AllSongsCoverStore; playlist: PlayerPlaylistViewModel; selectMode: boolean; selected: boolean; artworkVisible: boolean; showExtendedMetadata: boolean; onSelect: (key: string) => void; onPlay: (key: string) => void; onEnterSelectMode: (key: string) => void }) {
+const Song = memo(function Song({ item, store, current, canActivate, selectMode, selected, artworkVisible, showExtendedMetadata, onSelect, onPlay, onEnterSelectMode }: { item: AllSongsItem; store: AllSongsCoverStore; current: boolean; canActivate: boolean; selectMode: boolean; selected: boolean; artworkVisible: boolean; showExtendedMetadata: boolean; onSelect: (key: string) => void; onPlay: (key: string) => void; onEnterSelectMode: (key: string) => void }) {
   const cover = useAllSongsCoverPresentation(store, item.key, item.trackId, item.sourcePath)
   const [failed, setFailed] = useState(false)
+  const handleCoverFailed = useCallback(() => setFailed(true), [])
   return <PlaylistCard songKey={item.key} track={item.track} coverUrl={cover?.src} coverPresentation={cover}
-    current={playlist.currentTrackId === item.trackId} unavailable={!item.available} canSelectUnavailable
-    canActivate={!playlist.isOpenAudioDisabled} selectMode={selectMode} showReorderHandle={false} selected={selected}
+    current={current} unavailable={!item.available} canSelectUnavailable
+    canActivate={canActivate} selectMode={selectMode} showReorderHandle={false} selected={selected}
     artworkVisible={artworkVisible} showExtendedMetadata={showExtendedMetadata} contentVisible contentRepresentative={false} contentShape={15}
-    coverFailed={failed} onCoverFailed={() => setFailed(true)} onActivate={onPlay} onToggleSelect={onSelect} onEnterSelectMode={onEnterSelectMode} />
-}
+    coverFailed={failed} onCoverFailed={handleCoverFailed} onActivate={onPlay} onToggleSelect={onSelect} onEnterSelectMode={onEnterSelectMode} />
+})
 
 type Props = { categoryId?: 'folder' | 'folders'; playlist: PlayerPlaylistViewModel; allSongsCoverStore: AllSongsCoverStore; librarySidebarOpen: boolean; onLibrarySidebarOpenChange: (open: boolean) => void; searchRequestId?: number; controllerMode?: PlaylistControllerMode; timelineInteraction?: PlayerTimelineViewModel['interaction']; onOpenLibrarySettings?: (returnFocus?: HTMLElement | null) => void }
 
@@ -175,9 +178,12 @@ function FolderHierarchyScene({ categoryId = 'folders', playlist, allSongsCoverS
   useAllSongsCoverLease(store, present ? undefined : currentParticipant.key)
   const panelRef = useRef<HTMLElement>(null)
   const gridRef = useRef<HTMLDivElement>(null)
+  const dirSpaceRef = useRef<HTMLDivElement>(null)
+  const dirListRef = useRef<HTMLDivElement>(null)
   const songsRef = useRef<HTMLDivElement>(null)
   const spaceRef = useRef<HTMLDivElement>(null)
   const searchRef = useRef<HTMLInputElement>(null)
+  const pendingDirFocus = useRef<string | null>(null)
   const pendingFocus = useRef<string | null>(null)
   const heroArtworkRef = useRef<HTMLDivElement>(null)
   const heroActionsRef = useRef<HTMLDivElement>(null)
@@ -205,13 +211,14 @@ function FolderHierarchyScene({ categoryId = 'folders', playlist, allSongsCoverS
   const directSongs = useMemo(() => location ? ownerSongs.filter(item => parentFolder(item.sourcePath) === folderPath(location.directoryPath)) : EMPTY_SONGS, [ownerSongs, location])
   const visibleSongs = useMemo(() => directSongs.filter(item => `${item.track.title} ${item.track.artist} ${item.track.album}`.toLocaleLowerCase().includes(query)).sort((a, b) => a.track.title.localeCompare(b.track.title, 'zh-CN', { numeric: true })), [directSongs, query])
   const recursiveSongs = useMemo(() => flat ? directSongs : location ? ownerSongs.filter(item => insideFolder(item.sourcePath, location.directoryPath)) : ownerSongs, [flat, directSongs, location, ownerSongs])
-  const { layout, announcement, selectLevel } = useCollectionLayout({ panelRef, gridRef, layouts: PLAYLIST_SONG_LAYOUTS, storageKey: flat ? 'spmusic.flat-folders.layout-level.v1' : 'spmusic.folder-hierarchy.layout-level.v1', defaultLevel: location ? flat ? defaultFlatDetailLevel : defaultHierarchyDetailLevel : defaultRootLevel, selectors: SELECTORS, gestureArea: location ? 'grid' : 'panel', wheelGestureArea: 'panel', announce: next => `文件夹和歌曲视图已切换为${next.label}` })
+  const { layout, announcement, selectLevel, flushTransition } = useCollectionLayout({ panelRef, gridRef, layouts: PLAYLIST_SONG_LAYOUTS, storageKey: flat ? 'spmusic.flat-folders.layout-level.v1' : 'spmusic.folder-hierarchy.layout-level.v1', defaultLevel: location ? flat ? defaultFlatDetailLevel : defaultHierarchyDetailLevel : defaultRootLevel, selectors: SELECTORS, gestureArea: 'panel', wheelGestureArea: 'panel', deferTransition: true, announce: next => `文件夹和歌曲视图已切换为${next.label}` })
   const folderLayout = FOLDER_CARD_LAYOUTS[layout.level]
   useEffect(() => {
     if (present && flat && requestedLocation && !library.isFolderRestorePending && !library.isFolderRescanPending && !library.isImportPending && !songs.some(item => parentFolder(item.sourcePath) === folderPath(requestedLocation.directoryPath))) changeLocation?.(null)
   }, [present, flat, requestedLocation, library.isFolderRestorePending, library.isFolderRescanPending, library.isImportPending, songs, changeLocation])
   const metadataLoading = library.allSongsMetadataStatus === 'loading'
-  const layoutKey = `${locationKey}:${layout.level}:${query}:${visibleSongs.length}:${showSearch}:${currentSelection.active}:${metadataLoading}:${visibleDirectories.map(item => item.path).join('\u0000')}`
+  const visibleDirectoryPathsKey = useMemo(() => visibleDirectories.map(item => item.path).join('\u0000'), [visibleDirectories])
+  const layoutKey = `${locationKey}:${layout.level}:${query}:${visibleSongs.length}:${showSearch}:${currentSelection.active}:${metadataLoading}:${visibleDirectoryPathsKey}`
   const { controllerMotion, returnTransition } = useCollectionHeroMotion({
     panelRef,
     dockRef: dockContext?.dockRef ?? fallbackDockRef, mode: controllerMode,
@@ -221,7 +228,30 @@ function FolderHierarchyScene({ categoryId = 'folders', playlist, allSongsCoverS
     actionsPassed,
     rowSelector: '.folder-directory-list > .folder-row, .folder-songs > .folder-song-slot',
   })
+  const dirWindow = useAlbumRenderWindow(
+    visibleDirectories.length,
+    layout.level,
+    panelRef,
+    dirListRef,
+    dirSpaceRef,
+    { threshold: 24, measureKey: String(!location && folderOptions.titleOnly) },
+  )
+  const renderedDirectories = useMemo(() => visibleDirectories.slice(dirWindow.first, dirWindow.end), [visibleDirectories, dirWindow.first, dirWindow.end])
+  const scrollToDirectory = useCallback((index: number) => {
+    if (panelRef.current && dirSpaceRef.current) {
+      panelRef.current.scrollTop += dirSpaceRef.current.getBoundingClientRect().top - panelRef.current.getBoundingClientRect().top + Math.floor(index / dirWindow.columns) * dirWindow.stride
+    }
+  }, [dirWindow.columns, dirWindow.stride])
+  useLayoutEffect(() => {
+    if (!pendingDirFocus.current) return
+    const node = [...(dirListRef.current?.querySelectorAll<HTMLButtonElement>('[data-folder-path]') ?? [])].find(item => item.dataset.folderPath === pendingDirFocus.current)
+    if (node) { pendingDirFocus.current = null; node.focus({ preventScroll: true }) }
+  }, [renderedDirectories])
   const songWindow = useAllSongsRenderWindow(visibleSongs.length, layout, panelRef, songsRef, spaceRef, metadataLoading)
+  const layoutWindowsReady = (!dirWindow.enabled || dirWindow.measured) && (!songWindow.enabled || songWindow.measured)
+  useLayoutEffect(() => {
+    if (layoutWindowsReady) flushTransition()
+  }, [layout.level, layoutWindowsReady, flushTransition])
   const renderedSongs = useMemo(() => visibleSongs.slice(songWindow.first, songWindow.end), [visibleSongs, songWindow.first, songWindow.end])
   useLayoutEffect(() => {
     if (!pendingFocus.current) return
@@ -238,11 +268,9 @@ function FolderHierarchyScene({ categoryId = 'folders', playlist, allSongsCoverS
     kind: 'folder', key: coverKey(location?.rootPath ?? item.path, item.path),
     rootPath: location?.rootPath ?? item.path, directoryPath: item.path, available: item.status === 'ready',
   })), [flat, visibleDirectories, location, coverKey])
-  // Measured tier for the hero, sampled after commit. Offscreen drops it to the cheap lane,
-  // which changes the identity and therefore re-fetches (the plan's exit downgrade, §7.4 (c)).
-  // Offscreen drops the hero to the cheap lane, which changes the item identity and therefore
-  // re-fetches (the plan's exit downgrade, §7.4 (c)).
-  const heroTier = useHeroTier(Boolean(location) && !heroOffscreen)
+  // The single hero stays warm while scrolling within this detail. Only an
+  // exiting panel withdraws demand.
+  const heroTier = useHeroTier(present && Boolean(location))
   const heroCover = useMemo<AllSongsCoverItem | undefined>(() => flat
     ? location ? flatFolderCover(location.directoryPath, directSongs, heroTier) : undefined
     : location ? {
@@ -253,9 +281,10 @@ function FolderHierarchyScene({ categoryId = 'folders', playlist, allSongsCoverS
     } : undefined,
   [flat, directSongs, location, heroCoverKey, root?.status, heroTier])
   useAllSongsCoverLease(store, heroCover?.key)
-  const coverItems = useMemo(() => [...(heroCover ? [heroCover] : []), ...(layout.showArtwork ? [...folderCovers, ...visibleSongs] : [])], [heroCover, folderCovers, visibleSongs, layout.showArtwork])
-  const renderedCoverItems = useMemo(() => [...(heroCover ? [heroCover] : []), ...(layout.showArtwork ? [...folderCovers, ...renderedSongs] : [])], [heroCover, folderCovers, renderedSongs, layout.showArtwork])
-  useAllSongsWindow(coverItems, panelRef, panelRef, present, metadataLoading, store, 8, renderedCoverItems)
+  const renderedFolderCovers = useMemo(() => folderCovers.slice(dirWindow.first, dirWindow.end), [folderCovers, dirWindow.first, dirWindow.end])
+  const coverItems = useMemo(() => [...(heroCover ? [heroCover] : []), ...folderCovers, ...visibleSongs], [heroCover, folderCovers, visibleSongs])
+  const renderedCoverItems = useMemo(() => [...(heroCover ? [heroCover] : []), ...(layout.showArtwork ? [...renderedFolderCovers, ...renderedSongs] : [])], [heroCover, renderedFolderCovers, renderedSongs, layout.showArtwork])
+  useAllSongsWindow(coverItems, panelRef, panelRef, present, Boolean(location) && metadataLoading, store, layout.showArtwork ? 8 : 0, renderedCoverItems)
   useLayoutEffect(() => {
     const panel = panelRef.current
     if (panel) panel.scrollTop = scrollPositions.current.get(locationKey) ?? 0
@@ -269,8 +298,8 @@ function FolderHierarchyScene({ categoryId = 'folders', playlist, allSongsCoverS
   })
   const rebaseController = controllerMotion.rebase
   useLayoutEffect(() => { if (showSearch || currentSelection.active) rebaseController({ reveal: true }) }, [showSearch, currentSelection.active, rebaseController])
-  const toggleSelect = (key: string) => setSelection(previous => { const keys = new Set(previous.keys); if (keys.has(key)) keys.delete(key); else keys.add(key); return { ...previous, keys } })
-  const enterSelectMode = (key: string) => setSelection(previous => ({ ...previous, active: true, keys: new Set(previous.keys).add(key) }))
+  const toggleSelect = useCallback((key: string) => setSelection(previous => { const keys = new Set(previous.keys); if (keys.has(key)) keys.delete(key); else keys.add(key); return { ...previous, keys } }), [])
+  const enterSelectMode = useCallback((key: string) => setSelection(previous => ({ ...previous, active: true, keys: new Set(previous.keys).add(key) })), [])
   const candidates = useMemo(() => {
     const candidates = location ? [...(currentSelection.active ? directSongs : visibleSongs)] : []
     const candidateDirectories = currentSelection.active ? directories : visibleDirectories
@@ -286,6 +315,7 @@ function FolderHierarchyScene({ categoryId = 'folders', playlist, allSongsCoverS
     ...visibleSongs.map(item => item.key),
   ], [visibleDirectories, visibleSongs])
   const selectedSongKeys = useMemo(() => {
+    if (currentSelection.keys.size === 0) return []
     const keys = new Set<string>()
     for (const song of directSongs) if (currentSelection.keys.has(song.key)) keys.add(song.key)
     for (const directory of directories) {
@@ -339,14 +369,49 @@ function FolderHierarchyScene({ categoryId = 'folders', playlist, allSongsCoverS
   const play = (key?: string) => {
     const entries = key ? visibleSongs.filter(item => item.available) : candidates
     const target = key ? entries.find(item => item.key === key) : entries[0]
-    if (target && !playlist.isOpenAudioDisabled) library.onPlaySong?.(target.scope, target.trackId, entries.map(({ scope, trackId }) => ({ scope, trackId })))
+    if (!target || playlist.isOpenAudioDisabled) return
+    let categoryContext: PlaybackCategoryContext | undefined
+    if (location && !query && !currentSelection.active) {
+      const currentKey = folderPath(location.directoryPath)
+      const siblingFolders = flat
+        ? sortFlatFolderEntries(flatFolderEntries(songs), folderOptions.sort, folderOptions.reverse, library.directoryModifiedAtMs)
+        : flatFolderEntries(songs).sort((a, b) => compareByQuickIndex(folderPath(a.path), folderPath(b.path)))
+      const categories = siblingFolders.map(dir => {
+        const dirKey = folderPath(dir.path)
+        const sliceEntries = (dirKey === currentKey ? entries : dir.songs.filter(item => item.available))
+          .map(({ scope, trackId }) => ({ scope, trackId }))
+        return {
+          key: dirKey,
+          name: dir.name,
+          ...(!flat ? { groupKey: folderPath(parentFolder(dir.path)) } : {}),
+          selection: { kind: 'all-songs' as const, entries: sliceEntries },
+        }
+      }).filter(slice => slice.selection.entries.length > 0)
+      if (categories.length >= 2 && categories.some(slice => slice.key === currentKey)) {
+        categoryContext = { categories, currentCategoryKey: currentKey }
+      }
+    }
+    library.onPlaySong?.(target.scope, target.trackId, entries.map(({ scope, trackId }) => ({ scope, trackId })), undefined, undefined, categoryContext)
   }
+  const playRef = useRef(play)
+  useLayoutEffect(() => { playRef.current = play })
+  const handlePlaySong = useCallback((key: string) => { playRef.current(key) }, [])
   const goUp = () => {
     if (!location) library.onOpenOverview?.()
     else if (flat) changeLocation?.(null)
     else if (folderPath(location.directoryPath) === folderPath(location.rootPath)) changeLocation?.(null)
     else changeLocation?.({ rootPath: location.rootPath, directoryPath: parentFolder(location.directoryPath) })
   }
+  const directoryNavigationKeys = useMemo(() => new Map(
+    visibleDirectories.map(directory => [
+      directory.path,
+      categoryId + ':' + folderNavigationKey(
+        flat ? roots.find(root => insideFolder(directory.path, root.path))?.path ?? directory.path : location?.rootPath ?? directory.path,
+        directory.path,
+      ),
+    ]),
+  ), [visibleDirectories, categoryId, flat, roots, location?.rootPath])
+  const directoryIndexNames = useMemo(() => visibleDirectories.map(item => item.name), [visibleDirectories])
   const enter = (directory: FolderHierarchyEntry) => {
     if (currentSelection.active) toggleSelect(`folder:${directory.path}`)
     else {
@@ -354,6 +419,9 @@ function FolderHierarchyScene({ categoryId = 'folders', playlist, allSongsCoverS
       changeLocation?.({ rootPath: flat ? roots.find(root => insideFolder(directory.path, root.path))?.path ?? directory.path : location?.rootPath ?? directory.path, directoryPath: directory.path })
     }
   }
+  const enterRef = useRef(enter)
+  useLayoutEffect(() => { enterRef.current = enter })
+  const handleEnterDirectory = useCallback((directory: FolderHierarchyEntry) => { enterRef.current(directory) }, [])
   const openListOptions = (trigger: HTMLButtonElement | null) => {
     optionsTrigger.current = trigger
     setListOptionsOpen(true)
@@ -439,13 +507,20 @@ function FolderHierarchyScene({ categoryId = 'folders', playlist, allSongsCoverS
         {location && root?.status === 'ready' && root.directoryPaths === undefined ? <p className="folder-selection-status" role="status">当前目录由歌曲路径还原；重新选择文件夹可读取完整目录。</p> : null}
         <span className="sr-only" role="status">{announcement}</span>
         {location && !flat && root?.status !== 'ready' ? <MotionEmpty className="playlist-management-empty" variants={navigationMotion.chrome} initial={atomicOverview ? 'initial' : false} animate="animate" exit={atomicOverview ? 'exit' : 'animate'} transition={navigationMotion.transition}><EmptyHeader><EmptyTitle>{root?.status === 'error' ? '无法读取文件夹' : '正在扫描文件夹'}</EmptyTitle><EmptyDescription>{root?.error ?? '正在读取目录及其中的音频文件。'}</EmptyDescription></EmptyHeader><Button onClick={goUp} variant="outline">返回上一级</Button></MotionEmpty> : <>
-          <div className="folder-directory-list" aria-label="文件夹列表" data-folder-flow={folderLayout.flow} data-folder-level={folderLayout.level} style={folderLayout.style}>
-            {visibleDirectories.map((directory, index) => <motion.div key={directory.path} style={{ minWidth: 0, transformOrigin: 'left top' }} variants={navigationMotion.cover}
+          <div ref={dirSpaceRef} style={dirWindow.spaceStyle}><div ref={dirListRef} className="folder-directory-list" aria-label="文件夹列表" data-folder-flow={folderLayout.flow} data-folder-level={folderLayout.level} style={{ ...folderLayout.style, ...dirWindow.gridStyle }} onKeyDown={event => {
+            if (!dirWindow.enabled || event.key !== 'Tab') return
+            const row = (event.target as HTMLElement).closest<HTMLElement>('[data-folder-path]')
+            if (!row) return
+            const next = visibleDirectories.findIndex(item => item.path === row.dataset.folderPath) + (event.shiftKey ? -1 : 1)
+            if (next < 0 || next >= visibleDirectories.length || (next >= dirWindow.first && next < dirWindow.end)) return
+            event.preventDefault(); pendingDirFocus.current = visibleDirectories[next].path; scrollToDirectory(next)
+          }}>
+            {renderedDirectories.map((directory, index) => <motion.div key={directory.path} style={{ minWidth: 0, transformOrigin: 'left top' }} variants={navigationMotion.cover}
               initial={!location && atomicOverview ? 'initial' : false} animate="animate" exit={!location && atomicOverview ? 'exit' : 'animate'} transition={navigationMotion.transition}><FolderHierarchyCard flat={flat} directory={directory} layout={folderLayout}
-              navigationKey={categoryId + ':' + folderNavigationKey(flat ? roots.find(root => insideFolder(directory.path, root.path))?.path ?? directory.path : location?.rootPath ?? directory.path, directory.path)} sharedProjection={sharedProjection} projectionKey={projectionKey} transition={returnTransition}
-              coverItem={folderCovers[index]} store={store} selectMode={currentSelection.active} titleOnly={!location && folderOptions.titleOnly}
-              selected={currentSelection.keys.has(`folder:${directory.path}`)} onActivate={() => enter(directory)} onEnterSelectMode={enterSelectMode} /></motion.div>)}
-          </div>
+              navigationKey={directoryNavigationKeys.get(directory.path)!} sharedProjection={sharedProjection} projectionKey={projectionKey} transition={returnTransition}
+              coverItem={renderedFolderCovers[index]} store={store} selectMode={currentSelection.active} titleOnly={!location && folderOptions.titleOnly}
+              selected={currentSelection.keys.has(`folder:${directory.path}`)} onActivate={handleEnterDirectory} onEnterSelectMode={enterSelectMode} /></motion.div>)}
+          </div></div>
           {location && metadataLoading && directSongs.length ? <PlaylistMetadataLoading layout={layout} trackCount={directSongs.length} /> : visibleSongs.length ? <div ref={spaceRef} style={songWindow.spaceStyle}><div ref={songsRef} className="playlist-grid folder-songs" data-layout-level={layout.level} data-layout-flow={layout.flow} data-layout-columns={layout.columns} style={{ ...layout.style, ...songWindow.gridStyle }} onKeyDown={event => {
             if (!songWindow.enabled || event.key !== 'Tab') return
             const row = (event.target as HTMLElement).closest<HTMLElement>('[data-song-key]')
@@ -457,15 +532,15 @@ function FolderHierarchyScene({ categoryId = 'folders', playlist, allSongsCoverS
             const panel = panelRef.current, space = spaceRef.current
             if (!panel || !space) return
             event.preventDefault(); pendingFocus.current = visibleSongs[next].key
-            panel.scrollTop += space.getBoundingClientRect().top - panel.getBoundingClientRect().top + Math.floor(next / layout.columns) * songWindow.stride
+            panel.scrollTop += space.getBoundingClientRect().top - panel.getBoundingClientRect().top + Math.floor(next / songWindow.columns) * songWindow.stride
           }}>
-            {renderedSongs.map(item => <div key={item.key} className="folder-song-slot" data-collection-key={item.key}><Song item={item} store={store} playlist={playlist} artworkVisible={layout.showArtwork} showExtendedMetadata={layout.flow !== 'tile'} selectMode={currentSelection.active} selected={currentSelection.keys.has(item.key)} onSelect={toggleSelect} onPlay={play} onEnterSelectMode={enterSelectMode} /></div>)}
+            {renderedSongs.map(item => <div key={item.key} className="folder-song-slot" data-collection-key={item.key}><Song item={item} store={store} current={playlist.currentTrackId === item.trackId} canActivate={!playlist.isOpenAudioDisabled} artworkVisible={layout.showArtwork} showExtendedMetadata={layout.flow !== 'tile'} selectMode={currentSelection.active} selected={currentSelection.keys.has(item.key)} onSelect={toggleSelect} onPlay={handlePlaySong} onEnterSelectMode={enterSelectMode} /></div>)}
           </div></div> : null}
           {!visibleDirectories.length && !visibleSongs.length && !(metadataLoading && directSongs.length) ? <MotionEmpty className="playlist-management-empty" variants={navigationMotion.chrome} initial={atomicOverview ? 'initial' : false} animate="animate" exit={atomicOverview ? 'exit' : 'animate'} transition={navigationMotion.transition}><EmptyHeader><EmptyTitle>{query ? '没有匹配的文件夹或歌曲' : !location && (library.isImportPending || library.isFolderRestorePending) ? '正在扫描文件夹' : location ? '文件夹为空' : '尚未选择文件夹'}</EmptyTitle><EmptyDescription>{query ? '尝试其他名称，或清空搜索。' : location ? flat ? '此目录没有直接包含的歌曲。' : '此目录没有子文件夹或可识别的音频文件。' : flat ? '选择存储后，这里会列出所有直接含有歌曲的文件夹。' : '选择音乐文件夹后，在这里逐层浏览；所有歌曲会汇总其中及子目录内的音频。'}</EmptyDescription></EmptyHeader>{!location ? <Button disabled={library.isImportPending || library.isFolderRestorePending} onClick={library.onSelectFolders}>选择文件夹</Button> : null}</MotionEmpty> : null}
         </>}
       </div>
     </motion.section>
-    {flat && !location && present && folderOptions.sort === 'name' && !folderOptions.reverse ? <CollectionQuickIndex panelRef={panelRef} names={visibleDirectories.map(item => item.name)} /> : null}
+    {flat && !location && present && folderOptions.sort === 'name' && !folderOptions.reverse ? <CollectionQuickIndex panelRef={panelRef} names={directoryIndexNames} label="文件夹" itemSelector=".folder-row[data-folder-path]" onJump={dirWindow.enabled ? (key, index) => { if (key === 'top') { if (panelRef.current) panelRef.current.scrollTop = 0 } else if (index !== undefined) scrollToDirectory(index) } : undefined} /> : null}
     {!location && present ? <LibraryListOptionsDialog categoryLabel={category.label} open={listOptionsOpen} onOpenChange={setListOptionsOpen}
       finalFocus={optionsTrigger} onOpenSettings={() => {
         setListOptionsOpen(false)

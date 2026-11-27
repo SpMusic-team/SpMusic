@@ -20,10 +20,54 @@ assert(literal)
 let fixture = runInNewContext(literal[1], { dependency })
 fixture = fixture.replace("ReactDOM.createRoot(document.getElementById('root')).render(", `
 const originalInvoke=window.backendInvoke;
+window.playlistRescanGate=false;
+window.pendingPlaylistRescans=[];
+window.rescanPlaylistsState={
+  playlists:[
+    {
+      directoryPath:'/playlists',
+      directoryName:'playlists',
+      sourceKind:'m3u8',
+      sourcePath:'/playlists/mix.m3u8',
+      sourceName:'mix',
+      selectedIndex:0,
+      tracks:[
+        {id:'root',sourcePath:'/music/root.flac',fileName:'root.flac',available:true},
+        {id:'stale-track',sourcePath:'/old/Album/album.flac',fileName:'album.flac',available:false},
+        {id:'still-missing',sourcePath:'/old/Missing/ghost.flac',fileName:'ghost.flac',available:false},
+        {id:'deep',sourcePath:'/music/Album/Disc/deep.flac',fileName:'deep.flac',available:true},
+      ],
+    },
+  ],
+};
 window.backendInvoke=async(command,args)=>{
  if(command==='library_get_folders')return {revision:0,roots:[{path:'/music',selected:true,directoryRules:[]}]};
  if(command==='library_select_folders')return null;
  if(command==='audio_import_playlist')return null;
+ if(command==='library_get_playlists')return window.rescanPlaylistsState.playlists;
+ if(command==='library_rescan_playlists'){
+  window.calls.push({command,args});
+  if(window.playlistRescanGate){
+   await new Promise(resolve=>window.pendingPlaylistRescans.push(resolve));
+  }
+  const resolved={
+   ...window.rescanPlaylistsState.playlists[0],
+   tracks:[
+    {id:'root',sourcePath:'/music/root.flac',fileName:'root.flac',available:true},
+    {id:'album',sourcePath:'/music/Album/album.flac',fileName:'album.flac',available:true},
+    {id:'still-missing',sourcePath:'/old/Missing/ghost.flac',fileName:'ghost.flac',available:false},
+    {id:'deep',sourcePath:'/music/Album/Disc/deep.flac',fileName:'deep.flac',available:true},
+   ],
+  };
+  window.rescanPlaylistsState.playlists=[resolved];
+  return {
+   playlists:[resolved],
+   scannedPlaylists:1,
+   updatedPlaylists:1,
+   resolvedEntries:1,
+   unresolvedEntries:1,
+  };
+ }
  if(command==='library_get_streams')return {directoryPath:'',directoryName:'流',sourceKind:'streams',sourcePath:'streams:library',sourceName:'流',selectedIndex:0,tracks:[]};
  if(command==='library_scan_folder')return {...await originalInvoke(command,args),directoryModifiedAtMs:{'/music':1000,'/music/Album':2000}};
  return originalInvoke(command,args);
@@ -212,7 +256,8 @@ try {
   // legacy placeholder check continues to cover the remaining categories.
   for (const [id, label, labels] of cases.filter(row => !['folders', 'streams', 'bookmarks'].includes(row[0]))) {
     await select(page, id)
-    const placeholders = labels.filter(item => !['导入', '选择文件夹', '重新扫描', '在侧栏置顶', '列表选项'].includes(item)
+    const placeholders = labels.filter(item => !['导入', '选择文件夹', '重新扫描', '重新扫描/解析播放列表', '在侧栏置顶', '列表选项'].includes(item)
+      && !(id === 'playlists' && item === '新增')
       && !(id === 'most-played' && ['查看全部', '清空'].includes(item))
       && !(id === 'queue' && ['重新排序', '清空队列'].includes(item)))
     for (const item of placeholders) {
@@ -375,6 +420,90 @@ try {
   await detail.screenshot({ path: directory + '/folder-detail-regression.png' })
   await page.keyboard.press('Escape')
   evidence.push({ scenario: 'existing-folder-detail-menu-regression', passed: true })
+
+  // Playlist root "重新扫描/解析播放列表" and detail Hero "重新扫描" keep missing entries visible in-place without missing-song toast.
+  await select(page, 'playlists')
+  const playlistScope = await page.evaluate(() => window.vm.playlist.library.items.find(item => item.sourceKind === 'm3u8')?.scope ?? null)
+  assert(playlistScope)
+  assert.equal(await page.evaluate(scope => window.vm.playlist.library.items.find(item => item.scope === scope)?.trackCount, playlistScope), 4)
+  await page.evaluate(scope => window.vm.playlist.library.onSelect(scope), playlistScope)
+  await page.locator('.playlist-panel > .playlist-hero .playlist-hero-more-button').waitFor()
+  const beforeTrackIds = await page.locator('.playlist-panel [data-playlist-track-id]').evaluateAll(nodes => nodes.map(n => n.dataset.playlistTrackId))
+  assert.deepEqual(beforeTrackIds, ['root', 'stale-track', 'still-missing', 'deep'])
+
+  await page.evaluate(scope => window.vm.playlist.library.onOpen(), playlistScope)
+  await select(page, 'playlists')
+  await page.evaluate(() => { window.calls = []; window.playlistRescanGate = true })
+  await trigger(page, 'playlists').click()
+  await page.getByRole('dialog', { name: '播放列表', exact: true }).getByRole('button', { name: '重新扫描/解析播放列表', exact: true }).click()
+  await page.waitForFunction(() => window.calls.some(row => row.command === 'library_rescan_playlists'))
+  const rootRescanCall = await page.evaluate(() => window.calls.find(row => row.command === 'library_rescan_playlists'))
+  assert.equal(rootRescanCall?.args?.input?.sourcePath, undefined)
+  await trigger(page, 'playlists').click()
+  const busyPlaylistsDialog = page.getByRole('dialog', { name: '播放列表', exact: true })
+  assert.equal(await busyPlaylistsDialog.getByRole('button', { name: '重新扫描/解析播放列表', exact: true }).isDisabled(), true)
+  await page.keyboard.press('Escape')
+  await page.evaluate(() => { window.playlistRescanGate = false; window.pendingPlaylistRescans.splice(0).forEach(resolve => resolve()) })
+  await page.waitForFunction(() => !window.vm.playlist.library.isPlaylistRescanPending)
+  await page.waitForFunction(scope => window.vm.playlist.library.items.find(item => item.scope === scope)?.trackCount === 4, playlistScope)
+  assert.equal(await page.evaluate(() => document.body.innerText.includes('未找到')), false)
+
+  await page.evaluate(scope => window.vm.playlist.library.onSelect(scope), playlistScope)
+  await page.locator('.playlist-panel > .playlist-hero .playlist-hero-more-button').waitFor()
+  const afterTrackIds = await page.locator('.playlist-panel [data-playlist-track-id]').evaluateAll(nodes => nodes.map(n => n.dataset.playlistTrackId))
+  assert.deepEqual(afterTrackIds, ['root', 'album', 'still-missing', 'deep'])
+  await page.evaluate(() => { window.calls = [] })
+  await page.locator('.playlist-panel > .playlist-hero .playlist-hero-more-button').click()
+  const heroMenu = page.getByRole('dialog', { name: '播放列表更多操作', exact: true })
+  await heroMenu.waitFor()
+  await heroMenu.getByRole('button', { name: '重新扫描', exact: true }).click()
+  await page.waitForFunction(() => window.calls.some(row => row.command === 'library_rescan_playlists'))
+  const detailRescanCall = await page.evaluate(() => window.calls.find(row => row.command === 'library_rescan_playlists'))
+  assert.equal(detailRescanCall?.args?.input?.sourcePath, '/playlists/mix.m3u8')
+  evidence.push({ scenario: 'playlist-root-and-detail-rescan-resolve', passed: true })
+
+  // Custom playlist created from playlists root uses the same backdrop overlay and survives reload.
+  await page.evaluate(() => window.vm.playlist.library.onOpen())
+  await select(page, 'playlists')
+  await trigger(page, 'playlists').click()
+  const rootMenuDialog = page.getByRole('dialog', { name: '播放列表', exact: true })
+  await rootMenuDialog.waitFor()
+  const rootOverlayStyle = await page.locator('[data-slot="dialog-overlay"]').evaluate(node => {
+    const cs = getComputedStyle(node)
+    return { className: node.className, backgroundColor: cs.backgroundColor, backdropFilter: cs.backdropFilter }
+  })
+  assert(rootOverlayStyle.className.includes('folder-root-menu-overlay'))
+  await rootMenuDialog.getByRole('button', { name: '新增', exact: true }).click()
+  const createDialog = page.getByRole('dialog', { name: '新增播放列表', exact: true })
+  await createDialog.waitFor()
+  const createOverlayStyle = await page.locator('[data-slot="dialog-overlay"]').evaluate(node => {
+    const cs = getComputedStyle(node)
+    return { className: node.className, backgroundColor: cs.backgroundColor, backdropFilter: cs.backdropFilter }
+  })
+  assert(createOverlayStyle.className.includes('folder-root-menu-overlay'))
+  assert.equal(createOverlayStyle.backgroundColor, rootOverlayStyle.backgroundColor)
+  assert.equal(createOverlayStyle.backdropFilter, rootOverlayStyle.backdropFilter)
+  const customName = '持久自定义列表'
+  const nameInput = createDialog.getByRole('textbox', { name: '播放列表名称', exact: true })
+  await nameInput.fill(customName)
+  await createDialog.getByRole('button', { name: '确定', exact: true }).click()
+  await createDialog.waitFor({ state: 'hidden' })
+  await page.waitForFunction(name => window.vm.playlist.library.items.some(item => item.name === name && item.sourceKind === 'custom'), customName)
+  const createdScope = await page.evaluate(name => window.vm.playlist.library.items.find(item => item.name === name && item.sourceKind === 'custom')?.scope ?? null, customName)
+  assert(createdScope)
+  await page.getByRole('button', { name: `打开播放列表 ${customName}`, exact: true }).waitFor()
+  await page.reload()
+  await page.waitForFunction(() => window.vm?.playlist.library && !window.vm.playlist.library.isFolderRestorePending)
+  await select(page, 'playlists')
+  await page.waitForFunction(scope => window.vm.playlist.library.items.some(item => item.scope === scope), createdScope)
+  await page.getByRole('button', { name: `打开播放列表 ${customName}`, exact: true }).waitFor()
+  const deleteResult = await page.evaluate(scope => window.vm.playlist.library.onDeletePlaylists([scope], 'list'), createdScope)
+  assert.deepEqual(deleteResult.succeededKeys, [createdScope])
+  await page.reload()
+  await page.waitForFunction(() => window.vm?.playlist.library && !window.vm.playlist.library.isFolderRestorePending)
+  await select(page, 'playlists')
+  assert.equal(await page.evaluate(scope => window.vm.playlist.library.items.some(item => item.scope === scope), createdScope), false)
+  evidence.push({ scenario: 'custom-playlist-create-overlay-and-restart-persistence', passed: true })
   await page.close()
 
   const legacy = await open('?legacy=1')

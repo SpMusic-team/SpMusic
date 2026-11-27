@@ -128,6 +128,7 @@ async function harness(options = {}) {
     // calls must not use the harness's default async native-command stub.
     readLibraryQueue: () => [],
     markLibraryQueuePlayed: (entries) => entries,
+    readCustomPlaylists: () => ({ playlists: [] }),
     useRef: (value) => refs[refIndex++] ?? (refs[refIndex - 1] = { current: value }),
     useState: (initial) => {
       const index = stateIndex++

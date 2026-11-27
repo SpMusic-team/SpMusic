@@ -398,8 +398,15 @@ if (process.env.SPMUSIC_PROGRESS_FOCUSED === '1') {
     assert(automatic[0].x > automatic[0].width * .75, 'natural end begins progress at right edge')
     assert(automatic.some(sample => sample.x > sample.width * .2 && sample.x < sample.width * .8), 'natural end traverses intermediate progress')
     assert(automatic.at(-1).x < 5, 'natural end settles at new timeline origin')
-    await page.evaluate(() => window.viewModel.playback.onRepeatCycle())
-    await page.waitForFunction(() => window.viewModel.playback.repeatMode === 'repeat-one')
+    async function cycleRepeatTo(target) {
+      for (let step = 0; step < 6; step += 1) {
+        if (await page.evaluate((mode) => window.viewModel.playback.repeatMode === mode, target)) return
+        await page.evaluate(() => window.viewModel.playback.onRepeatCycle())
+        await page.waitForTimeout(20)
+      }
+      await page.waitForFunction((mode) => window.viewModel.playback.repeatMode === mode, target)
+    }
+    await cycleRepeatTo('repeat-one')
     const previousSequence = await page.evaluate(() => window.viewModel.playback.selectionActivitySequence)
     await trace()
     await watchToggleIcons()
@@ -412,8 +419,7 @@ if (process.env.SPMUSIC_PROGRESS_FOCUSED === '1') {
     assert(repeat.length >= 3 && repeat[0].x > repeat[0].width * .75, 'repeat-one restarts same ID from right edge')
     assert(repeat.some(sample => sample.x > sample.width * .2 && sample.x < sample.width * .8), 'repeat-one traverses intermediate progress')
     assert(repeat.at(-1).x < 5, 'repeat-one settles at timeline origin')
-    await page.evaluate(() => window.viewModel.playback.onRepeatCycle())
-    await page.waitForFunction(() => window.viewModel.playback.repeatMode === 'sequential')
+    await cycleRepeatTo('sequential')
     const terminalSequence = await page.evaluate(() => window.viewModel.playback.selectionActivitySequence)
     await watchToggleIcons()
     await emitEnded()
@@ -421,10 +427,8 @@ if (process.env.SPMUSIC_PROGRESS_FOCUSED === '1') {
     const terminalIcons = await finishToggleIcons()
     assert(terminalIcons.some(change => change.previous === '暂停' && change.current === '播放'), 'terminal sequential end changes pause icon to play')
     assert.equal(await page.evaluate(() => window.viewModel.playback.selectionActivitySequence), terminalSequence, 'terminal sequential end does not select another track')
-    await page.evaluate(() => window.viewModel.playback.onRepeatCycle())
-    await page.waitForFunction(() => window.viewModel.playback.repeatMode === 'all-categories-until-stop')
-    await page.evaluate(() => window.viewModel.playback.onRepeatCycle())
-    await page.waitForFunction(() => window.viewModel.playback.repeatMode === 'list-loop')
+    await cycleRepeatTo('all-categories-until-stop')
+    await cycleRepeatTo('list-loop')
     await importSource(page, 'failure')
     await page.locator('.playlist-playback-toggle').click()
     await page.waitForFunction(() => window.viewModel.playback.isPlaying)

@@ -30,6 +30,7 @@ import {
 } from '@/features/player/services/playlistCoverPathLane'
 import { orderPlaylistArtworkRows, type PlaylistArtworkDirection } from '@/features/player/model/playlistArtworkOrder'
 import { isStreamSource } from '../model/streams'
+import { collectionReadyMargin } from '../model/playlistScrollReadiness'
 
 /**
  * Edge a category-page cover row should be read at.
@@ -98,6 +99,11 @@ type WindowRow = (Readonly<{ trackId: string; sourcePath: string; artworkRevisio
   image?: PlaylistCoverImage
 }>
 
+const trackCandidatesIdentityCache = {
+  withRevision: new WeakMap<readonly TrackCoverItem[], string>(),
+  withoutRevision: new WeakMap<readonly TrackCoverItem[], string>(),
+}
+
 function coverIdentity(item: AllSongsCoverItem | WindowRow, revision = true): string {
   // The hero's tier participates in the identity for HERO items only. A hero upgrade or an
   // exit downgrade is therefore an identity change, which reuses the existing
@@ -107,7 +113,15 @@ function coverIdentity(item: AllSongsCoverItem | WindowRow, revision = true): st
   const edge = 'heroEdge' in item && typeof item.heroEdge === 'number' && item.heroEdge > 256
     ? item.heroEdge
     : 0
-  if ('kind' in item && item.kind === 'track-candidates') return JSON.stringify(['track-candidates', edge, item.candidates.map(candidate => [candidate.trackId, candidate.sourcePath, candidate.available, ...(revision ? [candidate.artworkRevision ?? 0] : [])])])
+  if ('kind' in item && item.kind === 'track-candidates') {
+    const cache = revision ? trackCandidatesIdentityCache.withRevision : trackCandidatesIdentityCache.withoutRevision
+    let candidatesJson = cache.get(item.candidates)
+    if (candidatesJson === undefined) {
+      candidatesJson = JSON.stringify(item.candidates.map(candidate => [candidate.trackId, candidate.sourcePath, candidate.available, ...(revision ? [candidate.artworkRevision ?? 0] : [])]))
+      cache.set(item.candidates, candidatesJson)
+    }
+    return `track-candidates:${edge}:${candidatesJson}`
+  }
   return 'kind' in item && item.kind === 'folder'
     ? JSON.stringify(['folder', edge, item.rootPath, item.directoryPath])
     : JSON.stringify(['track', edge, (item as TrackCoverItem).trackId, (item as TrackCoverItem).sourcePath, ...(revision ? [(item as TrackCoverItem).artworkRevision ?? 0] : [])])
@@ -212,6 +226,7 @@ export function createAllSongsCoverStore(): AllSongsCoverStore {
   // Do not "fix" this into a refcount: that would add bookkeeping to a URL whose
   // release does not happen here at all.
   const sweep = () => {
+    if (!retired.size) return
     const used = new Set([...document.querySelectorAll<HTMLImageElement>('img')].map(image => image.src))
     for (const [key, urls] of retired) {
       if (leases.has(key)) continue
@@ -1188,8 +1203,10 @@ export function useAllSongsWindow(items: readonly AllSongsCoverItem[], panelRef:
       state.top = top
       scheduleReorder()
     }
-    const observer = new IntersectionObserver((entries) => {
-      if (!observing || !runtime.mounted) return
+    let observer: IntersectionObserver | undefined
+    let observerMargin = -1
+    const onIntersection: IntersectionObserverCallback = (entries, activeObserver) => {
+      if (!observing || !runtime.mounted || activeObserver !== observer) return
       const changed = new Set<string>()
       for (const entry of entries) {
         const element = entry.target as HTMLElement
@@ -1206,7 +1223,36 @@ export function useAllSongsWindow(items: readonly AllSongsCoverItem[], panelRef:
         else runtime.desired.delete(key)
       }
       reorder()
-    }, { root: panel, rootMargin: '150px 0px' })
+    }
+    const refreshObserver = () => {
+      // Cover demand must reach the same six-row window as the DOM.
+      // Recompute on layout/size changes; a fixed pixel margin leaves large
+      // tiles mounted but cold until they are already entering the viewport.
+      let rowStride = 0
+      const gaps = new Map<Element, number>()
+      for (const element of nodes.keys()) {
+        let parent = element.parentElement
+        let gap = 0
+        while (parent && panel.contains(parent)) {
+          if (gaps.has(parent)) { gap = gaps.get(parent)!; break }
+          const style = getComputedStyle(parent)
+          if (style.display === 'grid') {
+            gap = Number.parseFloat(style.rowGap) || 0
+            gaps.set(parent, gap)
+            break
+          }
+          parent = parent.parentElement
+        }
+        rowStride = Math.max(rowStride, element.offsetHeight + gap)
+      }
+      const margin = Math.ceil(collectionReadyMargin(rowStride))
+      if (observer && margin === observerMargin) return
+      observer?.disconnect()
+      intersectionsByKey.clear()
+      observerMargin = margin
+      observer = new IntersectionObserver(onIntersection, { root: panel, rootMargin: `${margin}px 0px` })
+      for (const element of nodes.keys()) observer.observe(element)
+    }
     // Reconcile actual mounted owners, including nested virtual grids and hero
     // siblings. Descriptor count never implies a matching direct-children shape.
     const observeRendered = (nextRendered: readonly AllSongsCoverItem[]) => {
@@ -1217,7 +1263,7 @@ export function useAllSongsWindow(items: readonly AllSongsCoverItem[], panelRef:
       const current = new Set(mounted)
       for (const [element, node] of nodes) {
         if (current.has(element) && nodeKey(element) === node.key) continue
-        observer.unobserve(element)
+        observer?.unobserve(element)
         nodes.delete(element)
         nodesByKey.get(node.key)?.delete(element)
         intersectionsByKey.get(node.key)?.delete(element)
@@ -1232,20 +1278,21 @@ export function useAllSongsWindow(items: readonly AllSongsCoverItem[], panelRef:
         const occurrences = nodesByKey.get(key) ?? new Set<HTMLElement>()
         occurrences.add(element)
         nodesByKey.set(key, occurrences)
-        observer.observe(element)
+        observer?.observe(element)
       })
+      refreshObserver()
       scheduleReorder()
     }
     observeRenderedRef.current = observeRendered
     observeRendered([...itemsByKeyRef.current.values()].filter(item => renderedKeysRef.current.has(item.key)))
     panel.addEventListener('scroll', onScroll, { passive: true })
-    const resize = new ResizeObserver(scheduleReorder)
+    const resize = new ResizeObserver(() => { refreshObserver(); scheduleReorder() })
     resize.observe(panel)
     resize.observe(list)
     return () => {
       observing = false
       observeRenderedRef.current = null
-      observer.disconnect()
+      observer?.disconnect()
       resize.disconnect()
       panel.removeEventListener('scroll', onScroll)
       if (frame !== null) cancelAnimationFrame(frame)

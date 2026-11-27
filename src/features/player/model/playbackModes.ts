@@ -1,19 +1,28 @@
 import type { TrackSummary } from './playerTypes'
 
 export type Direction = -1 | 1
-export type ShuffleMode = 'none' | 'shuffle-all' | 'shuffle-category-order' | 'shuffle-category-random'
-export type RepeatMode = 'list-loop' | 'repeat-one' | 'sequential' | 'all-categories-until-stop'
+export type ShuffleMode = 'none' | 'shuffle-all' | 'shuffle-category-order' | 'shuffle-category-random' | 'shuffle-songs-and-categories'
+export type RepeatMode =
+  | 'list-loop'
+  | 'repeat-all-categories'
+  | 'repeat-one'
+  | 'single-song'
+  | 'sequential'
+  | 'all-categories-until-stop'
 
 export const nextShuffleMode: Record<ShuffleMode, ShuffleMode> = {
   none: 'shuffle-all',
   'shuffle-all': 'shuffle-category-order',
   'shuffle-category-order': 'shuffle-category-random',
-  'shuffle-category-random': 'none',
+  'shuffle-category-random': 'shuffle-songs-and-categories',
+  'shuffle-songs-and-categories': 'none',
 }
 
 export const nextRepeatMode: Record<RepeatMode, RepeatMode> = {
-  'list-loop': 'repeat-one',
-  'repeat-one': 'sequential',
+  'list-loop': 'repeat-all-categories',
+  'repeat-all-categories': 'repeat-one',
+  'repeat-one': 'single-song',
+  'single-song': 'sequential',
   sequential: 'all-categories-until-stop',
   'all-categories-until-stop': 'list-loop',
 }
@@ -71,7 +80,7 @@ function resolveCategoryRandomSequentialIndex(tracks: readonly TrackSummary[], c
 }
 
 export function resolveNextTrackIndex(tracks: readonly TrackSummary[], currentIndex: number, direction: Direction, mode: ShuffleMode) {
-  if (mode === 'shuffle-all') return resolveShuffleAllIndex(tracks, currentIndex)
+  if (mode === 'shuffle-all' || mode === 'shuffle-songs-and-categories') return resolveShuffleAllIndex(tracks, currentIndex)
   if (mode === 'shuffle-category-order') return resolveCategoryOrderRandomIndex(tracks, currentIndex, direction)
   if (mode === 'shuffle-category-random') return resolveCategoryRandomSequentialIndex(tracks, currentIndex, direction)
 

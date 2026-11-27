@@ -317,9 +317,10 @@ export function useLibraryArtwork(sources: readonly AudioFolderPlaylist[], detai
       const desired = new Set(runtime.desired.keys())
       const protectedPaths = protectedArtworkPaths(runtime)
       let changed = false
-      while (runtime.cache.size > MAX_RESIDENT) {
-        // The cap applies to optional residents. Dense viewports may need more
-        // than 80 live thumbnails; evicting one would leave a visible blank.
+      const residentLimit = Math.max(MAX_RESIDENT, new Set([...protectedPaths, ...runtime.desired.keys()]).size)
+      while (runtime.cache.size > residentLimit) {
+        // The cap grows with the local readiness window. Evict stale entries
+        // first, without cycling a nearby thumbnail back through cold loading.
         const candidates = [...runtime.cache.keys()].filter((key) => !protectedPaths.has(key))
         const key = selectArtworkEvictionKey(candidates, desired, runtime.pinned)
         if (key === undefined) break
@@ -790,11 +791,12 @@ export function useLibraryArtwork(sources: readonly AudioFolderPlaylist[], detai
       for (const key of runtime.previews.values()) {
         if (runtime.descriptors.get(key)?.available && !required.has(key)) required.set(key, 256)
       }
-      // Required viewport/preview images may exceed the nominal resident cap.
-      // Only spare capacity admits prefetch; otherwise the cache would evict
-      // a still-desired optional image and immediately read it again forever.
+      // Size admission and eviction against the same readiness window. Dense
+      // layouts must prepare every nearby row even when the screen alone uses
+      // all 80 nominal slots; otherwise a wheel step reveals cold thumbnails.
       runtime.desired = runtime.visible
-        ? admitLibraryArtwork(required, runtime.detailPaths, protectedArtworkPaths(runtime), MAX_RESIDENT, MAX_DETAIL)
+        ? admitLibraryArtwork(required, runtime.detailPaths, protectedArtworkPaths(runtime),
+          Math.max(MAX_RESIDENT, new Set([...protectedArtworkPaths(runtime), ...required.keys(), ...runtime.detailPaths.keys()]).size), runtime.detailPaths.size)
         : new Map()
       if (trimCache()) publish()
       runtime.pump()
@@ -1143,15 +1145,12 @@ export function useLibraryArtwork(sources: readonly AudioFolderPlaylist[], detai
           visiblePaths.add(key)
         }
       }
-      let prefetchCount = 0
       for (const id of trackIds) {
-        if (prefetchCount >= MAX_DETAIL) break
         const descriptor = descriptors.get(id)
         if (!descriptor?.available) continue
         const key = normalizeAudioSourcePath(descriptor.sourcePath)
         if (paths.has(key)) continue
         paths.set(key, 256)
-        prefetchCount += 1
       }
     }
     // The hero's tier comes from the caller's continuously measured value with

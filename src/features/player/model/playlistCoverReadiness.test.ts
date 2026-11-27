@@ -11,13 +11,18 @@ import * as playlistCoverReadiness from './playlistCoverReadiness.ts'
 // Exercise the real TSX consumers with the project's existing React/TypeScript
 // packages. No DOM/test framework or browser globals are needed for first paint.
 const require = createRequire(import.meta.url)
-function loadComponent(name: string): ComponentType<Record<string, unknown>> {
-  const source = readFileSync(new URL(`../components/${name}.tsx`, import.meta.url), 'utf8')
+function loadModule(relativePath: string) {
+  const file = new URL(relativePath, import.meta.url)
+  const source = readFileSync(file, 'utf8')
   const compiled = ts.transpileModule(source, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
   }).outputText
   const module = { exports: {} as Record<string, ComponentType<Record<string, unknown>>> }
   const resolve = (id: string): unknown => {
+    if (id.endsWith('.svg')) return '/test-icon.svg'
+    if (id.endsWith('/useSongRating')) return loadModule('../hooks/useSongRating.ts')
+    if (id.endsWith('/SongRating')) return loadModule('../components/SongRating.tsx')
+    if (id.endsWith('/usePlaylistCardLongPress')) return loadModule('../hooks/usePlaylistCardLongPress.ts')
     if (id.endsWith('/playlistCoverReadiness')) return playlistCoverReadiness
     if (id.endsWith('/PlaylistCoverImage')) return { PlaylistCoverImage: loadComponent('PlaylistCoverImage') }
     if (id.endsWith('/useAppearance')) return { useSystemIcons: () => ({ music: () => null }) }
@@ -25,7 +30,11 @@ function loadComponent(name: string): ComponentType<Record<string, unknown>> {
     return require(id)
   }
   new Function('require', 'module', 'exports', compiled)(resolve, module, module.exports)
-  return module.exports[name]!
+  return module.exports
+}
+
+function loadComponent(name: string): ComponentType<Record<string, unknown>> {
+  return loadModule(`../components/${name}.tsx`)[name]!
 }
 
 test('only blob object URLs are released; asset-lane URLs are left to the WebView', () => {

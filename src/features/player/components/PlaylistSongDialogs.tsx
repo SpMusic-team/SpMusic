@@ -1,10 +1,9 @@
 import { Dialog as DialogPrimitive } from '@base-ui/react/dialog'
-import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type RefObject, type ComponentProps, type ReactNode } from 'react'
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type RefObject, type ComponentProps, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogPortal, DialogTitle } from '@/components/ui/dialog'
-import { Field, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field'
-import { Input } from '@/components/ui/input'
 import { LibraryCover } from '@/features/player/components/PlaylistLibrarySidebar'
+import { PlaylistCreateForm } from '@/features/player/components/PlaylistCreateForm'
 import type { LibraryDockSelection } from '@/features/player/hooks/useLibraryDockBinding'
 import type { PlaylistAddRequest, PlaylistAddTarget, PlaylistInsertionPosition } from '@/features/player/model/playerUiViewModel'
 import type { PlaylistArtworkSource } from '@/features/player/model/playlistArtworkStore'
@@ -76,7 +75,6 @@ export function PlaylistAddDialog({ selection, request: initialRequest, containe
   const [mode, setMode] = useState<'single' | 'multiple' | 'switch'>('switch')
   const [position, setPosition] = useState<PlaylistInsertionPosition>('start')
   const [name, setName] = useState('')
-  const nameId = useId()
   const popupRef = useRef<HTMLDivElement>(null)
   const returningTool = useRef<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -197,12 +195,10 @@ export function PlaylistAddDialog({ selection, request: initialRequest, containe
         </div>
         {error ? <p className="playlist-selection-error" role="alert">{error}</p> : null}
         <footer className="playlist-add-footer"><Button variant="outline" disabled={busy} onClick={finish}>完成</Button></footer>
-        </> : view === 'create' ? <form className="playlist-add-create" onSubmit={event => { event.preventDefault(); create() }}>
-          <DialogTitle className="playlist-add-create-title">新增播放列表</DialogTitle>
-          <FieldGroup className="playlist-add-create-field"><Field data-invalid={Boolean(error)}><FieldLabel className="sr-only" htmlFor={nameId}>播放列表名称</FieldLabel><Input id={nameId} autoFocus value={name} maxLength={120} aria-invalid={Boolean(error)} onChange={event => { setName(event.target.value); setError(null) }} />{error ? <FieldError>{error}</FieldError> : null}</Field></FieldGroup>
-          <DialogDescription className="playlist-add-create-description">选择音轨或其他项目后，使用下方带“播放列表”的 + 图标将音轨添加到媒体库列表</DialogDescription>
-          <div className="playlist-add-create-actions"><Button variant="ghost" type="button" onClick={() => { setView('main'); setError(null) }}>取消</Button><Button variant="outline" type="submit">确定</Button></div>
-        </form> : <>
+        </> : view === 'create' ? <PlaylistCreateForm name={name} error={error}
+          onNameChange={value => { setName(value); setError(null) }}
+          onCancel={() => { setView('main'); setError(null) }}
+          onSubmit={create} /> : <>
           <DialogTitle className="sr-only">{menuTitle}</DialogTitle><DialogDescription className="sr-only">选择后返回播放列表。</DialogDescription>
           <div className="playlist-add-option-list">
             {menuRows.map(row => <Button key={row.id} variant="ghost" className="playlist-add-option" disabled={'disabled' in row && row.disabled} aria-pressed={Boolean('selected' in row && row.selected)}

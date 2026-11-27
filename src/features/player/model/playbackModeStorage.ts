@@ -2,8 +2,15 @@ import type { RepeatMode, ShuffleMode } from './playbackModes'
 
 const REPEAT_MODE_STORAGE_KEY = 'spmusic.player.repeat-mode.v1'
 const SHUFFLE_MODE_STORAGE_KEY = 'spmusic.player.shuffle-mode.v1'
-const REPEAT_MODES: readonly RepeatMode[] = ['list-loop', 'repeat-one', 'sequential', 'all-categories-until-stop']
-const SHUFFLE_MODES: readonly ShuffleMode[] = ['none', 'shuffle-all', 'shuffle-category-order', 'shuffle-category-random']
+const REPEAT_MODES: readonly RepeatMode[] = [
+  'list-loop',
+  'repeat-all-categories',
+  'repeat-one',
+  'single-song',
+  'sequential',
+  'all-categories-until-stop',
+]
+const SHUFFLE_MODES: readonly ShuffleMode[] = ['none', 'shuffle-all', 'shuffle-category-order', 'shuffle-category-random', 'shuffle-songs-and-categories']
 
 function readStoredMode<T extends string>(key: string, modes: readonly T[], defaultMode: T): T {
   if (typeof window === 'undefined') return defaultMode

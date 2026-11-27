@@ -35,6 +35,7 @@ import { useCollectionLayout } from '@/features/player/hooks/useCollectionLayout
 import { useAllSongsCoverPresentation, useAllSongsWindow, type AllSongsCoverStore } from '@/features/player/hooks/useAllSongsWindow'
 import { compareByQuickIndex } from '@/features/player/model/quickIndex'
 import { PlaylistCard } from '@/features/player/components/PlaylistCard'
+import { usePlaylistCardLongPress } from '@/features/player/hooks/usePlaylistCardLongPress'
 import { PlaylistMetadataLoading } from '@/features/player/components/PlaylistPanel'
 import { PLAYLIST_SONG_LAYOUTS, ALL_SONGS_LAYOUT_STORAGE_KEY, defaultAllSongsLevel } from '@/features/player/model/playlistSongLayouts'
 import { PLAYLIST_MANAGEMENT_LAYOUTS, PLAYLIST_MANAGEMENT_LAYOUT_STORAGE_KEY, defaultPlaylistManagementLevel } from '@/features/player/model/playlistManagementLayouts'
@@ -46,10 +47,11 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Field, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { LibraryCover, PlaylistLibrarySidebar } from '@/features/player/components/PlaylistLibrarySidebar'
-import type { AllSongsItem, PlayerPlaybackViewModel, PlayerPlaylistViewModel, PlayerTimelineViewModel } from '@/features/player/model/playerUiViewModel'
+import type { AllSongsItem, PlayerPlaybackViewModel, PlayerPlaylistViewModel, PlayerTimelineViewModel, PlaylistLibraryItem } from '@/features/player/model/playerUiViewModel'
 import type { PlaylistArtworkSource } from '@/features/player/model/playlistArtworkStore'
 import moreIcon from '@/assets/playlist-library/94abf.svg'
 
+const EMPTY_SONG_COVERS: readonly AllSongsItem[] = []
 const MANAGEMENT_LAYOUT_SELECTORS = {
   item: '[data-playlist-scope]', cover: '.playlist-management-cover', copy: '.playlist-management-copy',
   getId: (element: HTMLElement) => element.dataset.playlistScope,
@@ -130,6 +132,57 @@ const AllSongsCard = memo(function AllSongsCard({ queued, hideRating, rating, ra
     showExtendedMetadata={showExtendedMetadata} showAudioFormatOnly={showAudioFormatOnly} contentVisible contentRepresentative={false}
     contentShape={contentShape} coverFailed={coverFailed} onCoverFailed={onCoverFailed}
     onActivate={onActivate} onToggleSelect={onToggleSelect} onEnterSelectMode={onEnterSelectMode} />
+})
+
+type PlaylistManagementCardProps = {
+  item: PlaylistLibraryItem
+  categoryLabel: string
+  selectMode: boolean
+  selected: boolean
+  atomicOverview: boolean
+  projectionKey: string
+  sharedProjection: boolean
+  navigationMotion: ReturnType<typeof useAppearanceMotion>['libraryNavigation']
+  returnTransition: ReturnType<typeof useAppearanceMotion>['layoutTransition']
+  onActivate: (scope: string) => void
+  onEnterSelectMode: (scope: string) => void
+}
+
+/** Renders a playlist or folder card in management view with long-press selection support. */
+const PlaylistManagementCard = memo(function PlaylistManagementCard({
+  item, categoryLabel, selectMode, selected, atomicOverview, projectionKey,
+  sharedProjection, navigationMotion, returnTransition, onActivate, onEnterSelectMode,
+}: PlaylistManagementCardProps) {
+  const longPress = usePlaylistCardLongPress({
+    identity: item.scope,
+    disabled: false,
+    selectMode,
+    onEnterSelectMode,
+  })
+  return <motion.div className="playlist-management-card"
+    variants={navigationMotion.cover} style={{ transformOrigin: 'left top' }}
+    initial={atomicOverview ? 'initial' : false} animate="animate" exit={atomicOverview ? 'exit' : 'animate'} transition={navigationMotion.transition}>
+    <Button variant="ghost" className="playlist-management-card-button" data-playlist-scope={item.scope}
+      aria-label={selectMode ? `选择 ${item.name}` : `打开${categoryLabel} ${item.name}`}
+      aria-pressed={selectMode ? selected : undefined}
+      onClick={(event) => { if (!longPress.consumeClick(event)) onActivate(item.scope) }}
+      onPointerDown={longPress.onPointerDown}
+      onContextMenu={longPress.onContextMenu}>
+      <motion.span key={`cover:${projectionKey}`} className="playlist-management-cover" aria-hidden="true"
+        layoutDependency={item.scope}
+        layoutId={sharedProjection ? `playlist-library-cover:${item.scope}` : undefined}
+        layoutCrossfade={false}
+        transition={{ layout: returnTransition }} data-library-cover-source={item.coverSourcePath}><LibraryCover coverTrack={item.coverTrack} />{selectMode ? <span className="playlist-management-check">{selected ? '✓' : ''}</span> : null}</motion.span>
+      <span className="playlist-management-copy">
+        <motion.span key={`name:${projectionKey}`} className="playlist-management-name" title={item.name}
+          layoutDependency={item.scope}
+          layout={sharedProjection ? 'position' : undefined}
+          layoutId={sharedProjection ? `playlist-library-name:${item.scope}` : undefined}
+          transition={{ layout: returnTransition }}>{item.name}</motion.span>
+        <span className="playlist-management-meta"><span className="playlist-management-meta-icon" aria-hidden="true" /><span>{item.trackCount}{item.totalClock ? ` | ${item.totalClock}` : ''}</span></span>
+      </span>
+    </Button>
+  </motion.div>
 })
 
 export function PlaylistLibraryPanel({ ratingMode = 'thumbs', ratingsByTrackId, playlist, entryPosition, allSongsCoverStore, librarySidebarOpen, onLibrarySidebarOpenChange, searchRequestId = 0, controllerMode = 'movable', playback, timeline, onOpenLibrarySettings }: Props) {
@@ -215,10 +268,10 @@ export function PlaylistLibraryPanel({ ratingMode = 'thumbs', ratingsByTrackId, 
     announce: (nextLayout) => `列表视图已切换为${nextLayout.label}`,
   })
   const songsLayoutKey = isStreams ? STREAMS_LAYOUT_STORAGE_KEY : isAllSongs ? ALL_SONGS_LAYOUT_STORAGE_KEY : `spmusic.${categoryId}.layout-level.v1`
-  const { layout: songsLayout, announcement: songsAnnouncement, selectLevel: selectSongsLayout } = useCollectionLayout({
+  const { layout: songsLayout, announcement: songsAnnouncement, selectLevel: selectSongsLayout, flushTransition: flushSongsTransition } = useCollectionLayout({
     panelRef: songsLayoutPanelRef, gridRef: songsListRef, layouts: PLAYLIST_SONG_LAYOUTS,
     storageKey: songsLayoutKey, defaultLevel: isStreams ? defaultStreamsLevel : isAllSongs ? defaultAllSongsLevel : () => defaultSongRootLayout(categoryId),
-    selectors: ALL_SONGS_LAYOUT_SELECTORS, gestureArea: 'panel',
+    selectors: ALL_SONGS_LAYOUT_SELECTORS, gestureArea: 'panel', deferTransition: true,
     announce: (nextLayout) => `歌曲视图已切换为${nextLayout.label}`,
   })
   useEffect(() => {
@@ -294,6 +347,10 @@ export function PlaylistLibraryPanel({ ratingMode = 'thumbs', ratingsByTrackId, 
     return reorderPreviewKeys.flatMap(key => { const item = byKey.get(key); return item ? [item] : [] })
   }, [visibleSongs, reorderPreviewKeys])
   const songsWindow = useAllSongsRenderWindow(displayedSongs.length, songsLayout, panelRef, songsListRef, songsSpaceRef, songsLoading)
+  const songsWindowReady = !isSongs || !songsWindow.enabled || songsWindow.measured
+  useLayoutEffect(() => {
+    if (songsWindowReady) flushSongsTransition()
+  }, [songsLayout.level, songsWindowReady, flushSongsTransition])
   const renderedSongs = useMemo(() => displayedSongs.slice(songsWindow.first, songsWindow.end), [displayedSongs, songsWindow.first, songsWindow.end])
   useLayoutEffect(() => {
     if (!isSongs || !entryPosition || !isPresent) return
@@ -319,7 +376,7 @@ export function PlaylistLibraryPanel({ ratingMode = 'thumbs', ratingsByTrackId, 
       const space = songsSpaceRef.current
       if (songsWindow.enabled && space) {
         panel.scrollTop += space.getBoundingClientRect().top - panel.getBoundingClientRect().top
-          + Math.floor(index / songsLayout.columns) * songsWindow.stride
+          + Math.floor(index / songsWindow.columns) * songsWindow.stride
       }
       return
     }
@@ -328,7 +385,7 @@ export function PlaylistLibraryPanel({ ratingMode = 'thumbs', ratingsByTrackId, 
     panel.scrollTop += cardRect.top - panelRect.top - (panel.clientHeight - cardRect.height) / 2
     pendingEntryPosition.current = null
   }, [entryPosition, isPresent, isSongs, songsLoading, playlist.currentTrackId,
-    visibleSongs, songsWindow.enabled, songsWindow.first, songsWindow.end, songsWindow.stride, songsLayout.columns])
+    visibleSongs, songsWindow.enabled, songsWindow.first, songsWindow.end, songsWindow.stride, songsWindow.columns])
   useEffect(() => {
     const panel = panelRef.current
     if (!isSongs || !panel) return
@@ -355,7 +412,7 @@ export function PlaylistLibraryPanel({ ratingMode = 'thumbs', ratingsByTrackId, 
     library.allSongsMetadataStatus !== 'loading', isPresent, `translateX(${tileInitial.x}) scale(${tileInitial.scale})`, tileInitial.opacity,
     navigationMotion.transition.duration ?? 0, Array.isArray(tileEase) ? `cubic-bezier(${tileEase.join(',')})` : 'ease')
   const coverStore = useAllSongsWindow(visibleSongs, panelRef, songsListRef,
-    isSongs && songsLayout.showArtwork, songsLoading, allSongsCoverStore, 8, renderedSongs)
+    isSongs, songsLoading, allSongsCoverStore, songsLayout.showArtwork ? 8 : 0, songsLayout.showArtwork ? renderedSongs : EMPTY_SONG_COVERS)
   const fullReorderKeys = useMemo(() => {
     if (!isLong) return orderedSongs.map(item => item.key)
     const songs = [...library.allSongs ?? []]
@@ -475,7 +532,7 @@ export function PlaylistLibraryPanel({ ratingMode = 'thumbs', ratingsByTrackId, 
       intersection.disconnect(); resize.disconnect()
       panel.removeEventListener('scroll', measure); window.removeEventListener('resize', measure)
     }
-  }, [controllerActive, categoryId, songsLayout.level, layout.level, showSearch, selectMode, toolbarRef])
+  }, [controllerActive, categoryId, showSearch, selectMode, toolbarRef])
   const sidebarProps = {
     playlistName: '', trackCount: 0, totalClock: null,
     library: { ...library,
@@ -485,14 +542,14 @@ export function PlaylistLibraryPanel({ ratingMode = 'thumbs', ratingsByTrackId, 
     },
     onCurrentPlaylist: library.onOpen,
   }
-  function activate(scope: string) {
+  const activate = useCallback((scope: string) => {
     if (!selectMode) { library.onSelect(scope); return }
     setSelected((previous) => {
       const next = new Set(previous)
       if (next.has(scope)) next.delete(scope); else next.add(scope)
       return next
     })
-  }
+  }, [selectMode, library])
   const globalSearch = useLibrarySearch()
   function toggleSearch() {
     if (globalSearch && !isStreams) { globalSearch(); return }
@@ -516,7 +573,7 @@ export function PlaylistLibraryPanel({ ratingMode = 'thumbs', ratingsByTrackId, 
       return
     }
     if (isSongs && songsWindow.enabled && index !== undefined && songsSpaceRef.current) {
-      panel.scrollTop += songsSpaceRef.current.getBoundingClientRect().top - panel.getBoundingClientRect().top + Math.floor(index / songsLayout.columns) * songsWindow.stride
+      panel.scrollTop += songsSpaceRef.current.getBoundingClientRect().top - panel.getBoundingClientRect().top + Math.floor(index / songsWindow.columns) * songsWindow.stride
       return
     }
     const card = index === undefined ? null : (isSongs ? songsListRef.current : gridRef.current)?.children.item(index)
@@ -698,7 +755,7 @@ export function PlaylistLibraryPanel({ ratingMode = 'thumbs', ratingsByTrackId, 
           setSelected(new Set())
           library.onSelect(scope)
         }} className="flex flex-col gap-4">
-          <DialogHeader><DialogTitle>新建播放列表</DialogTitle><DialogDescription>将已选择的 {selected.size} 首歌曲加入清单。播放列表仅在本次会话中保留。</DialogDescription></DialogHeader>
+          <DialogHeader><DialogTitle>新建播放列表</DialogTitle><DialogDescription>将已选择的 {selected.size} 首歌曲加入清单。播放列表会自动保存，重启后继续保留。</DialogDescription></DialogHeader>
           <FieldGroup><Field data-invalid={Boolean(createError)}><FieldLabel htmlFor={playlistNameId}>播放列表名称</FieldLabel><Input id={playlistNameId} autoFocus value={playlistName} aria-invalid={Boolean(createError)} maxLength={120} onChange={(event) => { setPlaylistName(event.target.value); setCreateError('') }} />{createError ? <FieldError>{createError}</FieldError> : null}</Field></FieldGroup>
           <DialogFooter><Button type="button" variant="outline" onClick={() => setCreateOpen(false)}>取消</Button><Button type="submit" disabled={!playlistName.trim() || !selected.size}>创建</Button></DialogFooter>
         </form>
@@ -748,7 +805,7 @@ export function PlaylistLibraryPanel({ ratingMode = 'thumbs', ratingsByTrackId, 
           const panel = panelRef.current, space = songsSpaceRef.current
           if (!panel || !space) return
           pendingSongFocus.current = visibleSongs[next].key
-          panel.scrollTop += space.getBoundingClientRect().top - panel.getBoundingClientRect().top + Math.floor(next / songsLayout.columns) * songsWindow.stride
+          panel.scrollTop += space.getBoundingClientRect().top - panel.getBoundingClientRect().top + Math.floor(next / songsWindow.columns) * songsWindow.stride
         }}
         style={{ ...songsLayout.style, touchAction: 'pan-y', transformOrigin: 'left top', ...songsWindow.gridStyle }}>
         {renderedSongs.map((item, index) => <AllSongsCard key={item.key} item={item} queued={isQueue && songsLayout.flow !== 'tile' && Boolean(library.queueUnplayedEntryIds?.has(item.key))} hideRating={isMost || songTitlesOnly || isAllSongs && compactSongLayout} rating={isHighest || isLowest ? ratingsByTrackId?.[item.trackId] ?? 0 : undefined} ratingMode={ratingMode} playCount={isMost ? library.mostPlayedCounts?.get(normalizeAudioSourcePath(item.sourcePath)) : undefined} index={songsWindow.first + index} store={coverStore}
@@ -769,28 +826,12 @@ export function PlaylistLibraryPanel({ ratingMode = 'thumbs', ratingsByTrackId, 
       </motion.div></div> : isQueue ? null : <MotionEmpty className="playlist-management-empty" variants={navigationMotion.chrome} initial={false} animate="animate"><EmptyHeader><EmptyTitle>{(sourceSongs?.length ?? 0) ? '没有匹配的歌曲' : isStreams ? '暂无流' : isLong ? '暂无符合时长的歌曲' : isRecent ? `暂无${category.label}` : '暂无歌曲'}</EmptyTitle><EmptyDescription>{(sourceSongs?.length ?? 0) ? '尝试其他名称，或清空搜索。' : isStreams ? '在更多操作中添加 HTTP(S) 地址，或导入包含网络地址的 M3U / M3U8 播放列表。' : isLong ? `这里显示时长达到 ${(library.longTracksMinDurationMs ?? DEFAULT_LONG_TRACKS_MIN_DURATION_MS) / 60000} 分钟的歌曲，可在更多操作的列表选项中调整最小时长。` : isLowest ? '标记为不喜欢（1 星）的歌曲会显示在这里。' : isHighest ? ratingMode === 'thumbs' ? '标记为喜欢的歌曲会显示在这里。' : '评分为 2～5 星的歌曲会显示在这里。' : isRecentAdded ? '选择音乐文件夹后，这里会按文件创建时间显示歌曲。' : isRecent ? '歌曲实际播放达到一半后，会显示在这里。' : '选择音乐文件夹后，这里会汇总其中及子文件夹内的歌曲；不会自动创建播放列表。下次启动会重新扫描。'}</EmptyDescription></EmptyHeader>{!isRecent || (sourceSongs?.length ?? 0) > 0 ? <Button disabled={library.isImportPending} onClick={(sourceSongs?.length ?? 0) ? () => setQuery('') : isStreams ? library.onImportPlaylist : library.onSelectFolders}>{(sourceSongs?.length ?? 0) ? '清空搜索' : isStreams ? '导入播放列表' : '选择文件夹'}</Button> : null}</MotionEmpty>) : categoryId === 'playlists' && library.isPlaylistRestorePending && !visible.length ? <Empty className="playlist-management-empty"><EmptyHeader><EmptyTitle>正在恢复播放列表</EmptyTitle><EmptyDescription>正在读取已保存的 M3U8 清单。</EmptyDescription></EmptyHeader></Empty> : visible.length ? <div ref={gridRef} className="playlist-management-grid"
         data-layout-level={layout.level} data-layout-flow={layout.flow} data-layout-artwork={layout.showArtwork} data-sort={isPlaylists ? rootOptions.playlistSort : undefined}
         aria-label={layout.label} style={{ ...layout.style, touchAction: 'pan-y' }}>
-        {visible.map((item) => <motion.div key={item.scope} className="playlist-management-card"
-          variants={navigationMotion.cover} style={{ transformOrigin: 'left top' }}
-          initial={atomicOverview ? 'initial' : false} animate="animate" exit={atomicOverview ? 'exit' : 'animate'} transition={navigationMotion.transition}>
-            <Button variant="ghost" className="playlist-management-card-button" data-playlist-scope={item.scope}
-              aria-label={selectMode ? `选择 ${item.name}` : `打开${category.label} ${item.name}`}
-              aria-pressed={selectMode ? selected.has(item.scope) : undefined} onClick={() => activate(item.scope)}>
-              <motion.span key={`cover:${projectionKey}`} className="playlist-management-cover" aria-hidden="true"
-                layoutDependency={item.scope}
-                layoutId={sharedProjection ? `playlist-library-cover:${item.scope}` : undefined}
-                layoutCrossfade={false}
-                transition={{ layout: returnTransition }} data-library-cover-source={item.coverSourcePath}><LibraryCover coverTrack={item.coverTrack} />{selectMode ? <span className="playlist-management-check">{selected.has(item.scope) ? '✓' : ''}</span> : null}</motion.span>
-              <span className="playlist-management-copy">
-              <motion.span key={`name:${projectionKey}`} className="playlist-management-name" title={item.name}
-                layoutDependency={item.scope}
-                layout={sharedProjection ? 'position' : undefined}
-                layoutId={sharedProjection ? `playlist-library-name:${item.scope}` : undefined}
-                transition={{ layout: returnTransition }}>{item.name}</motion.span>
-              <span className="playlist-management-meta"><span className="playlist-management-meta-icon" aria-hidden="true" /><span>{item.trackCount}{item.totalClock ? ` | ${item.totalClock}` : ''}</span></span>
-              </span>
-            </Button>
-        </motion.div>)}
-      </div> : <MotionEmpty className="playlist-management-empty" variants={navigationMotion.chrome} initial={atomicOverview ? 'initial' : false} animate="animate" exit={atomicOverview ? 'exit' : 'animate'} transition={navigationMotion.transition}><EmptyHeader><EmptyTitle>{!hasDataSource ? `${category.label}尚未接入数据` : categoryItems.length ? `没有匹配的${category.label}` : `暂无${category.label}`}</EmptyTitle><EmptyDescription>{!hasDataSource ? '此分类的数据管理能力尚未接入。可返回媒体库浏览已导入的列表。' : categoryItems.length ? '尝试其他名称，或清空搜索。' : categoryId === 'folder' ? '导入本地音频文件夹后，可在这里浏览；下次启动会重新扫描。M3U8 列表显示在播放列表分类。' : '导入 M3U8 后会自动保存，重启可继续使用；从全部歌曲新建的播放列表仅在本次会话中保留。'}</EmptyDescription></EmptyHeader><Button disabled={library.isImportPending} onClick={!hasDataSource ? library.onOpen : categoryItems.length ? () => setQuery('') : categoryId === 'folder' ? library.onSelectFolders : library.onImportPlaylist}>{!hasDataSource ? '打开播放列表' : categoryItems.length ? '清空搜索' : categoryId === 'folder' ? '选择文件夹' : '导入 M3U8 播放列表'}</Button></MotionEmpty>}
+        {visible.map((item) => <PlaylistManagementCard key={item.scope} item={item} categoryLabel={category.label}
+          selectMode={selectMode} selected={selected.has(item.scope)} atomicOverview={atomicOverview}
+          projectionKey={projectionKey} sharedProjection={sharedProjection}
+          navigationMotion={navigationMotion} returnTransition={returnTransition}
+          onActivate={activate} onEnterSelectMode={handleSongEnterSelectMode} />)}
+      </div> : <MotionEmpty className="playlist-management-empty" variants={navigationMotion.chrome} initial={atomicOverview ? 'initial' : false} animate="animate" exit={atomicOverview ? 'exit' : 'animate'} transition={navigationMotion.transition}><EmptyHeader><EmptyTitle>{!hasDataSource ? `${category.label}尚未接入数据` : categoryItems.length ? `没有匹配的${category.label}` : `暂无${category.label}`}</EmptyTitle><EmptyDescription>{!hasDataSource ? '此分类的数据管理能力尚未接入。可返回媒体库浏览已导入的列表。' : categoryItems.length ? '尝试其他名称，或清空搜索。' : categoryId === 'folder' ? '导入本地音频文件夹后，可在这里浏览；下次启动会重新扫描。M3U8 列表显示在播放列表分类。' : '导入 M3U8 或新建播放列表后会自动保存，重启可继续使用。'}</EmptyDescription></EmptyHeader><Button disabled={library.isImportPending} onClick={!hasDataSource ? library.onOpen : categoryItems.length ? () => setQuery('') : categoryId === 'folder' ? library.onSelectFolders : library.onImportPlaylist}>{!hasDataSource ? '打开播放列表' : categoryItems.length ? '清空搜索' : categoryId === 'folder' ? '选择文件夹' : '导入 M3U8 播放列表'}</Button></MotionEmpty>}
     </motion.section>
     {hasDataSource ? <motion.div ref={controllerActionsRef} className="playlist-hero-actions playlist-controller-actions"
       role="group" aria-label={`${category.label}操作`}

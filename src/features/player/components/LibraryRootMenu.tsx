@@ -13,6 +13,8 @@ import { useSystemIcons } from '@/features/appearance/hooks/useAppearance'
 import type { MediaLibraryCategoryId } from '@/features/player/model/mediaLibraryCategories'
 import { mediaLibraryCategories } from '@/features/player/model/mediaLibraryCategories'
 import type { PlaylistLibraryViewModel } from '@/features/player/model/playerUiViewModel'
+import { nextDefaultPlaylistName } from '@/features/player/model/playlistNaming'
+import { PlaylistCreateForm } from '@/features/player/components/PlaylistCreateForm'
 import selectIcon from '@/assets/folder-root-menu/9b161.svg'
 import rescanIcon from '@/assets/folder-root-menu/9b2af.svg'
 import pinIcon from '@/assets/folder-root-menu/b969c.svg'
@@ -67,7 +69,7 @@ const categoryIcons: Record<MediaLibraryCategoryId, string> = {
   'long-tracks': category18,
 }
 
-type Action = { label: string; icon: string; kind: 'select' | 'import' | 'rescan' | 'pin' | 'placeholder'; description?: string }
+type Action = { label: string; icon: string; kind: 'select' | 'import' | 'rescan' | 'rescan-playlists' | 'pin' | 'create-playlist' | 'placeholder'; description?: string }
 const select: Action = { label: '选择文件夹', icon: selectIcon, kind: 'select' }
 const rescan: Action = { label: '重新扫描', icon: rescanIcon, kind: 'rescan' }
 const pin: Action = { label: '在侧栏置顶', icon: pinIcon, kind: 'pin' }
@@ -77,9 +79,9 @@ function actionsFor(id: MediaLibraryCategoryId): Action[] {
   if (id === 'playlists') return [
     { label: '导入', icon: importIcon, kind: 'import' },
     { label: '导出', icon: exportIcon, kind: 'placeholder', description: '批量导出播放列表尚未接入。' },
-    { label: '重新扫描/解析播放列表', icon: rescanIcon, kind: 'placeholder', description: '重新扫描和解析播放列表尚未接入。' },
+    { label: '重新扫描/解析播放列表', icon: rescanIcon, kind: 'rescan-playlists' },
     pin, settings,
-    { label: '新增', icon: addIcon, kind: 'placeholder', description: '空白播放列表尚未接入。现在可从所有歌曲中选择歌曲，再新建播放列表；也可在媒体库总览导入 M3U8。' },
+    { label: '新增', icon: addIcon, kind: 'create-playlist' },
   ]
   if (id === 'queue') return [rescan, sort, pin, settings,
     { label: '清空队列', icon: clearQueueIcon, kind: 'placeholder' }]
@@ -116,12 +118,23 @@ export function LibraryRootMenu({ categoryId, library, onSort, onListOptions, ro
   const [streamPending, setStreamPending] = useState(false)
   const streamPendingRef = useRef(false)
   const streamId = useId()
+  const [playlistCreate, setPlaylistCreate] = useState(false)
+  const [playlistName, setPlaylistName] = useState('')
+  const [playlistError, setPlaylistError] = useState<string | null>(null)
   const trigger = useRef<HTMLButtonElement | null>(null)
   const category = mediaLibraryCategories.find(item => item.id === categoryId)!
   const pinned = library.pinnedCategoryIds?.includes(categoryId) ?? false
-  const busy = library.isImportPending || library.isFolderRescanPending
+  const busy = library.isImportPending || library.isFolderRescanPending || library.isPlaylistRescanPending
   const run = (action: Action) => {
     if (action.kind === 'import') { setOpen(false); library.onImportPlaylist?.(); return }
+    if (action.kind === 'rescan-playlists') { setOpen(false); library.onRescanPlaylists?.(); return }
+    if (action.kind === 'create-playlist') {
+      if (!library.onCreateEmptyPlaylist) return
+      setPlaylistName(nextDefaultPlaylistName(library.items.map(item => item.name)))
+      setPlaylistError(null)
+      setPlaylistCreate(true)
+      return
+    }
     if (categoryId === 'queue' && action.label === '清空队列') { if (library.onClearQueue?.()) setOpen(false); return }
     if (onListOptions && (action === settings || categoryId === 'streams' && action === sort)) {
       trigger.current?.focus({ preventScroll: true })
@@ -168,9 +181,21 @@ export function LibraryRootMenu({ categoryId, library, onSort, onListOptions, ro
     if (action.kind === 'pin') library.onToggleCategoryPin?.(categoryId)
     if (action.kind === 'rescan') library.onRescanFolders?.()
   }
-  return <Dialog open={open} onOpenChange={value => { if (streamPendingRef.current) return; setStreamAdd(false); setStreamOptions(false); setTransferring(false); setNotice(null); setDurationOptions(false); setMostOptions(false); setClearMost(false); setOpen(value) }}>
+  const createPlaylist = () => {
+    if (!playlistName.trim()) { setPlaylistError('请填写播放列表名称。'); return }
+    const scope = library.onCreateEmptyPlaylist?.(playlistName)
+    if (!scope) { setPlaylistError('暂时无法新建播放列表，请稍后重试。'); return }
+    setPlaylistCreate(false)
+    setOpen(false)
+  }
+  return <Dialog open={open} onOpenChange={value => { if (streamPendingRef.current) return; setStreamAdd(false); setStreamOptions(false); setPlaylistCreate(false); setTransferring(false); setNotice(null); setDurationOptions(false); setMostOptions(false); setClearMost(false); setOpen(value) }}>
     <DialogTrigger render={<Button ref={trigger} className="playlist-hero-icon playlist-hero-more-button" variant="ghost" size="icon" aria-label="更多列表操作">{rootToolbar || categoryId === 'year' || categoryId === 'genre' ? <img src={yearMoreIcon} alt="" /> : <icons.more aria-hidden="true" />}</Button>} />
-    {!transferring && (streamAdd ? <DialogContent className="stream-address-dialog" finalFocus={trigger} showCloseButton={false} aria-describedby={undefined}>
+    {!transferring && (playlistCreate ? <DialogContent className="player-more-song-dialog playlist-add-dialog playlist-add-subdialog playlist-add-create-dialog" overlayClassName="folder-root-menu-overlay" finalFocus={trigger} showCloseButton={false}>
+      <PlaylistCreateForm name={playlistName} error={playlistError}
+        onNameChange={value => { setPlaylistName(value); setPlaylistError(null) }}
+        onCancel={() => { setPlaylistCreate(false); setPlaylistError(null) }}
+        onSubmit={createPlaylist} />
+    </DialogContent> : streamAdd ? <DialogContent className="stream-address-dialog" finalFocus={trigger} showCloseButton={false} aria-describedby={undefined}>
       <form className="stream-address-form" onSubmit={async event => {
         event.preventDefault()
         if (streamPendingRef.current) return
@@ -255,7 +280,7 @@ export function LibraryRootMenu({ categoryId, library, onSort, onListOptions, ro
       <Separator className="folder-root-menu-divider" />
       <div className="folder-root-menu-actions">
         {(categoryId === 'streams' ? actionsFor(categoryId) : categoryId === 'year' || categoryId === 'genre' ? [select, rescan, settings] : onSort ? [select, rescan, sort, pin, settings] : actionsFor(categoryId)).map(action => <Button key={action.label} className="folder-root-menu-action" variant="ghost"
-          disabled={action.kind === 'import' ? library.isImportPending || !library.onImportPlaylist : action.kind === 'select' ? busy || !library.onSelectFolders : action.kind === 'rescan' ? busy || !library.onRescanFolders : action.kind === 'pin' ? !library.onToggleCategoryPin : false}
+          disabled={action.kind === 'import' ? library.isImportPending || !library.onImportPlaylist : action.kind === 'select' ? busy || !library.onSelectFolders : action.kind === 'rescan' ? busy || !library.onRescanFolders : action.kind === 'rescan-playlists' ? busy || !library.onRescanPlaylists : action.kind === 'pin' ? !library.onToggleCategoryPin : action.kind === 'create-playlist' ? !library.onCreateEmptyPlaylist : false}
           aria-pressed={action.kind === 'pin' ? pinned : undefined}
           onClick={() => run(action)}>
           <img className={action === settings ? 'folder-root-menu-settings' : undefined} src={action.icon} alt="" /><span>{action.kind === 'pin' && pinned ? '取消侧栏置顶' : action.label}</span>

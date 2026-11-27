@@ -55,6 +55,7 @@ import type { PlayerPlaybackViewModel, PlayerUiViewModel, TrackCardPreviewToken 
 import { getTrackCardOpacity, getTrackCardPose, trackCardTransform, type TrackCardPose, type TrackCardRole } from '@/features/player/model/trackCardTransition'
 import { createTrackCardMotionTail, createTrackCardOvershootReturn } from '@/features/player/model/trackCardMotionTail'
 import {
+  TRACK_CARD_MAX_VIEWPORT_POSITION,
   integrateTrackCardPointer,
   trackCardDirection,
   type TrackCardInteractionPhase,
@@ -442,8 +443,65 @@ type TrackCardMotionLayerProps = {
   onConsumedPointer?: (pointer: { pointerId: number; pointerType: string }) => void
   moreOpen?: boolean
   ownsPlayerViewTransition: boolean
+  suppressVisual?: boolean
   onCollapse: () => void
 }
+
+const CategoryBoundaryPill = memo(function CategoryBoundaryPill({
+  label,
+  direction,
+  progress,
+  rawProgress,
+  commitProgress,
+  coverGeometry,
+}: {
+  label: string
+  direction: -1 | 1
+  progress: MotionValue<number>
+  rawProgress: MotionValue<number>
+  commitProgress: number
+  coverGeometry: { width: number; height: number; centerX: number; centerY: number }
+}) {
+  const pillRef = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const sync = () => {
+      const node = pillRef.current
+      if (!node) return
+      const effective = Math.max(progress.get(), rawProgress.get())
+      const armed = effective >= commitProgress
+      node.dataset.armed = armed ? 'true' : 'false'
+      const over = armed ? Math.max(0, rawProgress.get() - commitProgress) : 0
+      const shiftPx = armed ? 42 * (1 - Math.exp(-over * 4.5)) : 0
+      node.style.setProperty('--boundary-pill-shift-x', `${(-direction * shiftPx).toFixed(2)}px`)
+    }
+    sync()
+    const unsubscribeProgress = progress.on('change', sync)
+    const unsubscribeRaw = rawProgress.on('change', sync)
+    return () => {
+      unsubscribeProgress()
+      unsubscribeRaw()
+    }
+  }, [commitProgress, direction, progress, rawProgress])
+
+  return (
+    <div
+      ref={pillRef}
+      className="track-card-category-boundary-pill"
+      data-category-boundary-pill=""
+      data-direction={direction < 0 ? 'previous' : 'next'}
+      data-armed={Math.max(progress.get(), rawProgress.get()) >= commitProgress ? 'true' : 'false'}
+      aria-hidden="true"
+      style={{
+        top: coverGeometry.centerY,
+        left: direction > 0
+          ? coverGeometry.centerX + coverGeometry.width / 2 - 16
+          : coverGeometry.centerX - coverGeometry.width / 2 + 16,
+      }}
+    >
+      <span>{label}</span>
+    </div>
+  )
+})
 
 const TrackCardMotionLayer = memo(function TrackCardMotionLayer({
   layer,
@@ -469,6 +527,7 @@ const TrackCardMotionLayer = memo(function TrackCardMotionLayer({
   onConsumedPointer,
   moreOpen,
   ownsPlayerViewTransition,
+  suppressVisual = false,
   onCollapse,
 }: TrackCardMotionLayerProps) {
   const systemIcons = useSystemIcons()
@@ -516,9 +575,13 @@ const TrackCardMotionLayer = memo(function TrackCardMotionLayer({
       const handoffOpacity = outgoingHandoff
         ? outgoingHandoff.opacity
         : regularOpacity
-      contentOpacity.set(role === 'outgoing' && outgoingHandoff
-           ? handoffOpacity + (regularOpacity - handoffOpacity) * value
-           : regularOpacity)
+      contentOpacity.set(
+        suppressVisual
+          ? 0
+          : role === 'outgoing' && outgoingHandoff
+            ? handoffOpacity + (regularOpacity - handoffOpacity) * value
+            : regularOpacity,
+      )
     }
     update(progress.get())
     const unsubscribeProgress = progress.on('change', update)
@@ -541,6 +604,7 @@ const TrackCardMotionLayer = memo(function TrackCardMotionLayer({
     progress,
     reducedMotion,
     role,
+    suppressVisual,
   ])
   const handleReady = useCallback(() => {
     if (layer.phase === 'preview') {
@@ -841,6 +905,12 @@ const TRACK_CARD_DRAG_LOCK_PX = 6
 const COVER_TOUCH_DRAG_INTENT_PX = 12
 const TRACK_CARD_COMMIT_PROGRESS = 0.28
 const TRACK_CARD_COMMIT_VELOCITY = 650
+const TRACK_CARD_CATEGORY_BOUNDARY_RESISTANCE = 0.45
+const TRACK_CARD_CATEGORY_BOUNDARY_COMMIT_PROGRESS = 0.64
+const TRACK_CARD_CATEGORY_BOUNDARY_MAX_PROGRESS = 0.74
+const TRACK_CARD_CATEGORY_BOUNDARY_AUTO_COMMIT_PROGRESS = 0.92
+const TRACK_CARD_CATEGORY_BOUNDARY_COMMIT_VELOCITY = 1350
+const TRACK_CARD_CATEGORY_BOUNDARY_FLICK_MIN_PROGRESS = 0.52
 const TRACK_CARD_OVERSHOOT_VELOCITY = 1100
 const TRACK_CARD_RELEASE_FRESH_MS = 70
 const TRACK_CARD_OVERSHOOT_WIDTH = 0.07
@@ -994,6 +1064,18 @@ export function PlayerSurface({
   const coverInteractionPhaseRef = useRef<TrackCardInteractionPhase>('idle')
   const suppressCoverClickRef = useRef(false)
   const [trackCardPreviewToken, setTrackCardPreviewToken] = useState<TrackCardPreviewToken | null>(null)
+  const [committedBoundaryTokenId, setCommittedBoundaryTokenId] = useState<number | null>(null)
+  const boundaryPillRawProgress = useMotionValue(0)
+  const boundaryDragVisual = trackCardPreviewToken?.crossesCategoryBoundary
+    && committedBoundaryTokenId !== trackCardPreviewToken.id
+    ? {
+        tokenId: trackCardPreviewToken.id,
+        label: trackCardPreviewToken.categoryBoundaryLabel
+          || trackCardPreviewToken.track.album
+          || trackCardPreviewToken.track.title,
+        direction: trackCardPreviewToken.direction,
+      }
+    : null
   const [dockPreviewToken, setDockPreviewToken] = useState<TrackCardPreviewToken | null>(null)
   const ownedPreviewCleanupRef = useRef({ discard: discardTrackPreview, tokenId: trackCardPreviewToken?.id })
   useLayoutEffect(() => {
@@ -1262,7 +1344,7 @@ export function PlayerSurface({
       && incoming?.track.id === token.targetTrackId
       && (incoming.phase === 'preview' || incoming.phase === 'incoming')
       && incoming.previewTokenId === token.id
-      && (incoming.resource.view || isResolvedEmptyStreamPreview(token, incoming))
+      && (incoming.resource.view || Boolean(token.crossesCategoryBoundary) || isResolvedEmptyStreamPreview(token, incoming))
       && (incoming.phase === 'preview'
         || incoming.transitionIntent?.requestId === latestTrackContextRef.current.intent?.requestId)
       && selectionMatchesTrackCardSession(session, token.targetTrackId))
@@ -1815,6 +1897,7 @@ export function PlayerSurface({
         })
         trackCardProgress.set(0)
         trackCardOvershootX.set(0)
+        boundaryPillRawProgress.set(0)
         if (waitingRollbackGesture && coverDragRef.current === waitingRollbackGesture) {
           waitingRollbackGesture.deferredHandoff = false
         }
@@ -1853,6 +1936,7 @@ export function PlayerSurface({
       clearSession()
     }
     if (canAnimateBack && session) {
+      animate(boundaryPillRawProgress, 0, { duration: trackCardReducedMotion ? 0 : TRACK_CARD_CANCEL_SECONDS })
       runTrackCardSettle({
         session,
         target: 0,
@@ -1860,11 +1944,12 @@ export function PlayerSurface({
         onComplete: cleanup,
       })
     } else {
+      boundaryPillRawProgress.set(0)
       stopTrackCardAnimation()
       trackCardSettleRef.current = null
       cleanup()
     }
-  }, [canResumeInterruptedSettle, discardTrackPreview, publishTrackCardSession, runTrackCardSettle, stopTrackCardAnimation, trackCardOvershootX, trackCardProgress, trackCardReducedMotion])
+  }, [boundaryPillRawProgress, canResumeInterruptedSettle, discardTrackPreview, publishTrackCardSession, runTrackCardSettle, stopTrackCardAnimation, trackCardOvershootX, trackCardProgress, trackCardReducedMotion])
 
   const commitCoverDrag = useCallback((gesture: CoverDragGesture, releaseVelocityX: number) => {
     const activeSession = trackCardSessionRef.current
@@ -1881,14 +1966,19 @@ export function PlayerSurface({
     }
     coverDragRef.current = null
     setCoverDragActive(false)
+    boundaryPillRawProgress.set(0)
+    committedTrackCardPreviewRef.current = { session: activeSession, token: gesture.token }
     const accepted = commitTrackPreview?.(gesture.token.id) ?? false
     if (isPlayerDragDiagnosticsRecording()) recordPlayerDragDiagnostic('drag.commit', { gestureId: gesture.gestureId, tokenId: gesture.token.id, accepted })
     if (!accepted) {
+      committedTrackCardPreviewRef.current = null
       coverDragRef.current = gesture
       discardCoverDrag(true)
       return
     }
-    committedTrackCardPreviewRef.current = { session: activeSession, token: gesture.token }
+    if (gesture.token.crossesCategoryBoundary) {
+      setCommittedBoundaryTokenId(gesture.token.id)
+    }
     const interruptedOutgoingId = gesture.interruptedSettle?.session.outgoingLayerId
     if (interruptedOutgoingId !== undefined && interruptedOutgoingId !== activeSession.outgoingLayerId) {
       completeTrackCardExit(interruptedOutgoingId)
@@ -1909,7 +1999,7 @@ export function PlayerSurface({
         completeTrackCardExit(activeSession.outgoingLayerId)
       },
     })
-  }, [appearanceMotion.trackCardCommitDurationSeconds, commitTrackPreview, completeTrackCardExit, discardCoverDrag, runTrackCardSettle, trackCardReducedMotion])
+  }, [appearanceMotion.trackCardCommitDurationSeconds, boundaryPillRawProgress, commitTrackPreview, completeTrackCardExit, discardCoverDrag, runTrackCardSettle, trackCardReducedMotion])
 
   const startCoverDrag = useCallback((event: CoverPressGesture) => {
     const coverFrame = (event.target as HTMLElement).closest<HTMLElement>('.cover-frame')
@@ -2114,6 +2204,13 @@ export function PlayerSurface({
       || gesture.pointerId !== event.pointerId
       || gesture.released
     ) return
+    const crossesCategoryBoundary = Boolean(gesture.token?.crossesCategoryBoundary)
+    const boundaryResistance = crossesCategoryBoundary
+      ? TRACK_CARD_CATEGORY_BOUNDARY_RESISTANCE
+      : 1
+    const maxProgress = crossesCategoryBoundary
+      ? TRACK_CARD_CATEGORY_BOUNDARY_MAX_PROGRESS
+      : TRACK_CARD_MAX_VIEWPORT_POSITION
     const integrated = integrateTrackCardPointer({
       latestX: gesture.latestX,
       latestAt: gesture.latestAt,
@@ -2122,7 +2219,7 @@ export function PlayerSurface({
     }, {
       clientX: event.clientX,
       at: performance.now(),
-    }, gesture.coverWidth)
+    }, gesture.coverWidth, boundaryResistance, maxProgress)
     gesture.velocityX = integrated.velocityX
     gesture.latestX = integrated.latestX
     gesture.latestAt = integrated.latestAt
@@ -2314,8 +2411,33 @@ export function PlayerSurface({
     const activeSession = trackCardSessionRef.current
     if (activeSession?.kind === 'drag') {
       trackCardProgress.set(gesture.progress)
+      const rawBoundaryProgress = crossesCategoryBoundary
+        ? Math.max(0, ((gesture.startX - event.clientX) * gesture.direction * TRACK_CARD_CATEGORY_BOUNDARY_RESISTANCE)
+          / (gesture.coverWidth * 0.55))
+        : 0
+      boundaryPillRawProgress.set(rawBoundaryProgress)
+      if (
+        crossesCategoryBoundary
+        && gesture.token
+        && trackCardGeometryReady
+        && activeSession.key === `drag:${gesture.token.id}`
+      ) {
+        const previewReady = rawBoundaryProgress >= TRACK_CARD_CATEGORY_BOUNDARY_AUTO_COMMIT_PROGRESS
+          && artworkSlotsRef.current.some((layer) => (
+            layer?.phase === 'preview'
+            && layer.previewTokenId === gesture.token?.id
+            && layer.id === activeSession.incomingLayerId
+          ))
+        if (previewReady) {
+          gesture.released = true
+          if (gesture.captureElement.hasPointerCapture(event.pointerId)) {
+            gesture.captureElement.releasePointerCapture(event.pointerId)
+          }
+          commitCoverDrag(gesture, gesture.velocityX)
+        }
+      }
     }
-  }, [appearanceMotion.trackCardCommitDurationSeconds, appearanceMotion.trackCardCommitEase, appearanceMotion.trackDragDurationScale, canResumeInterruptedSettle, discardTrackPreview, finishRetiringTrackCard, prepareTrackPreview, publishTrackCardSession, retiringTrackCardProgress, startCoverDrag, stopTrackCardAnimation, trackCardCoverGeometry, trackCardOvershootX, trackCardProgress, trackCardReducedMotion])
+  }, [appearanceMotion.trackCardCommitDurationSeconds, appearanceMotion.trackCardCommitEase, appearanceMotion.trackDragDurationScale, boundaryPillRawProgress, canResumeInterruptedSettle, commitCoverDrag, discardTrackPreview, finishRetiringTrackCard, prepareTrackPreview, publishTrackCardSession, retiringTrackCardProgress, startCoverDrag, stopTrackCardAnimation, trackCardCoverGeometry, trackCardGeometryReady, trackCardOvershootX, trackCardProgress, trackCardReducedMotion])
 
   const handleCoverPointerUp = useCallback((event: CoverPointerSample) => {
     if (isPlayerDragDiagnosticsRecording()) recordPlayerDragDiagnostic('pointer.up', { pointerId: event.pointerId, phase: coverInteractionPhaseRef.current, gestureId: coverDragRef.current?.gestureId ?? null, targetReady: coverDragRef.current?.targetReady ?? false, tokenId: coverDragRef.current?.token?.id ?? null, progress: coverDragRef.current?.progress ?? 0 })
@@ -2363,7 +2485,16 @@ export function PlayerSurface({
     if (gesture.captureElement.hasPointerCapture(event.pointerId)) {
       gesture.captureElement.releasePointerCapture(event.pointerId)
     }
-    const displacement = gesture.progress * gesture.coverWidth * 0.55
+    const crossesCategoryBoundary = Boolean(gesture.token?.crossesCategoryBoundary)
+    const boundaryResistance = crossesCategoryBoundary ? TRACK_CARD_CATEGORY_BOUNDARY_RESISTANCE : 1
+    const commitProgress = crossesCategoryBoundary
+      ? TRACK_CARD_CATEGORY_BOUNDARY_COMMIT_PROGRESS
+      : TRACK_CARD_COMMIT_PROGRESS
+    const commitVelocity = crossesCategoryBoundary
+      ? TRACK_CARD_CATEGORY_BOUNDARY_COMMIT_VELOCITY
+      : TRACK_CARD_COMMIT_VELOCITY
+    const minFlickProgress = crossesCategoryBoundary ? TRACK_CARD_CATEGORY_BOUNDARY_FLICK_MIN_PROGRESS : 0
+    const displacement = (gesture.progress / boundaryResistance) * gesture.coverWidth * 0.55
     const finalDirection = trackCardDirection(
       gesture.signedProgress,
       gesture.coverWidth,
@@ -2374,8 +2505,12 @@ export function PlayerSurface({
       && gesture.direction === finalDirection
       && trackCardGeometryReady
       && (
-        gesture.progress >= TRACK_CARD_COMMIT_PROGRESS
-        || (Math.abs(gesture.velocityX) >= TRACK_CARD_COMMIT_VELOCITY && displacement >= 24)
+        gesture.progress >= commitProgress
+        || (
+          Math.abs(gesture.velocityX) >= commitVelocity
+          && displacement >= 24
+          && gesture.progress >= minFlickProgress
+        )
       ),
     )
     if (!gesture.targetReady || !commitRequested) {
@@ -2558,7 +2693,11 @@ export function PlayerSurface({
     const gesture = coverDragRef.current
     const outgoing = artworkSlots.find((layer) => layer?.phase === 'active')
     const incoming = artworkSlots.find((layer) => layer?.previewTokenId === trackCardPreviewToken.id)
-    if (!previewArtworkReady && !(previewArtworkEmpty && isResolvedEmptyStreamPreview(trackCardPreviewToken, incoming))) return
+    if (
+      !previewArtworkReady
+      && !trackCardPreviewToken.crossesCategoryBoundary
+      && !(previewArtworkEmpty && isResolvedEmptyStreamPreview(trackCardPreviewToken, incoming))
+    ) return
     if (
       !gesture
       || gesture.released
@@ -2598,13 +2737,25 @@ export function PlayerSurface({
     // drag lose most of its distance and fail the release threshold.
     gesture.targetReady = true
     if (isPlayerDragDiagnosticsRecording()) recordPlayerDragDiagnostic('drag.target-ready', { gestureId: gesture.gestureId, tokenId: gesture.token?.id ?? null, outgoingLayerId: outgoing.id, incomingLayerId: incoming.id })
-    gesture.signedProgress = Math.min(0.96, Math.max(-0.96,
-      (gesture.startX - gesture.latestX) / (gesture.coverWidth * 0.55),
+    const crossesCategoryBoundary = Boolean(gesture.token?.crossesCategoryBoundary)
+    const boundaryResistance = crossesCategoryBoundary
+      ? TRACK_CARD_CATEGORY_BOUNDARY_RESISTANCE
+      : 1
+    const maxProgress = crossesCategoryBoundary
+      ? TRACK_CARD_CATEGORY_BOUNDARY_MAX_PROGRESS
+      : TRACK_CARD_MAX_VIEWPORT_POSITION
+    gesture.signedProgress = Math.min(maxProgress, Math.max(-maxProgress,
+      ((gesture.startX - gesture.latestX) * boundaryResistance) / (gesture.coverWidth * 0.55),
     ))
     gesture.progress = Math.abs(gesture.signedProgress)
+    boundaryPillRawProgress.set(
+      crossesCategoryBoundary && gesture.direction
+        ? Math.max(0, ((gesture.startX - gesture.latestX) * gesture.direction * boundaryResistance) / (gesture.coverWidth * 0.55))
+        : 0,
+    )
     gesture.velocityX = 0
     gesture.latestAt = performance.now()
-  }, [artworkSlots, previewArtworkEmpty, previewArtworkReady, publishTrackCardSession, trackCardPreviewToken])
+  }, [artworkSlots, boundaryPillRawProgress, previewArtworkEmpty, previewArtworkReady, publishTrackCardSession, trackCardPreviewToken])
 
   useLayoutEffect(() => {
     const gesture = coverDragRef.current
@@ -3195,7 +3346,12 @@ export function PlayerSurface({
             key={`ambient-slot:${slot}`}
             maxBackingEdge={ambientBackingEdge}
             layer={layer?.phase === 'exiting' && retiredExitingLayerIds.has(layer.id) ? null : layer}
-            role={layer && retiringTrackCardSession?.outgoingLayerId === layer.id && layer.phase === 'exiting'
+            role={layer
+              && boundaryDragVisual
+              && layer.phase === 'preview'
+              && layer.previewTokenId === boundaryDragVisual.tokenId
+              ? null
+              : layer && retiringTrackCardSession?.outgoingLayerId === layer.id && layer.phase === 'exiting'
               ? 'outgoing'
               : layer && renderedTrackCardSession?.outgoingLayerId === layer.id
               ? 'outgoing'
@@ -3335,6 +3491,12 @@ export function PlayerSurface({
                           && !playback.isAudioBusy && !playback.isSelectionPending && !playback.isTransportBusy && timeline.interaction !== 'seeking'}
                         onConsumedPointer={consumeMetadataPointer}
                         moreOpen={layer.phase === 'active' && role === null && moreMenuOpen}
+                        suppressVisual={Boolean(
+                          boundaryDragVisual
+                          && role === 'incoming'
+                          && layer.phase === 'preview'
+                          && layer.previewTokenId === boundaryDragVisual.tokenId,
+                        )}
                         ownsPlayerViewTransition={
                           !coverDragActive
                           && renderedTrackCardSession === null
@@ -3346,6 +3508,16 @@ export function PlayerSurface({
                       />
                     )
                   })}
+                  {trackCardGeometryReady && trackCardCoverGeometry && boundaryDragVisual ? (
+                    <CategoryBoundaryPill
+                      label={boundaryDragVisual.label}
+                      direction={boundaryDragVisual.direction}
+                      progress={trackCardProgress}
+                      rawProgress={boundaryPillRawProgress}
+                      commitProgress={TRACK_CARD_CATEGORY_BOUNDARY_COMMIT_PROGRESS}
+                      coverGeometry={trackCardCoverGeometry}
+                    />
+                  ) : null}
                 </div>
 
                 <div className="track-meta-layout-spacer" aria-hidden="true" />

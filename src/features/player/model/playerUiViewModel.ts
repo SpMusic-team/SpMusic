@@ -10,7 +10,7 @@ import type { RepeatMode, ShuffleMode } from '@/features/player/model/playbackMo
 import type { PlaylistDurationStatus } from '@/features/player/model/playlistDuration'
 import type { Track, TrackArtwork, TrackArtworkPrefetchCandidate, TrackFeedback, TrackRating, TrackSummary } from '@/features/player/model/playerTypes'
 import type { PlayerVisualTimelineClock } from '@/features/player/model/visualTimelineClock'
-import type { PlaybackQueueEntry } from '@/features/player/model/playbackQueue'
+import type { PlaybackCategoryContext, PlaybackQueueEntry } from '@/features/player/model/playbackQueue'
 import type { AllSongsSort } from './allSongsListOptions'
 import type { AudioOutputInfo, AudioTransportTarget, AudioTransportTransition } from '@/features/player/services/audioCommands'
 
@@ -36,6 +36,8 @@ export type TrackCardPreviewToken = Readonly<{
   direction: -1 | 1
   track: Track
   artwork: TrackArtwork
+  crossesCategoryBoundary?: boolean
+  categoryBoundaryLabel?: string
 }>
 
 export type PlayerPlaybackViewModel = {
@@ -321,11 +323,13 @@ export type PlaylistLibraryViewModel = PlaylistAddCallbacks & {
   onOpen: () => void
   onSelect: (scope: string) => void
   onPlay: (scope: string) => void
-  onPlaySong?: (scope: string, trackId: string, orderedSongs?: readonly PlaybackQueueEntry[], allSongsSort?: AllSongsSort, allSongsShuffleReverse?: boolean) => void
+  onPlaySong?: (scope: string, trackId: string, orderedSongs?: readonly PlaybackQueueEntry[], allSongsSort?: AllSongsSort, allSongsShuffleReverse?: boolean, categoryContext?: PlaybackCategoryContext) => void
   onShufflePlay?: (orderedSongs: readonly PlaybackQueueEntry[], allSongsSort?: AllSongsSort, allSongsShuffleReverse?: boolean) => Promise<boolean> | boolean
   onSelectFolders?: () => void
   onRescanFolders?: () => void
   isFolderRescanPending?: boolean
+  onRescanPlaylists?: (scope?: string) => void
+  isPlaylistRescanPending?: boolean
   foldersPinnedInSidebar?: boolean
   onToggleFoldersPin?: () => void
   pinnedCategoryIds?: readonly MediaLibraryCategoryId[]
@@ -334,6 +338,8 @@ export type PlaylistLibraryViewModel = PlaylistAddCallbacks & {
   isImportPending?: boolean
   isPlaylistRestorePending?: boolean
   onCreatePlaylist?: (name: string, songKeys: readonly string[]) => string | null
+  /** Creates a blank custom playlist; returns its scope, or null when the name is blank or the library is busy. */
+  onCreateEmptyPlaylist?: (name: string) => string | null
   onDeleteSongs?: PlaylistDeleteAction
   isDeletePending?: boolean
   onDeletePlaylists?: (scopes: readonly string[], mode: PlaylistDeleteMode) => Promise<PlaylistDeleteResult>

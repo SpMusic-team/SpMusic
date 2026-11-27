@@ -138,7 +138,7 @@ try {
     const reads = scrolled.probes
     await page.waitForTimeout(500)
     assert.equal((await evidence(page)).probes, reads, 'scroll settle also stops rereads')
-    await page.locator('#panel').evaluate(node => { node.style.height = '100px'; node.scrollTop = 1180 })
+    await page.locator('#panel').evaluate(node => { node.style.height = '100px'; node.style.width = '180px'; node.querySelector('#list').style.gridTemplateColumns = 'repeat(2,80px)'; node.scrollTop = 1180 })
     await page.waitForFunction(() => window.desired.size < 60 && window.desired.size > 0)
     await settled(page)
     const shrunk = await evidence(page)

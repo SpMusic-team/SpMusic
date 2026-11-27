@@ -17,6 +17,7 @@ type Options<Layout extends { label: string }> = {
   selectors: CollectionLayoutSelectors
   gestureArea?: 'grid' | 'panel'
   wheelGestureArea?: 'grid' | 'panel'
+  deferTransition?: boolean
   announce: (layout: Layout) => string
   onBeforeSnapshot?: () => (() => void) | undefined
   onBeforeTransition?: (snapshot: ReadonlyMap<string, CollectionLayoutSnapshot> | null, grid: HTMLElement) => void
@@ -47,8 +48,9 @@ function snapshotCardLayout(grid: HTMLElement, panel: HTMLElement, selectors: Co
     const copy = card.querySelector<HTMLElement>(selectors.copy)
     const cover = card.querySelector<HTMLElement>(selectors.cover)
     if (!trackId || !copy) continue
+    const coverRect = cover ? cover.getBoundingClientRect() : null
     snapshots.set(trackId, {
-      cover: cover && getComputedStyle(cover).display !== 'none' ? cover.getBoundingClientRect() : null,
+      cover: coverRect && coverRect.width > 0 && coverRect.height > 0 ? coverRect : null,
       copy: copy.getBoundingClientRect(),
     })
   }
@@ -71,7 +73,7 @@ function animateLayoutPart(element: HTMLElement, from: DOMRect, to: DOMRect, dur
 }
 
 export function useCollectionLayout<Layout extends { label: string }>(options: Options<Layout>) {
-  const { panelRef, gridRef, layouts, storageKey, defaultLevel, selectors, gestureArea = 'grid', wheelGestureArea = gestureArea } = options
+  const { panelRef, gridRef, layouts, storageKey, defaultLevel, selectors, gestureArea = 'grid', wheelGestureArea = gestureArea, deferTransition = false } = options
   const appearanceMotion = useAppearanceMotion()
   const callbacksRef = useRef(options)
   useLayoutEffect(() => { callbacksRef.current = options })
@@ -116,17 +118,20 @@ export function useCollectionLayout<Layout extends { label: string }>(options: O
     setAnnouncement(callbacksRef.current.announce(nextLayout))
     return true
   }, [appearanceMotion.disabled, gridRef, layouts, panelRef, selectors, stopLayoutAnimations, storageKey])
-  useLayoutEffect(() => {
+  const flushTransition = useCallback(() => {
     const snapshots = pendingLayoutSnapshotRef.current
+    if (!snapshots) return
     pendingLayoutSnapshotRef.current = null
     const grid = gridRef.current
-    if (!snapshots) return
     if (!grid || appearanceMotion.disabled) { callbacksRef.current.onSettled?.(); return }
     const duration = Number(appearanceMotion.layoutTransition.duration ?? 0) * 1000
     if (duration <= 0) { callbacksRef.current.onSettled?.(); return }
     const ease = appearanceMotion.layoutTransition.ease
     const easing = Array.isArray(ease) && ease.length === 4 ? `cubic-bezier(${ease.join(', ')})` : typeof ease === 'string' ? ease : 'ease-out'
     const generation = layoutTransitionGenerationRef.current
+    const panelBounds = panelRef.current?.getBoundingClientRect() ?? null
+    const viewTop = panelBounds ? panelBounds.top - 64 : -Infinity
+    const viewBottom = panelBounds ? panelBounds.bottom + 64 : Infinity
     const animations: Animation[] = []
     const parts: { element: HTMLElement; from: DOMRect; to: DOMRect; kind: 'cover' | 'copy' }[] = []
     // Batch all destination reads before animate() installs any transforms.
@@ -136,8 +141,11 @@ export function useCollectionLayout<Layout extends { label: string }>(options: O
       for (const [selector, from, kind] of [[selectors.cover, snapshot.cover, 'cover'], [selectors.copy, snapshot.copy, 'copy']] as const) {
         if (!from) continue
         const element = card.querySelector<HTMLElement>(selector)
-        if (!element || getComputedStyle(element).display === 'none') continue
-        parts.push({ element, from, to: element.getBoundingClientRect(), kind })
+        if (!element) continue
+        const to = element.getBoundingClientRect()
+        if (to.width <= 0 || to.height <= 0) continue
+        if (panelBounds && ((from.bottom < viewTop && to.bottom < viewTop) || (from.top > viewBottom && to.top > viewBottom))) continue
+        parts.push({ element, from, to, kind })
       }
     }
     for (const { element, from, to, kind } of parts) {
@@ -150,7 +158,10 @@ export function useCollectionLayout<Layout extends { label: string }>(options: O
     void Promise.allSettled(animations.map((animation) => animation.finished)).then(() => {
       if (generation === layoutTransitionGenerationRef.current) callbacksRef.current.onSettled?.()
     })
-  }, [level, appearanceMotion, gridRef, selectors])
+  }, [appearanceMotion, gridRef, panelRef, selectors])
+  useLayoutEffect(() => {
+    if (!deferTransition) flushTransition()
+  }, [deferTransition, level, flushTransition])
   useEffect(() => () => {
     layoutTransitionGenerationRef.current += 1
     stopLayoutAnimations()
@@ -167,10 +178,10 @@ export function useCollectionLayout<Layout extends { label: string }>(options: O
       if (gestureBoundary === 'grid') return true
       const element = target instanceof Element ? target : target.parentElement
       if (!element || element.closest('input, textarea, select, [role="textbox"], [role="combobox"], [role="dialog"], [role="alertdialog"], .playlist-library-sidebar, .playlist-playback-dock, [inert]')) return false
-      // Card buttons still accept zoom; controls outside the collection keep
+      // Card buttons still accept zoom; controls outside collection items keep
       // their own gestures while the surrounding panel whitespace can zoom.
       const control = element.closest('button, a[href], [role="button"]')
-      if (control && !gridRef.current?.contains(control)) return false
+      if (control && (!gridRef.current?.contains(control) || !control.closest(callbacksRef.current.selectors.item))) return false
       return !(element instanceof HTMLElement && element.isContentEditable)
         && !element.closest<HTMLElement>('[contenteditable]')?.isContentEditable
     }
@@ -320,5 +331,5 @@ export function useCollectionLayout<Layout extends { label: string }>(options: O
   const selectLevel = useCallback((nextLevel: number, selection?: { animate?: boolean }) => {
     applyLevel(nextLevel, selection?.animate === true)
   }, [applyLevel])
-  return { level, layout: layouts[level] ?? layouts[defaultLevel()]!, announcement, selectLevel }
+  return { level, layout: layouts[level] ?? layouts[defaultLevel()]!, announcement, selectLevel, flushTransition }
 }

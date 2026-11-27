@@ -119,8 +119,8 @@ test('native setup remains hidden and registers the readiness command', () => {
   assert.equal(config.app.windows[0].visible, false)
   assert.match(backend, /fn window_show_when_ready\([\s\S]*?\) -> Result<\(\), String>/)
   assert.match(backend, /generate_handler!\[[\s\S]*?window_show_when_ready,/)
-  const setup = backend.slice(backend.indexOf('.setup(|app|'), backend.indexOf('.build(tauri::generate_context!())'))
-  assert(setup.length > 0)
+  const setup = backend.match(/\.setup\((?:move )?\|app\|([\s\S]*?)\n {8}\}\)\s*\.build\(/)?.[1]
+  assert.ok(setup, 'find the native startup setup block')
   assert.doesNotMatch(setup, /\.maximize\(|\.set_fullscreen\(|\.show\(/, 'no visibility-changing operation before frontend readiness')
   assert.match(setup, /StartupWindowReveal::new\(restore_mode\)/)
   assert.match(windowState, /window\.label\(\) != "main"/, 'other windows cannot reveal main')

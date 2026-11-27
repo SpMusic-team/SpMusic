@@ -32,9 +32,10 @@ export type PlaylistHeroMoreAction = Readonly<{
   pressed?: boolean
   onSelect?: () => void
 }>
-type Props = { title: string; count: number; totalClock: string; durationDetail?: string; artwork: ReactNode; contextLabel?: string; actions?: readonly PlaylistHeroMoreAction[] }
+type Props = { title: string; count: number; totalClock: string; durationDetail?: string; artwork: ReactNode; contextLabel?: string; actions?: readonly PlaylistHeroMoreAction[]; onRescan?: () => void; rescanDisabled?: boolean }
 
-export function PlaylistHeroMoreMenu({ title, count, totalClock, durationDetail, artwork, contextLabel = '播放列表', actions: menuActions = actions }: Props) {
+export function PlaylistHeroMoreMenu({ title, count, totalClock, durationDetail, artwork, contextLabel = '播放列表', actions: menuActions, onRescan, rescanDisabled }: Props) {
+  const resolvedActions: readonly PlaylistHeroMoreAction[] = menuActions ?? (onRescan ? [{ ...actions[0], onSelect: onRescan, disabled: rescanDisabled }, ...actions.slice(1)] : actions)
   const icons = useSystemIcons()
   const [open, setOpen] = useState(false)
   const [notice, setNotice] = useState<PlaylistHeroMoreAction | null>(null)
@@ -57,7 +58,7 @@ export function PlaylistHeroMoreMenu({ title, count, totalClock, durationDetail,
       </header>
       <Separator className="playlist-hero-more-divider" />
       <div className="playlist-hero-more-scroll" tabIndex={0} role="group" aria-label={`${contextLabel}操作`}>
-        {menuActions.map(action => <Button key={action.label} variant="ghost" className="playlist-hero-more-action" disabled={action.disabled} aria-pressed={action.pressed}
+        {resolvedActions.map(action => <Button key={action.label} variant="ghost" className="playlist-hero-more-action" disabled={action.disabled} aria-pressed={action.pressed}
           onClick={event => {
             lastAction.current = event.currentTarget
             if (!action.onSelect) { setNotice(action); return }

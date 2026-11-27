@@ -15,9 +15,15 @@ import type { PlayerUiViewModel } from '@/features/player/model/playerUiViewMode
 import type { TrackFeedback } from '@/features/player/model/playerTypes'
 import type { AudioTransportTransition } from '@/features/player/services/audioCommands'
 import { demoTracks } from './demoTracks'
-import { createPageShuffleOrder, resolvePageShuffleTarget, type PageShuffleSession } from '@/features/player/model/pageShuffleSession'
+import { createPageShuffleOrder, createShuffleSessionOrder, resolvePageShuffleTarget, type PageShuffleSession } from '@/features/player/model/pageShuffleSession'
 
 const demoPlaylistEntries = fakePlaylistTracks.map((track) => ({ id: track.id, sourcePath: track.id, available: true }))
+const demoShuffleTracks = demoTracks.map((track) => ({
+  id: track.id,
+  sourcePath: track.id,
+  available: true,
+  category: track.category ?? track.album,
+}))
 
 export function DemoPlayerPage() {
   const [currentTrackId, setCurrentTrackId] = useState(demoTracks[0]?.id ?? null)
@@ -49,23 +55,62 @@ export function DemoPlayerPage() {
   const changeTrack = useCallback((direction: Direction, automatic = false) => {
     if (!demoTracks.length) return
     endingTrackRef.current = null
-    const session = pageShuffleSessionRef.current
-    if (session) {
-      const index = resolvePageShuffleTarget(session, demoPlaylistEntries, currentPlaylistTrackId, direction)
-      if (index === null) {
-        if (automatic) setPlaying(false)
-        return
-      }
-      const mappedTrack = demoTracks[index % demoTracks.length]
-      setCurrentPlaylistTrackId(demoPlaylistEntries[index].id)
-      setCurrentTrackId(mappedTrack.id)
-      setProgress(0)
-      return
-    }
     const currentIndex = Math.max(0, demoTracks.findIndex((candidate) => candidate.id === currentTrackId))
     if (automatic && repeatMode === 'repeat-one') {
       setProgress(0)
       setPlaying(true)
+      return
+    }
+    if (automatic && repeatMode === 'single-song') {
+      setProgress(demoTracks[currentIndex]?.durationSeconds ?? 0)
+      setPlaying(false)
+      return
+    }
+    let session = pageShuffleSessionRef.current
+    if (!session && shuffleMode !== 'none' && currentTrackId) {
+      session = {
+        scope: 'demo-tracks',
+        mode: shuffleMode,
+        order: createShuffleSessionOrder(demoShuffleTracks, shuffleMode, { anchorTrackId: currentTrackId }),
+      }
+      pageShuffleSessionRef.current = session
+    }
+    if (session) {
+      const entries = session.scope === 'demo' ? demoPlaylistEntries : demoShuffleTracks
+      const originId = session.scope === 'demo' ? currentPlaylistTrackId : currentTrackId
+      const index = originId ? resolvePageShuffleTarget(session, entries, originId, direction) : null
+      if (index === null) {
+        if (direction > 0 && (repeatMode === 'list-loop' || repeatMode === 'repeat-all-categories')) {
+          const activeShuffleMode = session.mode ?? (shuffleMode !== 'none' ? shuffleMode : 'shuffle-all')
+          const nextOrder = createShuffleSessionOrder(entries, activeShuffleMode, {
+            excludeFirstSourcePath: originId ?? undefined,
+          })
+          if (!nextOrder.length) return
+          const nextSession: PageShuffleSession = { scope: session.scope, mode: activeShuffleMode, order: nextOrder }
+          pageShuffleSessionRef.current = nextSession
+          const firstEntryIndex = entries.findIndex((entry) => entry.id === nextOrder[0])
+          if (firstEntryIndex < 0) return
+          if (session.scope === 'demo') {
+            const mappedTrack = demoTracks[firstEntryIndex % demoTracks.length]
+            setCurrentPlaylistTrackId(entries[firstEntryIndex].id)
+            setCurrentTrackId(mappedTrack.id)
+          } else {
+            setCurrentTrackId(entries[firstEntryIndex].id)
+          }
+          setProgress(0)
+          return
+        }
+        if (automatic) setPlaying(false)
+        return
+      }
+      if (session.scope === 'demo') {
+        const mappedTrack = demoTracks[index % demoTracks.length]
+        setCurrentPlaylistTrackId(entries[index].id)
+        setCurrentTrackId(mappedTrack.id)
+      } else {
+        setCurrentTrackId(entries[index].id)
+      }
+      setProgress(0)
       return
     }
     if (
@@ -189,7 +234,6 @@ export function DemoPlayerPage() {
         setShuffleMode((value) => nextShuffleMode[value])
       },
       onRepeatCycle: () => {
-        pageShuffleSessionRef.current = null
         setRepeatMode((value) => nextRepeatMode[value])
       },
     },
@@ -246,7 +290,7 @@ export function DemoPlayerPage() {
         const entries = orderedIds.map((id) => ({ id, sourcePath: id, available: true }))
         const order = createPageShuffleOrder(entries, currentPlaylistTrackId)
         selectPlaylistTrack(order[0])
-        pageShuffleSessionRef.current = { scope: 'demo', order }
+        pageShuffleSessionRef.current = { scope: 'demo', mode: 'shuffle-all', order }
         setShuffleMode('shuffle-all')
         setRepeatMode('all-categories-until-stop')
         return true

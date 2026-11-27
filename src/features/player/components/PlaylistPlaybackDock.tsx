@@ -375,7 +375,7 @@ export function PlaylistPlaybackDock({
     // omitted instead of leaving `/` or `-` in the row.
     const trackMeta = track?.stream ? track.artist?.trim() || track.stream.url : [track?.artist?.trim(), track?.album?.trim()].filter(
       (part): part is string => Boolean(part),
-    ).join('/')
+    ).join(' - ')
     const imageFallback = matchingArtwork?.coverImageFallback ?? track?.coverImageFallback
     const imageSource = matchingArtwork?.coverImage ?? track?.coverImage ?? imageFallback
     const localArtwork = matchingPlaylistTrack?.hasLocalArtwork ?? Boolean(matchingArtwork?.coverFilePath ?? track?.coverFilePath)

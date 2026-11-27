@@ -203,7 +203,7 @@ try {
   assert.equal(await indexFor('songs').count(),1,'all songs retains its index')
   await page.evaluate(event=>window.listeners.audio_track_details_changed({payload:event}),first)
   assert.equal(await page.evaluate(()=>window.vm.playback.track.artist),'Local artist')
-  assert((await dock.locator('.playlist-playback-copy').innerText()).includes('Local artist/Local album'))
+  assert((await dock.locator('.playlist-playback-copy').innerText()).includes('Local artist - Local album'))
   for(const slot of ['slider-range','slider-thumb'])assert.equal(await dock.locator('[data-slot="'+slot+'"]').evaluate(node=>getComputedStyle(node).visibility),'visible')
   await page.evaluate(()=>{window.holdDetails=true;window.vm.playlist.library.onSelectCategory('streams')})
   await streamCard('custom').click()

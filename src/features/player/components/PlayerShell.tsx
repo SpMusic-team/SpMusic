@@ -10,6 +10,7 @@ import { longTracksSongs, readLongTracksMinDurationMs, writeLongTracksMinDuratio
 import { albumEntries } from '../model/albumLibrary'
 import { artistEntries } from '../model/artistLibrary'
 import { insideFolder, parentFolder } from '../model/folderHierarchy'
+import { resolveLibraryReturnLocation } from '../model/libraryReturnLocation'
 import { recentlyAddedSongs } from '../model/recentlyAdded'
 import { recentlyPlayedSongs } from '../model/recentlyPlayed'
 import type { MediaLibraryCategoryId, MediaLibraryRoute } from '@/features/player/model/mediaLibraryCategories'
@@ -35,7 +36,7 @@ import type { AllSongsItem, DevAudioToolsViewModel, PlayerUiViewModel, PlaylistA
 import { playlistArtworkKey } from '@/features/player/model/playlistArtworkStore'
 import { readStartupPage } from '@/features/player/model/startupPageStorage'
 import { readPlaybackSession } from '@/features/player/model/playbackSessionStorage'
-import { hasSongSortOptions, playbackQueueOrigin, type PlaybackQueueOrigin } from '@/features/player/model/playbackQueue'
+import { hasSongSortOptions, playbackQueueOrigin, type PlaybackCategoryContext, type PlaybackQueueOrigin } from '@/features/player/model/playbackQueue'
 import { sharePlaylistTrackRows } from '@/features/player/model/playlistTrackRows'
 import { applyManualSongOrder } from '@/features/player/model/manualSongOrderStorage'
 import { playlistArtworkRevision } from '@/features/player/model/playlistArtworkRevision'
@@ -106,7 +107,7 @@ export function PlayerShell() {
     return kind === 'queue' || kind === 'streams' || kind === 'lowest-rated' || kind === 'highest-rated' || kind === 'most-played' || kind === 'all-songs' || kind === 'recent-played' || kind === 'recent-added' || kind === 'long-tracks'
       ? { view: 'category', categoryId: kind === 'queue' ? 'queue' : kind === 'lowest-rated' ? 'lowest-rated' : kind === 'highest-rated' ? 'highest-rated' : kind === 'streams' ? 'streams' : kind === 'most-played' ? 'most-played' : kind === 'long-tracks' ? 'long-tracks' : kind === 'recent-added' ? 'recent-added' : kind === 'recent-played' ? 'recent-played' : 'songs' } : { view: 'tracks' }
   })
-  usePlaylistMemoryTarget(isPlaylistOpen && !isSearchOpen && libraryRoute.view === 'tracks')
+  usePlaylistMemoryTarget(isSearchOpen || (isPlaylistOpen && (libraryRoute.view === 'tracks' || libraryRoute.view === 'category')))
   const [flatFolderLocation, setFlatFolderLocation] = useState<{ rootPath: string; directoryPath: string } | null>(null)
   const [albumLocation, setAlbumLocation] = useState<string | null>(null)
   const [artistLocation, setArtistLocation] = useState<ArtistLocation>(null)
@@ -210,21 +211,6 @@ export function PlayerShell() {
     if (!pendingArtistSongs && !isSearchOpen && (libraryRoute.view !== 'category' || !['queue', 'streams', 'songs', 'recent-played', 'recent-added', 'lowest-rated', 'highest-rated', 'most-played', 'long-tracks', 'bookmarks', 'folders', 'folder', 'album', 'artist', 'album-artist', 'composer', 'year', 'genre'].includes(libraryRoute.categoryId))) return
     for (const source of librarySources) ensurePlaylistSummaries(playlistScope(source))
   }, [pendingArtistSongs, isSearchOpen, libraryRoute, librarySources, ensurePlaylistSummaries])
-  const handlePlaylistOpenChange = useCallback((open: boolean) => {
-    setPlaylistArtworkSettled(false)
-    setIsPlaylistOpen(open)
-    if (open && !isPlaylistOpen && player.track) {
-      setPlaylistEntryPosition((previous) => ({ requestId: previous.requestId + 1, target: 'current-track' }))
-      if ((player.playbackQueueKind === 'queue' || player.playbackQueueKind === 'streams' || player.playbackQueueKind === 'lowest-rated' || player.playbackQueueKind === 'highest-rated' || player.playbackQueueKind === 'most-played' || player.playbackQueueKind === 'all-songs' || player.playbackQueueKind === 'recent-played' || player.playbackQueueKind === 'recent-added' || player.playbackQueueKind === 'long-tracks')) {
-        if (!(libraryRoute.view === 'category' && ['folders', 'folder', 'album', 'artist', 'album-artist', 'composer', 'year', 'genre'].includes(libraryRoute.categoryId))) setLibraryRoute({ view: 'category', categoryId: player.playbackQueueKind === 'queue' ? 'queue' : player.playbackQueueKind === 'lowest-rated' ? 'lowest-rated' : player.playbackQueueKind === 'highest-rated' ? 'highest-rated' : player.playbackQueueKind === 'streams' ? 'streams' : player.playbackQueueKind === 'most-played' ? 'most-played' : player.playbackQueueKind === 'long-tracks' ? 'long-tracks' : player.playbackQueueKind === 'recent-added' ? 'recent-added' : player.playbackQueueKind === 'recent-played' ? 'recent-played' : 'songs' })
-        setBrowsedScope(null)
-      } else {
-        setLibraryRoute({ view: 'tracks' })
-        setBrowsedScope(librarySources.some((source) => playlistScope(source) === player.playbackSourceScope)
-          ? player.playbackSourceScope : null)
-      }
-    }
-  }, [isPlaylistOpen, player.track, player.playbackQueueKind, player.playbackSourceScope, librarySources, libraryRoute])
   const currentTrackId = player.track?.id ?? null
   const summariesByScope = player.playlistTrackSummariesByScope
   // Layering order: queue row < read-only tag summary < hydrated metadata <
@@ -360,11 +346,32 @@ export function PlayerShell() {
   const browsedTracks = useStablePlaylistTrackRows(browsedTrackRows)
   const selectPlaybackQueueTrack = player.selectPlaybackQueueTrack
   const selectQueueTrack = player.selectQueueTrack
+  const buildPlaylistCategoryContext = useCallback((currentScope: string, currentOrderedTrackIds?: readonly string[]): PlaybackCategoryContext | undefined => {
+    const categories = librarySources
+      .filter((entry) => entry.sourceKind !== 'folder' && entry.sourceKind !== 'streams')
+      .map((entry) => {
+      const scope = playlistScope(entry)
+      const trackIds = scope === currentScope && currentOrderedTrackIds ? currentOrderedTrackIds : entry.tracks.map((track) => track.id)
+      const availableSet = new Set(entry.tracks.filter((track) => track.available).map((track) => track.id))
+      const availableCount = trackIds.filter((id) => availableSet.has(id)).length
+      return {
+        key: scope,
+        name: playlistDisplayName(entry),
+        selection: { kind: 'playlist' as const, sourceScope: scope, entries: trackIds.map((trackId) => ({ scope, trackId })) },
+        availableCount,
+      }
+    }).filter((item) => item.availableCount > 0).map(({ key, name, selection }) => ({ key, name, selection }))
+    if (categories.length < 2 || !categories.some((item) => item.key === currentScope)) return undefined
+    return { categories, currentCategoryKey: currentScope }
+  }, [librarySources])
   const handlePlaylistTrackSelect = useCallback((trackId: string, orderedTrackIds?: readonly string[]) => {
-    if (browsedPlaylist && browsedScope) void selectPlaybackQueueTrack({ kind: 'playlist', sourceScope: browsedScope,
-      entries: (orderedTrackIds ?? browsedPlaylist.tracks.map(item => item.id)).map(id => ({ scope: browsedScope, trackId: id })) }, trackId)
-    else if (isBrowsingActive) selectQueueTrack(trackId)
-  }, [browsedPlaylist, browsedScope, isBrowsingActive, selectPlaybackQueueTrack, selectQueueTrack])
+    if (browsedPlaylist && browsedScope) {
+      const isFiltered = Boolean(orderedTrackIds && orderedTrackIds.length < browsedPlaylist.tracks.length)
+      void selectPlaybackQueueTrack({ kind: 'playlist', sourceScope: browsedScope,
+        entries: (orderedTrackIds ?? browsedPlaylist.tracks.map(item => item.id)).map(id => ({ scope: browsedScope, trackId: id })) }, trackId,
+        isFiltered ? undefined : { categoryContext: buildPlaylistCategoryContext(browsedScope, orderedTrackIds) })
+    } else if (isBrowsingActive) selectQueueTrack(trackId)
+  }, [browsedPlaylist, browsedScope, buildPlaylistCategoryContext, isBrowsingActive, selectPlaybackQueueTrack, selectQueueTrack])
   // Other library routes still expose song descriptors to consumers such as
   // custom playlist creation. Build this list only when folder sources change;
   // summary, duration and artwork updates belong to the visible Songs route.
@@ -577,6 +584,108 @@ export function PlayerShell() {
   const currentRoot = currentPath ? [...player.activeFolderPaths].filter(root => insideFolder(currentPath, root))
     .sort((left, right) => right.length - left.length)[0] : undefined
   const artistNavigationError = player.libraryFolderErrors[''] || (currentRoot ? player.libraryFolderErrors[currentRoot] : undefined)
+  const handlePlaylistOpenChange = useCallback((open: boolean) => {
+    setPlaylistArtworkSettled(false)
+    setIsPlaylistOpen(open)
+    if (open && !isPlaylistOpen && player.track) {
+      setPlaylistEntryPosition((previous) => ({ requestId: previous.requestId + 1, target: 'current-track' }))
+      if ((player.playbackQueueKind === 'queue' || player.playbackQueueKind === 'streams' || player.playbackQueueKind === 'lowest-rated' || player.playbackQueueKind === 'highest-rated' || player.playbackQueueKind === 'most-played' || player.playbackQueueKind === 'all-songs' || player.playbackQueueKind === 'recent-played' || player.playbackQueueKind === 'recent-added' || player.playbackQueueKind === 'long-tracks')) {
+        const preservedCategory = libraryRoute.view === 'category'
+          && ['folders', 'folder', 'album', 'artist', 'album-artist', 'composer', 'year', 'genre'].includes(libraryRoute.categoryId)
+        if (!preservedCategory) {
+          setLibraryRoute({ view: 'category', categoryId: player.playbackQueueKind === 'queue' ? 'queue' : player.playbackQueueKind === 'lowest-rated' ? 'lowest-rated' : player.playbackQueueKind === 'highest-rated' ? 'highest-rated' : player.playbackQueueKind === 'streams' ? 'streams' : player.playbackQueueKind === 'most-played' ? 'most-played' : player.playbackQueueKind === 'long-tracks' ? 'long-tracks' : player.playbackQueueKind === 'recent-added' ? 'recent-added' : player.playbackQueueKind === 'recent-played' ? 'recent-played' : 'songs' })
+        } else {
+          const fallbackArtist = nonEmptyText(player.track.artist)
+          const fallbackAlbum = nonEmptyText(player.track.album)
+          const taggedSongs = allSongDescriptors.map((song) => {
+            const summary = summariesByScope[song.scope]?.[song.trackId]
+            const baseTrack = summary ?? song.track
+            if (song.key !== currentPath) return { ...song, track: baseTrack }
+            return {
+              ...song,
+              track: {
+                ...baseTrack,
+                ...(baseTrack.libraryArtistName === undefined && fallbackArtist && fallbackArtist !== '未知艺术家'
+                  ? { libraryArtistName: fallbackArtist }
+                  : {}),
+                ...(baseTrack.libraryAlbumName === undefined && fallbackAlbum && fallbackAlbum !== '未知专辑'
+                  ? { libraryAlbumName: fallbackAlbum }
+                  : {}),
+              },
+            }
+          })
+          const update = resolveLibraryReturnLocation({
+            route: libraryRoute,
+            currentPath,
+            songs: taggedSongs,
+            activeFolderPaths: [...player.activeFolderPaths],
+            locations: {
+              albumLocation,
+              artistLocation,
+              albumArtistLocation,
+              composerLocation,
+              genreLocation,
+              yearLocation,
+              flatFolderLocation,
+              folderLocation,
+            },
+          })
+          if (update) {
+            switch (update.categoryId) {
+              case 'artist':
+                setArtistLocation(update.location)
+                break
+              case 'album-artist':
+                setAlbumArtistLocation(update.location)
+                break
+              case 'composer':
+                setComposerLocation(update.location)
+                break
+              case 'album':
+                setAlbumLocation(update.location)
+                break
+              case 'genre':
+                setGenreLocation(update.location)
+                break
+              case 'year':
+                setYearLocation(update.location)
+                break
+              case 'folder':
+                setFlatFolderLocation(update.location)
+                break
+              case 'folders':
+                setFolderLocation(update.location)
+                break
+            }
+          }
+        }
+        setBrowsedScope(null)
+      } else {
+        setLibraryRoute({ view: 'tracks' })
+        setBrowsedScope(librarySources.some((source) => playlistScope(source) === player.playbackSourceScope)
+          ? player.playbackSourceScope : null)
+      }
+    }
+  }, [
+    isPlaylistOpen,
+    player.track,
+    player.playbackQueueKind,
+    player.playbackSourceScope,
+    player.activeFolderPaths,
+    librarySources,
+    libraryRoute,
+    allSongDescriptors,
+    summariesByScope,
+    currentPath,
+    albumLocation,
+    artistLocation,
+    albumArtistLocation,
+    composerLocation,
+    genreLocation,
+    yearLocation,
+    flatFolderLocation,
+    folderLocation,
+  ])
   const actionSource = librarySources.find(source => playlistScope(source) === player.playbackSourceScope)
     ?? librarySources.find(source => playlistScope(source) === player.activePlaylistScope)
   const actionTrack = actionSource?.tracks.find(track => track.id === currentTrackId)
@@ -823,12 +932,13 @@ export function PlayerShell() {
           const item = librarySources.find((entry) => playlistScope(entry) === scope)
           const track = item?.tracks.find((entry) => entry.available)
           if (track && item) void player.selectPlaybackQueueTrack({ kind: 'playlist', sourceScope: scope,
-            entries: item.tracks.map((entry) => ({ scope, trackId: entry.id })) }, track.id)
+            entries: item.tracks.map((entry) => ({ scope, trackId: entry.id })) }, track.id,
+            { categoryContext: buildPlaylistCategoryContext(scope) })
         },
-        onPlaySong: (scope, trackId, orderedSongs, sort, reverse) => {
+        onPlaySong: (scope, trackId, orderedSongs, sort, reverse, categoryContext) => {
           const allSongsSort = hasSongSortOptions(libraryQueueKind) && (sort === 'last-played' || sort === 'play-count' || sort === 'random') ? sort : undefined
           void player.selectPlaybackQueueTrack({ kind: libraryQueueKind, allSongsSort, allSongsShuffleReverse: allSongsSort === 'random' ? reverse : undefined,
-            entries: orderedSongs ?? [{ scope, trackId }] }, trackId)
+            entries: orderedSongs ?? [{ scope, trackId }] }, trackId, categoryContext ? { categoryContext } : undefined)
         },
         onShufflePlay: (entries, sort, reverse) => {
           const allSongsSort = hasSongSortOptions(libraryQueueKind) && (sort === 'last-played' || sort === 'play-count' || sort === 'random') ? sort : undefined
@@ -843,10 +953,15 @@ export function PlayerShell() {
         onRescanFolders: player.libraryRestorePending || player.libraryImportPending
           || player.libraryStatus === 'clearing' || !player.activeFolderPaths.length
           ? undefined : () => { void player.rescanSelectedLibraryFolders() },
+        isPlaylistRescanPending: player.playlistRescanPending,
+        onRescanPlaylists: player.libraryRestorePending || player.libraryImportPending
+          || player.libraryStatus === 'clearing'
+          ? undefined : (scope?: string) => { void player.rescanPlaylists(scope) },
         onImportPlaylist: () => { void player.importPlaylist() },
         isImportPending: player.libraryImportPending || player.deletePending || player.libraryStatus === 'clearing',
         isPlaylistRestorePending: player.playlistRestorePending,
         onCreatePlaylist: player.createPlaylist,
+        onCreateEmptyPlaylist: player.createEmptyPlaylist,
         onAddToQueue: player.addToLibraryQueue,
         onAddCollectionsToQueue: player.addCollectionsToLibraryQueue,
         onPreparePlaylistAdd: preparePlaylistAdd,

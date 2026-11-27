@@ -20,6 +20,18 @@ export type PlaybackQueueSelection = PlaybackQueueOrigin & Readonly<{
   entries: readonly PlaybackQueueEntry[]
 }>
 
+export type PlaybackCategorySlice = Readonly<{
+  key: string
+  name: string
+  groupKey?: string
+  selection: PlaybackQueueSelection
+}>
+
+export type PlaybackCategoryContext = Readonly<{
+  categories: readonly PlaybackCategorySlice[]
+  currentCategoryKey: string
+}>
+
 export function hasSongSortOptions(kind: PlaybackQueueOrigin['kind']): boolean {
   return kind === 'all-songs' || kind === 'streams' || kind === 'recent-played' || kind === 'recent-added' || kind === 'long-tracks'
 }

@@ -72,9 +72,19 @@ const ShuffleCategoryOrderIcon = pathIcon([
 const ShuffleCategoryRandomIcon = pathIcon([
   { ...stroke, d: 'M8.5 15.5H15.5C19 15.5 21.3 17.2 23.35 20.35L26.65 25.65C28.7 28.8 31 30.5 34.5 30.5H40M34 24.5L40 30.5L34 36.5M8.5 32.5H15.5C18.2 32.5 20.2 31.5 22 29.45M27 18.55C28.8 16.5 30.8 15.5 33.5 15.5H40M34 9.5L40 15.5L34 21.5M7 39H9.5M15 39H17.5' },
 ])
+const ShuffleSongsAndCategoriesIcon = pathIcon([
+  { ...stroke, d: 'M5.5 13H9.5M5.5 21.5H9.5M5.5 30H9.5M13.5 13H17.5C21 13 23.3 14.7 25.35 17.85L28.65 23.15C30.7 26.3 33 28 36.5 28H40M34 22L40 28L34 34M13.5 30H17.5C20.2 30 22.2 29 24 26.95M29 16.05C30.8 14 32.8 13 35.5 13H40M34 7L40 13L34 19M5.5 39.5H12.5M9.5 36.5L12.5 39.5L9.5 42.5M18 39.5H20.5' },
+])
 const RepeatOneIcon = pathIcon([
   { ...stroke, d: 'M14 16h18M32 16l-5-5M32 16l-5 5M34 32H16M16 32l5 5M16 32l5-5' },
   { ...fill, d: 'M31 26.5h1.8v10H30V30l-1.7 1.15-1.3-1.95 4-2.7Z' },
+])
+const SingleSongIcon = pathIcon([
+  { ...stroke, strokeWidth: 3.6, d: 'M19.5 16.5L25.5 11.5V36.5' },
+])
+const RepeatAllCategoriesIcon = pathIcon([
+  { stroke: 'currentColor', strokeWidth: 3.2, strokeLinecap: 'round', d: 'M9.5 17.5H12.5M18 17.5H21M27 24H39' },
+  { stroke: 'currentColor', strokeWidth: 3.2, strokeLinecap: 'round', strokeLinejoin: 'round', d: 'M20.5 25.5V27.5C20.5 29.2 19.2 30.5 17.5 30.5H9.5M13 27L9.5 30.5L13 34M33.5 17.5L40 24L33.5 30.5' },
 ])
 const SequentialIcon = pathIcon([
   { ...stroke, strokeWidth: 2.6, d: 'M9 16h30M33 10l6 6-6 6M9 32h30M33 26l6 6-6 6' },
@@ -118,8 +128,11 @@ export const iosSystemIcons: SystemIconProvider = {
   shuffleOff: ShuffleOffIcon,
   shuffleCategoryOrder: ShuffleCategoryOrderIcon,
   shuffleCategoryRandom: ShuffleCategoryRandomIcon,
+  shuffleSongsAndCategories: ShuffleSongsAndCategoriesIcon,
   repeat: libraryIcon(Loop as ComponentType<AnyIconProps>),
+  repeatAllCategories: RepeatAllCategoriesIcon,
   repeatOne: RepeatOneIcon,
+  singleSong: SingleSongIcon,
   sequential: SequentialIcon,
   playAllCategories: PlayAllCategoriesIcon,
   captions: CaptionsIcon,

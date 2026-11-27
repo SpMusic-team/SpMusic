@@ -22,8 +22,11 @@ export type SystemIconProvider = {
   shuffleOff: SystemIcon
   shuffleCategoryOrder: SystemIcon
   shuffleCategoryRandom: SystemIcon
+  shuffleSongsAndCategories: SystemIcon
   repeat: SystemIcon
+  repeatAllCategories: SystemIcon
   repeatOne: SystemIcon
+  singleSong: SystemIcon
   sequential: SystemIcon
   playAllCategories: SystemIcon
   captions: SystemIcon

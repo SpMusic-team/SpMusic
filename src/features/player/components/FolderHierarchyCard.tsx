@@ -1,9 +1,11 @@
+import { memo } from 'react'
 import { motion, type Transition } from 'motion/react'
 import { Button } from '@/components/ui/button'
 import { useCollectionCoverPresentation, type AllSongsCoverStore, type AllSongsCoverItem } from '../hooks/useAllSongsWindow'
 import { reportCoverPresentation } from '../model/playlistCoverReadiness'
 import type { FolderHierarchyEntry } from '../model/folderHierarchy'
 import type { FolderCardLayout } from '../model/folderCardLayouts'
+import type { AllSongsItem } from '../model/playerUiViewModel'
 import { formatDurationClock } from '../model/playlistDuration'
 import { usePlaylistCardLongPress } from '../hooks/usePlaylistCardLongPress'
 import { SongCardCheckbox } from './PlaylistCard'
@@ -30,21 +32,31 @@ type Props = {
   store: AllSongsCoverStore
   selectMode: boolean
   selected: boolean
-  onActivate: () => void
+  onActivate: (directory: FolderHierarchyEntry) => void
   onEnterSelectMode: (key: string) => void
 }
+
+const readySummaryCache = new WeakMap<readonly AllSongsItem[], string>()
 
 function summary(directory: FolderHierarchyEntry) {
   if (directory.status === 'error') return '扫描失败'
   if (directory.status === 'loading') return '正在扫描…'
+  const cached = readySummaryCache.get(directory.songs)
+  if (cached !== undefined) return cached
   const count = directory.songs.length
-  if (directory.songs.some(item => item.available && !(Number(item.track.durationSeconds) > 0))) return String(count)
-  const seconds = Math.floor(directory.songs.reduce((sum, item) => sum + (item.available ? item.track.durationSeconds ?? 0 : 0), 0))
-  const duration = formatDurationClock(seconds)
-  return duration === null ? String(count) : `${count} | ${duration}`
+  let result: string
+  if (directory.songs.some(item => item.available && !(Number(item.track.durationSeconds) > 0))) {
+    result = String(count)
+  } else {
+    const seconds = Math.floor(directory.songs.reduce((sum, item) => sum + (item.available ? item.track.durationSeconds ?? 0 : 0), 0))
+    const duration = formatDurationClock(seconds)
+    result = duration === null ? String(count) : `${count} | ${duration}`
+  }
+  readySummaryCache.set(directory.songs, result)
+  return result
 }
 
-export function FolderHierarchyCard({ flat = false, titleOnly = false, navigationKey, sharedProjection, projectionKey, transition, directory, layout, coverItem, store, selectMode, selected, onActivate, onEnterSelectMode }: Props) {
+export const FolderHierarchyCard = memo(function FolderHierarchyCard({ flat = false, titleOnly = false, navigationKey, sharedProjection, projectionKey, transition, directory, layout, coverItem, store, selectMode, selected, onActivate, onEnterSelectMode }: Props) {
   const cover = useCollectionCoverPresentation(store, coverItem)
   const longPress = usePlaylistCardLongPress({ identity: `folder:${directory.path}`, disabled: false, selectMode, onEnterSelectMode })
   const folder = layout.folderGlyph === 48 ? folder48 : layout.folderGlyph === 32 ? folder32 : folder16
@@ -53,16 +65,16 @@ export function FolderHierarchyCard({ flat = false, titleOnly = false, navigatio
   const tile = layout.variant === 'tile'
   const twoLine = layout.variant === 'row-compact' || layout.variant === 'text-two-line'
   const folderGlyph = flat ? null : <img className="folder-row-icon" src={folder} alt="" />
-  const name = <motion.span key={`name:${projectionKey}`} className="folder-name" title={directory.name} layout={sharedProjection ? 'position' : undefined} layoutId={sharedProjection ? `folder-name:${navigationKey}` : undefined} transition={{ layout: transition }}>{directory.name}</motion.span>
+  const name = <motion.span key={`name:${projectionKey}`} className="folder-name" title={directory.name} layoutDependency={navigationKey} layout={sharedProjection ? 'position' : undefined} layoutId={sharedProjection ? `folder-name:${navigationKey}` : undefined} transition={{ layout: transition }}>{directory.name}</motion.span>
   const parent = layout.showParent && !titleOnly ? <span className="folder-parent-name" title={directory.parentName}>{directory.parentName}</span> : null
   const statistics = layout.showStatistics ? <span className="folder-meta"><span className="folder-music-icon" data-music-glyph={layout.musicGlyph} style={{ maskImage: `url("${music}")` }} aria-hidden="true" /><span className="folder-meta-text">{summary(directory)}</span>{!tile && !twoLine && layout.variant !== 'row-wide' ? folderGlyph : null}</span> : null
   return <Button variant="ghost" className="folder-row" data-folder-path={directory.path}
     data-folder-kind={flat ? 'flat' : 'hierarchy'} data-folder-variant={layout.variant} data-folder-size={layout.size} data-folder-level={layout.level}
     data-collection-key={`folder:${directory.path}`} data-song-key={coverItem?.key}
     aria-label={selectMode ? `选择文件夹 ${directory.name}` : `打开文件夹 ${directory.name}`}
-    aria-pressed={selectMode ? selected : undefined} onClick={event => { if (!longPress.consumeClick(event)) onActivate() }}
+    aria-pressed={selectMode ? selected : undefined} onClick={event => { if (!longPress.consumeClick(event)) onActivate(directory) }}
     onPointerDown={longPress.onPointerDown} onContextMenu={longPress.onContextMenu} style={layout.style}>
-    {layout.coverWidth ? <motion.span key={`cover:${projectionKey}`} className="folder-cover" layoutId={sharedProjection ? `folder-cover:${navigationKey}` : undefined} layoutCrossfade={false} transition={{ layout: transition }}>
+    {layout.coverWidth ? <motion.span key={`cover:${projectionKey}`} className="folder-cover" layoutDependency={navigationKey} layoutId={sharedProjection ? `folder-cover:${navigationKey}` : undefined} layoutCrossfade={false} transition={{ layout: transition }}>
       {cover ? <img className="folder-cover-image" src={cover.src} alt="" decoding="async"
         onLoad={event => reportCoverPresentation(cover.token, event.currentTarget, 'loaded')}
         onError={event => reportCoverPresentation(cover.token, event.currentTarget, 'failed')} /> : <img className="folder-cover-placeholder" src={folder48} alt="" />}
@@ -77,4 +89,4 @@ export function FolderHierarchyCard({ flat = false, titleOnly = false, navigatio
     {layout.variant === 'row-wide' ? folderGlyph : null}
     {selectMode && !layout.coverWidth ? <SongCardCheckbox /> : null}
   </Button>
-}
+})

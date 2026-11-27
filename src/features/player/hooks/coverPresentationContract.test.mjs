@@ -70,7 +70,7 @@ async function harness(options = {}) {
     let node = nodes.get(item.key)
     if (!node) {
       node = {
-        dataset: { songKey: item.key }, index, isConnected: true,
+        dataset: { songKey: item.key }, index, isConnected: true, offsetHeight: 80,
         get offsetTop() { return Math.floor(node.index / 2) * 80 },
         getBoundingClientRect: () => {
           const top = Math.floor(node.index / 2) * 80 - panel.scrollTop
@@ -172,7 +172,7 @@ async function harness(options = {}) {
     notePathLanePresentationFailure: (attemptId) => { globalThis.__coverContractTest.presentationFailures.push(attemptId) },
     presentationFailures: [],
     IntersectionObserver: class {
-      constructor(callback) { observerCallback = callback }
+      constructor(callback) { observerCallback = entries => callback(entries, this) }
       observe() {}
       unobserve() {}
       disconnect() {}
@@ -229,6 +229,7 @@ async function harness(options = {}) {
   // The real readiness module runs unmodified: the token/URL comparison rules it
   // owns are part of the contract, so substituting them would test a copy.
   const readinessUrl = `data:text/javascript;base64,${Buffer.from(compile(READINESS)).toString('base64')}`
+  const scrollReadinessUrl = `data:text/javascript;base64,${Buffer.from(compile(readFileSync(new URL('../model/playlistScrollReadiness.ts', import.meta.url), 'utf8'))).toString('base64')}`
   const readiness = await import(`${readinessUrl}#readiness-${Math.random()}`)
   globalThis.__coverContractTest.playlistCoverImageFromPixels = (pixels) => {
     blobSequence += 1
@@ -264,7 +265,7 @@ async function harness(options = {}) {
     `coverImageEventDetail, createCoverPresentation, createCoverRecoveryLedger, ` +
     `decodePlaylistCoverWithin, isCurrentCoverReport, isSameCoverUrl, ` +
     `nextCoverSessionGeneration, releasePlaylistCoverUrl } from ${JSON.stringify(readinessUrl)};\n`
-  const module = await asModule(readinessImport + prelude + stripped, 'hook')
+  const module = await asModule(readinessImport + `import {collectionReadyMargin} from ${JSON.stringify(scrollReadinessUrl)};\n` + prelude + stripped, 'hook')
   const store = module.createAllSongsCoverStore()
   const panelRef = { current: panel }
   const listRef = { current: { dataset: { layoutLevel: '2' }, querySelectorAll: () => (observedItems ?? items).map(nodeFor) } }

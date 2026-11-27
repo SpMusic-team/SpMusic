@@ -20,9 +20,10 @@ export function getShuffleModePresentation(
 ): PlaybackModePresentation {
   const presentations: Record<ShuffleMode, PlaybackModePresentation> = {
     none: { icon: systemIcons.shuffleOff, label: appCopy.controls.shuffleOff, pressed: false },
-    'shuffle-all': { icon: systemIcons.shuffle, label: appCopy.controls.shuffle, pressed: true },
+    'shuffle-all': { icon: systemIcons.shuffle, label: appCopy.controls.shuffleAll, pressed: true },
     'shuffle-category-order': { icon: systemIcons.shuffleCategoryOrder, label: appCopy.controls.shuffleCategoryOrder, pressed: true },
     'shuffle-category-random': { icon: systemIcons.shuffleCategoryRandom, label: appCopy.controls.shuffleCategoryRandom, pressed: true },
+    'shuffle-songs-and-categories': { icon: systemIcons.shuffleSongsAndCategories, label: appCopy.controls.shuffle, pressed: true },
   }
   return presentations[mode]
 }

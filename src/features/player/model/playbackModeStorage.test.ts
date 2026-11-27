@@ -6,8 +6,15 @@ import { nextRepeatMode, nextShuffleMode, type RepeatMode, type ShuffleMode } fr
 const repeatKey = 'spmusic.player.repeat-mode.v1'
 const shuffleKey = 'spmusic.player.shuffle-mode.v1'
 const layoutKey = 'spmusic.playlist.layout-level.v1'
-const repeatModes: readonly RepeatMode[] = ['list-loop', 'repeat-one', 'sequential', 'all-categories-until-stop']
-const shuffleModes: readonly ShuffleMode[] = ['none', 'shuffle-all', 'shuffle-category-order', 'shuffle-category-random']
+const repeatModes: readonly RepeatMode[] = [
+  'list-loop',
+  'repeat-all-categories',
+  'repeat-one',
+  'single-song',
+  'sequential',
+  'all-categories-until-stop',
+]
+const shuffleModes: readonly ShuffleMode[] = ['none', 'shuffle-all', 'shuffle-category-order', 'shuffle-category-random', 'shuffle-songs-and-categories']
 
 function withWindow(value: object | undefined, run: () => void) {
   const original = Object.getOwnPropertyDescriptor(globalThis, 'window')
@@ -29,7 +36,7 @@ function memoryStore() {
   }
 }
 
-test('all 16 mode combinations survive a new window session without changing playlist layout', () => {
+test('all 30 mode combinations survive a new window session without changing playlist layout', () => {
   const store = memoryStore()
   store.setItem(layoutKey, '7')
   for (const repeat of repeatModes) {
@@ -120,7 +127,24 @@ test('successive cycles persist the final mode and repeated effects are idempote
     }
     persistRepeatMode(repeat)
     persistShuffleMode(shuffle)
-    assert.equal(readRepeatMode(), 'all-categories-until-stop')
-    assert.equal(readShuffleMode(), 'shuffle-category-random')
+    assert.equal(readRepeatMode(), 'repeat-all-categories')
+    assert.equal(readShuffleMode(), 'shuffle-category-order')
   })
+})
+
+test('nextRepeatMode cycles cleanly across all 6 modes back to list-loop', () => {
+  let repeat: RepeatMode = 'list-loop'
+  const seen: RepeatMode[] = []
+  for (let index = 0; index < 6; index += 1) {
+    repeat = nextRepeatMode[repeat]
+    seen.push(repeat)
+  }
+  assert.deepEqual(seen, [
+    'repeat-all-categories',
+    'repeat-one',
+    'single-song',
+    'sequential',
+    'all-categories-until-stop',
+    'list-loop',
+  ])
 })

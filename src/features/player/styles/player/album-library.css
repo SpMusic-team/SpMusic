@@ -1,4 +1,5 @@
 .album-library-content .album-list[data-folder-flow='tile'] { gap: 22px 28px; }
+.album-library-content .album-list[data-folder-level='2'] { gap: 21px; }
 /* Year overview follows the compact collection row in Figma 9190:8873. */
 .year-library [data-year-view='root'] .playlist-management-heading { min-height: 151px; padding: 16px 24px 19px; gap: 36px; }
 .year-library [data-year-view='root'] .playlist-management-heading h2 { font-size: calc(57px * var(--app-font-scale)); line-height: 64px; }
@@ -10,7 +11,7 @@
 .year-library [data-year-view='root'] .playlist-management-actions button img { width: 32px; height: 32px; }
 .year-library [data-year-view='root'] .playlist-management-selection-more .playlist-hero-more-button { width: 64px; height: 64px; border: 1px solid var(--player-blue); border-radius: var(--app-radius-pill); background: transparent; }
 .year-library [data-year-view='root'] .playlist-hero-more-button img { width: 48px; height: 48px; }
-.year-library [data-year-view='root'] .album-list { padding: 25px 10px; gap: 16px; }
+.year-library [data-year-view='root'] .album-list:not([data-folder-flow='tile']) { padding: 25px 10px; gap: 16px; }
 .year-card.album-card { --folder-card-radius: calc(var(--app-radius-lg) * 5 / 3); }
 .year-card[data-folder-variant='row-compact'] { height: 88px; padding: 12px 15px; gap: 24px; }
 .year-card[data-folder-variant='row-compact'] .folder-copy { gap: 12px; }
@@ -50,12 +51,12 @@
 .artist-song-count { display: flex; align-items: center; gap: 16px; color: var(--player-inverse-primary); font-size: calc(24px * var(--app-font-scale)); line-height: 32px; white-space: nowrap; }
 .artist-all-songs-music { display: block; width: 24px; height: 24px; flex: 0 0 auto; background: currentColor; mask-repeat: no-repeat; mask-position: center; mask-size: contain; }
 .artist-library .album-library-content[data-artist-view='albums'] { padding-inline: 0; }
-.artist-library [data-artist-view='albums'] > [data-layout-flow='tile'] { --all-songs-row-inset: 25px; }
-.artist-library [data-artist-view='albums'] > [data-layout-level='2'] { --all-songs-content-inset: 5px; }
+.artist-library [data-artist-view='albums'] > [data-layout-level] { --all-songs-row-inset: 25px; }
 .artist-library [data-artist-view='albums'] > .playlist-hero { width: calc(100% - 50px); max-width: none; height: 320px; padding: 10px; margin-inline: 25px; }
 .artist-library [data-artist-view='albums'] .playlist-hero-copy { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; }
 .artist-library [data-artist-view='albums'] .playlist-hero-meta { align-self: flex-start; }
-.artist-library [data-artist-view='albums'] .album-list[data-folder-flow='tile'] { gap: 22px 48px; padding-top: 0; padding-inline: 25px; }
+.artist-library [data-artist-view='albums'] .album-list[data-folder-flow='tile'],
+.year-library [data-year-view='albums'] .album-list[data-folder-flow='tile'] { padding-top: 0; padding-inline: 25px; }
 .artist-menu-cover { position: relative; display: grid; width: 100%; height: 100%; place-items: center; }
 .artist-library .album-library-content[data-artist-view='songs'] { padding-inline: 0; }
 .artist-library [data-artist-view='songs'] > .playlist-hero { width: calc(100% - 50px); max-width: none; height: 320px; padding: 10px; margin-inline: 25px; }
@@ -85,20 +86,13 @@
 }
 @media (width <= 650px) {
   /* Match folder content insets so two full-size cards fit the narrow window. */
-  .album-library-content:not([data-artist-root]) .album-list[data-folder-flow='tile'] { padding-inline: 16px; column-gap: 28px; }
-  .artist-library [data-artist-view='albums'] > [data-layout-flow='tile'] { --all-songs-row-inset: 16px; }
+  .album-library-content:not([data-artist-root]) .album-list[data-folder-flow='tile'] { padding-inline: 16px; }
 }
-/* Include each card's own inset when aligning visible content with the hero. */
-.year-library .album-library-content[data-year-view='albums'] .album-list { padding-inline: 10px; justify-content: start; }
-.year-library .album-library-content[data-year-view='albums'] .album-list[data-folder-level='2'] { padding-inline: 20px; }
-.year-library [data-year-view='albums'] > [data-layout-level] { --all-songs-row-inset: 10px; }
-.year-library [data-year-view='albums'] > [data-layout-level='2'] { --all-songs-row-inset: 20px; --all-songs-content-inset: 5px; }
+.year-library [data-year-view='albums'] > [data-layout-level] { --all-songs-row-inset: 25px; }
 .year-library [data-year-view='albums'] .year-all-songs .artist-all-songs-cover { border-radius: var(--app-radius-lg); }
 /* All artwork row sizes align the clickable frame, rather than the artwork, to the hero. */
-.year-library .album-library-content[data-year-view='albums'] .album-list[data-folder-flow='row'],
-.artist-library .album-library-content[data-artist-view='albums'] .album-list[data-folder-flow='row'] { padding-inline: 25px; }
-.year-library [data-year-view='albums'] > [data-layout-flow='row'],
-.artist-library [data-artist-view='albums'] > [data-layout-flow='row'] { --all-songs-row-inset: 25px; }
+.year-library .album-library-content[data-year-view='albums'] .album-list:is([data-folder-flow='row'], [data-folder-flow='text']),
+.artist-library .album-library-content[data-artist-view='albums'] .album-list:is([data-folder-flow='row'], [data-folder-flow='text']) { padding-inline: 25px; }
 
 /* Genre root: Figma 9208:9760, shares collection chrome and dynamic artwork. */
 .genre-library [data-genre-view='root'] .playlist-management-heading { min-height: 151px; padding: 16px 24px 19px; gap: 36px; }
@@ -111,7 +105,8 @@
 .genre-library [data-genre-view='root'] .playlist-management-actions button img { width: 32px; height: 32px; }
 .genre-library [data-genre-view='root'] .playlist-management-selection-more .playlist-hero-more-button { width: 64px; height: 64px; border: 1px solid var(--player-blue); border-radius: var(--app-radius-pill); background: transparent; }
 .genre-library [data-genre-view='root'] .playlist-hero-more-button img { width: 48px; height: 48px; }
-.genre-library [data-genre-view='root'] .album-list { padding: 25px 0; gap: 20px; }
+.genre-library [data-genre-view='root'] .album-list { padding: 25px 0; }
+.genre-library [data-genre-view='root'] .album-list:not([data-folder-flow='tile']) { gap: 20px; }
 .genre-card.album-card { --folder-card-radius: calc(var(--app-radius-lg) * 5 / 3); }
 .genre-card[data-folder-level='3'] { height: 195px; padding: 15px; gap: 48px; }
 .genre-card[data-folder-level='3'] .folder-cover { width: 165px; height: 165px; }
@@ -130,6 +125,7 @@
 .genre-library .album-library-content[data-genre-collection-view] .genre-collection-space { margin-inline: var(--genre-collection-page-inset); }
 .genre-library .album-library-content[data-genre-collection-view] .album-list { padding-inline: 0; }
 .genre-library [data-genre-view='albums'] > [data-layout-level] { --all-songs-row-inset: var(--genre-collection-page-inset); }
+.genre-library [data-genre-view='albums'] .album-list[data-folder-flow='tile'] { padding-top: 0; }
 @media (width > 1024px) {
   .genre-library .album-library-content[data-genre-collection-view] { --genre-collection-page-inset: 25px; }
 }
@@ -178,7 +174,8 @@
   .genre-library [data-genre-view='root'] .playlist-management-actions button img { width: calc(32 * var(--genre-design-unit)); height: calc(32 * var(--genre-design-unit)); }
   .genre-library [data-genre-view='root'] .playlist-management-selection-more .playlist-hero-more-button { width: calc(64 * var(--genre-design-unit)); height: calc(64 * var(--genre-design-unit)); }
   .genre-library [data-genre-view='root'] .playlist-hero-more-button img { width: calc(48 * var(--genre-design-unit)); height: calc(48 * var(--genre-design-unit)); }
-  .genre-library [data-genre-view='root'] .album-list { padding-block: calc(25 * var(--genre-design-unit)); gap: calc(20 * var(--genre-design-unit)); }
+  .genre-library [data-genre-view='root'] .album-list { padding-block: calc(25 * var(--genre-design-unit)); }
+  .genre-library [data-genre-view='root'] .album-list:not([data-folder-flow='tile']) { gap: calc(20 * var(--genre-design-unit)); }
   .genre-library .genre-card[data-folder-level='3'] { height: calc(195 * var(--genre-design-unit)); padding: calc(15 * var(--genre-design-unit)); gap: calc(48 * var(--genre-design-unit)); }
   .genre-library .genre-card[data-folder-level='3'] .folder-cover { width: calc(165 * var(--genre-design-unit)); height: calc(165 * var(--genre-design-unit)); }
   .genre-library .genre-card[data-folder-level='3'] .folder-copy { gap: calc(32 * var(--genre-design-unit)); }

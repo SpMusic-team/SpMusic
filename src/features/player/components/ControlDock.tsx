@@ -45,7 +45,9 @@ function usePlaybackModeControls(playback: PlayerUiViewModel['playback']) {
   const systemIcons = useSystemIcons()
   const repeatModePresentations: Record<RepeatMode, PlaybackModePresentation> = {
     'list-loop': { icon: systemIcons.repeat, label: appCopy.controls.repeat, pressed: false },
+    'repeat-all-categories': { icon: systemIcons.repeatAllCategories, label: appCopy.controls.repeatAllCategories, pressed: true },
     'repeat-one': { icon: systemIcons.repeatOne, label: appCopy.controls.repeatOne, pressed: true },
+    'single-song': { icon: systemIcons.singleSong, label: appCopy.controls.singleSong, pressed: true },
     sequential: { icon: systemIcons.sequential, label: appCopy.controls.sequential, pressed: true },
     'all-categories-until-stop': { icon: systemIcons.playAllCategories, label: appCopy.controls.playAllCategories, pressed: true },
   }

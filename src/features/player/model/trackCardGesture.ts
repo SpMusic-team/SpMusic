@@ -19,6 +19,8 @@ export function integrateTrackCardPointer(
   state: TrackCardPointerState,
   sample: TrackCardPointerSample,
   coverWidth: number,
+  resistance = 1,
+  maxPosition = TRACK_CARD_MAX_VIEWPORT_POSITION,
 ): TrackCardPointerState {
   const deltaX = sample.clientX - state.latestX
   const elapsedSeconds = Math.max(0.001, (sample.at - state.latestAt) / 1000)
@@ -26,7 +28,7 @@ export function integrateTrackCardPointer(
     TRACK_CARD_MAX_RELEASE_VELOCITY,
     Math.max(-TRACK_CARD_MAX_RELEASE_VELOCITY, deltaX / elapsedSeconds),
   )
-  const nextPosition = state.viewportPosition - deltaX / (Math.max(1, coverWidth) * 0.55)
+  const nextPosition = state.viewportPosition - (deltaX * resistance) / (Math.max(1, coverWidth) * 0.55)
 
   return {
     latestX: sample.clientX,
@@ -39,8 +41,8 @@ export function integrateTrackCardPointer(
     // Excess distance is deliberately discarded. Reversing the pointer starts
     // reducing the position immediately instead of paying back hidden overrun.
     viewportPosition: Math.min(
-      TRACK_CARD_MAX_VIEWPORT_POSITION,
-      Math.max(-TRACK_CARD_MAX_VIEWPORT_POSITION, nextPosition),
+      maxPosition,
+      Math.max(-maxPosition, nextPosition),
     ),
   }
 }

@@ -84,6 +84,28 @@ function ShuffleCategoryRandomIcon(props: SVGProps<SVGSVGElement>) {
   )
 }
 
+function ShuffleSongsAndCategoriesIcon(props: SVGProps<SVGSVGElement>) {
+  return createElement('svg', { width: 48, height: 48, viewBox: '0 0 48 48', fill: 'none', xmlns: 'http://www.w3.org/2000/svg', ...props },
+    createElement('path', {
+      d: 'M5.5 13H9.5M5.5 21.5H9.5M5.5 30H9.5M13.5 13H17.5C21 13 23.3 14.7 25.35 17.85L28.65 23.15C30.7 26.3 33 28 36.5 28H40M34 22L40 28L34 34M13.5 30H17.5C20.2 30 22.2 29 24 26.95M29 16.05C30.8 14 32.8 13 35.5 13H40M34 7L40 13L34 19M5.5 39.5H12.5M9.5 36.5L12.5 39.5L9.5 42.5M18 39.5H20.5',
+      ...iconStroke,
+    }),
+  )
+}
+
+function SingleSongIcon(props: SVGProps<SVGSVGElement>) {
+  return createElement('svg', { width: 48, height: 48, viewBox: '0 0 48 48', fill: 'none', xmlns: 'http://www.w3.org/2000/svg', ...props },
+    createElement('path', { d: 'M19.5 16.5L25.5 11.5V36.5', stroke: 'currentColor', strokeWidth: 3.6, strokeLinecap: 'round', strokeLinejoin: 'round' }),
+  )
+}
+
+function RepeatAllCategoriesIcon(props: SVGProps<SVGSVGElement>) {
+  return createElement('svg', { width: 48, height: 48, viewBox: '0 0 48 48', fill: 'none', xmlns: 'http://www.w3.org/2000/svg', ...props },
+    createElement('path', { d: 'M9.5 17.5H12.5M18 17.5H21M27 24H39', stroke: 'currentColor', strokeWidth: 3.2, strokeLinecap: 'round' }),
+    createElement('path', { d: 'M20.5 25.5V27.5C20.5 29.2 19.2 30.5 17.5 30.5H9.5M13 27L9.5 30.5L13 34M33.5 17.5L40 24L33.5 30.5', stroke: 'currentColor', strokeWidth: 3.2, strokeLinecap: 'round', strokeLinejoin: 'round' }),
+  )
+}
+
 function PlayAllCategoriesIcon(props: SVGProps<SVGSVGElement>) {
   return createElement('svg', { width: 48, height: 48, viewBox: '0 0 48 48', fill: 'none', xmlns: 'http://www.w3.org/2000/svg', ...props },
     createElement('path', { d: 'M8 24H10.5M16 24H19.5M25 24H39', stroke: 'currentColor', strokeWidth: 3, strokeLinecap: 'round' }),
@@ -111,8 +133,11 @@ export const fluentSystemIcons: SystemIconProvider = {
   shuffleOff: ShuffleOffIcon,
   shuffleCategoryOrder: ShuffleCategoryOrderIcon,
   shuffleCategoryRandom: ShuffleCategoryRandomIcon,
+  shuffleSongsAndCategories: ShuffleSongsAndCategoriesIcon,
   repeat: ArrowRepeatAll24Regular,
+  repeatAllCategories: RepeatAllCategoriesIcon,
   repeatOne: ArrowRepeat124Regular,
+  singleSong: SingleSongIcon,
   sequential: SequentialIcon,
   playAllCategories: PlayAllCategoriesIcon,
   captions: ClosedCaption24Regular,

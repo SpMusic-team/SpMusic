@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url"
 // Independent acceptance: actual PlayerShell, simulated existing native transport.
 // Requires Vite at SPMUSIC_TEST_ORIGIN (default http://127.0.0.1:5173).
 import assert from 'node:assert/strict'
@@ -100,7 +101,7 @@ await page.addInitScript(() => {
   const level = new URLSearchParams(location.search).get('level') ?? '3'
   for (const key of ['playlist', 'genre-songs', 'genre-album-tracks', 'year-songs', 'year-album-tracks', 'genre-root', 'genre-albums']) localStorage.setItem('spmusic.' + key + '.layout-level.v1', level)
 })
-const output = 'D:/spmusic-artifacts/genre-collection-insets'
+const output = process.env.SPMUSIC_TEST_SCREENSHOTS || fileURLToPath(new URL("../../../../.local-handoff/test-output/genre-collection-insets/", import.meta.url))
 mkdirSync(output,{recursive:true})
 const results=[]
 const active=()=>page.locator('.album-library-content:not([inert])')
@@ -115,7 +116,8 @@ const measure=async(kind,width,level,shot=false)=>{
   if(kind==='playlist')return {pane,left:parseFloat(style.paddingLeft),right:parseFloat(style.paddingRight)+gutter,gutter}
   const space=node.querySelector('.genre-collection-space'),list=node.querySelector('.album-list'),card=list.querySelector('.album-card'),rect=r(space),cr=r(card),cover=card.querySelector('.folder-cover'),copy=card.querySelector('.folder-copy'),shortcut=node.querySelector('.genre-all-songs')
   const s=getComputedStyle(list)
-  return {pane,left:rect.left-pane.left,right:pane.right-rect.right,gutter,grid:r(list),flow:list.dataset.folderFlow,level:Number(list.dataset.folderLevel),padding:[parseFloat(s.paddingLeft),parseFloat(s.paddingRight)],cardLeft:cr.left-pane.left,cardRight:pane.right-cr.right,cover:cover?r(cover):null,copy:r(copy),shortcut:shortcut?{left:r(shortcut).left-pane.left,right:pane.right-r(shortcut).right}:null,position:s.position,rendered:list.querySelectorAll('.album-card').length}
+  const shortcutCover=shortcut?.querySelector('.artist-all-songs-cover')
+  return {pane,left:rect.left-pane.left,right:pane.right-rect.right,gutter,grid:r(list),flow:list.dataset.folderFlow,level:Number(list.dataset.folderLevel),padding:[parseFloat(s.paddingLeft),parseFloat(s.paddingRight)],paddingTop:parseFloat(s.paddingTop),columnGap:parseFloat(s.columnGap),justifyContent:s.justifyContent,cardLeft:cr.left-pane.left,cardRight:pane.right-cr.right,cover:cover?r(cover):null,copy:r(copy),shortcut:shortcut?{left:r(shortcut).left-pane.left,right:pane.right-r(shortcut).right,coverLeft:shortcutCover?r(shortcutCover).left:null}:null,position:s.position,rendered:list.querySelectorAll('.album-card').length}
  },kind)
  if(shot){await page.evaluate(()=>document.activeElement?.blur());await panel.locator('.album-card').first().hover();await page.screenshot({path:`${output}/${kind}-${width}-${level}.png`})}
  results.push({kind,width,level,...value});return value
@@ -125,20 +127,33 @@ const load=async(width,level,query='')=>{
  await page.goto(origin+'/__insets_test?level='+level+query)
  await page.waitForFunction(count=>window.vm?.playlist.library.allSongs.length===count,query.includes('count=')?130:9)
 }
-const showRoot=async()=>{await page.evaluate(()=>window.vm.playlist.library.onSelectCategory('genre'));await active().locator('.genre-card').first().waitFor()}
-const showOverview=async()=>{await showRoot();await active().locator('.genre-card').first().click();await page.waitForFunction(()=>document.querySelector('.album-library-content:not([inert])')?.dataset.genreView==='albums')}
+const genreView=(view)=>page.locator(`.album-library-content:not([inert])[data-genre-view="${view}"]`)
+const rootCard=()=>genreView('root').locator('.genre-card').first()
+const showRoot=async()=>{
+ await page.evaluate(()=>window.vm.playlist.library.onSelectCategory('genre'))
+ await page.waitForFunction(()=>window.vm?.playlist.library.allSongsMetadataStatus==='ready')
+ await rootCard().waitFor()
+}
+const openOverview=async()=>{await rootCard().click();await genreView('albums').waitFor()}
+const showOverview=async()=>{await showRoot();await openOverview()}
 try{
  for(const width of [456,640,1440])for(let level=0;level<10;level++){
   await load(width,level,'&playlistReference=1');await page.evaluate(()=>window.vm.playlist.onOpenChange(true));const ref=await measure('playlist',width,level)
   await load(width,level);await showRoot()
   const root=await measure('root',width,level,level===3)
-  await active().locator('.genre-card').first().click();await page.waitForFunction(()=>document.querySelector('.album-library-content:not([inert])')?.dataset.genreView==='albums')
+  await openOverview()
   const overview=await measure('overview',width,level,level===3)
   for(const v of [root,overview]){
    near(v.left,ref.left);near(v.right,ref.right);assert.deepEqual(v.padding,[0,0]);assert.equal(v.level,level)
    if(v.flow==='row'||(v.flow==='text'&&level!==9)){near(v.cardLeft,ref.left);near(v.cardRight,ref.right)}
+   if(v.flow==='tile'){assert.equal(v.justifyContent,'center');assert.equal(v.columnGap,level===2?21:28)}
   }
   near(overview.shortcut.left,ref.left);near(overview.shortcut.right,ref.right)
+  if(overview.flow==='tile'){
+   assert.equal(overview.paddingTop,0)
+   assert.equal(overview.columnGap,level===2?21:28)
+   assert.equal(overview.justifyContent,'center')
+  }
   if(level===3){near(root.cover.width,165*Math.min(width/640,1));near(root.copy.left-root.cover.right,48*Math.min(width/640,1))}
   console.log('COLLECTION_INSETS',width,level,JSON.stringify({root:[root.left,root.right],overview:[overview.left,overview.right],shortcut:overview.shortcut}))
  }

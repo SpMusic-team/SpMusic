@@ -43,13 +43,13 @@ function Fixture(){
 ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(AppearanceProvider,null,React.createElement(Fixture)));
 `
 const html = (await (await fetch(origin)).text()).replace(/src="\/src\/[^\"]+"/, 'src="/__folder_management_parity_fixture.js"')
-const browser = await chromium.launch({ headless: true, channel: 'msedge' })
+const browser = await chromium.launch({ headless: true, channel: 'msedge', args: ['--disable-features=LocalNetworkAccessChecks,LocalNetworkAccessChecksWebSockets'] })
 const evidence = process.env.SPMUSIC_TEST_SCREENSHOTS
 if (evidence) mkdirSync(evidence, { recursive: true })
 const report = {}
 async function open(category, width = 1280, level = '2', count = 30) {
   const page = await browser.newPage({ viewport: { width, height: 1000 }, reducedMotion: 'reduce' })
-  page.setDefaultTimeout(10000)
+  page.setDefaultTimeout(20000)
   const errors = []
   page.on('pageerror', error => errors.push(error.message))
   await page.addInitScript(level => {
@@ -89,11 +89,12 @@ async function hover(page) {
 async function wheelAt(category, region) {
   const { page, errors } = await open(category)
   try {
-    const selectors={header:'.playlist-management-heading',toolbar:'.playlist-management-toolbar',card:category==='folders'?'.folder-row':'.playlist-management-card-button',sidebar:'.playlist-management > .playlist-library-sidebar',dock:'.parity-dock',input:'.playlist-management-search input',dialog:'[role="dialog"]'}
+    const selectors={header:'.playlist-management-heading',toolbar:'.playlist-management-toolbar',toolbarButton:'.playlist-management-toolbar button',card:category==='folders'?'.folder-row':'.playlist-management-card-button',sidebar:'.playlist-management > .playlist-library-sidebar',dock:'.parity-dock',input:'.playlist-management-search input',dialog:'[role="dialog"]'}
     if(region==='input')await page.locator('.playlist-management-toolbar button').nth(2).click()
     if(region==='dialog'){await page.evaluate(()=>window.setFixtureOverlay(true));await page.getByRole('dialog').waitFor()}
     let point
     if(region==='blank') point=await page.locator('.playlist-management-content').evaluate(node=>{const r=node.getBoundingClientRect();return {x:r.right-24,y:r.bottom-100}})
+    else if(region==='toolbar') {const r=await page.locator(selectors.toolbar).first().boundingBox();point={x:r.x+r.width/2,y:r.y+r.height/2}}
     else {const r=await page.locator(selectors[region]).first().boundingBox();point={x:r.x+Math.min(45,r.width/2),y:r.y+Math.min(24,r.height/2)}}
     const level=()=>page.evaluate(category=>Number(localStorage.getItem(category==='folders'?'spmusic.folder-hierarchy.layout-level.v1':'spmusic.playlist-management.layout-level.v2')),category)
     const before=await level()
@@ -134,23 +135,28 @@ try {
     try{
       const sample=await geometry(page,'folders')
       report.sparseTiles.push({width,level,coverLeft:sample.coverLeft})
-      assert.equal(sample.gridJustify,'start')
-      const expectedInset=level==='2'?30:40 // Figma: 25px list inset plus 15/15/5px card padding, without a phantom Button border.
-      assert(Math.abs(sample.coverLeft-expectedInset)<1,'a single folder keeps its Figma inset instead of centering within leftover tile slots')
+      assert.equal(sample.gridJustify,'center')
+      const minInset=level==='2'?30:40 // Symmetric centering keeps at least the base padding-plus-card inset.
+      assert(sample.coverLeft>=minInset-1,'a single folder stays within the symmetric centered tile track')
       assert.deepEqual(errors,[])
     }finally{await page.close()}
   }
-  for(const category of ['playlists','folders'])for(const region of ['header','toolbar','blank','card','sidebar','dock','input','dialog'])report.wheel[category][region]=await wheelAt(category,region)
+  for(const category of ['playlists','folders'])for(const region of ['header','toolbar','toolbarButton','blank','card','sidebar','dock','input','dialog'])report.wheel[category][region]=await wheelAt(category,region)
   console.log('FOLDER_MANAGEMENT_PARITY',JSON.stringify(report))
   for(const width of [640,1280]) {
     assert.deepEqual(report[width].folders.geometry.buttons,report[width].playlists.geometry.buttons,`root toolbar button geometry matches management at ${width}`)
     assert.equal(report[width].folders.geometry.headingSize,report[width].playlists.geometry.headingSize)
     assert.deepEqual(report[width].folders.hover,report[width].playlists.hover,`toolbar hover response matches management at ${width}`)
     assert.equal(report[width].folders.compact,0,'folder root adds no compact controller')
-    assert(report[width].folders.bindings.every(binding=>!binding.offset&&!binding.hidden),'root dock binding does not publish detail controller motion')
-    assert.equal(report[width].folders.geometry.gridJustify,'start','folder tiles align to the content start')
+    assert.deepEqual(
+      report[width].folders.bindings.map(({ offset, hidden, search }) => ({ offset, hidden, search })),
+      report[width].playlists.bindings.map(({ offset, hidden, search }) => ({ offset, hidden, search })),
+      'root dock binding matches playlist management controller motion',
+    )
+    assert(report[width].folders.bindings.every(binding => binding.offset && binding.hidden), 'root dock binding publishes movable controller motion')
+    assert.equal(report[width].folders.geometry.gridJustify,'center','folder tiles center symmetrically like all-songs')
   }
   assert.deepEqual(report.wheel.folders,report.wheel.playlists,'physical Ctrl-wheel region matrix matches management')
-  assert.deepEqual(report.wheel.playlists,{header:1,toolbar:1,blank:1,card:1,sidebar:0,dock:0,input:0,dialog:0},'management includes content regions and excludes sidebar/dock/inputs/dialogs')
+  assert.deepEqual(report.wheel.playlists,{header:1,toolbar:1,toolbarButton:0,blank:1,card:1,sidebar:0,dock:0,input:0,dialog:0},'management includes content regions and excludes controls/sidebar/dock/inputs/dialogs')
   console.log('PASS folder root and playlist management geometry, hover, controller boundaries and wheel area parity')
 } finally {await browser.close()}

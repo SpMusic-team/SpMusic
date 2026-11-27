@@ -35,7 +35,8 @@ export function PlayerSurface(props){window.viewModel=props.viewModel;
 return React.createElement(Surface, ratings ? {...props,viewModel:{...props.viewModel, feedback:{...props.viewModel.feedback,ratingsByTrackId:ratings}}} : props)}`
 const html = (await (await fetch(origin)).text()).replace(/src="\/src\/[^\"]+"/, 'src="/__tile_window_fixture.js"')
 const browser = await chromium.launch({ headless: true, channel: 'msedge' })
-const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' })
+const motion = process.env.SPMUSIC_TILE_TEST_MOTION === 'no-preference' ? 'no-preference' : 'reduce'
+const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: motion })
 page.setDefaultTimeout(15000)
 const tracks = 1821
 const errors = []
@@ -207,6 +208,31 @@ try {
   }
 
   const beforeSelection = await measureAtTop()
+
+  // Rapid Ctrl+wheel switching across layout levels must keep virtualization bounded.
+  const rapidSwitchSamples = []
+  await page.evaluate(() => {
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Control', code: 'ControlLeft' }))
+  })
+  const sweepTargets = level === 0 ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0] : [level + 1, level + 2, level + 3, level + 2, level + 1, level].map(value => Math.max(0, Math.min(9, value)))
+  let previousLevel = level
+  for (const target of sweepTargets) {
+    if (target === previousLevel) continue
+    const delta = target > previousLevel ? 140 : -140
+    await page.locator('.playlist-panel').first().evaluate((panel, deltaY) => {
+      panel.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, ctrlKey: true, deltaY }))
+    }, delta)
+    await page.locator(`.playlist-grid[data-layout-level="${target}"][data-content-window="bounded"]`).waitFor()
+    const mountedCount = await page.locator('.playlist-grid button[data-playlist-track-id]').count()
+    assert(mountedCount < 250, `rapid Ctrl+wheel step to level ${target} must stay virtualized; mounted ${mountedCount}`)
+    rapidSwitchSamples.push({ target, mountedCount })
+    previousLevel = target
+    await page.waitForTimeout(160)
+  }
+  await page.evaluate(() => {
+    window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Control', code: 'ControlLeft' }))
+  })
+
   await page.getByRole('button', { name: '选择', exact: true }).first().click()
   await page.locator('.playlist-grid[data-content-window="full"] .playlist-card[data-select-mode="true"]').first().waitFor()
   assert.equal(await page.locator('.playlist-grid button[data-playlist-track-id]').count(), tracks, 'selection restores complete card roots and reorder targets')
@@ -229,8 +255,8 @@ try {
   const selected = page.locator('.playlist-grid button[data-playlist-track-id="a-1"]')
   await selected.click()
   assert.equal(await selected.getAttribute('aria-pressed'), 'true', 'regular selection semantics still apply')
-  assert.deepEqual(errors, [], 'no browser errors while scrolling, resizing or entering selection')
-  console.log(JSON.stringify({ case: 'tile card window', level, tracks, initialColumns: first.columns, resizedColumns: resized.columns, firstPaintMounted: firstPaint.mounted, initialMounted: first.count, farMounted: deep.settled.mounted, passed: true }))
+  assert.deepEqual(errors, [], 'no browser errors while scrolling, resizing, entering selection, or rapidly switching views')
+  console.log(JSON.stringify({ case: 'tile card window', level, motion, tracks, initialColumns: first.columns, resizedColumns: resized.columns, firstPaintMounted: firstPaint.mounted, initialMounted: first.count, farMounted: deep.settled.mounted, rapidSwitchSamples, passed: true }))
 } finally {
   await browser.close()
 }

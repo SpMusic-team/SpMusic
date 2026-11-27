@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url"
 // Independent acceptance: actual PlayerShell, simulated existing native transport.
 // Requires Vite at SPMUSIC_TEST_ORIGIN (default http://127.0.0.1:5173).
 import assert from 'node:assert/strict'
@@ -100,7 +101,7 @@ await page.addInitScript(() => {
   const level = new URLSearchParams(location.search).get('level') ?? '3'
   for (const key of ['playlist', 'genre-songs', 'genre-album-tracks', 'year-songs', 'year-album-tracks']) localStorage.setItem('spmusic.' + key + '.layout-level.v1', level)
 })
-const output = process.env.SPMUSIC_TEST_SCREENSHOTS || 'D:/spmusic-artifacts/category-song-insets'
+const output = process.env.SPMUSIC_TEST_SCREENSHOTS || fileURLToPath(new URL("../../../../.local-handoff/test-output/category-song-insets/", import.meta.url))
 mkdirSync(output, { recursive: true })
 const measurements = [], mismatches = []
 const active = () => page.locator('.album-library-content:not([inert])')
@@ -142,11 +143,13 @@ const capture = async (kind, width, level) => {
 const enter = async (category, branch) => {
   await page.evaluate(category => window.vm.playlist.library.onSelectCategory(category), category)
   await page.waitForFunction(() => window.vm.playlist.library.allSongsMetadataStatus === 'ready')
-  const root = active().locator(category === 'genre' ? '.genre-card' : '.year-card').filter({ has: page.locator('.folder-name', { hasText: category === 'genre' ? /^Rock$/ : /^2022$/ }) })
+  const view = (name) => page.locator(`.album-library-content:not([inert])[data-${category}-view="${name}"]`)
+  const root = view('root').locator(category === 'genre' ? '.genre-card' : '.year-card').filter({ has: page.locator('.folder-name', { hasText: category === 'genre' ? /^Rock$/ : /^2022$/ }) })
   await root.click()
-  if (branch === 'songs') await active().locator(category === 'genre' ? '.genre-all-songs' : '.year-all-songs').click()
-  else await active().locator('.album-card').filter({ has: page.locator('.folder-name', { hasText: /^Mixed$/ }) }).click()
-  await page.waitForFunction(({ category, branch }) => document.querySelector('.album-library-content:not([inert])')?.dataset[category + 'View'] === branch, { category, branch })
+  const overview = view('albums')
+  if (branch === 'songs') await overview.locator(category === 'genre' ? '.genre-all-songs' : '.year-all-songs').click()
+  else await overview.locator('.album-card').filter({ has: page.locator('.folder-name', { hasText: /^Mixed$/ }) }).click()
+  await view(branch).waitFor()
 }
 const closeEnough = (left, right) => Math.abs(left - right) < .15
 const compare = (actual, reference) => {

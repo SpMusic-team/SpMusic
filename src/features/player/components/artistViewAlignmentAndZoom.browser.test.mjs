@@ -154,7 +154,7 @@ const html = (await (await fetch(origin)).text()).replace(/src="\/src\/[^\"]+"/,
 const browser = await chromium.launch({
   headless: true,
   channel: process.env.SPMUSIC_BROWSER_CHANNEL || 'msedge',
-  args: ['--disable-features=LocalNetworkAccessChecks,LocalNetworkAccessChecksWebSockets'],
+  args: ['--disable-features=LocalNetworkAccessChecks,LocalNetworkAccessChecksWebSockets', '--overscroll-history-navigation=0'],
 })
 const page = await browser.newPage({
   viewport: { width: 1280, height: 900 },
@@ -571,13 +571,23 @@ const verifyAllThreeGesturesZoom = async (label, getPoint, trackpadDelta = 80) =
   assert.equal(scale, 1, `${label}: two-finger pinch suppresses native page zoom`)
 }
 
-const verifyProtectedTarget = async (label, point, spread = 45, vertical = false) => {
+const verifyProtectedTarget = async (label, target, { spread = 45, vertical = false, bottomInset } = {}) => {
+  const getPoint = async () => {
+    // A protected wheel event can still scroll the panel and move the control.
+    await target.scrollIntoViewIfNeeded()
+    const box = await target.boundingBox()
+    assert(box && box.width > 0 && box.height > 0, `${label}: protected control visible`)
+    const point = { x: box.x + box.width / 2, y: box.y + (bottomInset === undefined ? box.height / 2 : box.height - bottomInset) }
+    assert(await target.evaluate((element, position) => element.contains(document.elementFromPoint(position.x, position.y)), point),
+      `${label}: gesture point hits the protected control`)
+    return point
+  }
   const before = await layoutLevel()
-  await ctrlWheel(point, 80)
+  await ctrlWheel(await getPoint(), 80)
   assert.equal(await layoutLevel(), before, `${label}: Ctrl+wheel does not change layout level`)
-  await trackpadPinch(point, 80)
+  await trackpadPinch(await getPoint(), 80)
   assert.equal(await layoutLevel(), before, `${label}: CDP trackpad pinch does not change layout level`)
-  await touchPinch(point, spread, spread + 55, vertical)
+  await touchPinch(await getPoint(), spread, spread + 55, vertical)
   assert.equal(await layoutLevel(), before, `${label}: CDP two-finger touch does not change layout level`)
 }
 
@@ -625,37 +635,19 @@ try {
 
     // 2b. Hero 按钮、侧栏（1280px）、底部播放栏手势保护
     const heroBtn = activePanel().locator(':scope > .playlist-hero .playlist-hero-play-button')
-    const heroBtnBox = await heroBtn.boundingBox()
-    assert(heroBtnBox, `${scenario.name}: hero play button visible`)
-    await verifyProtectedTarget(`${scenario.name} [protected-hero-button]`, {
-      x: heroBtnBox.x + heroBtnBox.width / 2,
-      y: heroBtnBox.y + heroBtnBox.height / 2,
-    }, 10)
+    await verifyProtectedTarget(`${scenario.name} [protected-hero-button]`, heroBtn, { spread: 10 })
 
     const sidebarTarget = page.locator('.playlist-library-sidebar:not([inert]):visible .playlist-library-category').first()
-    const sidebarBox = await sidebarTarget.boundingBox()
-    assert(sidebarBox && sidebarBox.width > 0, `${scenario.name}: sidebar visible at 1280px`)
-    await verifyProtectedTarget(`${scenario.name} [protected-sidebar]`, {
-      x: sidebarBox.x + sidebarBox.width / 2,
-      y: sidebarBox.y + sidebarBox.height / 2,
-    }, 30)
+    await verifyProtectedTarget(`${scenario.name} [protected-sidebar]`, sidebarTarget, { spread: 30 })
 
     const dockTarget = page.locator('.playlist-playback-dock:not([inert])').first()
-    const dockBox = await dockTarget.boundingBox()
-    assert(dockBox && dockBox.height > 0, `${scenario.name}: playback dock visible`)
-    await verifyProtectedTarget(`${scenario.name} [protected-dock]`, {
-      x: dockBox.x + dockBox.width / 2,
-      y: dockBox.y + dockBox.height - 28,
-    }, 45)
+    await verifyProtectedTarget(`${scenario.name} [protected-dock]`, dockTarget, { bottomInset: 28 })
 
     const quickIndex = page.locator('.album-library:not([inert]) > .playlist-management-quick-index').first()
     if (await quickIndex.count()) {
       const quickIndexBox = await quickIndex.boundingBox()
       assert(quickIndexBox && quickIndexBox.height > 80, `${scenario.name}: quick index visible`)
-      await verifyProtectedTarget(`${scenario.name} [protected-quick-index]`, {
-        x: quickIndexBox.x + quickIndexBox.width / 2,
-        y: quickIndexBox.y + quickIndexBox.height / 2,
-      }, 20, true)
+      await verifyProtectedTarget(`${scenario.name} [protected-quick-index]`, quickIndex, { spread: 20, vertical: true })
     }
 
     console.log(`ZOOM_AND_PROTECTION ${scenario.name} passed`)
@@ -690,7 +682,7 @@ try {
   assert.deepEqual(consoleErrors, [], 'no console.error')
   console.log('ALL_PASSED: artist/year zero-jump alignment, full-area zoom & protection, and song tile format-line regression')
 } catch (error) {
-  console.error('TEST_FAILURE', { errors, consoleErrors })
+  console.error('TEST_FAILURE', { url: page.url(), errors, consoleErrors })
   throw error
 } finally {
   await browser.close()

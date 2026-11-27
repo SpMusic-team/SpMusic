@@ -105,35 +105,37 @@ const output = process.env.SPMUSIC_TEST_SCREENSHOTS || fileURLToPath(new URL("..
 mkdirSync(output, { recursive: true })
 const measurements = [], mismatches = []
 const active = () => page.locator('.album-library-content:not([inert])')
+const cardSelector = '.playlist-card:not(.playlist-tile-measure *)'
 const capture = async (kind, width, level) => {
   const panel = kind === 'playlist' ? page.locator('.playlist-panel:not([inert])').first() : active()
+  const firstCard = panel.locator(`.playlist-grid ${cardSelector}`).first()
   await panel.waitFor()
-  await panel.locator('.playlist-grid .playlist-card').first().waitFor()
+  await firstCard.waitFor()
   await page.evaluate(() => document.activeElement?.blur())
   await page.mouse.move(width - 1, 1)
-  const geometry = await panel.evaluate(node => {
-    const grid = node.querySelector('.playlist-grid'), first = grid.querySelector('.playlist-card')
+  const geometry = await panel.evaluate((node, cardSelector) => {
+    const grid = node.querySelector('.playlist-grid'), all = [...grid.querySelectorAll(cardSelector)]
+    const firstTop = all[0].getBoundingClientRect().top
     const rect = element => {
       if (!element) return null
       const r = element.getBoundingClientRect(), s = getComputedStyle(element)
       return { left: r.left, right: r.right, top: r.top, width: r.width, height: r.height, display: s.display, overflowX: s.overflowX, overflowY: s.overflowY }
     }
-    const cards = [...grid.querySelectorAll('.playlist-card')].filter(card => Math.abs(card.getBoundingClientRect().top - first.getBoundingClientRect().top) < 1)
+    const cards = all.filter(card => Math.abs(card.getBoundingClientRect().top - firstTop) < 1)
     const panel = rect(node), cardRects = cards.map(rect)
     const backgrounds = { left: Math.min(...cardRects.map(r => r.left)), right: Math.max(...cardRects.map(r => r.right)) }
-    const all = [...grid.querySelectorAll('.playlist-card')]
     const covers = cards.map(card => rect(card.querySelector('.playlist-card-cover'))).filter(r => r?.display !== 'none')
     const copies = cards.map(card => rect(card.querySelector('.playlist-card-copy')))
     return { panel, clientWidth: node.clientWidth, grid: rect(grid), level: grid.dataset.layoutLevel, flow: grid.dataset.layoutFlow, cardRects, covers, copies, backgrounds,
       leftInset: backgrounds.left - panel.left, rightInset: panel.right - backgrounds.right,
-      unexpectedClip: [...grid.querySelectorAll('.playlist-card')].some(card => { const r = card.getBoundingClientRect(); return r.left < panel.left - .1 || r.right > panel.left + node.clientWidth + .1 }),
+      unexpectedClip: all.some(card => { const r = card.getBoundingClientRect(); return r.left < panel.left - .1 || r.right > panel.left + node.clientWidth + .1 }),
       cardCount: all.length }
-  })
+  }, cardSelector)
   assert.equal(geometry.level, String(level), kind + ' actual layout level')
   if (level === 3 || process.env.SPMUSIC_TEST_ALL_SCREENSHOTS) {
     const path = output + '/' + (process.env.SPMUSIC_TEST_BASELINE ? 'baseline-' : 'fixed-') + kind + '-' + width + '-level' + level
     await page.screenshot({ path: path + '.png' })
-    await panel.locator('.playlist-grid .playlist-card').first().hover()
+    await firstCard.hover()
     await page.screenshot({ path: path + '-hover.png' })
   }
   const result = { kind, width, layout: level, ...geometry }

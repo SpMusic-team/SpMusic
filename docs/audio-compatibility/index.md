@@ -13,7 +13,7 @@ source_documents:
 
 # 音频兼容索引
 
-5 篇。格式能力矩阵、解码基线与兼容性证据。
+格式能力矩阵、解码基线与兼容性证据。
 
 - [音频解析链路第三阶段基线](./decoder-baseline.md) · `AUDIO-COMPATIBILITY-DECODER-BASELINE` · active
 - [现有音频格式完善报告](./existing-format-hardening.md) · `AUDIO-EXISTING-FORMAT-HARDENING` · active

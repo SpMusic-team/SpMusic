@@ -511,7 +511,7 @@ src/components/
 
 修改前端结构或 Appearance 管线后，至少运行：
 
-```bash
+```powershell
 npm.cmd run lint
 npm.cmd run build
 ```

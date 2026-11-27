@@ -1,3 +1,5 @@
+import metadataSchema from "../../docs-metadata.json"
+
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   AlertTriangleIcon,
@@ -219,13 +221,13 @@ function escapeYaml(value: string) {
 }
 
 function documentTemplate(fields: NewDocumentFields) {
-  const today = new Date().toISOString().slice(0, 10)
+  const today = new Intl.DateTimeFormat("sv-SE").format(new Date())
   return `---
 doc_id: ${escapeYaml(fields.docId)}
 title: ${escapeYaml(fields.title)}
 doc_type: ${escapeYaml(fields.docType)}
 status: ${escapeYaml(fields.status)}
-owner_agent: ${escapeYaml(fields.ownerAgent)}
+owner_agent: ${escapeYaml(metadataSchema.defaultOwner)}
 version_scope: ${escapeYaml(fields.versionScope)}
 created: ${escapeYaml(today)}
 updated: ${escapeYaml(today)}

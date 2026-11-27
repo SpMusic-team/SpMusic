@@ -13,7 +13,7 @@ source_documents:
 
 # 决策记录索引
 
-13 篇，按日期排列。每篇记录一个已生效的取舍及其理由；推翻旧决策时新写一篇并把旧的改为 `superseded`。
+按日期排列。每篇记录一个已生效的取舍及其理由；推翻旧决策时新写一篇并把旧的改为 `superseded`。
 
 - [文档元数据规范](./2026-07-09-document-metadata-standard.md) · `DEC-2026-07-09-DOC-METADATA` · done
 - [产品范围边界](./2026-07-09-product-scope-boundary.md) · `DEC-2026-07-09-SCOPE-BOUNDARY` · done

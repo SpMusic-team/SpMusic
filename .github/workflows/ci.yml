@@ -36,5 +36,11 @@ jobs:
       - name: Lint
         run: npm run lint
 
+      - name: 单元测试
+        run: npm test
+
+      - name: 文档工作台测试
+        run: npm run docs:test
+
       - name: 类型检查与构建
         run: npm run build

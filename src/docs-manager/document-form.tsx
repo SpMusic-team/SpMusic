@@ -1,3 +1,5 @@
+import metadataSchema from "../../docs-metadata.json"
+
 import { useState } from "react"
 
 import { Button } from "@/components/ui/button"
@@ -12,6 +14,8 @@ import {
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+
 import type { NewDocumentFields } from "./types"
 
 const INITIAL_FIELDS: NewDocumentFields = {
@@ -20,9 +24,13 @@ const INITIAL_FIELDS: NewDocumentFields = {
   title: "",
   docType: "",
   status: "draft",
-  ownerAgent: "lead",
   versionScope: "project",
   sourceDocument: "user request",
+}
+
+function generatedDocumentId(path: string) {
+  const relative = path.replace(/^docs\//, "").replace(/\.md$/i, "")
+  return `DOC-${relative.normalize("NFC").replace(/[^\p{L}\p{N}]+/gu, "-").toUpperCase()}`
 }
 
 interface DocumentFormProps {
@@ -54,14 +62,14 @@ export function DocumentForm({ open, onOpenChange, onSubmit }: DocumentFormProps
       setError("路径必须位于 docs/ 下并以 .md 结尾")
       return
     }
-    if (!fields.docId || !fields.title || !fields.docType) {
-      setError("文档 ID、标题和类型不能为空")
+    if (!fields.title.trim() || !fields.docType) {
+      setError("标题和类型不能为空")
       return
     }
     setSubmitting(true)
     setError("")
     try {
-      await onSubmit(fields)
+      await onSubmit({ ...fields, docId: fields.docId.trim() || generatedDocumentId(fields.path) })
       handleOpenChange(false)
     } catch (submitError) {
       setError(submitError instanceof Error ? submitError.message : "创建文档失败")
@@ -86,28 +94,33 @@ export function DocumentForm({ open, onOpenChange, onSubmit }: DocumentFormProps
             </Field>
             <Field>
               <FieldLabel htmlFor="document-id">文档 ID</FieldLabel>
-              <Input id="document-id" value={fields.docId} onChange={(event) => update("docId", event.target.value)} placeholder="DOC-DOCUMENT-MANAGER" />
+              <Input id="document-id" value={fields.docId} onChange={(event) => update("docId", event.target.value)} placeholder={generatedDocumentId(fields.path)} />
             </Field>
             <Field>
               <FieldLabel htmlFor="document-title">标题</FieldLabel>
               <Input id="document-title" value={fields.title} onChange={(event) => update("title", event.target.value)} />
             </Field>
-            <Field>
-              <FieldLabel htmlFor="document-type">文档类型</FieldLabel>
-              <Input id="document-type" value={fields.docType} onChange={(event) => update("docType", event.target.value)} placeholder="requirements" />
-            </Field>
-            <Field>
-              <FieldLabel htmlFor="document-status">状态</FieldLabel>
-              <Input id="document-status" value={fields.status} onChange={(event) => update("status", event.target.value)} />
-            </Field>
-            <Field>
-              <FieldLabel htmlFor="document-owner">负责方</FieldLabel>
-              <Input id="document-owner" value={fields.ownerAgent} onChange={(event) => update("ownerAgent", event.target.value)} />
-            </Field>
-            <Field>
-              <FieldLabel htmlFor="document-scope">版本范围</FieldLabel>
-              <Input id="document-scope" value={fields.versionScope} onChange={(event) => update("versionScope", event.target.value)} />
-            </Field>
+            {([
+              ["docType", "文档类型", metadataSchema.doc_type],
+              ["status", "状态", metadataSchema.status],
+              ["versionScope", "版本范围", metadataSchema.version_scope],
+            ] as const).map(([field, label, options]) => (
+              <Field key={field}>
+                <FieldLabel htmlFor={`document-${field}`}>{label}</FieldLabel>
+                <Select value={fields[field] || null} onValueChange={(value) => {
+                  if (value !== null) update(field, value)
+                }}>
+                  <SelectTrigger id={`document-${field}`} className="w-full">
+                    <SelectValue placeholder="请选择" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectGroup>
+                      {options.map((option) => <SelectItem key={option} value={option}>{option}</SelectItem>)}
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
+              </Field>
+            ))}
             <Field className="sm:col-span-2">
               <FieldLabel htmlFor="document-source">来源文档</FieldLabel>
               <Input id="document-source" value={fields.sourceDocument} onChange={(event) => update("sourceDocument", event.target.value)} />

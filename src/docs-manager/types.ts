@@ -68,7 +68,6 @@ export interface NewDocumentFields {
   title: string
   docType: string
   status: string
-  ownerAgent: string
   versionScope: string
   sourceDocument: string
 }

@@ -13,7 +13,7 @@ source_documents:
 
 # 实现说明索引
 
-24 篇。描述能力具体怎么落地：数据流、并发、缓存与调度。
+描述能力具体怎么落地：数据流、并发、缓存与调度。
 
 - [媒体库专辑分类实现](./album-library.md) · `IMPL-ALBUM-LIBRARY` · active
 - [媒体库艺术家分类实现](./artist-library.md) · `IMPL-ARTIST-LIBRARY` · active

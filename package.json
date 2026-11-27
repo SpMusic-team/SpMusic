@@ -12,7 +12,11 @@
     "docs:test": "node --test tools/docs-manager/*.test.mjs",
     "lint": "eslint .",
     "preview": "vite preview",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "docs:check": "node tools/docs-manager/check.mjs",
+    "test": "node tools/run-tests.mjs unit",
+    "test:browser": "node tools/run-tests.mjs browser",
+    "test:rust": "cargo test --manifest-path src-tauri/Cargo.toml --lib"
   },
   "dependencies": {
     "@base-ui/react": "^1.6.0",

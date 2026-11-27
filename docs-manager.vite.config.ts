@@ -9,6 +9,9 @@ const repositoryRoot = path.dirname(fileURLToPath(import.meta.url))
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+  server: {
+    watch: { ignored: ["**/.local-handoff/**", "**/.rea-analysis/**", "**/src-tauri/target/**"] },
+  },
   resolve: {
     alias: {
       "@": path.resolve(repositoryRoot, "src"),

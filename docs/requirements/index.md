@@ -13,7 +13,7 @@ source_documents:
 
 # 需求文档索引
 
-4 篇，外加 [../requirements.md](../requirements.md)（需求索引）。
+另见 [../requirements.md](../requirements.md)（需求索引）。
 
 - [总需求分析](./总需求分析.md) · `REQ-FINAL-PRODUCT` · done
 - [需求分析：全部业务能力插件化](./all-business-plugin-system.md) · `REQ-PLUGIN-001` · done

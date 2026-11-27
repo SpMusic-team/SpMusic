@@ -13,7 +13,7 @@ source_documents:
 
 # 文档总索引
 
-docs/ 下共 413 篇已归档文档（不含各级索引）。这个文件是入口，按目录说明「这里放什么、什么时候该读」。
+文档列表和数量由 `npm run docs` 动态计算。这个文件是入口，按目录说明「这里放什么、什么时候该读」。
 
 ## 从哪里开始
 
@@ -22,7 +22,7 @@ docs/ 下共 413 篇已归档文档（不含各级索引）。这个文件是入
 | 第一次接触这个项目 | [README.md](../README.md) → [architecture/overall-architecture.md](architecture/overall-architecture.md) |
 | 确认某个能力现在有没有 | 代码与 [implementation/](implementation/index.md)；根目录 4 篇规划文档是 2026-07～10 的历史快照，不代表现状 |
 | 确认某个能力该不该做 | [requirements/总需求分析.md](requirements/总需求分析.md) → [requirements/v0-1-foundation.md](requirements/v0-1-foundation.md) |
-| 改跨层契约（command / event / 共享类型） | [architecture/](architecture/index.md) 对应文档，先记录再动代码 |
+| 改跨层契约（command / event / 共享类型） | [architecture/](architecture/index.md) 对应文档，按根规范判断是否需要先记录 |
 | 接手一张任务卡 | [tasks/](tasks/index.md) |
 | 查某个行为当初为什么这么定 | [decisions/](decisions/index.md) |
 | 看某个优化/缺陷的来龙去脉 | [changes/](changes/index.md) |
@@ -31,19 +31,19 @@ docs/ 下共 413 篇已归档文档（不含各级索引）。这个文件是入
 
 ## 目录
 
-| 目录 | 篇数 | 放什么 |
-| --- | --- | --- |
-| [requirements/](requirements/index.md) | 4 | 产品需求、v0.1/v0.2 版本切分 |
-| [architecture/](architecture/index.md) | 39 | 模块边界、数据契约、Tauri command 边界 |
-| [implementation/](implementation/index.md) | 24 | 落地方式、并发与数据流细节 |
-| [decisions/](decisions/index.md) | 13 | 已生效的技术与范围决策 |
-| [tasks/](tasks/index.md) | 35 | 目标 / 非目标 / 验收标准 / 涉及文件 |
-| [test/](test/index.md) | 98 | 验证报告与性能基线 |
-| [changes/](changes/index.md) | 45 | 缺陷与优化项 |
-| [ui/](ui/index.md) | 2 | 布局策略与页面结构 |
-| [audio-compatibility/](audio-compatibility/index.md) | 5 | 格式能力矩阵与解码基线 |
-| [corpus/](corpus/index.md) | 144 | Poweramp / foobar2000 取证存档，只作证据 |
-| 根目录 4 篇 | 4 | 需求索引、路线图、Sprint 计划、发布计划（均已归档，见下） |
+| 目录 | 放什么 |
+| --- | --- |
+| [requirements/](requirements/index.md) | 产品需求、v0.1/v0.2 版本切分 |
+| [architecture/](architecture/index.md) | 模块边界、数据契约、Tauri command 边界 |
+| [implementation/](implementation/index.md) | 落地方式、并发与数据流细节 |
+| [decisions/](decisions/index.md) | 已生效的技术与范围决策 |
+| [tasks/](tasks/index.md) | 目标 / 非目标 / 验收标准 / 涉及文件 |
+| [test/](test/index.md) | 验证报告与性能基线 |
+| [changes/](changes/index.md) | 缺陷与优化项 |
+| [ui/](ui/index.md) | 布局策略与页面结构 |
+| [audio-compatibility/](audio-compatibility/index.md) | 格式能力矩阵与解码基线 |
+| [corpus/](corpus/index.md) | Poweramp / foobar2000 取证存档，只作证据 |
+| 根目录 4 篇 | 需求索引、路线图、Sprint 计划、发布计划（均已归档，见下） |
 
 ## 根目录的 4 篇规划文档（已归档）
 
@@ -53,4 +53,4 @@ docs/ 下共 413 篇已归档文档（不含各级索引）。这个文件是入
 
 ## 元数据约定
 
-所有文档带九个字段的 front matter，字段取值与校验规则见 [AGENTS.md](../AGENTS.md) 与 [decisions/2026-07-09-document-metadata-standard.md](decisions/2026-07-09-document-metadata-standard.md)。`npm run docs` 的校验面板会报出缺字段、日期格式和断链。
+所有文档带九个字段的 front matter，字段取值与校验规则见 [decisions/2026-07-09-document-metadata-standard.md](decisions/2026-07-09-document-metadata-standard.md)。`npm run docs` 的校验面板会报出缺字段、日期格式和断链。

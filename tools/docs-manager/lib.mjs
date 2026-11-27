@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto"
-import { access, readdir, readFile, stat } from "node:fs/promises"
+import { access, lstat, readdir, readFile, stat } from "node:fs/promises"
 import path from "node:path"
 
 import matter from "gray-matter"
+import metadataSchema from "../../docs-metadata.json" with { type: "json" }
 
 export const REQUIRED_METADATA_FIELDS = [
   "doc_id",
@@ -23,15 +24,30 @@ const EXCLUDED_DIRECTORIES = new Set([
   "dist-docs-manager",
   "target",
   "coverage",
+  ".local-handoff",
+  ".rea-analysis",
+  ".claude",
 ])
 
 const EDITABLE_ROOT_FILES = new Set(["README.md", "GIT_WORKFLOW.md"])
+export const DOCUMENT_ROOTS = ["docs", "README.md", "GIT_WORKFLOW.md", "AGENTS.md", ".agents/skills"]
+
 const INTERNAL_PREFIXES = [".agents/", ".codex/"]
 
 // 元数据规范只约束项目文档：docs/ 下的文档与仓库根 README。
 // .agents/skills（外部 skill 原文，带哈希锁）、.rea-analysis（反汇编取证）、
 // tools/*/README.md（工具自带说明）、src-tauri 说明文件不属于项目文档体系，
 // 强行要求 front matter 只会制造噪声，因此不参与元数据校验。
+export function isExcludedDocumentPath(relativePath) {
+  return relativePath.split("/").some((segment) => EXCLUDED_DIRECTORIES.has(segment))
+}
+
+export function isIndexedDocument(relativePath) {
+  return relativePath.toLowerCase().endsWith(".md") &&
+    DOCUMENT_ROOTS.some((root) => relativePath === root || relativePath.startsWith(root + "/")) &&
+    !isExcludedDocumentPath(relativePath)
+}
+
 export function isDocumentedPath(relativePath) {
   return relativePath === "README.md" || relativePath.startsWith("docs/")
 }
@@ -192,7 +208,7 @@ function issue(code, message, severity = "warning") {
   return { code, message, severity }
 }
 
-export function validateMetadata(metadata, hasFrontMatter) {
+export function validateMetadata(metadata, hasFrontMatter, rawMetadata = metadata) {
   const issues = []
   if (!hasFrontMatter) {
     issues.push(issue("MISSING_FRONT_MATTER", "缺少 YAML front matter", "error"))
@@ -200,15 +216,26 @@ export function validateMetadata(metadata, hasFrontMatter) {
 
   for (const field of REQUIRED_METADATA_FIELDS) {
     const value = metadata[field]
-    if (value === "" || value == null || (Array.isArray(value) && value.length === 0)) {
+    if (value == null || (Array.isArray(value)
+      ? value.length === 0 || value.some((item) => !String(item).trim())
+      : !String(value).trim())) {
       issues.push(issue("MISSING_METADATA", `缺少元数据字段：${field}`, "error"))
     }
   }
 
+  for (const field of ["doc_type", "status", "version_scope"]) {
+    if (metadata[field] && !metadataSchema[field].includes(metadata[field])) {
+      issues.push(issue("INVALID_METADATA_VALUE", `${field} 的可选值：${metadataSchema[field].join("、")}`))
+    }
+  }
+  if (metadata.owner_agent && metadata.owner_agent !== metadataSchema.defaultOwner) {
+    issues.push(issue("LEGACY_OWNER", `当前负责人填写 ${metadataSchema.defaultOwner}`))
+  }
+
   for (const field of ["created", "updated"]) {
-    const value = metadata[field]
-    if (value && !/^\d{4}-\d{2}-\d{2}$/.test(String(value))) {
-      issues.push(issue("INVALID_DATE", `${field} 应使用 YYYY-MM-DD 格式`))
+    const value = rawMetadata[field]
+    if (value && (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value))) {
+      issues.push(issue("INVALID_DATE", `${field} 应使用带引号的 YYYY-MM-DD 格式`))
     }
   }
   return issues
@@ -274,7 +301,7 @@ export async function parseDocument(repositoryRoot, relativePath, content, fileS
 
   const metadata = stringifyMetadata(parsed.data)
   const hasFrontMatter = /^---\s*\r?\n/.test(content)
-  const issues = isDocumentedPath(relativePath) ? validateMetadata(metadata, hasFrontMatter) : []
+  const issues = isDocumentedPath(relativePath) ? validateMetadata(metadata, hasFrontMatter, parsed.data) : []
   if (parseError) issues.unshift(issue("INVALID_FRONT_MATTER", parseError, "error"))
   issues.push(...(await validateLinks(repositoryRoot, relativePath, content)))
 
@@ -306,11 +333,11 @@ async function collectMarkdownFiles(repositoryRoot, directory = "") {
   const files = []
 
   for (const entry of entries) {
-    if (entry.isDirectory() && EXCLUDED_DIRECTORIES.has(entry.name)) continue
+    if (entry.isDirectory() && isExcludedDocumentPath(entry.name)) continue
     const relativePath = path.posix.join(directory.replaceAll("\\", "/"), entry.name)
     if (entry.isDirectory()) {
       files.push(...(await collectMarkdownFiles(repositoryRoot, relativePath)))
-    } else if (entry.isFile() && entry.name.toLowerCase().endsWith(".md")) {
+    } else if (entry.isFile() && isIndexedDocument(relativePath)) {
       files.push(relativePath)
     }
   }
@@ -318,7 +345,13 @@ async function collectMarkdownFiles(repositoryRoot, directory = "") {
 }
 
 export async function loadAllDocuments(repositoryRoot) {
-  const files = await collectMarkdownFiles(repositoryRoot)
+  const files = (await Promise.all(DOCUMENT_ROOTS.map(async (root) => {
+    const entry = await lstat(path.join(repositoryRoot, root)).catch((error) => {
+      if (error.code !== "ENOENT") throw error
+    })
+    if (entry?.isDirectory()) return collectMarkdownFiles(repositoryRoot, root)
+    return entry?.isFile() && isIndexedDocument(root) ? [root] : []
+  }))).flat()
   const documents = await Promise.all(
     files.map(async (relativePath) => {
       const { absolutePath } = resolveManagedPath(repositoryRoot, relativePath)

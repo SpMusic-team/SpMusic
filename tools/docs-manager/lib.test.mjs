@@ -1,10 +1,14 @@
 import assert from "node:assert/strict"
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import path from "node:path"
 import test from "node:test"
 
 import {
   buildDocumentIndex,
   contentVersion,
   isEditablePath,
+  loadAllDocuments,
   normalizeRepoPath,
   resolveDocumentAssetPath,
   titlesAgree,
@@ -28,6 +32,26 @@ test("metadata validation reports missing fields", () => {
   const issues = validateMetadata({ title: "测试" }, true)
   assert.ok(issues.some((item) => item.message.includes("doc_id")))
   assert.ok(issues.some((item) => item.message.includes("updated")))
+})
+
+test("legacy metadata values are visible as warnings", () => {
+  const issues = validateMetadata({ doc_type: "requirements", owner_agent: "PM Agent" }, true)
+  assert.ok(issues.some((item) => item.code === "INVALID_METADATA_VALUE" && item.severity === "warning"))
+  assert.ok(issues.some((item) => item.code === "LEGACY_OWNER" && item.severity === "warning"))
+})
+
+test("the index does not scan local copies or count their IDs as duplicates", async (context) => {
+  const root = await mkdtemp(path.join(tmpdir(), "spmusic-doc-index-"))
+  context.after(() => rm(root, { recursive: true, force: true }))
+  const content = '---\ndoc_id: TEST-EXAMPLE\n---\n# Example\n'
+  for (const file of ["docs/example.md", ".local-handoff/copy/docs/example.md", ".agents/skills/example/SKILL.md"]) {
+    const absolute = path.join(root, file)
+    await mkdir(path.dirname(absolute), { recursive: true })
+    await writeFile(absolute, file.startsWith(".agents/") ? "# Example skill" : content)
+  }
+  const documents = await loadAllDocuments(root)
+  assert.deepEqual(documents.map((item) => item.path).sort(), [".agents/skills/example/SKILL.md", "docs/example.md"])
+  assert.ok(documents.every((item) => item.issues.every((issue) => issue.code !== "DUPLICATE_DOC_ID")))
 })
 
 test("content versions are stable and content-sensitive", () => {

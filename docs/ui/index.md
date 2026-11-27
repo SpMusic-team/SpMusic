@@ -13,7 +13,7 @@ source_documents:
 
 # 界面规范索引
 
-2 篇。
+
 
 - [播放界面响应式布局策略](./player-responsive-layout-strategy.md) · `UI-PLAYER-RESPONSIVE-LAYOUT-STRATEGY` · draft
 - [播放界面 UI 规格](./player-shell.md) · `UI-PLAYER-SHELL` · draft

@@ -10,6 +10,9 @@ import {
   buildDocumentIndex,
   contentVersion,
   DocsManagerError,
+  DOCUMENT_ROOTS,
+  isIndexedDocument,
+  isExcludedDocumentPath,
   FILTER_FIELDS,
   loadAllDocuments,
   parseDocument,
@@ -29,6 +32,12 @@ app.use(express.json({ limit: "6mb" }))
 
 let cachedDocuments = null
 let refreshPromise = null
+let documentRevision = 0
+
+function invalidateDocuments() {
+  cachedDocuments = null
+  documentRevision++
+}
 const eventClients = new Set()
 
 function broadcast(event = "refresh") {
@@ -37,9 +46,10 @@ function broadcast(event = "refresh") {
 
 async function refreshDocuments() {
   if (!refreshPromise) {
+    const revision = documentRevision
     refreshPromise = loadAllDocuments(repositoryRoot)
       .then((documents) => {
-        cachedDocuments = documents
+        if (revision === documentRevision) cachedDocuments = documents
         return documents
       })
       .finally(() => {
@@ -50,7 +60,8 @@ async function refreshDocuments() {
 }
 
 async function documents() {
-  return cachedDocuments ?? refreshDocuments()
+  while (!cachedDocuments) await refreshDocuments()
+  return cachedDocuments
 }
 
 function requireMutationHeader(request, _response, next) {
@@ -91,7 +102,7 @@ app.get("/api/documents", async (request, response, next) => {
       const value = rest[field.param]
       if (value != null) filters[field.param] = value
     }
-    const index = buildDocumentIndex(await refreshDocuments(), filters)
+    const index = buildDocumentIndex(await documents(), filters)
     response.json(index)
   } catch (error) {
     next(error)
@@ -130,7 +141,7 @@ app.post("/api/documents", requireMutationHeader, async (request, response, next
     }
     await mkdir(path.dirname(absolutePath), { recursive: true })
     await writeFile(absolutePath, request.body.content, { encoding: "utf8", flag: "wx" })
-    cachedDocuments = null
+    invalidateDocuments()
     const fileStat = await stat(absolutePath)
     response.status(201).json(await parseDocument(repositoryRoot, relativePath, request.body.content, fileStat))
   } catch (error) {
@@ -145,7 +156,7 @@ app.put("/api/documents", requireMutationHeader, async (request, response, next)
     const { absolutePath, relativePath } = resolveManagedPath(repositoryRoot, request.body.path, { write: true })
     await verifyVersion(absolutePath, request.body.expectedVersion)
     await writeFile(absolutePath, request.body.content, "utf8")
-    cachedDocuments = null
+    invalidateDocuments()
     const fileStat = await stat(absolutePath)
     response.json(await parseDocument(repositoryRoot, relativePath, request.body.content, fileStat))
   } catch (error) {
@@ -173,7 +184,7 @@ app.patch("/api/documents/move", requireMutationHeader, async (request, response
       if (error?.code !== "ENOENT") throw error
     }
     await rename(source.absolutePath, target.absolutePath)
-    cachedDocuments = null
+    invalidateDocuments()
     response.json({ path: target.relativePath })
   } catch (error) {
     next(error)
@@ -188,7 +199,7 @@ app.delete("/api/documents", requireMutationHeader, async (request, response, ne
     }
     await verifyVersion(absolutePath, request.query.expectedVersion)
     await rm(absolutePath)
-    cachedDocuments = null
+    invalidateDocuments()
     response.json({ deleted: relativePath })
   } catch (error) {
     next(error)
@@ -222,13 +233,18 @@ app.get("/api/events", (request, response) => {
   request.on("close", () => eventClients.delete(response))
 })
 
-const watcher = chokidar.watch(["**/*.md"], {
+const watcher = chokidar.watch(DOCUMENT_ROOTS, {
   cwd: repositoryRoot,
-  ignored: ["**/.git/**", "**/node_modules/**", "**/dist/**", "**/dist-docs-manager/**", "**/target/**"],
+  followSymlinks: false,
+  ignored: (file, stats) => {
+    const relativePath = path.relative(repositoryRoot, path.resolve(repositoryRoot, file)).split(path.sep).join("/")
+    return isExcludedDocumentPath(relativePath) || (stats?.isFile() && !isIndexedDocument(relativePath))
+  },
   ignoreInitial: true,
 })
-watcher.on("all", () => {
-  cachedDocuments = null
+watcher.on("all", (_event, file) => {
+  if (!isIndexedDocument(file.replaceAll("\\", "/"))) return
+  invalidateDocuments()
   broadcast()
 })
 

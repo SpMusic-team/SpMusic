@@ -6,7 +6,7 @@ status: "done"
 owner_agent: "lead"
 version_scope: "project"
 created: "2026-07-09"
-updated: "2026-11-20"
+updated: "2026-11-27"
 source_documents:
   - "user request"
 ---
@@ -33,7 +33,7 @@ doc_id: "唯一文档 ID"
 title: "文档标题"
 doc_type: "文档类型"
 status: "文档状态"
-owner_agent: "负责 Agent"
+owner_agent: "lead"
 version_scope: "适用版本或范围"
 created: "YYYY-MM-DD"
 updated: "YYYY-MM-DD"
@@ -72,3 +72,9 @@ source_documents:
 
 - `tools/docs-manager/lib.mjs` 按本规范校验；超出适用范围的路径不产生校验问题。
 - 新增文档缺字段、日期未加引号、链接目标不存在都会被校验面板报出来。
+
+## 任务卡
+
+使用「目标」「非目标」「验收标准」「涉及文件」「备注」五节。背景写入目标，依赖和风险写入备注。
+
+类型、状态、范围和负责人默认值以仓库根目录的 `docs-metadata.json` 为机器可读定义。新建表单会填写日期及负责人，并按文档路径提供 ID。历史文档的旧枚举值在工作台提示。

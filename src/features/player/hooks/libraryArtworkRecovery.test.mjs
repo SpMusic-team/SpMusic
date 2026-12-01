@@ -553,6 +553,35 @@ async function harness(options = {}) {
 // The 256 list lane
 // ---------------------------------------------------------------------------
 
+test('scroll reports reuse the current track index and a rescan replaces it', async () => {
+  const h = await harness({ trackCount: 1807 })
+  try {
+    const source = h.sources[0]
+    let trackReads = 0
+    const tracks = new Proxy(source.tracks, {
+      get(target, key, receiver) {
+        if (typeof key === 'string' && /^\d+$/.test(key)) trackReads += 1
+        return Reflect.get(target, key, receiver)
+      },
+    })
+    const detail = { ...source, tracks }
+    const api = h.render(true, detail)
+    const demand = (ids) => api.setVisibleTrackIds(detail.sourcePath, ids, false, true)
+    demand(['track-1'])
+    trackReads = 0
+    for (let i = 2; i <= 21; i += 1) demand([`track-${i}`])
+    assert.equal(trackReads, 0, 'later windows do not walk the full track array')
+
+    h.rescan()
+    const revised = h.sources[0]
+    revised.tracks[21] = { ...revised.tracks[21], sourcePath: '/music/updated.flac' }
+    h.render(true, revised)
+    demand(['track-21'])
+    await h.settle([])
+    assert(h.pathRequests.some(request => request.input.sourcePath === '/music/updated.flac'))
+  } finally { h.unmount() }
+})
+
 test('a 256 library row whose path image fails in the DOM runs one forced track pixel read', async () => {
   const h = await harness()
   try {

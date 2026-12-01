@@ -121,6 +121,7 @@ type Runtime = {
   consumerPins: Map<string, number>
   rows: ReadonlyMap<string, ArtworkRow>
   detail: AudioFolderPlaylist | null
+  detailTracksById: Map<string, AudioFolderTrackRef> | undefined
   detailPaths: Map<string, PlaylistCoverEdge>
   detailVisiblePaths: Set<string>
   cache: Map<string, CacheEntry>
@@ -301,7 +302,7 @@ export function useLibraryArtwork(sources: readonly AudioFolderPlaylist[], detai
       mounted: true, visible: false, controller: new AbortController(), revision: 0, sessionGeneration: nextCoverSessionGeneration(),
       descriptors: new Map(), previews: new Map(), desired: new Map(),
       pinned: new Set(), consumerPins: new Map(), rows: EMPTY_ROWS,
-      detail: null, detailPaths: new Map(), detailVisiblePaths: new Set(), cache: new Map(), pendingReplacements: new Map(), failedUpgrades: new Set(),
+      detail: null, detailTracksById: undefined, detailPaths: new Map(), detailVisiblePaths: new Set(), cache: new Map(), pendingReplacements: new Map(), failedUpgrades: new Set(),
       detailScope: undefined,
       hero: {}, heroDesiredEdge: undefined, heroGeneration: 0, heroActive: false, heroPendingReplacements: new Map(), clearHero: () => {},
       recovery: createCoverRecoveryLedger(), recoveryEdge: new Map(), transientFailures: new Map(), publishSequences: new Map(), queued: new Set(), active: 0,
@@ -1076,6 +1077,7 @@ export function useLibraryArtwork(sources: readonly AudioFolderPlaylist[], detai
       runtime.detailPaths.clear()
       runtime.detailVisiblePaths.clear()
     }
+    if (runtime.detail?.tracks !== detail?.tracks) runtime.detailTracksById = undefined
     runtime.detail = detail
     runtime.detailScope = detailScope
     const detailPaths = new Set(detail?.tracks.map((descriptor) => normalizeAudioSourcePath(descriptor.sourcePath)))
@@ -1134,7 +1136,13 @@ export function useLibraryArtwork(sources: readonly AudioFolderPlaylist[], detai
     const first = keepPersistentArtwork ? playlist.tracks[0] : undefined
     if (first?.available) visiblePaths.add(normalizeAudioSourcePath(first.sourcePath))
     if (showArtwork) {
-      const descriptors = new Map(playlist.tracks.map((descriptor) => [descriptor.id, descriptor]))
+      // A scroll changes the demand window, while the playlist snapshot stays
+      // the same. Build its index on the first artwork demand of each snapshot.
+      if (!runtime.detailTracksById) {
+        runtime.detailTracksById = new Map()
+        for (const descriptor of playlist.tracks) runtime.detailTracksById.set(descriptor.id, descriptor)
+      }
+      const descriptors = runtime.detailTracksById
       const visibleIds = demand?.visibleIds ?? trackIds
       for (const id of visibleIds) {
         const descriptor = descriptors.get(id)

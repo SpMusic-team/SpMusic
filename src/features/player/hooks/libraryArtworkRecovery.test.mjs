@@ -42,6 +42,7 @@ async function harness(options = {}) {
   /** Latest hook return value, which exposes the detail panel's demand setters. */
   let api = null
 
+  const work = { admissions: 0, rowIdentities: 0 }
   const pathRequests = []
   const trackPixelRequests = []
   const coverPixelRequests = []
@@ -118,6 +119,7 @@ async function harness(options = {}) {
   }
 
   globalThis.__libraryArtworkTest = {
+    work,
   // Deterministic hero tier for these recovery tests: they assert that a failure is retried
   // at the SAME edge, which must hold at any tier.
   selectHeroEdge: () => 1536,
@@ -284,6 +286,13 @@ async function harness(options = {}) {
       selectHeroEdge, isHeroEdge, HERO_MAX_EDGE,
       URL, document, IntersectionObserver, ResizeObserver, MutationObserver } = globalThis.__libraryArtworkTest
     const window = globalThis.__libraryArtworkTest
+    const JSON = {
+      parse: globalThis.JSON.parse,
+      stringify(value) {
+        if (Array.isArray(value) && value[0] === 'library') window.work.rowIdentities++
+        return globalThis.JSON.stringify(value)
+      },
+    }
     const coverOwnerAdmissionWidth = () => 2
     const subscribeCoverOwnerWidth = () => () => {}
     const createImageBitmap = () => globalThis.__libraryArtworkTest.createImageBitmap()
@@ -304,6 +313,7 @@ async function harness(options = {}) {
       return revision
     }
     const admitLibraryArtwork = (required, optional, protectedPaths, residentLimit, optionalLimit) => {
+      window.work.admissions++
       const reserved = new Set([...protectedPaths, ...required.keys()])
       const allowance = Math.max(0, Math.min(optionalLimit, residentLimit - reserved.size))
       const desired = new Map(required)
@@ -490,7 +500,7 @@ async function harness(options = {}) {
     return JSON.stringify([...tuple, 'hero'])
   }
   return {
-    module, get sources() { return sources }, descriptorFor, rescan, settle, demandHero,
+    module, work, get sources() { return sources }, descriptorFor, rescan, settle, demandHero,
     observers: () => observerCallback, mutationCallback: () => mutationCallback,
     pathRequests, trackPixelRequests, coverPixelRequests, probeRequests, revoked, show, flush, render, unmount,
     rows: () => states[0],
@@ -552,6 +562,29 @@ async function harness(options = {}) {
 // ---------------------------------------------------------------------------
 // The 256 list lane
 // ---------------------------------------------------------------------------
+
+test('a stable visible window drains without rebuilding demand for each cover', async t => {
+  const h = await harness({ trackCount: 112 })
+  try {
+    const detail = h.sources[0]
+    const api = h.render(true, detail)
+    await h.flush()
+    const before = { ...h.work }
+    const ids = detail.tracks.map(track => track.id)
+    api.setVisibleTrackIds(detail.sourcePath, ids)
+    for (let i = 0; i < ids.length; i++) await h.flush()
+    assert.equal(new Set(h.pathRequests.map(r => r.input.sourcePath)).size, ids.length)
+    for (const track of detail.tracks) {
+      const key = api.artworkSource.keyByTrackId.get(track.id)
+      assert(api.artworkSource.store.getSnapshot(key)?.presentation)
+    }
+    const admissions = h.work.admissions - before.admissions
+    const identities = h.work.rowIdentities - before.rowIdentities
+    t.diagnostic(`112 covers: ${admissions} demand builds, ${identities} row identities`)
+    assert.equal(admissions, 1)
+    assert(identities <= ids.length)
+  } finally { h.unmount() }
+})
 
 test('scroll reports reuse the current track index and a rescan replaces it', async () => {
   const h = await harness({ trackCount: 1807 })

@@ -454,7 +454,8 @@ export function useLibraryArtwork(sources: readonly AudioFolderPlaylist[], detai
           // the normal lane would start with the path helper again, which is the
           // URL the DOM just rejected — that is the path↔pixels loop this guard
           // exists to prevent.
-          if (runtime.transientFailures.get(key) === artworkIdentity(key, descriptor)) return false
+          const failure = runtime.transientFailures.get(key)
+          if (failure !== undefined && failure === artworkIdentity(key, descriptor)) return false
           if (!entry) return true
           if (entry.edge < edge) return true
           // A viewport shrink lowers the hero's demand; without this the oversized image would
@@ -626,9 +627,9 @@ export function useLibraryArtwork(sources: readonly AudioFolderPlaylist[], detai
             // The epoch is spent either way; only its phase changes.
             if (forcePixels) runtime.recovery.published(key)
             publish()
-            // The sidebar and hero share the first source. Publish its 256px
-            // thumbnail before admitting the optional 512px hero upgrade.
-            runtime.refresh()
+            // Publishing a row does not change the visible window or its pins.
+            // The finally block releases this slot and pumps the current demand.
+            if (runtime.heroDesiredEdge !== undefined) startHeroJob()
           } catch (error) {
             if (current()) {
               // Settle this descriptor/window without claiming absent artwork

@@ -563,6 +563,35 @@ async function harness(options = {}) {
 // The 256 list lane
 // ---------------------------------------------------------------------------
 
+test('whole-list readers get immutable snapshots while cards receive individual publications', async () => {
+  const h = await harness({ trackCount: 4 })
+  try {
+    const detail = h.sources[0]
+    const api = h.render(true, detail)
+    await h.flush()
+    const first = api.rows
+    assert.equal(first, h.rows())
+    const second = detail.tracks[1]
+    const key = api.artworkSource.keyByTrackId.get(second.id)
+    const notices = []
+    const off = api.artworkSource.store.subscribe(key, () => notices.push(api.artworkSource.store.getSnapshot(key)))
+    api.setVisibleTrackIds(detail.sourcePath, [second.id])
+    await h.flush()
+    off()
+    assert.equal(notices.length, 1)
+    assert(notices[0]?.presentation)
+    assert.equal(h.rows(), first, 'a card-only publication does not rerender the shell')
+    assert(!first.has(second.sourcePath))
+    const updated = api.rows
+    assert.equal(updated.get(second.sourcePath), notices[0])
+    assert.equal(api.rows, updated, 'repeated reads share a snapshot until the next publication')
+    const sidebar = detail.tracks[2]
+    await h.show([sidebar.sourcePath])
+    assert(h.rows().get(sidebar.sourcePath)?.presentation, 'a sidebar preview publishes to the shell')
+    assert(!updated.has(sidebar.sourcePath))
+  } finally { h.unmount() }
+})
+
 test('a stable visible window drains without rebuilding demand for each cover', async t => {
   const h = await harness({ trackCount: 112 })
   try {

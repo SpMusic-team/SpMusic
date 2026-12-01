@@ -119,7 +119,8 @@ type Runtime = {
   desired: Map<string, PlaylistCoverEdge>
   pinned: Set<string>
   consumerPins: Map<string, number>
-  rows: ReadonlyMap<string, ArtworkRow>
+  rows: ReadonlyMap<string, ArtworkRow> | undefined
+  shellRows: ReadonlyMap<string, ArtworkRow>
   detail: AudioFolderPlaylist | null
   detailTracksById: Map<string, AudioFolderTrackRef> | undefined
   detailPaths: Map<string, PlaylistCoverEdge>
@@ -197,6 +198,14 @@ const MAX_DETAIL = 40
  */
 function artworkIdentity(key: string, descriptor: AudioFolderTrackRef & { artworkRevision: number }): string {
   return JSON.stringify(['library', key, descriptor.id, descriptor.artworkRevision])
+}
+
+function readArtworkRows(runtime: Runtime): ReadonlyMap<string, ArtworkRow> {
+  if (runtime.rows) return runtime.rows
+  const rows = new Map<string, ArtworkRow>()
+  for (const [key, entry] of runtime.cache) rows.set(key, entry.row)
+  runtime.rows = rows
+  return rows
 }
 
 function protectedArtworkPaths(runtime: Runtime): Set<string> {
@@ -301,7 +310,7 @@ export function useLibraryArtwork(sources: readonly AudioFolderPlaylist[], detai
     const runtime: Runtime = {
       mounted: true, visible: false, controller: new AbortController(), revision: 0, sessionGeneration: nextCoverSessionGeneration(),
       descriptors: new Map(), previews: new Map(), desired: new Map(),
-      pinned: new Set(), consumerPins: new Map(), rows: EMPTY_ROWS,
+      pinned: new Set(), consumerPins: new Map(), rows: EMPTY_ROWS, shellRows: EMPTY_ROWS,
       detail: null, detailTracksById: undefined, detailPaths: new Map(), detailVisiblePaths: new Set(), cache: new Map(), pendingReplacements: new Map(), failedUpgrades: new Set(),
       detailScope: undefined,
       hero: {}, heroDesiredEdge: undefined, heroGeneration: 0, heroActive: false, heroPendingReplacements: new Map(), clearHero: () => {},
@@ -376,13 +385,16 @@ export function useLibraryArtwork(sources: readonly AudioFolderPlaylist[], detai
     }
     const publish = () => {
       trimCache()
-      const nextRows = new Map([...runtime.cache].map(([key, entry]) => [key, entry.row]))
-      runtime.rows = nextRows
+      // Cards read individual cache entries through the store. Only materialize
+      // the immutable whole-list snapshot when a reader actually needs it.
+      runtime.rows = undefined
       artworkStore.notifyAll()
-      const persistent = new Set([...runtime.previews.values()])
+      const changed = (key: string) => runtime.shellRows.get(key) !== runtime.cache.get(key)?.row
       const first = runtime.detail?.tracks[0]
-      if (first) persistent.add(normalizeAudioSourcePath(first.sourcePath))
-      setRows(previous => [...persistent].some(key => previous.get(key) !== nextRows.get(key)) ? nextRows : previous)
+      if ((first && changed(normalizeAudioSourcePath(first.sourcePath))) || [...runtime.previews.values()].some(changed)) {
+        runtime.shellRows = readArtworkRows(runtime)
+        setRows(runtime.shellRows)
+      }
     }
     /**
      * Notify the hero key.
@@ -1015,6 +1027,7 @@ export function useLibraryArtwork(sources: readonly AudioFolderPlaylist[], detai
       runtime.heroPendingReplacements.clear()
       runtime.cache.clear()
       runtime.rows = EMPTY_ROWS
+      runtime.shellRows = EMPTY_ROWS
       artworkStore.notifyAll()
       runtime.consumerPins.clear()
       runtime.pendingReplacements.clear()
@@ -1102,9 +1115,10 @@ export function useLibraryArtwork(sources: readonly AudioFolderPlaylist[], detai
       runtime.clearHero()
     }
     runtime.refresh()
-    runtime.rows = new Map([...runtime.cache].map(([key, entry]) => [key, entry.row]))
+    runtime.rows = undefined
+    runtime.shellRows = readArtworkRows(runtime)
     artworkStore.notifyAll()
-    setRows(runtime.rows)
+    setRows(runtime.shellRows)
   }, [sources, detail, detailScope, warmTrackId, artworkStore])
 
   useEffect(() => {
@@ -1184,5 +1198,5 @@ export function useLibraryArtwork(sources: readonly AudioFolderPlaylist[], detai
     runtime.refresh()
   }, [])
 
-  return { get rows() { return runtimeRef.current?.rows ?? rows }, artworkSource, setVisibleTrackIds, retainSourcePaths }
+  return { get rows() { return runtimeRef.current ? readArtworkRows(runtimeRef.current) : rows }, artworkSource, setVisibleTrackIds, retainSourcePaths }
 }

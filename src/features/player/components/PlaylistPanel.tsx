@@ -645,7 +645,7 @@ export function PlaylistPanel({
   useLayoutEffect(() => {
     if (!tileWindow.measuring) flushTransition()
   }, [layoutLevel, tileWindow.measuring, flushTransition])
-  const { measuring: measuringTileWindow, moveToIndex: moveToTileIndex, indexById: tileIndexById, refresh: refreshTileWindow } = tileWindow
+  const { measuring: measuringTileWindow, moveToIndex: moveToTileIndex, getTrackIndex, refresh: refreshTileWindow } = tileWindow
   const totalClock = formatPlaylistDurationLabel({
     status: totalDurationStatus, totalSeconds: totalDurationSeconds,
   }, tracks.length)
@@ -795,7 +795,7 @@ export function PlaylistPanel({
       }
     }
     if (initialPositionAppliedRef.current || !currentTrackId || measuringTileWindow) return
-    const currentIndex = tileIndexById.get(currentTrackId)
+    const currentIndex = getTrackIndex(currentTrackId)
     if (currentIndex !== undefined && moveToTileIndex(currentIndex, true)) {
       rebaseController({ reveal: true })
       initialPositionAppliedRef.current = true
@@ -812,7 +812,7 @@ export function PlaylistPanel({
     rebaseController({ reveal: true })
     initialPositionAppliedRef.current = true
   }, [currentTrackId, filteredTrackIdsKey, entryPosition, metadataStatus, measuringTileWindow,
-    moveToTileIndex, refreshTileWindow, tileIndexById, rebaseController])
+    moveToTileIndex, refreshTileWindow, getTrackIndex, rebaseController])
 
   useLayoutEffect(() => {
     if (!searchOpen || searchRequestId <= 0 || focusedSearchRequestIdRef.current === searchRequestId) return
@@ -1333,7 +1333,7 @@ export function PlaylistPanel({
             onKeyDown={event => {
               if (!tileWindow.bounded || event.key !== 'Tab' || event.defaultPrevented || !onTrackSelect) return
               const trackId = event.target instanceof HTMLElement ? event.target.dataset.playlistTrackId : undefined
-              const index = trackId === undefined ? undefined : tileIndexById.get(trackId)
+              const index = trackId === undefined ? undefined : getTrackIndex(trackId)
               if (index === undefined) return
               const step = event.shiftKey ? -1 : 1
               let next = index + step

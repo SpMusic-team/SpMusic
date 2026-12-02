@@ -107,6 +107,18 @@ function buildWindows(viewport: Viewport, columns: number, count: number, extra:
   return windows
 }
 
+function createTrackIndexLookup(tracks?: readonly PlaylistTrackItemViewModel[]) {
+  let positions: Map<string, number> | undefined
+  return (id: string) => {
+    if (!tracks) return undefined
+    if (!positions) {
+      positions = new Map<string, number>()
+      for (let index = 0; index < tracks.length; index++) positions.set(tracks[index].id, index)
+    }
+    return positions.get(id)
+  }
+}
+
 export function usePlaylistTileRenderWindow(options: Options) {
   const { enabled, level, fixedCardHeight, present, panelRef, gridRef, tracks, trackIdsKey, firstFocusable, lastFocusable, appearance } = options
   const [measurement, setMeasurement] = useState<{ appearance: object; level: number; geometry: Geometry }>()
@@ -126,7 +138,7 @@ export function usePlaylistTileRenderWindow(options: Options) {
     return fixedCardHeight ? '0'.repeat(tracks.length) : tracks.map(tileHeightSample).join('')
   }, [enabled, fixedCardHeight, tracks])
   const offsets = useMemo(() => geometry?.columns ? rowOffsets(shapes, geometry) : undefined, [geometry, shapes])
-  const indexById = useMemo(() => enabled ? new Map(tracks.map((track, index) => [track.id, index])) : new Map<string, number>(), [enabled, tracks])
+  const getTrackIndex = useMemo(() => createTrackIndexLookup(enabled ? tracks : undefined), [enabled, tracks])
   const latestOffsets = useRef(offsets)
   useLayoutEffect(() => { latestOffsets.current = offsets }, [offsets])
   const shapesRef = useRef(shapes)
@@ -226,7 +238,7 @@ export function usePlaylistTileRenderWindow(options: Options) {
   }, [enabled, present, gridRef, panelRef])
   // Track/filter changes can relocate the grid without resizing the panel.
   useLayoutEffect(() => { if (enabled && present) refresh() }, [enabled, present, offsets, trackIdsKey, refresh])
-  const focusedIndex = focusedId === undefined ? -1 : indexById.get(focusedId) ?? -1
+  const focusedIndex = focusedId === undefined ? -1 : getTrackIndex(focusedId) ?? -1
   const windows = useMemo(() => geometry?.columns
     ? buildWindows(viewport, geometry.columns, tracks.length, [firstFocusable, lastFocusable, focusedIndex])
     : [{ first: 0, end: geometry === undefined && enabled ? Math.min(60, tracks.length) : tracks.length }],
@@ -263,7 +275,7 @@ export function usePlaylistTileRenderWindow(options: Options) {
     return true
   }
   return {
-    windows, spacerHeight, indexById, moveToIndex, focusIndex, refresh,
+    windows, spacerHeight, getTrackIndex, moveToIndex, focusIndex, refresh,
     bounded: Boolean(offsets && isCurrentMeasurement), measuring: enabled && !isCurrentMeasurement,
   }
 }

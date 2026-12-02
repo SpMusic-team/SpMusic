@@ -17,14 +17,20 @@ export function orderPlaylistArtworkRows<T extends PlaylistArtworkOrderEntry>(
   entries: readonly T[],
   direction: PlaylistArtworkDirection,
 ): T[] {
-  const rows: { entries: T[]; top: number; first: number; visible: boolean; distance: number; side: -1 | 0 | 1 }[] = []
-  for (const entry of [...entries].sort((left, right) => left.domIndex - right.domIndex)) {
+  // PlaylistPanel already walks DOM order. Other views can report the same
+  // track from several nodes, so retain stable sorting for unordered input.
+  const ordered = entries.some((entry, i) => i > 0 && entry.domIndex < entries[i - 1].domIndex)
+    ? [...entries].sort((left, right) => left.domIndex - right.domIndex)
+    : entries
+  const rows: { start: number; end: number; top: number; first: number; visible: boolean; distance: number; side: -1 | 0 | 1 }[] = []
+  for (let i = 0; i < ordered.length; i++) {
+    const entry = ordered[i]
     const previous = rows[rows.length - 1]
     if (previous && Math.abs(previous.top - entry.rowTop) < 1) {
-      previous.entries.push(entry)
+      previous.end = i + 1
       previous.visible ||= entry.inViewport
       previous.distance = Math.min(previous.distance, entry.viewportDistance)
-    } else rows.push({ entries: [entry], top: entry.rowTop, first: entry.domIndex,
+    } else rows.push({ start: i, end: i + 1, top: entry.rowTop, first: entry.domIndex,
       visible: entry.inViewport, distance: entry.viewportDistance, side: entry.side })
   }
   rows.sort((left, right) => {
@@ -35,5 +41,10 @@ export function orderPlaylistArtworkRows<T extends PlaylistArtworkOrderEntry>(
     const rightAhead = direction !== 0 && right.side === direction
     return Number(rightAhead) - Number(leftAhead) || left.distance - right.distance || left.first - right.first
   })
-  return rows.flatMap(row => row.entries)
+  const result = new Array<T>(ordered.length)
+  let next = 0
+  for (const row of rows) {
+    for (let i = row.start; i < row.end; i++) result[next++] = ordered[i]
+  }
+  return result
 }

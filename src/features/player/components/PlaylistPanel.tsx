@@ -941,14 +941,18 @@ export function PlaylistPanel({
       }
       // Geometry is recalculated on scroll as well as layout changes: the
       // prefetch observer alone cannot report motion inside its root margin.
-      const heldIds = new Set([...(artworkHoldIdsRef.current ?? []), ...reorderHeldIdsRef.current])
-      const visibleTrackIds = orderedEntries.filter((entry) => entry.inViewport).map((entry) => entry.trackId)
-      const prefetchTrackIds = orderedEntries.filter((entry) => !entry.inViewport).map((entry) => entry.trackId)
-      const orderedIds = [...new Set([
-        ...visibleTrackIds,
-        ...(heldIds ? [...heldIds] : []),
-        ...prefetchTrackIds,
-      ])]
+      const heldIds = new Set(artworkHoldIdsRef.current)
+      for (const id of reorderHeldIdsRef.current) heldIds.add(id)
+      const visibleTrackIds: string[] = []
+      const prefetchTrackIds: string[] = []
+      for (const entry of orderedEntries) {
+        if (entry.inViewport) visibleTrackIds.push(entry.trackId)
+        else prefetchTrackIds.push(entry.trackId)
+      }
+      const nextWindow = new Set(visibleTrackIds)
+      for (const id of heldIds) nextWindow.add(id)
+      for (const id of prefetchTrackIds) nextWindow.add(id)
+      const orderedIds = [...nextWindow]
       const cover = grid.querySelector<HTMLElement>('.playlist-card-cover')
       const coverCssPixels = cover?.getBoundingClientRect().width ?? 128
       const dpr = window.devicePixelRatio || 1
@@ -960,9 +964,8 @@ export function PlaylistPanel({
       // new owner needs the window or its hero lane never starts.
       const windowKey = `${coverCssPixels}\u0000${dpr}\u0000${heroTier ?? 0}\u0000${artworkOwnerId}\u0000${visibleTrackIds.join('\u0000')}\u0001${orderedIds.join('\u0000')}`
       if (artworkWindowKeyRef.current === windowKey) return
-      const nextWindow = new Set(orderedIds)
       const previousWindow = artworkWindowIdsRef.current
-      const windowChanged = nextWindow.size !== previousWindow.size || [...nextWindow].some(id => !previousWindow.has(id))
+      const windowChanged = nextWindow.size !== previousWindow.size || orderedIds.some(id => !previousWindow.has(id))
       artworkWindowKeyRef.current = windowKey
       if (windowChanged) {
         artworkWindowIdsRef.current = nextWindow
@@ -971,7 +974,7 @@ export function PlaylistPanel({
       onVisibleTrackIdsChange(orderedIds, true, true, {
         visibleIds: visibleTrackIds,
         prefetchIds: prefetchTrackIds,
-        heldIds: heldIds ? [...heldIds] : [],
+        heldIds: [...heldIds],
         coverCssPixels,
         dpr,
         heroEdge: heroTier,

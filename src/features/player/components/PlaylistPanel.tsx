@@ -29,7 +29,7 @@ import { LibraryChromeTransitionContext } from '@/features/player/hooks/useLibra
 import { readLibraryLayoutRect } from '@/features/player/model/libraryNavigationGeometry'
 import type { PlaylistControllerMode } from '@/features/player/model/playlistControllerMode'
 import { appCopy } from '@/features/player/model/playerCopy'
-import { orderPlaylistArtworkRows, type PlaylistArtworkDirection } from '@/features/player/model/playlistArtworkOrder'
+import { orderPlaylistArtworkRows, type PlaylistArtworkDirection, type PlaylistArtworkOrderEntry } from '@/features/player/model/playlistArtworkOrder'
 import type { ShuffleMode } from '@/features/player/model/playbackModes'
 import { formatPlaylistDurationLabel, type PlaylistDurationStatus } from '@/features/player/model/playlistDuration'
 import type { PlayerPlaybackViewModel, PlayerTimelineViewModel, PlayerPlaylistViewModel, PlaylistLibraryViewModel, PlaylistArtworkDemand, PlaylistTrackItemViewModel } from '@/features/player/model/playerUiViewModel'
@@ -280,8 +280,9 @@ type PlaylistCardIndex = {
 // fall back to live measurements instead of assuming a fixed card height.
 function buildPlaylistCardIndex(grid: HTMLElement, panel: HTMLElement): PlaylistCardIndex | null {
   if (getComputedStyle(grid).display !== 'grid') return null
-  const cards = [...grid.querySelectorAll<HTMLElement>('[data-playlist-track-id]')]
-  if (cards.length === 0 || cards.length !== grid.children.length) return null
+  const nodes = grid.querySelectorAll<HTMLElement>('[data-playlist-track-id]')
+  if (nodes.length === 0 || nodes.length !== grid.children.length) return null
+  const cards = [...nodes]
   const rows: PlaylistCardRow[] = []
   let rowLeft = -Infinity
   let cardWidth = 0
@@ -312,7 +313,7 @@ function buildPlaylistCardIndex(grid: HTMLElement, panel: HTMLElement): Playlist
 
 // Return complete rows around both boundaries, then use each card's live rect
 // and the original ordering rules. Null means the full scan must be used.
-function indexedPlaylistCandidates(index: PlaylistCardIndex, grid: HTMLElement, panel: HTMLElement, upper: number, lower: number): { card: HTMLElement; domIndex: number }[] | null {
+function indexedPlaylistCandidates(index: PlaylistCardIndex, grid: HTMLElement, panel: HTMLElement, upper: number, lower: number): { cards: HTMLElement[]; start: number; end: number } | null {
   const { cards, rows } = index
   if (
     grid.children.length !== cards.length || cards[0] !== grid.firstElementChild
@@ -366,16 +367,12 @@ function indexedPlaylistCandidates(index: PlaylistCardIndex, grid: HTMLElement, 
       if (!neighborRect || (neighbor < at ? neighborRect.bottom > rect.top + 1 : rect.bottom > neighborRect.top + 1)) return null
     }
   }
-  const candidates: { card: HTMLElement; domIndex: number }[] = []
-  for (let rowIndex = start; rowIndex < end; rowIndex += 1) {
-    const row = rows[rowIndex]!
-    for (let domIndex = row.start; domIndex < row.end; domIndex += 1) {
-      const card = cards[domIndex]!
-      if (!card.isConnected || card.parentElement !== grid) return null
-      candidates.push({ card, domIndex })
-    }
+  const firstCard = rows[start]!.start
+  const endCard = rows[end - 1]!.end
+  for (let i = firstCard; i < endCard; i++) {
+    if (!cards[i].isConnected || cards[i].parentElement !== grid) return null
   }
-  return candidates
+  return { cards, start: firstCard, end: endCard }
 }
 
 // The list's real tags are not known yet. Show the shape of the list instead of
@@ -900,21 +897,20 @@ export function PlaylistPanel({
         : null
       if (cardIndex && !candidates && transformingCards.size === 0
         && !grid.querySelector('.playlist-card:active')) indexDirty = true
-      const entries = (candidates ?? [...grid.querySelectorAll<HTMLElement>('[data-playlist-track-id]')]
-        .map((card, domIndex) => ({ card, domIndex })))
-        .map(({ card, domIndex }) => {
-          const trackId = card.dataset.playlistTrackId
-          if (!trackId) return null
-          const rect = card.getBoundingClientRect()
-          if (rect.bottom <= panelRect.top - readyMargin || rect.top >= viewportBottom + readyMargin) return null
-          const inViewport = rect.bottom > panelRect.top && rect.top < viewportBottom
-          const viewportDistance = inViewport
-            ? 0
-            : rect.bottom <= panelRect.top ? panelRect.top - rect.bottom : rect.top - viewportBottom
-          const side = inViewport ? 0 : rect.bottom <= panelRect.top ? -1 : 1
-          return { trackId, domIndex, inViewport, viewportDistance, rowTop: card.offsetTop, side: side as -1 | 0 | 1 }
-        })
-        .filter((entry): entry is NonNullable<typeof entry> => entry !== null)
+      const cards = candidates?.cards ?? grid.querySelectorAll<HTMLElement>('[data-playlist-track-id]')
+      const end = candidates?.end ?? cards.length
+      const entries: (PlaylistArtworkOrderEntry & { trackId: string })[] = []
+      for (let domIndex = candidates?.start ?? 0; domIndex < end; domIndex++) {
+        const card = cards[domIndex]
+        const trackId = card.dataset.playlistTrackId
+        if (!trackId) continue
+        const rect = card.getBoundingClientRect()
+        if (rect.bottom <= panelRect.top - readyMargin || rect.top >= viewportBottom + readyMargin) continue
+        const inViewport = rect.bottom > panelRect.top && rect.top < viewportBottom
+        const side = inViewport ? 0 : rect.bottom <= panelRect.top ? -1 : 1
+        const viewportDistance = inViewport ? 0 : side < 0 ? panelRect.top - rect.bottom : rect.top - viewportBottom
+        entries.push({ trackId, domIndex, inViewport, viewportDistance, rowTop: card.offsetTop, side })
+      }
       const orderedEntries = orderPlaylistArtworkRows(entries, direction)
       if (!layout.showArtwork) {
         // Returning to artwork must republish even if geometry/IDs are equal to

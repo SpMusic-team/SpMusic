@@ -144,9 +144,9 @@ test('text publisher invalidates cover geometry before deduplication can skip a 
   // return early. Otherwise the same cover geometry never reacquires its URLs.
   const source = readFileSync(new URL('../components/PlaylistPanel.tsx', import.meta.url), 'utf8')
   const textBranch = source.slice(source.indexOf('if (!layout.showArtwork) {'), source.indexOf('// Geometry is recalculated'))
-  assert.ok(textBranch.indexOf("artworkWindowKeyRef.current = ''") >= 0)
-  assert.ok(textBranch.indexOf("artworkWindowKeyRef.current = ''") < textBranch.indexOf('metadataWindowKeyRef.current === windowKey'))
+  assert.ok(textBranch.indexOf("publishedArtworkRef.current = null") >= 0)
+  assert.ok(textBranch.indexOf("publishedArtworkRef.current = null") < textBranch.indexOf('metadataWindowKeyRef.current === windowKey'))
   const emptyGrid = source.slice(source.indexOf('if (!panel || !onVisibleTrackIdsChange) return'), source.indexOf('metadataWindowKeyRef.current = null'))
-  assert.ok(emptyGrid.indexOf("if (!layout.showArtwork) artworkWindowKeyRef.current = ''") >= 0)
-  assert.ok(emptyGrid.indexOf("if (!layout.showArtwork) artworkWindowKeyRef.current = ''") < emptyGrid.indexOf('if (!grid)'))
+  assert.ok(emptyGrid.indexOf("if (!layout.showArtwork) publishedArtworkRef.current = null") >= 0)
+  assert.ok(emptyGrid.indexOf("if (!layout.showArtwork) publishedArtworkRef.current = null") < emptyGrid.indexOf('if (!grid)'))
 })

@@ -155,6 +155,19 @@ const NO_HERO_ARTWORK: HeroArtworkSnapshot = {
  * mapping stable across remounts (so a returning owner gets its old id back) and
  * lets collected owners be released with it.
  */
+type PublishedArtworkWindow = {
+  owner: number
+  heroEdge: number
+  coverCssPixels: number
+  dpr: number
+  visibleIds: readonly string[]
+  orderedIds: readonly string[]
+}
+
+function sameTrackOrder(left: readonly string[], right: readonly string[]) {
+  return left.length === right.length && left.every((id, index) => id === right[index])
+}
+
 const artworkOwnerIds = new WeakMap<object, number>()
 let nextArtworkOwnerId = 0
 function artworkOwnerVersion(owner: unknown): number {
@@ -543,7 +556,7 @@ export function PlaylistPanel({
   const artworkHoldIdsRef = useRef<ReadonlySet<string> | null>(null)
   const reorderHeldIdsRef = useRef(new Set<string>())
   const artworkWindowIdsRef = useRef<ReadonlySet<string>>(new Set())
-  const artworkWindowKeyRef = useRef('')
+  const publishedArtworkRef = useRef<PublishedArtworkWindow | null>(null)
   const metadataWindowKeyRef = useRef<string | null>(null)
   const loadingWindowKeyRef = useRef<string | null>(null)
   const [failedCoverSources, setFailedCoverSources] = useState<ReadonlyMap<string, string>>(() => new Map())
@@ -662,7 +675,7 @@ export function PlaylistPanel({
     if (artworkWindowIdsRef.current.size === 0) return
     const emptyWindow = new Set<string>()
     artworkWindowIdsRef.current = emptyWindow
-    artworkWindowKeyRef.current = ''
+    publishedArtworkRef.current = null
     setArtworkWindowIds(emptyWindow)
   }, [])
 
@@ -862,7 +875,7 @@ export function PlaylistPanel({
     }
     loadingWindowKeyRef.current = null
     // Invalidate before even an empty text grid reports metadata-only demand.
-    if (!layout.showArtwork) artworkWindowKeyRef.current = ''
+    if (!layout.showArtwork) publishedArtworkRef.current = null
     if (!grid) {
       onVisibleTrackIdsChange([], true, layout.showArtwork)
       return
@@ -915,7 +928,7 @@ export function PlaylistPanel({
       if (!layout.showArtwork) {
         // Returning to artwork must republish even if geometry/IDs are equal to
         // the last cover layout; the player may have expired its warm leases.
-        artworkWindowKeyRef.current = ''
+        publishedArtworkRef.current = null
         const orderedIds = orderedEntries.map((entry) => entry.trackId)
         // The owner participates: a click hands the panel to a different artwork owner
         // without changing a single id, and that new owner must still receive the hero
@@ -956,17 +969,15 @@ export function PlaylistPanel({
       const cover = grid.querySelector<HTMLElement>('.playlist-card-cover')
       const coverCssPixels = cover?.getBoundingClientRect().width ?? 128
       const dpr = window.devicePixelRatio || 1
-      // The hero tier participates in the dedupe key: a tier-only change (same cards, same DPR,
-      // smaller viewport) must still reach the artwork pipeline.
-      //
-      // The owner participates for the same reason: a track click hands the panel to a
-      // different artwork owner without changing a single card, a DPR or a tier, and that
-      // new owner needs the window or its hero lane never starts.
-      const windowKey = `${coverCssPixels}\u0000${dpr}\u0000${heroTier ?? 0}\u0000${artworkOwnerId}\u0000${visibleTrackIds.join('\u0000')}\u0001${orderedIds.join('\u0000')}`
-      if (artworkWindowKeyRef.current === windowKey) return
+      // A new owner or hero tier must receive the window even when the card IDs match.
+      const heroEdge = heroTier ?? 0
+      const published = publishedArtworkRef.current
+      if (published && published.owner === artworkOwnerId && published.heroEdge === heroEdge
+        && published.coverCssPixels === coverCssPixels && published.dpr === dpr
+        && sameTrackOrder(visibleTrackIds, published.visibleIds) && sameTrackOrder(orderedIds, published.orderedIds)) return
       const previousWindow = artworkWindowIdsRef.current
       const windowChanged = nextWindow.size !== previousWindow.size || orderedIds.some(id => !previousWindow.has(id))
-      artworkWindowKeyRef.current = windowKey
+      publishedArtworkRef.current = { owner: artworkOwnerId, heroEdge, coverCssPixels, dpr, visibleIds: visibleTrackIds, orderedIds }
       if (windowChanged) {
         artworkWindowIdsRef.current = nextWindow
         setArtworkWindowIds(nextWindow)
@@ -1033,7 +1044,7 @@ export function PlaylistPanel({
     // Hoisted so the loading branch above can reset both reported keys even
     // though their normal values are produced by card geometry further down.
     function invalidateReportedWindows() {
-      artworkWindowKeyRef.current = ''
+      publishedArtworkRef.current = null
       metadataWindowKeyRef.current = null
     }
     return () => {

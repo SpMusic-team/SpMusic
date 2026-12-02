@@ -447,34 +447,39 @@ export function useLibraryArtwork(sources: readonly AudioFolderPlaylist[], detai
     runtime.pump = () => {
       if (!runtime.mounted || !runtime.visible) return
       const width = coverOwnerAdmissionWidth()
+      if (runtime.active >= width) return
       const previewPaths = new Set(runtime.previews.values())
       const priorityFor = (key: string) => previewPaths.has(key) ? 0 : runtime.detailVisiblePaths.has(key) ? 1 : 2
-      while (runtime.active < width) {
-        const allowBackground = backgroundActive < Math.max(1, Math.min(2, width - 1))
-        const next = [...runtime.desired].find(([key, edge]) => {
-          if (!allowBackground && priorityFor(key) === 2) return false
+      const findNext = (allowBackground: boolean) => {
+        for (const candidate of runtime.desired) {
+          const [key, edge] = candidate
+          if (!allowBackground && priorityFor(key) === 2) continue
           const descriptor = runtime.descriptors.get(key)
           const entry = runtime.cache.get(key)
-          if (!descriptor?.available || runtime.queued.has(key)) return false
+          if (!descriptor?.available || runtime.queued.has(key)) continue
           // A queued recovery bypasses the cache-hit short circuit: the entry it
           // just discarded is exactly why plain admission would skip this key.
           const record = runtime.recovery.get(key)
-          if (record?.phase === 'queued' && !record.attempted) return true
+          if (record?.phase === 'queued' && !record.attempted) return candidate
           // A spent epoch settles as a transient failure. Re-admitting it through
           // the normal lane would start with the path helper again, which is the
           // URL the DOM just rejected — that is the path↔pixels loop this guard
           // exists to prevent.
           const failure = runtime.transientFailures.get(key)
-          if (failure !== undefined && failure === artworkIdentity(key, descriptor)) return false
-          if (!entry) return true
-          if (entry.edge < edge) return true
+          if (failure !== undefined && failure === artworkIdentity(key, descriptor)) continue
+          if (!entry) return candidate
+          if (entry.edge < edge) return candidate
           // A viewport shrink lowers the hero's demand; without this the oversized image would
           // stay published because a "smaller demand" is not a cache miss under the old rule.
           // Rows are always demanded at 256, so this is the defensive form of the rule the hero
           // slot applies for real in `startHeroJob`.
-          if (entry.edge > edge && edge > 256) return true
-          return entry.artworkRevision !== descriptor.artworkRevision && !runtime.failedUpgrades.has(key)
-        })
+          if (entry.edge > edge && edge > 256) return candidate
+          if (entry.artworkRevision !== descriptor.artworkRevision && !runtime.failedUpgrades.has(key)) return candidate
+        }
+      }
+      while (runtime.active < width) {
+        const allowBackground = backgroundActive < Math.max(1, Math.min(2, width - 1))
+        const next = findNext(allowBackground)
         if (!next) break
         const [key, edge] = next
         const background = priorityFor(key) === 2

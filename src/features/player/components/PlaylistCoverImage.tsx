@@ -78,11 +78,6 @@ export function PlaylistCoverImage({ image, src, className, reveal = false, pres
   useLayoutEffect(() => {
     const element = imageRef.current
     if (!element) return
-    const finishReveal = (event: AnimationEvent) => {
-      if (event.animationName === 'playlist-card-cover-reveal') setRevealOnLoad(false)
-    }
-    element.addEventListener('animationend', finishReveal)
-    element.addEventListener('animationcancel', finishReveal)
     acceptLoadedImage(element)
     // A cached resource can already be complete before React attaches `onLoad`, so
     // both outcomes must be decided here rather than waiting for an event that is
@@ -96,11 +91,21 @@ export function PlaylistCoverImage({ image, src, className, reveal = false, pres
         report(element, 'failed')
       }
     }
+  }, [acceptLoadedImage, report])
+
+  useLayoutEffect(() => {
+    const element = imageRef.current
+    if (!loaded || !revealOnLoad || !element) return
+    const finishReveal = (event: AnimationEvent) => {
+      if (event.animationName === 'playlist-card-cover-reveal') setRevealOnLoad(false)
+    }
+    element.addEventListener('animationend', finishReveal)
+    element.addEventListener('animationcancel', finishReveal)
     return () => {
       element.removeEventListener('animationend', finishReveal)
       element.removeEventListener('animationcancel', finishReveal)
     }
-  }, [acceptLoadedImage, report])
+  }, [loaded, revealOnLoad])
 
   return (
     <img

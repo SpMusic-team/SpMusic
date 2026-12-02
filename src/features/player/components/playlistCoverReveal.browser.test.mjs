@@ -56,6 +56,23 @@ async function open(reducedMotion='no-preference'){
   await page.evaluate(()=>document.fonts.ready)
   return {page,errors}
 }
+async function assertRevealListenersReleased(page) {
+  const session = await page.context().newCDPSession(page)
+  try {
+    const { result, exceptionDetails } = await session.send('Runtime.evaluate', {
+      includeCommandLineAPI: true,
+      returnByValue: true,
+      expression: `(() => {
+        const listeners = getEventListeners(document.querySelector('.playlist-card-cover-image'))
+        return [listeners.animationend?.length ?? 0, listeners.animationcancel?.length ?? 0]
+      })()`,
+    })
+    assert.equal(exceptionDetails, undefined)
+    assert.deepEqual(result.value, [0, 0], 'settled covers release their animation listeners')
+  } finally {
+    await session.detach()
+  }
+}
 async function sample(page,action,duration=420){
   return page.evaluate(async({action,duration})=>{
     const frames=[],start=performance.now()
@@ -103,6 +120,7 @@ try{
       assert.deepEqual(await page.evaluate(name=>window.prepare(name),kind+'-first'),{decoded:true,presented:false})
       const first=await sample(page,{type:'show',kind,name:kind+'-first'})
       revealed(first,kind+' cold first presentation')
+      await assertRevealListenersReleased(page)
       immediatelyVisible(await sample(page,{type:'remount',kind,name:kind+'-first',key:1},260),kind+' warm remount')
       await page.evaluate(name=>window.prepare(name),kind+'-second')
       immediatelyVisible(await sample(page,{type:'show',kind,name:kind+'-second'},260),kind+' same-element upgrade/source replacement')
@@ -118,6 +136,30 @@ try{
       passed++;console.log('PASS',kind,'predecode reveal, warm remount, upgrade, offscreen and cleanup',JSON.stringify({samples:first.length,firstOpacity:first[0].opacity,finalOpacity:first.at(-1).opacity}))
     }finally{await page.close()}
   }
+  if (!only || only === 'cancel') {
+    const { page, errors } = await open()
+    try {
+      await page.evaluate(async () => {
+        await window.prepare('cancelled')
+        document.addEventListener('animationstart', function cancel(event) {
+          if (event.animationName !== 'playlist-card-cover-reveal') return
+          document.removeEventListener('animationstart', cancel)
+          event.target.style.animation = 'none'
+        })
+        window.showCover('thumbnail', 'cancelled')
+      })
+      await page.waitForFunction(() => {
+        const image = document.querySelector('.playlist-card-cover-image')
+        return image?.style.animationName === 'none' && !image.dataset.reveal && getComputedStyle(image).opacity === '1'
+      })
+      await assertRevealListenersReleased(page)
+      assert.deepEqual(errors, [])
+      passed++
+      console.log('PASS', 'cancelled cover reveal stays visible and releases both listeners')
+    } finally {
+      await page.close()
+    }
+  }
   for(const preference of ['off','reduce']){
     if(only&&only!==preference)continue
     const {page,errors}=await open(preference==='reduce'?'reduce':'no-preference')
@@ -129,6 +171,7 @@ try{
         await page.evaluate(name=>window.prepare(name),name)
         immediatelyVisible(await sample(page,{type:'show',kind,name,options:{key:name}},250),preference+' '+kind)
       }
+      await assertRevealListenersReleased(page)
       if(preference==='off')immediatelyVisible(await sample(page,{type:'motion',level:'subtle'},280),'enabling motion keeps an already presented cover stable')
       else {
         const restoring=sample(page,{type:'observe'},280)

@@ -101,7 +101,8 @@ async function harness() {
     // observe a real element, which is how the cached-state branch is reached.
     refs[0] = { current: imageElement ?? null }
     const element = module.PlaylistCoverImage(props)
-    const effect = layoutEffects.splice(0).at(-1)
+    const effects = layoutEffects.splice(0)
+    const effect = () => { for (const commit of effects) commit() }
     return { element, effect }
   }
 

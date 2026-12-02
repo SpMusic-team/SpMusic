@@ -74,7 +74,7 @@ const surface = `
 import React from '${dependency('react.js')}';import {PlayerSurface as Surface} from '/__song_reorder_surface.js';
 window.reorderRenderMeters={surface:0,playlist:0,songs:0,card:0};window.artworkMeter={retains:0,releases:0};const stores=new WeakSet();
 function observe(source){const store=source?.store;if(!store||stores.has(store))return;stores.add(store);const retain=store.retain;store.retain=(...args)=>{window.artworkMeter.retains++;const release=retain(...args);return()=>{window.artworkMeter.releases++;release()}};}
-export function PlayerSurface(props){window.reorderRenderMeters.surface++;window.viewModel=props.viewModel;observe(props.viewModel.playlist.artworkSource);observe(props.viewModel.playlist.fallbackArtworkSource);return React.createElement(Surface,props)}
+export function PlayerSurface(props){window.reorderRenderMeters.surface++;window.viewModel=props.viewModel;observe(props.viewModel.playlist.artworkSource);observe(props.viewModel.playlist.fallbackArtworkSource);return React.createElement(Surface,window.useLocalPlaylistSearch ? {...props,viewModel:{...props.viewModel,search:undefined}} : props)}
 `
 const counted = async (path, name, counter) => {
   const source = await (await fetch(origin + path)).text()
@@ -94,12 +94,14 @@ async function open({ kind='playlist', level=4, registered=true, reducedMotion='
   const page=await browser.newPage({viewport:{width:1280,height:1000},hasTouch:true,reducedMotion})
   page.setDefaultTimeout(8000)
   const errors=[];page.on('pageerror',error=>errors.push(error.message))
-  await page.addInitScript(({level,registered,alternating,seedManual,seededFolders,count})=>{
+  await page.addInitScript(({level,registered,alternating,seedManual,seededFolders,count,query})=>{
+    // Exercise local filtering in the shell configuration without global search.
+    window.useLocalPlaylistSearch=Boolean(query)
     window.seedRegistered=registered;window.seedCount=count;window.alternatingTitles=alternating;window.seedFolders=seededFolders?['/audio/many']:[]
     localStorage.setItem('spmusic.playlist.layout-level.v1',String(level));localStorage.setItem('spmusic.all-songs.layout-level.v1',String(level))
     if(seedManual!==undefined)localStorage.setItem('spmusic.song-manual-order.v1',seedManual)
     const set=Storage.prototype.setItem;Storage.prototype.setItem=function(key,value){if(window.manualStorageFailure&&key==='spmusic.song-manual-order.v1')throw new DOMException('fixture quota','QuotaExceededError');return set.call(this,key,value)}
-  },{level,registered,alternating,seedManual,seededFolders,count})
+  },{level,registered,alternating,seedManual,seededFolders,count,query})
   await page.route('**/src/features/player/services/audioCommands.ts*',route=>route.fulfill({contentType:'text/javascript',body:service}))
   await page.route('**/src/features/player/components/PlayerSurface.tsx*',route=>route.fulfill({contentType:'text/javascript',body:surface}))
   await page.route('**/src/features/player/components/PlaylistPanel.tsx*',route=>route.fulfill({contentType:'text/javascript',body:countedPanel}))
@@ -123,7 +125,7 @@ async function open({ kind='playlist', level=4, registered=true, reducedMotion='
   const grid=page.locator(kind==='songs'?'.all-songs-list':'.playlist-grid:not(.all-songs-list)')
   const panel=page.locator(kind==='songs'?'.playlist-management-content':'.playlist-panel')
   await grid.locator('.playlist-card').first().waitFor()
-  if(query){await page.locator('.playlist-search-button').first().click();await page.getByRole('textbox',{name:'搜索歌名或歌手',exact:true}).fill(query);await page.waitForFunction(()=>document.querySelectorAll('.playlist-grid .playlist-card').length===10)}
+  if(query){await panel.locator('.playlist-hero .playlist-search-button').click();await panel.getByRole('textbox',{name:'搜索歌名或歌手',exact:true}).fill(query);await page.waitForFunction(()=>document.querySelectorAll('.playlist-grid .playlist-card').length===10)}
   await page.getByRole('button',{name:'选择',exact:true}).first().click()
   await grid.locator('.playlist-card[data-select-mode="true"]').first().waitFor()
   await panel.evaluate(element=>element.scrollTop+=Math.max(0,element.querySelector('.playlist-card').getBoundingClientRect().top-element.getBoundingClientRect().top-24))

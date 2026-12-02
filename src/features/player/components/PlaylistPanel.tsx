@@ -118,6 +118,8 @@ type PlaylistPanelProps = {
   searchRequestId?: number
 }
 
+const EMPTY_TRACK_IDS: readonly string[] = []
+
 const DETAIL_LAYOUT_SELECTORS = {
   item: '[data-playlist-track-id]', cover: '.playlist-card-cover', copy: '.playlist-card-copy',
   getId: (element: HTMLElement) => element.dataset.playlistTrackId,
@@ -559,7 +561,10 @@ export function PlaylistPanel({
       || track.artist.toLowerCase().includes(query) || track.album.toLowerCase().includes(query))
   }, [query, tracks])
   const filteredTrackIdsKey = useMemo(() => filteredTracks.map(track => track.id).join('\u0000'), [filteredTracks])
-  const orderedTrackIds = useMemo(() => filteredTrackIdsKey ? filteredTrackIdsKey.split('\u0000') : [], [filteredTrackIdsKey])
+  const getOrderedTrackIds = useMemo(() => {
+    let ids: readonly string[] | undefined
+    return () => ids ??= filteredTrackIdsKey ? filteredTrackIdsKey.split('\u0000') : EMPTY_TRACK_IDS
+  }, [filteredTrackIdsKey])
   const displayedTracks = useMemo(() => {
     if (!reorderPreviewKeys) return filteredTracks
     const byId = new Map(filteredTracks.map(track => [track.id, track]))
@@ -590,12 +595,13 @@ export function PlaylistPanel({
     },
   })
 
-  const fullReorderKeys = useMemo(() => tracks.map(track => track.id), [tracks])
-  const reorderSourceVersion = useMemo(() => JSON.stringify([deleteScope, fullReorderKeys]), [deleteScope, fullReorderKeys])
+  const reorderEnabled = selectMode && isPresent && metadataStatus !== 'loading' && !isOpenAudioDisabled && !isDeletePending && Boolean(onReorderSongs && deleteScope)
+  const fullReorderKeys = useMemo(() => reorderEnabled ? tracks.map(track => track.id) : EMPTY_TRACK_IDS, [reorderEnabled, tracks])
+  const reorderSourceVersion = useMemo(() => reorderEnabled ? JSON.stringify([deleteScope, fullReorderKeys]) : '', [deleteScope, fullReorderKeys, reorderEnabled])
   const songReorder = usePlaylistSongReorder({
-    enabled: selectMode && isPresent && metadataStatus !== 'loading' && !isOpenAudioDisabled && !isDeletePending && Boolean(onReorderSongs && deleteScope),
+    enabled: reorderEnabled,
     scopeKey: deleteScope ?? '', sourceVersion: reorderSourceVersion,
-    layoutKey: `${layoutLevel}:${filter}:${searchOpen}`, orderedKeys: orderedTrackIds, selectedKeys: selectedIds,
+    layoutKey: `${layoutLevel}:${filter}:${searchOpen}`, orderedKeys: reorderEnabled ? getOrderedTrackIds() : EMPTY_TRACK_IDS, selectedKeys: selectedIds,
     gridRef, scrollRef: panelRef,
     onPreview: setReorderPreviewKeys,
     onCommit: async draft => {
@@ -669,8 +675,8 @@ export function PlaylistPanel({
   // must not revoke its covers; playlist replacement/player disposal do that.
 
   const handleActivate = useCallback((trackId: string) => {
-    onTrackSelect?.(trackId, orderedTrackIds)
-  }, [onTrackSelect, orderedTrackIds])
+    onTrackSelect?.(trackId, getOrderedTrackIds())
+  }, [onTrackSelect, getOrderedTrackIds])
 
   const handleToggleSelect = useCallback((trackId: string) => {
     setSelectedIds((previous) => {

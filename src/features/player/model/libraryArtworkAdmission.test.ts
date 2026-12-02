@@ -50,3 +50,13 @@ test('optional admission obeys both the forty-entry ceiling and the zero-spare l
   assert.equal(admitLibraryArtwork(required,optional,new Set(),80,0).size,1)
   assert.deepEqual([...admitLibraryArtwork(paths('visible',8),optional,new Set(),5,40)],[...paths('visible',8)])
 })
+
+test('the measured window admits nearby covers in order without requesting pins', () => {
+  const required = paths('visible', 112)
+  const optional = new Map([...paths('nearby', 240), ['visible-0', 512], ['held', 256]])
+  const protectedPaths = new Set(['held', 'nearby-1', 'visible-0'])
+  const expected = new Map([...required, ...paths('nearby', 240)])
+  expected.delete('nearby-1')
+  assert.deepEqual([...admitLibraryArtwork(required, optional, protectedPaths)], [...expected])
+  assert.equal(required.size, 112)
+})

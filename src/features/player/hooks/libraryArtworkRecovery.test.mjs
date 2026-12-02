@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { test } from 'node:test'
+import { admitLibraryArtwork } from '../model/libraryArtworkAdmission.ts'
 
 const require = createRequire(import.meta.url)
 const ts = require('typescript')
@@ -119,6 +120,7 @@ async function harness(options = {}) {
   }
 
   globalThis.__libraryArtworkTest = {
+    admitLibraryArtwork,
     work,
   // Deterministic hero tier for these recovery tests: they assert that a failure is retried
   // at the SAME edge, which must hold at any tier.
@@ -312,19 +314,9 @@ async function harness(options = {}) {
       if (revision === undefined) { revision = ++nextArtworkRevision; artworkRevisions.set(token, revision) }
       return revision
     }
-    const admitLibraryArtwork = (required, optional, protectedPaths, residentLimit, optionalLimit) => {
+    const admitLibraryArtwork = (...args) => {
       window.work.admissions++
-      const reserved = new Set([...protectedPaths, ...required.keys()])
-      const allowance = Math.max(0, Math.min(optionalLimit, residentLimit - reserved.size))
-      const desired = new Map(required)
-      let admitted = 0
-      for (const [key, edge] of optional) {
-        if (reserved.has(key)) continue
-        if (admitted >= allowance) break
-        desired.set(key, edge)
-        admitted += 1
-      }
-      return desired
+      return window.admitLibraryArtwork(...args)
     }
     const createPlaylistArtworkStore = (read, retain) => {
       let readSnapshot = read

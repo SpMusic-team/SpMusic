@@ -807,8 +807,7 @@ export function useLibraryArtwork(sources: readonly AudioFolderPlaylist[], detai
       // layouts must prepare every nearby row even when the screen alone uses
       // all 80 nominal slots; otherwise a wheel step reveals cold thumbnails.
       runtime.desired = runtime.visible
-        ? admitLibraryArtwork(required, runtime.detailPaths, protectedArtworkPaths(runtime),
-          Math.max(MAX_RESIDENT, new Set([...protectedArtworkPaths(runtime), ...required.keys(), ...runtime.detailPaths.keys()]).size), runtime.detailPaths.size)
+        ? admitLibraryArtwork(required, runtime.detailPaths, protectedArtworkPaths(runtime))
         : new Map()
       if (trimCache()) publish()
       runtime.pump()

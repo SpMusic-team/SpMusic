@@ -28,6 +28,7 @@ function loadTsModule(relativePath, overrides = {}) {
   const mod = { exports: {} }
   const customRequire = (id) => {
     if (Object.hasOwn(overrides, id)) return overrides[id]
+    if (id.endsWith('/playlistTrackSummary')) return loadTsModule('../model/playlistTrackSummary.ts')
     if (id.startsWith('@/assets/')) return `mock-asset:${id}`
     if (id.endsWith('/playlistCoverReadiness') || id.endsWith('playlistCoverReadiness')) {
       return loadTsModule('../model/playlistCoverReadiness.ts')

@@ -23,6 +23,7 @@ function loadModule(relativePath: string) {
     if (id.endsWith('/useSongRating')) return loadModule('../hooks/useSongRating.ts')
     if (id.endsWith('/SongRating')) return loadModule('../components/SongRating.tsx')
     if (id.endsWith('/usePlaylistCardLongPress')) return loadModule('../hooks/usePlaylistCardLongPress.ts')
+    if (id.endsWith('/playlistTrackSummary')) return loadModule('./playlistTrackSummary.ts')
     if (id.endsWith('/playlistCoverReadiness')) return playlistCoverReadiness
     if (id.endsWith('/PlaylistCoverImage')) return { PlaylistCoverImage: loadComponent('PlaylistCoverImage') }
     if (id.endsWith('/useAppearance')) return { useSystemIcons: () => ({ music: () => null }) }

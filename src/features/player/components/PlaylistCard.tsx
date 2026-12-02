@@ -1,4 +1,5 @@
 import pendingQueueGlyph from '@/assets/selection-panel/queue.svg'
+import { playlistCardContentShape } from '../model/playlistTrackSummary'
 import type { TrackRating } from '../model/playerTypes'
 import type { RatingMode } from '../model/trackRating'
 import { SongRatingBadge } from './SongRating'
@@ -50,7 +51,7 @@ type PlaylistCardProps = {
   showAudioFormatOnly?: boolean
   contentVisible: boolean
   contentRepresentative: boolean
-  contentShape: number
+  contentShape?: number
   coverFailed: boolean
   onCoverFailed: (trackId: string, source: string) => void
   onActivate: (trackId: string) => void
@@ -117,7 +118,7 @@ export const PlaylistCard = memo(function PlaylistCard({
   showAudioFormatOnly,
   contentVisible,
   contentRepresentative,
-  contentShape,
+  contentShape = playlistCardContentShape(baseTrack),
   coverFailed,
   onCoverFailed,
   onActivate,

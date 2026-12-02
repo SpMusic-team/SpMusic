@@ -1,5 +1,4 @@
 import { useLibrarySearch } from '../hooks/useLibrarySearch'
-import { playlistCardContentShape } from '../model/playlistTrackSummary'
 import { playlistReadyMargin } from '../model/playlistScrollReadiness'
 import { useCollectionDetailPresence } from '../hooks/useCollectionDetailPresence'
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type SyntheticEvent } from 'react'
@@ -571,7 +570,6 @@ export function PlaylistPanel({
     return reorderPreviewKeys.flatMap(key => { const track = byId.get(key); return track ? [track] : [] })
   }, [filteredTracks, reorderPreviewKeys])
   const firstFilteredTrackId = filteredTracks[0]?.id
-  const contentShapes = useMemo(() => new Map(filteredTracks.map(track => [track.id, playlistCardContentShape(track)])), [filteredTracks])
   const { level: layoutLevel, layout, announcement: layoutAnnouncement, flushTransition } = useCollectionLayout({
     panelRef, gridRef, layouts: PLAYLIST_SONG_LAYOUTS, storageKey: PLAYLIST_LAYOUT_STORAGE_KEY,
     defaultLevel: defaultPlaylistSongLevel, selectors: DETAIL_LAYOUT_SELECTORS, gestureArea: 'panel',
@@ -1137,7 +1135,6 @@ export function PlaylistPanel({
       // every card's first DOM frame; only the artwork window remains lazy.
       contentVisible
       contentRepresentative={false}
-      contentShape={contentShapes.get(track.id)!}
       coverFailed={failedCoverSources.get(track.id) === `${track.coverImage ?? track.coverImageFallback}\0${track.coverImageFallback ?? ''}`}
       onCoverFailed={handleCoverFailed}
       onActivate={handleActivate}
@@ -1151,7 +1148,7 @@ export function PlaylistPanel({
     />
   ), [artworkSource, fallbackArtworkSource, currentTrackId, unavailable, onTrackSelect, selectMode, selectedIds,
     artworkWindowIds, showExtendedMetadata, handleActivate, handleToggleSelect, handleEnterSelectMode,
-    contentShapes, failedCoverSources, handleCoverFailed])
+    failedCoverSources, handleCoverFailed])
   const cards = useMemo(() => {
     const children = []
     let previousEnd = 0

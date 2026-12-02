@@ -25,10 +25,7 @@ import {
 import { admitLibraryArtwork } from '@/features/player/model/libraryArtworkAdmission'
 import { playlistArtworkRevision } from '@/features/player/model/playlistArtworkRevision'
 import type { PlaylistArtworkDemand, PlaylistCoverImage } from '@/features/player/model/playerUiViewModel'
-import {
-  selectArtworkEvictionKey,
-  type ReadOnlyArtworkRow,
-} from '@/features/player/model/playlistArtworkFallback'
+import type { ReadOnlyArtworkRow } from '@/features/player/model/playlistArtworkFallback'
 import {
   beginAudioPlaylistCoverWindow, probeAudioPlaylistCover,
   type AudioFolderPlaylist, type AudioFolderTrackRef,
@@ -324,25 +321,26 @@ export function useLibraryArtwork(sources: readonly AudioFolderPlaylist[], detai
       return null
     })
     const trimCache = () => {
-      const desired = new Set(runtime.desired.keys())
-      const protectedPaths = protectedArtworkPaths(runtime)
+      const desired = runtime.desired
       let changed = false
-      const residentLimit = Math.max(MAX_RESIDENT, new Set([...protectedPaths, ...runtime.desired.keys()]).size)
-      while (runtime.cache.size > residentLimit) {
-        // The cap grows with the local readiness window. Evict stale entries
-        // first, without cycling a nearby thumbnail back through cold loading.
-        const candidates = [...runtime.cache.keys()].filter((key) => !protectedPaths.has(key))
-        const key = selectArtworkEvictionKey(candidates, desired, runtime.pinned)
-        if (key === undefined) break
-        const entry = runtime.cache.get(key)
-        if (entry?.row.coverThumbnail) releasePlaylistCoverUrl(entry.row.coverThumbnail.src)
-        runtime.cache.delete(key)
-        changed = true
-        for (const [src, pending] of runtime.pendingReplacements) {
-          if (pending.key !== key) continue
-          if (pending.previous.row.coverThumbnail) releasePlaylistCoverUrl(pending.previous.row.coverThumbnail.src)
-          for (const older of pending.older) if (older.row.coverThumbnail) releasePlaylistCoverUrl(older.row.coverThumbnail.src)
-          runtime.pendingReplacements.delete(src)
+      if (runtime.cache.size > Math.max(MAX_RESIDENT, desired.size)) {
+        const retained = protectedArtworkPaths(runtime)
+        for (const key of desired.keys()) retained.add(key)
+        const residentLimit = Math.max(MAX_RESIDENT, retained.size)
+        // The limit covers the whole retained set, so an oversized cache always
+        // has enough stale entries. Map order preserves the eviction order.
+        for (const [key, entry] of runtime.cache) {
+          if (runtime.cache.size <= residentLimit) break
+          if (retained.has(key)) continue
+          if (entry.row.coverThumbnail) releasePlaylistCoverUrl(entry.row.coverThumbnail.src)
+          runtime.cache.delete(key)
+          changed = true
+          for (const [src, pending] of runtime.pendingReplacements) {
+            if (pending.key !== key) continue
+            if (pending.previous.row.coverThumbnail) releasePlaylistCoverUrl(pending.previous.row.coverThumbnail.src)
+            for (const older of pending.older) if (older.row.coverThumbnail) releasePlaylistCoverUrl(older.row.coverThumbnail.src)
+            runtime.pendingReplacements.delete(src)
+          }
         }
       }
       // A row that is no longer wanted and holds no image is only a placeholder. It

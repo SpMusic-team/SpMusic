@@ -326,8 +326,6 @@ async function harness(options = {}) {
       }
       return desired
     }
-    const selectArtworkEvictionKey = (keys, desired, pinned) => keys.find((key) => !desired.has(key) && !pinned.has(key))
-      ?? keys.find((key) => !pinned.has(key)) ?? keys.find((key) => !desired.has(key)) ?? keys[0]
     const createPlaylistArtworkStore = (read, retain) => {
       let readSnapshot = read
       let retainSnapshot = retain
@@ -612,6 +610,29 @@ test('a stable visible window drains without rebuilding demand for each cover', 
     t.diagnostic(`112 covers: ${admissions} demand builds, ${identities} row identities`)
     assert.equal(admissions, 1)
     assert(identities <= ids.length)
+  } finally { h.unmount() }
+})
+
+test('shrinking a dense window keeps the pinned and requested rows during batch eviction', async () => {
+  const h = await harness({ trackCount: 112 })
+  try {
+    const detail = h.sources[0]
+    const api = h.render(true, detail)
+    const { store, keyByTrackId } = api.artworkSource
+    const ids = detail.tracks.map(track => track.id)
+    api.setVisibleTrackIds(detail.sourcePath, ids)
+    for (let i = 0; i < ids.length; i++) await h.flush()
+    const ready = id => Boolean(store.getSnapshot(keyByTrackId.get(id))?.presentation)
+    assert.equal(ids.filter(ready).length, 112)
+    const release = store.retain(keyByTrackId.get(ids[1]))
+    try {
+      const requested = ids.slice(-10)
+      api.setVisibleTrackIds(detail.sourcePath, requested)
+      await h.flush()
+      assert.equal(ids.filter(ready).length, 80)
+      assert(ready(ids[1]))
+      assert(requested.every(ready))
+    } finally { release() }
   } finally { h.unmount() }
 })
 

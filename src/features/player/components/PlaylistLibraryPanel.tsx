@@ -282,10 +282,11 @@ export function PlaylistLibraryPanel({ ratingMode = 'thumbs', ratingsByTrackId, 
   }, [isAllSongs, isPresent, isSongs, isStreams, songsLayout.level, songsLayoutKey])
   const compactSongLayout = isSongs && isAllSongsSingleLineLayout(songsLayout.level)
   const songTitlesOnly = isSongs && (isAllSongs ? allSongsTitleOnly : rootOptions.titleOnly) && !compactSongLayout
+  const normalizedQuery = query.trim().toLocaleLowerCase()
   const visible = useMemo(() => {
-    const matches = categoryItems.filter(item => item.name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()))
+    const matches = normalizedQuery ? categoryItems.filter(item => item.name.toLocaleLowerCase().includes(normalizedQuery)) : categoryItems
     return sortPlaylistRootItems(matches, isPlaylists ? rootOptions.playlistSort : 'name', isPlaylists && rootOptions.reverse)
-  }, [categoryItems, isPlaylists, query, rootOptions.playlistSort, rootOptions.reverse])
+  }, [categoryItems, isPlaylists, normalizedQuery, rootOptions.playlistSort, rootOptions.reverse])
   // `library.allSongs` gets a fresh array whenever a row is republished (a cover,
   // a duration, a bit of metadata). The quick-index view is decided only by the
   // row keys and their titles, so keep the sorted key order while those are
@@ -342,8 +343,10 @@ export function PlaylistLibraryPanel({ ratingMode = 'thumbs', ratingsByTrackId, 
     })
     return isLong ? cap(sorted) : sorted
   }, [isAllSongs, orderedSongs, allSongsSort, allSongsDescending, songLimit, isLong, isStreams, streamSort, rootOptions.reverse, rootOptions.shuffleSeed, rootOptions.songSort, activeSongSort, useExistingLongOrder, categoryId, sortRatings, sortPlayCounts, sortLastPlayedAt, shuffleSeed, sortShuffleOrder])
-  const visibleSongs = useMemo(() => sortedAllSongs
-    .filter((item) => `${item.track.title} ${item.track.artist} ${item.track.album} ${isStreams ? item.sourcePath : ''}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())), [sortedAllSongs, query, isStreams])
+  const visibleSongs = useMemo(() => {
+    if (!normalizedQuery) return sortedAllSongs
+    return sortedAllSongs.filter((item) => `${item.track.title} ${item.track.artist} ${item.track.album} ${isStreams ? item.sourcePath : ''}`.toLocaleLowerCase().includes(normalizedQuery))
+  }, [sortedAllSongs, normalizedQuery, isStreams])
   const displayedSongs = useMemo(() => {
     if (!reorderPreviewKeys) return visibleSongs
     const byKey = new Map(visibleSongs.map(item => [item.key, item]))

@@ -1173,6 +1173,7 @@ export function useAllSongsWindow(items: readonly AllSongsCoverItem[], panelRef:
       const bounds = panel.getBoundingClientRect()
       const entries = []
       const unmeasured: string[] = []
+      const visible = new Set<string>()
       for (const key of runtime.desired) {
         let closest: { key: string; domIndex: number; rowTop: number; inViewport: boolean; side: -1 | 0 | 1; viewportDistance: number } | undefined
         for (const element of nodesByKey.get(key) ?? []) {
@@ -1185,11 +1186,16 @@ export function useAllSongsWindow(items: readonly AllSongsCoverItem[], panelRef:
           const candidate = { key, domIndex: node.domIndex, rowTop: element.offsetTop, inViewport, side, viewportDistance }
           if (!closest || candidate.inViewport && !closest.inViewport || candidate.inViewport === closest.inViewport && candidate.viewportDistance < closest.viewportDistance) closest = candidate
         }
-        if (closest) entries.push(closest)
-        else unmeasured.push(key)
+        if (closest) {
+          entries.push(closest)
+          if (closest.inViewport) visible.add(key)
+        } else unmeasured.push(key)
       }
-      runtime.desired = new Set([...orderPlaylistArtworkRows(entries, state.direction).map(entry => entry.key), ...unmeasured])
-      runtime.visible = new Set(entries.filter(entry => entry.inViewport).map(entry => entry.key))
+      const desired = new Set<string>()
+      for (const entry of orderPlaylistArtworkRows(entries, state.direction)) desired.add(entry.key)
+      for (const key of unmeasured) desired.add(key)
+      runtime.desired = desired
+      runtime.visible = visible
       runtime.pump()
     }
     const scheduleReorder = () => {

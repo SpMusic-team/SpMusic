@@ -290,13 +290,16 @@ export function PlaylistLibraryPanel({ ratingMode = 'thumbs', ratingsByTrackId, 
   // a duration, a bit of metadata). The quick-index view is decided only by the
   // row keys and their titles, so keep the sorted key order while those are
   // unchanged instead of re-running `localeCompare` over the whole library.
+  const keepSourceOrder = isQueue || isStreams || isRecent || Boolean(isLong && library.allSongsManualOrder)
   const songQuickIndexKey = useMemo(() => {
+    if (keepSourceOrder) return null
     const songs = sourceSongs ?? []
     let key = ''
     for (const item of songs) key += `${item.key}\u0001${item.track.title}\u0000`
     return key
-  }, [sourceSongs])
+  }, [keepSourceOrder, sourceSongs])
   const orderedSongKeys = useMemo(() => {
+    if (songQuickIndexKey === null) return null
     const songs = sourceSongs ?? []
     return [...songs].sort((left, right) => compareByQuickIndex(left.track.title, right.track.title)).map((item) => item.key)
     // The source array is intentionally not a dependency: only the key/title pair
@@ -304,7 +307,7 @@ export function PlaylistLibraryPanel({ ratingMode = 'thumbs', ratingsByTrackId, 
   }, [songQuickIndexKey]) // eslint-disable-line react-hooks/exhaustive-deps
   const orderedSongs = useMemo(() => {
     const songs = sourceSongs ?? []
-    if (isQueue || isStreams || isRecent || (isLong && library.allSongsManualOrder)) return [...songs]
+    if (orderedSongKeys === null) return [...songs]
     const byKey = new Map(songs.map((item) => [item.key, item]))
     const ordered: AllSongsItem[] = []
     for (const key of orderedSongKeys) {
@@ -315,7 +318,7 @@ export function PlaylistLibraryPanel({ ratingMode = 'thumbs', ratingsByTrackId, 
     // quick-index fingerprint; never reorder silently on stale keys.
     return ordered.length === songs.length ? ordered
       : [...songs].sort((left, right) => compareByQuickIndex(left.track.title, right.track.title))
-  }, [isQueue, orderedSongKeys, sourceSongs, library.allSongsManualOrder, isStreams, isRecent, isLong])
+  }, [orderedSongKeys, sourceSongs])
   const activeSongSort = isAllSongs ? allSongsSort : hasSongSort ? rootSongSort : undefined
   const sortRatings = activeSongSort === 'rating' ? ratingsByTrackId : undefined
   const sortPlayCounts = activeSongSort === 'play-count' ? library.mostPlayedCounts : undefined

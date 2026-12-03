@@ -378,7 +378,11 @@ export function useAllSongsWindow(items: readonly AllSongsCoverItem[], panelRef:
   // re-run when only the window changes.
   const renderedKeysRef = useRef<ReadonlySet<string>>(new Set())
   // Declared before the window effect so the first pump already knows the window.
-  useEffect(() => { renderedKeysRef.current = new Set(renderedItems.map((item) => item.key)) }, [renderedItems])
+  useEffect(() => {
+    const keys = new Set<string>()
+    for (const item of renderedItems) keys.add(item.key)
+    renderedKeysRef.current = keys
+  }, [renderedItems])
 
   useEffect(() => {
     if (!enabled) return
@@ -1103,7 +1107,9 @@ export function useAllSongsWindow(items: readonly AllSongsCoverItem[], panelRef:
   }, [enabled, store])
 
   useEffect(() => {
-    itemsByKeyRef.current = new Map(items.map((item) => [item.key, item]))
+    const byKey = new Map<string, AllSongsCoverItem>()
+    for (const item of items) byKey.set(item.key, item)
+    itemsByKeyRef.current = byKey
     for (const item of items) {
       const cached = store.cache.get(item.key)
       if (!cached) continue

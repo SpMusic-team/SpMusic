@@ -6,7 +6,7 @@ status: "active"
 owner_agent: "lead"
 version_scope: "project"
 created: "2026-09-28"
-updated: "2026-10-19"
+updated: "2026-12-03"
 source_documents:
   - "user request: 当前播放列表歌曲封面加载不完整，先思考方案，不更改代码"
   - "user request: 将完整方案写入文档"
@@ -128,3 +128,7 @@ flowchart LR
 [BUG-0016](../changes/bugs/BUG-0016.md) 的无界图像工作、Canvas/像素传输和 WebView2 回收高水位要求继续维持有限并发、输入上限及长时间往返内存验证。[BUG-0017](../changes/bugs/BUG-0017.md) 的播放器转场会话要求列表优化不清空当前播放图、不重放旧图层，也不提前撤销仍在显示的 URL。升级失败后必须保留完整回退链，包括连续失败与迟到事件。
 
 Test Agent 独立提供阶段 0 及获批方案的同条件复测；PM Agent 决定性能目标、优先级和是否批准独立分支。架构文档的候选条件不能代替实施授权，也不能把代理数据表述成真实 WebView 验收结果。
+
+## Windows 可选低内存启动
+
+Windows 桌面进程接收 `--low-memory` 时，在创建 WebView2 前把 `--enable-low-end-device-mode` 追加到当前进程的浏览器启动参数。宿主已有参数按原样保留，设置仅对本次启动生效。运行时仍由 WebView2 自行管理缓存与工作集。播放器的音频队列、封面清晰度和持久化格式沿用现有实现。

@@ -270,11 +270,11 @@ async function harness(options = {}) {
   const panelRef = { current: panel }
   const listRef = { current: { dataset: { layoutLevel: '2' }, querySelectorAll: () => (observedItems ?? items).map(nodeFor) } }
 
-  const render = (nextItems = items, enabled = true) => {
+  const render = (nextItems = items, enabled = true, warmCount = 0) => {
     observedItems = nextItems
     refIndex = 0
     effectIndex = 0
-    module.useAllSongsWindow(nextItems, panelRef, listRef, enabled, false, store, 0, nextItems)
+    module.useAllSongsWindow(nextItems, panelRef, listRef, enabled, warmCount > 0, store, warmCount, nextItems)
     for (const effect of effects.splice(0)) effect()
     return store
   }
@@ -327,6 +327,16 @@ async function harness(options = {}) {
     },
   }
 }
+
+test('first-screen warmup counts available rows before deduplicating cover keys', async () => {
+  const h = await harness()
+  try {
+    const [missing, first, second, later] = h.items
+    h.render([{ ...missing, available: false }, first, first, second, later], true, 3)
+    await h.flush()
+    assert.deepEqual(h.pathRequests.map(request => request.sourcePath), [first.sourcePath, second.sourcePath])
+  } finally { h.unmount() }
+})
 
 function encodeBmp(pixels) {
   const rowStride = Math.ceil((pixels.width * 3) / 4) * 4

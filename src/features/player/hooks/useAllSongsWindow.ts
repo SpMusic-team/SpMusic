@@ -1135,7 +1135,15 @@ export function useAllSongsWindow(items: readonly AllSongsCoverItem[], panelRef:
     const runtime = runtimeRef.current
     if (!enabled || !runtime) return
     if (!metadataLoading && !metadataLoadingRef.current) return
-    const firstScreen = new Set(items.filter((item) => item.available).slice(0, warmCount).map((item) => item.key))
+    const firstScreen = new Set<string>()
+    let remaining = warmCount
+    for (let i = 0; remaining > 0 && i < items.length; i++) {
+      const item = items[i]
+      if (!item.available) continue
+      firstScreen.add(item.key)
+      // The quota counts available rows even when two rows share a cover.
+      remaining--
+    }
     for (const key of runtime.desired) if (!firstScreen.has(key)) runtime.desired.delete(key)
     for (const key of firstScreen) runtime.desired.add(key)
     runtime.pump()

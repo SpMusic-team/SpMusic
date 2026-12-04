@@ -449,7 +449,7 @@
 .playlist-card-cover-image[data-loaded="true"] { opacity: 1; }
 
 .playlist-card-cover-image[data-loaded="true"][data-reveal="new"] {
-  animation: playlist-card-cover-reveal var(--app-motion-prototype-press, 200ms) var(--app-motion-easing, ease) both;
+  animation: playlist-card-cover-reveal var(--app-motion-fast, 160ms) var(--app-motion-easing, ease) both;
 }
 
 @keyframes playlist-card-cover-reveal {

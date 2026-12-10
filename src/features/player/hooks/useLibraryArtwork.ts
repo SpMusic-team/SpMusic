@@ -184,6 +184,7 @@ type Runtime = {
 }
 
 const EMPTY_ROWS: ReadonlyMap<string, ArtworkRow> = new Map()
+const MAX_VISIBLE_BATCH = 24
 const MAX_RESIDENT = 80
 const MAX_DETAIL = 40
 
@@ -400,8 +401,10 @@ export function useLibraryArtwork(sources: readonly AudioFolderPlaylist[], detai
       }
       return changed
     }
+    let pendingVisible = 0
     let notificationFrame: number | undefined
     const notifyRows = () => {
+      pendingVisible = 0
       notificationFrame = undefined
       if (runtime.mounted) artworkStore.notifyAll()
     }
@@ -410,7 +413,9 @@ export function useLibraryArtwork(sources: readonly AudioFolderPlaylist[], detai
       // Cards read individual cache entries through the store. Only materialize
       // the immutable whole-list snapshot when a reader actually needs it.
       runtime.rows = undefined
-      if (batchVisible && !evicted) {
+      // WebView may defer a frame throughout a burst of cached path replies.
+      // Flush a full batch immediately and leave the tail to the next frame.
+      if (batchVisible && !evicted && ++pendingVisible < MAX_VISIBLE_BATCH) {
         notificationFrame ??= requestAnimationFrame(notifyRows)
       } else {
         if (notificationFrame !== undefined) cancelAnimationFrame(notificationFrame)

@@ -650,6 +650,26 @@ test('opening demand stops at the initial tiles and yields to a measured window'
   } finally { h.unmount() }
 })
 
+test('a delayed frame does not hold a full batch of visible covers', async () => {
+  const h = await harness({ trackCount: 32 })
+  try {
+    const detail = h.sources[0]
+    const api = h.render(true, detail)
+    await h.flush()
+    const ids = detail.tracks.map(track => track.id)
+    const { store, keyByTrackId } = api.artworkSource
+    const updates = []
+    const unsubscribe = ids.map(id => store.subscribe(keyByTrackId.get(id), () => updates.push(id)))
+    api.setVisibleTrackIds(detail.sourcePath, ids, false, true, { atScrollStart: true, visibleIds: ids })
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(updates.length, 24)
+    await h.flush()
+    assert.deepEqual(new Set(updates), new Set(ids.slice(1)))
+    assert.equal(updates.length, ids.length - 1)
+    for (const stop of unsubscribe) stop()
+  } finally { h.unmount() }
+})
+
 test('visible path reads overlap at most two pending decodes and keep prefetch behind them', async () => {
   const waiting = []
   const h = await harness({ trackCount: 10, beforeTrackDecode: (input, options) => {

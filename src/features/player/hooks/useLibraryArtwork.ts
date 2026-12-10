@@ -290,9 +290,27 @@ export function useLibraryArtwork(sources: readonly AudioFolderPlaylist[], detai
       ?? 'folder'
     return `${sourceKind}\u0000${path}`
   }, [sources, detail])
+  // Navigation changes the preferred row keys, but not the library scan.
+  const descriptors = useMemo(() => {
+    const index: Runtime['descriptors'] = new Map()
+    for (const source of sources) {
+      const artworkRevision = playlistArtworkRevision(source)
+      for (const descriptor of source.tracks) {
+        const key = normalizeAudioSourcePath(descriptor.sourcePath)
+        if (!index.get(key)?.available) index.set(key, { ...descriptor, artworkRevision })
+      }
+    }
+    return index
+  }, [sources])
   const artworkSource = useMemo(() => {
-    const keyByTrackId = new Map(sources.flatMap(source => source.tracks.map(item => [item.id,
-      playlistArtworkKey(`${source.sourceKind}\u0000${normalizeAudioSourcePath(source.sourcePath)}`, item.id, item.sourcePath)] as const)))
+    const keyByTrackId = new Map<string, string>()
+    for (const source of sources) {
+      if (source === detail) continue
+      const scope = `${source.sourceKind}\u0000${normalizeAudioSourcePath(source.sourcePath)}`
+      for (const item of source.tracks) {
+        keyByTrackId.set(item.id, playlistArtworkKey(scope, item.id, item.sourcePath))
+      }
+    }
     // A track may occur in several playlists. Consumers in the displayed
     // detail need that playlist's key, which is also where its hero publishes.
     if (detail && detailScope) {
@@ -1084,11 +1102,7 @@ export function useLibraryArtwork(sources: readonly AudioFolderPlaylist[], detai
     const previousHero = libraryHeroSource(runtime)
     const previousDetailScope = runtime.detailScope
     runtime.revision += 1
-    runtime.descriptors = new Map()
-    for (const source of sources) for (const descriptor of source.tracks) {
-      const key = normalizeAudioSourcePath(descriptor.sourcePath)
-      if (!runtime.descriptors.get(key)?.available) runtime.descriptors.set(key, { ...descriptor, artworkRevision: playlistArtworkRevision(source) })
-    }
+    runtime.descriptors = descriptors
     for (const [key, entry] of runtime.cache) {
       const descriptor = runtime.descriptors.get(key)
       if (descriptor?.available && descriptor.id === entry.trackId) {
@@ -1130,13 +1144,14 @@ export function useLibraryArtwork(sources: readonly AudioFolderPlaylist[], detai
           runtime.detailVisiblePaths.add(key)
         }
       }
+    } else if (runtime.detail?.tracks !== detail?.tracks) {
+      const detailPaths = new Set(detail?.tracks.map((descriptor) => normalizeAudioSourcePath(descriptor.sourcePath)))
+      for (const key of runtime.detailPaths.keys()) if (!detailPaths.has(key)) runtime.detailPaths.delete(key)
+      for (const key of runtime.detailVisiblePaths) if (!detailPaths.has(key)) runtime.detailVisiblePaths.delete(key)
     }
     if (runtime.detail?.tracks !== detail?.tracks) runtime.detailTracksById = undefined
     runtime.detail = detail
     runtime.detailScope = detailScope
-    const detailPaths = new Set(detail?.tracks.map((descriptor) => normalizeAudioSourcePath(descriptor.sourcePath)))
-    for (const key of runtime.detailPaths.keys()) if (!detailPaths.has(key)) runtime.detailPaths.delete(key)
-    for (const key of runtime.detailVisiblePaths) if (!detailPaths.has(key)) runtime.detailVisiblePaths.delete(key)
     // The first row is seeded as an ORDINARY row. It used to be seeded at a
     // measured hero tier here, which made the first row and the hero share one
     // source-path key and one cache entry: whichever read finished last won, and
@@ -1159,7 +1174,7 @@ export function useLibraryArtwork(sources: readonly AudioFolderPlaylist[], detai
     runtime.shellRows = readArtworkRows(runtime)
     artworkStore.notifyAll()
     setRows(runtime.shellRows)
-  }, [sources, detail, detailScope, warmTrackId, openingTiles, artworkStore])
+  }, [descriptors, detail, detailScope, warmTrackId, openingTiles, artworkStore])
 
   useEffect(() => {
     const runtime = runtimeRef.current

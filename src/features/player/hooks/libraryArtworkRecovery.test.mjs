@@ -36,6 +36,8 @@ async function harness(options = {}) {
   const refs = []
   const states = []
   const stateSetters = []
+  const memos = []
+  let memoIndex = 0
   let stateIndex = 0
   let frameSequence = 0
   const frames = new Map()
@@ -43,7 +45,7 @@ async function harness(options = {}) {
   /** Latest hook return value, which exposes the detail panel's demand setters. */
   let api = null
 
-  const work = { admissions: 0, rowIdentities: 0 }
+  const work = { revisions: 0, admissions: 0, rowIdentities: 0 }
   const pathRequests = []
   const trackPixelRequests = []
   const coverPixelRequests = []
@@ -151,7 +153,14 @@ async function harness(options = {}) {
       }
     },
     useCallback: (callback) => callback,
-    useMemo: (factory) => factory(),
+    useMemo: (factory, deps) => {
+      const index = memoIndex++
+      const previous = memos[index]
+      if (!previous || !deps || deps.some((value, i) => !Object.is(value, previous.deps[i]))) {
+        memos[index] = { value: factory(), deps }
+      }
+      return memos[index].value
+    },
     requestAnimationFrame: (callback) => { const id = ++frameSequence; frames.set(id, callback); return id },
     cancelAnimationFrame: (id) => frames.delete(id),
     setTimeout: (callback, delay) => setTimeout(callback, delay),
@@ -310,6 +319,7 @@ async function harness(options = {}) {
     const artworkRevisions = new WeakMap()
     let nextArtworkRevision = 0
     const playlistArtworkRevision = (source) => {
+      window.work.revisions++
       const token = source.directoryPaths ?? source.tracks
       let revision = artworkRevisions.get(token)
       if (revision === undefined) { revision = ++nextArtworkRevision; artworkRevisions.set(token, revision) }
@@ -376,6 +386,7 @@ async function harness(options = {}) {
   const render = (visible = true, detail = null, warmTrackId) => {
     refIndex = 0
     effectIndex = 0
+    memoIndex = 0
     stateIndex = 0
     api = module.useLibraryArtwork(sources, detail, visible, warmTrackId, options.openingTiles)
     for (const effect of effects.splice(0)) effect()
@@ -553,6 +564,24 @@ async function harness(options = {}) {
 // ---------------------------------------------------------------------------
 // The 256 list lane
 // ---------------------------------------------------------------------------
+
+test('switching detail reuses the scan but selects the displayed playlist for shared tracks', async () => {
+  const h = await harness({ trackCount: 4 })
+  try {
+    const [album, other] = h.sources
+    other.tracks.push(album.tracks[0])
+    h.render()
+    const revisions = h.work.revisions
+    for (const detail of [album, other, album]) {
+      h.render(true, detail)
+      assert.equal(JSON.parse(h.rowKey())[0], 'folder\u0000' + detail.sourcePath)
+    }
+    assert.equal(h.work.revisions, revisions)
+    h.rescan()
+    h.render(true, h.sources[0])
+    assert(h.work.revisions > revisions)
+  } finally { h.unmount() }
+})
 
 test('whole-list readers get immutable snapshots while cards receive individual publications', async () => {
   const h = await harness({ trackCount: 4 })

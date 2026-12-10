@@ -377,7 +377,7 @@ async function harness(options = {}) {
     refIndex = 0
     effectIndex = 0
     stateIndex = 0
-    api = module.useLibraryArtwork(sources, detail, visible, warmTrackId)
+    api = module.useLibraryArtwork(sources, detail, visible, warmTrackId, options.openingTiles)
     for (const effect of effects.splice(0)) effect()
     return api
   }
@@ -603,6 +603,21 @@ test('a stable visible window drains without rebuilding demand for each cover', 
     t.diagnostic(`112 covers: ${admissions} demand builds, ${identities} row identities`)
     assert.equal(admissions, 1)
     assert(identities <= ids.length)
+  } finally { h.unmount() }
+})
+
+test('opening demand stops at the initial tiles and yields to a measured window', async () => {
+  const h = await harness({ trackCount: 100, openingTiles: 12 })
+  try {
+    const detail = h.sources[0]
+    const api = h.render(true, detail)
+    await h.flush()
+    const requested = () => new Set(h.pathRequests.map(row => row.input.sourcePath))
+    assert.deepEqual(requested(), new Set(detail.tracks.slice(0, 12).map(track => track.sourcePath)))
+    api.setVisibleTrackIds(detail.sourcePath, [detail.tracks[90].id])
+    await h.flush()
+    assert.equal(requested().size, 13)
+    assert(requested().has(detail.tracks[90].sourcePath))
   } finally { h.unmount() }
 })
 

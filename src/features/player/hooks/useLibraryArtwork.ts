@@ -244,7 +244,7 @@ async function dataUrlThumbnail(dataUrl: string, maxEdge: number): Promise<Playl
 
 // The library owns only cover I/O. Its independent client/window never changes
 // the active player's descriptors, metadata, artwork leases or playback queue.
-export function useLibraryArtwork(sources: readonly AudioFolderPlaylist[], detail: AudioFolderPlaylist | null, visible: boolean, warmTrackId?: string) {
+export function useLibraryArtwork(sources: readonly AudioFolderPlaylist[], detail: AudioFolderPlaylist | null, visible: boolean, warmTrackId?: string, openingTiles = 0) {
   const runtimeRef = useRef<Runtime | null>(null)
   const [rows, setRows] = useState<ReadonlyMap<string, ArtworkRow>>(EMPTY_ROWS)
   const [artworkStore] = useState(() => createPlaylistArtworkStore(() => undefined))
@@ -1119,6 +1119,17 @@ export function useLibraryArtwork(sources: readonly AudioFolderPlaylist[], detai
       runtime.detailAtScrollStart = false
       runtime.detailPaths.clear()
       runtime.detailVisiblePaths.clear()
+      // Let the first small batch run during navigation. The measured viewport
+      // replaces this demand and still owns all subsequent scrolling.
+      if (detail && openingTiles > 0 && !warmTrackId) {
+        runtime.detailAtScrollStart = true
+        for (const track of detail.tracks.slice(0, openingTiles)) {
+          if (!track.available) continue
+          const key = normalizeAudioSourcePath(track.sourcePath)
+          runtime.detailPaths.set(key, 256)
+          runtime.detailVisiblePaths.add(key)
+        }
+      }
     }
     if (runtime.detail?.tracks !== detail?.tracks) runtime.detailTracksById = undefined
     runtime.detail = detail
@@ -1148,7 +1159,7 @@ export function useLibraryArtwork(sources: readonly AudioFolderPlaylist[], detai
     runtime.shellRows = readArtworkRows(runtime)
     artworkStore.notifyAll()
     setRows(runtime.shellRows)
-  }, [sources, detail, detailScope, warmTrackId, artworkStore])
+  }, [sources, detail, detailScope, warmTrackId, openingTiles, artworkStore])
 
   useEffect(() => {
     const runtime = runtimeRef.current

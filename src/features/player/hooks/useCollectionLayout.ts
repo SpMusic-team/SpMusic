@@ -29,7 +29,7 @@ const PLAYLIST_TRACKPAD_IDLE_MS = 350
 const PLAYLIST_PINCH_MIN_DISTANCE = 24
 const PLAYLIST_PINCH_DISTANCE_RATIO = 0.12
 
-function readLayoutLevel(storageKey: string, count: number, fallback: number): number {
+export function readLayoutLevel(storageKey: string, count: number, fallback: number): number {
   try {
     const stored = window.localStorage.getItem(storageKey)
     if (stored === null || !/^(0|[1-9]\d*)$/.test(stored)) return fallback

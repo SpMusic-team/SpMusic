@@ -382,12 +382,22 @@ export function useLibraryArtwork(sources: readonly AudioFolderPlaylist[], detai
       }
       return changed
     }
-    const publish = () => {
-      trimCache()
+    let notificationFrame: number | undefined
+    const notifyRows = () => {
+      notificationFrame = undefined
+      if (runtime.mounted) artworkStore.notifyAll()
+    }
+    const publish = (batchVisible = false) => {
+      const evicted = trimCache()
       // Cards read individual cache entries through the store. Only materialize
       // the immutable whole-list snapshot when a reader actually needs it.
       runtime.rows = undefined
-      artworkStore.notifyAll()
+      if (batchVisible && !evicted) {
+        notificationFrame ??= requestAnimationFrame(notifyRows)
+      } else {
+        if (notificationFrame !== undefined) cancelAnimationFrame(notificationFrame)
+        notifyRows()
+      }
       const changed = (key: string) => runtime.shellRows.get(key) !== runtime.cache.get(key)?.row
       const first = runtime.detail?.tracks[0]
       if ((first && changed(normalizeAudioSourcePath(first.sourcePath))) || [...runtime.previews.values()].some(changed)) {
@@ -655,7 +665,7 @@ export function useLibraryArtwork(sources: readonly AudioFolderPlaylist[], detai
             // A forced recovery now waits for the DOM verdict on its replacement.
             // The epoch is spent either way; only its phase changes.
             if (forcePixels) runtime.recovery.published(key)
-            publish()
+            publish(runtime.detailAtScrollStart && runtime.detailVisiblePaths.has(key) && !forcePixels)
             // Publishing a row does not change the visible window or its pins.
             // The finally block releases this slot and pumps the current demand.
             if (runtime.heroDesiredEdge !== undefined) startHeroJob()
@@ -1021,6 +1031,7 @@ export function useLibraryArtwork(sources: readonly AudioFolderPlaylist[], detai
     const unsubscribeWidth = subscribeCoverOwnerWidth(runtime.pump)
     return () => {
       runtime.mounted = false
+      if (notificationFrame !== undefined) cancelAnimationFrame(notificationFrame)
       unsubscribeWidth()
       runtime.controller.abort()
       mutations.disconnect()

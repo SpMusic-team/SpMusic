@@ -156,6 +156,7 @@ const NO_HERO_ARTWORK: HeroArtworkSnapshot = {
  * lets collected owners be released with it.
  */
 type PublishedArtworkWindow = {
+  atScrollStart: boolean
   owner: number
   heroEdge: number
   coverCssPixels: number
@@ -534,6 +535,7 @@ export function PlaylistPanel({
   const [artworkWindowIds, setArtworkWindowIds] = useState<ReadonlySet<string>>(
     () => new Set(tracks.filter((track) => track.coverThumbnail).map((track) => track.id)),
   )
+  const [atArtworkStart, setAtArtworkStart] = useState(true)
   const [artworkWindowRevision, setArtworkWindowRevision] = useState(0)
   // The failure state stays out of reach on purpose: the pipeline reports
   // nothing when artwork is dropped (see the note on PlaylistCardCoverState), and
@@ -971,18 +973,21 @@ export function PlaylistPanel({
       const dpr = window.devicePixelRatio || 1
       // A new owner or hero tier must receive the window even when the card IDs match.
       const heroEdge = heroTier ?? 0
+      const atScrollStart = panel.scrollTop <= 0
       const published = publishedArtworkRef.current
-      if (published && published.owner === artworkOwnerId && published.heroEdge === heroEdge
+      if (published && published.atScrollStart === atScrollStart && published.owner === artworkOwnerId && published.heroEdge === heroEdge
         && published.coverCssPixels === coverCssPixels && published.dpr === dpr
         && sameTrackOrder(visibleTrackIds, published.visibleIds) && sameTrackOrder(orderedIds, published.orderedIds)) return
+      if (published?.atScrollStart !== atScrollStart) setAtArtworkStart(atScrollStart)
       const previousWindow = artworkWindowIdsRef.current
       const windowChanged = nextWindow.size !== previousWindow.size || orderedIds.some(id => !previousWindow.has(id))
-      publishedArtworkRef.current = { owner: artworkOwnerId, heroEdge, coverCssPixels, dpr, visibleIds: visibleTrackIds, orderedIds }
+      publishedArtworkRef.current = { atScrollStart, owner: artworkOwnerId, heroEdge, coverCssPixels, dpr, visibleIds: visibleTrackIds, orderedIds }
       if (windowChanged) {
         artworkWindowIdsRef.current = nextWindow
         setArtworkWindowIds(nextWindow)
       }
       onVisibleTrackIdsChange(orderedIds, true, true, {
+        atScrollStart,
         visibleIds: visibleTrackIds,
         prefetchIds: prefetchTrackIds,
         heldIds: [...heldIds],
@@ -1127,6 +1132,9 @@ export function PlaylistPanel({
   }, [firstTrack?.coverImageFallback])
   const showExtendedMetadata = layout.flow !== 'tile'
   const { windows, spacerHeight } = tileWindow
+  // Present the initial batch together with the panel entry, without queuing a
+  // separate opacity animation for every decoded tile in the densest grid.
+  const immediateTileCovers = atArtworkStart && tileWindow.bounded && layout.level === 2
   const renderCard = useCallback((track: PlaylistTrackItemViewModel, index: number) => (
     <PlaylistCard
       key={track.id}
@@ -1355,7 +1363,7 @@ export function PlaylistPanel({
             data-layout-level={layout.level}
             data-layout-flow={layout.flow}
             data-layout-columns={layout.columns}
-            data-cover-motion={appearanceMotion.disabled ? 'off' : undefined}
+            data-cover-motion={appearanceMotion.disabled || immediateTileCovers ? 'off' : undefined}
             style={{ ...layout.style, touchAction: 'pan-y' }}
           >
             {tileWindowEnabled ? <div className="playlist-tile-measure" aria-hidden="true" inert>

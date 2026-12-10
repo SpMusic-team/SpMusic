@@ -6,7 +6,7 @@ status: "active"
 owner_agent: "lead"
 version_scope: "project"
 created: "2026-11-20"
-updated: "2026-11-27"
+updated: "2026-12-10"
 source_documents:
   - "docs/README.md"
 ---
@@ -68,6 +68,7 @@ source_documents:
 
 ## opt-0018 系列
 
+- [OPT-0018 歌单封面首访与拖动内存收尾](./opt-0018-cover-closeout-2026-12-10.md) · `TEST-OPT-0018-COVER-CLOSEOUT-2026-12-10` · done
 - [OPT-0018 v2 收尾验收与封面加载性能实验方案](./opt-0018-v2-closeout-and-performance-plan.md) · `TEST-OPT-0018-V2-CLOSEOUT-PERFORMANCE` · draft
 - [OPT-0018 阶段拆分（修订版，候选 3847bcc）](./opt-0018-stage-analysis-2026-11-08.md) · `TEST-OPT-0018-STAGE-ANALYSIS-2026-11-08` · done
 - [OPT-0018 自适应封面并发正式对照](./opt-0018-r1-formal-ab-2026-11-10.md) · `TEST-OPT-0018-R1-FORMAL-AB-2026-11-10` · in-review

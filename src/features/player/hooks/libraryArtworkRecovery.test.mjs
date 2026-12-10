@@ -36,6 +36,8 @@ async function harness(options = {}) {
   const refs = []
   const states = []
   const stateSetters = []
+  const memos = []
+  let memoIndex = 0
   let stateIndex = 0
   let frameSequence = 0
   const frames = new Map()
@@ -43,7 +45,7 @@ async function harness(options = {}) {
   /** Latest hook return value, which exposes the detail panel's demand setters. */
   let api = null
 
-  const work = { admissions: 0, rowIdentities: 0 }
+  const work = { revisions: 0, admissions: 0, rowIdentities: 0 }
   const pathRequests = []
   const trackPixelRequests = []
   const coverPixelRequests = []
@@ -121,6 +123,7 @@ async function harness(options = {}) {
 
   globalThis.__libraryArtworkTest = {
     admitLibraryArtwork,
+    ownerWidth: options.ownerWidth ?? 2,
     work,
   // Deterministic hero tier for these recovery tests: they assert that a failure is retried
   // at the SAME edge, which must hold at any tier.
@@ -151,7 +154,14 @@ async function harness(options = {}) {
       }
     },
     useCallback: (callback) => callback,
-    useMemo: (factory) => factory(),
+    useMemo: (factory, deps) => {
+      const index = memoIndex++
+      const previous = memos[index]
+      if (!previous || !deps || deps.some((value, i) => !Object.is(value, previous.deps[i]))) {
+        memos[index] = { value: factory(), deps }
+      }
+      return memos[index].value
+    },
     requestAnimationFrame: (callback) => { const id = ++frameSequence; frames.set(id, callback); return id },
     cancelAnimationFrame: (id) => frames.delete(id),
     setTimeout: (callback, delay) => setTimeout(callback, delay),
@@ -185,8 +195,9 @@ async function harness(options = {}) {
       if (configuredPixel === 'missing') return Promise.resolve(null)
       return Promise.resolve({ width: input.maxEdge, height: input.maxEdge, stride: input.maxEdge * 4, pixels: new Uint8ClampedArray(input.maxEdge * input.maxEdge * 4) })
     },
-    attemptTrackThumbnailPath: async (input) => {
+    attemptTrackThumbnailPath: async (input, attemptOptions) => {
       pathRequests.push({ kind: 'track', input })
+      if (options.beforeTrackDecode) await options.beforeTrackDecode(input, attemptOptions)
       if (pathOutcomeFor(input.maxEdge) === 'ready') {
         return { status: 'ready', image: { src: `asset://localhost/cache/track-${pathRequests.length}.jpg`, width: 256, height: 256, encodedBytes: 12 }, attemptId: `attempt-${pathRequests.length}` }
       }
@@ -295,7 +306,7 @@ async function harness(options = {}) {
         return globalThis.JSON.stringify(value)
       },
     }
-    const coverOwnerAdmissionWidth = () => 2
+    const coverOwnerAdmissionWidth = () => window.ownerWidth
     const subscribeCoverOwnerWidth = () => () => {}
     const createImageBitmap = () => globalThis.__libraryArtworkTest.createImageBitmap()
     const fetch = (...args) => globalThis.__libraryArtworkTest.fetch(...args)
@@ -309,6 +320,7 @@ async function harness(options = {}) {
     const artworkRevisions = new WeakMap()
     let nextArtworkRevision = 0
     const playlistArtworkRevision = (source) => {
+      window.work.revisions++
       const token = source.directoryPaths ?? source.tracks
       let revision = artworkRevisions.get(token)
       if (revision === undefined) { revision = ++nextArtworkRevision; artworkRevisions.set(token, revision) }
@@ -375,8 +387,9 @@ async function harness(options = {}) {
   const render = (visible = true, detail = null, warmTrackId) => {
     refIndex = 0
     effectIndex = 0
+    memoIndex = 0
     stateIndex = 0
-    api = module.useLibraryArtwork(sources, detail, visible, warmTrackId)
+    api = module.useLibraryArtwork(sources, detail, visible, warmTrackId, options.openingTiles)
     for (const effect of effects.splice(0)) effect()
     return api
   }
@@ -553,6 +566,24 @@ async function harness(options = {}) {
 // The 256 list lane
 // ---------------------------------------------------------------------------
 
+test('switching detail reuses the scan but selects the displayed playlist for shared tracks', async () => {
+  const h = await harness({ trackCount: 4 })
+  try {
+    const [album, other] = h.sources
+    other.tracks.push(album.tracks[0])
+    h.render()
+    const revisions = h.work.revisions
+    for (const detail of [album, other, album]) {
+      h.render(true, detail)
+      assert.equal(JSON.parse(h.rowKey())[0], 'folder\u0000' + detail.sourcePath)
+    }
+    assert.equal(h.work.revisions, revisions)
+    h.rescan()
+    h.render(true, h.sources[0])
+    assert(h.work.revisions > revisions)
+  } finally { h.unmount() }
+})
+
 test('whole-list readers get immutable snapshots while cards receive individual publications', async () => {
   const h = await harness({ trackCount: 4 })
   try {
@@ -604,6 +635,81 @@ test('a stable visible window drains without rebuilding demand for each cover', 
     assert(identities <= ids.length)
   } finally { h.unmount() }
 })
+
+test('opening demand stops at the initial tiles and yields to a measured window', async () => {
+  const h = await harness({ trackCount: 100, openingTiles: 12 })
+  try {
+    const detail = h.sources[0]
+    const api = h.render(true, detail)
+    await h.flush()
+    const requested = () => new Set(h.pathRequests.map(row => row.input.sourcePath))
+    assert.deepEqual(requested(), new Set(detail.tracks.slice(0, 12).map(track => track.sourcePath)))
+    api.setVisibleTrackIds(detail.sourcePath, [detail.tracks[90].id])
+    await h.flush()
+    assert.equal(requested().size, 13)
+    assert(requested().has(detail.tracks[90].sourcePath))
+  } finally { h.unmount() }
+})
+
+test('a delayed frame does not hold a full batch of visible covers', async () => {
+  const h = await harness({ trackCount: 32 })
+  try {
+    const detail = h.sources[0]
+    const api = h.render(true, detail)
+    await h.flush()
+    const ids = detail.tracks.map(track => track.id)
+    const { store, keyByTrackId } = api.artworkSource
+    const updates = []
+    const unsubscribe = ids.map(id => store.subscribe(keyByTrackId.get(id), () => updates.push(id)))
+    api.setVisibleTrackIds(detail.sourcePath, ids, false, true, { atScrollStart: true, visibleIds: ids })
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(updates.length, 24)
+    await h.flush()
+    assert.deepEqual(new Set(updates), new Set(ids.slice(1)))
+    assert.equal(updates.length, ids.length - 1)
+    for (const stop of unsubscribe) stop()
+  } finally { h.unmount() }
+})
+
+async function checkVisibleOverlap(ownerWidth) {
+  const limit = ownerWidth + 2
+  const waiting = []
+  const h = await harness({ ownerWidth, trackCount: 20, beforeTrackDecode: (input, options) => {
+    if (input.sourcePath.endsWith('/0.flac')) return
+    return new Promise(resolve => waiting.push({ options, resolve, path: input.sourcePath }))
+  } })
+  try {
+    const detail = h.sources[0]
+    const api = h.render(true, detail)
+    await h.flush()
+    const ids = detail.tracks.map(track => track.id)
+    api.setVisibleTrackIds(detail.sourcePath, ids, false, true, {
+      atScrollStart: true, visibleIds: ids.slice(0, 16), prefetchIds: ids.slice(16),
+    })
+    await h.flush()
+    assert.equal(waiting.length, ownerWidth)
+    for (let i = 0; i < limit; i++) {
+      waiting[i].options.onPredecodeStart()
+      await h.flush()
+    }
+    assert.equal(waiting.length, limit, 'at most two returned paths may overlap native reads')
+    assert(waiting.every(item => item.options.priority === 1))
+    api.setVisibleTrackIds(detail.sourcePath, ids, false, true, { atScrollStart: false, visibleIds: ids })
+    for (const item of waiting.slice(ownerWidth)) item.resolve()
+    await h.flush()
+    assert.equal(waiting.length, limit, 'scrolling restores the original width while earlier decodes drain')
+    h.unmount()
+    for (const item of waiting) item.resolve()
+    await h.flush()
+    assert.equal(waiting.length, limit, 'leaving the detail cannot admit more work')
+  } finally {
+    for (const item of waiting) item.resolve()
+  }
+}
+
+for (const width of [1, 2, 4, 6]) {
+  test('visible decode overlap stays bounded and excludes prefetch at width ' + width, () => checkVisibleOverlap(width))
+}
 
 test('shrinking a dense window keeps the pinned and requested rows during batch eviction', async () => {
   const h = await harness({ trackCount: 112 })

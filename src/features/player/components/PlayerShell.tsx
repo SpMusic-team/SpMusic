@@ -24,6 +24,8 @@ import { PlayerSurface } from '@/features/player/components/PlayerSurface'
 import { playlistScope, useAudioPlayer } from '@/features/player/hooks/useAudioPlayer'
 import { usePlaylistLibraryDurations } from '@/features/player/hooks/usePlaylistDuration'
 import { usePlaylistMemoryTarget } from '@/features/player/hooks/usePlaylistMemoryTarget'
+import { readLayoutLevel } from '@/features/player/hooks/useCollectionLayout'
+import { PLAYLIST_LAYOUT_STORAGE_KEY, PLAYLIST_SONG_LAYOUTS, defaultPlaylistSongLevel } from '@/features/player/model/playlistSongLayouts'
 import { useLibraryArtwork } from '@/features/player/hooks/useLibraryArtwork'
 import { playlistDisplayName } from '@/features/player/model/audioTrackModel'
 import { formatPlaylistDurationLabel } from '@/features/player/model/playlistDuration'
@@ -167,9 +169,15 @@ export function PlayerShell() {
   const playbackSourcePlaylist = librarySources.find((item) => playlistScope(item) === player.playbackSourceScope)
   const warmSource = !isPlaylistOpen && player.startupRestoreReady && (player.playbackQueueKind !== 'streams' && player.playbackQueueKind !== 'all-songs' && player.playbackQueueKind !== 'recent-played' && player.playbackQueueKind !== 'recent-added' && player.playbackQueueKind !== 'long-tracks' && player.playbackQueueKind !== 'lowest-rated' && player.playbackQueueKind !== 'highest-rated' && player.playbackQueueKind !== 'most-played')
     && player.playbackSourceScope !== player.activePlaylistScope ? playbackSourcePlaylist ?? null : null
+  const openingTiles = useMemo(() => {
+    if (!isPlaylistOpen || libraryRoute.view !== 'tracks' || isBrowsingActive || playlistEntryPosition.target !== 'top') return 0
+    const level = readLayoutLevel(PLAYLIST_LAYOUT_STORAGE_KEY, PLAYLIST_SONG_LAYOUTS.length, defaultPlaylistSongLevel())
+    // Match the three rows of placeholders shown while the playlist metadata loads.
+    return level === 2 ? PLAYLIST_SONG_LAYOUTS[level]!.columns * 3 : 0
+  }, [isPlaylistOpen, libraryRoute.view, isBrowsingActive, playlistEntryPosition])
   const { rows: libraryArtwork, artworkSource: libraryArtworkSource, setVisibleTrackIds: setLibraryVisibleTrackIds, retainSourcePaths: retainLibrarySourcePaths } = useLibraryArtwork(librarySources,
     isPlaylistOpen && libraryRoute.view === 'tracks' && !isBrowsingActive ? browsedPlaylist ?? null : warmSource,
-    isPlaylistOpen || Boolean(warmSource), warmSource ? player.track?.id : undefined)
+    isPlaylistOpen || Boolean(warmSource), warmSource ? player.track?.id : undefined, openingTiles)
   const artworkDetailPath = browsedPlaylist?.sourcePath
   const handleLibraryVisibleTrackIds = useCallback((trackIds: readonly string[], keepPersistentArtwork?: boolean, showArtwork?: boolean, demand?: PlaylistArtworkDemand) => {
     if (artworkDetailPath) setLibraryVisibleTrackIds(artworkDetailPath, trackIds, keepPersistentArtwork, showArtwork, demand)

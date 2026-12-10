@@ -123,6 +123,7 @@ async function harness(options = {}) {
 
   globalThis.__libraryArtworkTest = {
     admitLibraryArtwork,
+    ownerWidth: options.ownerWidth ?? 2,
     work,
   // Deterministic hero tier for these recovery tests: they assert that a failure is retried
   // at the SAME edge, which must hold at any tier.
@@ -305,7 +306,7 @@ async function harness(options = {}) {
         return globalThis.JSON.stringify(value)
       },
     }
-    const coverOwnerAdmissionWidth = () => 2
+    const coverOwnerAdmissionWidth = () => window.ownerWidth
     const subscribeCoverOwnerWidth = () => () => {}
     const createImageBitmap = () => globalThis.__libraryArtworkTest.createImageBitmap()
     const fetch = (...args) => globalThis.__libraryArtworkTest.fetch(...args)
@@ -670,9 +671,10 @@ test('a delayed frame does not hold a full batch of visible covers', async () =>
   } finally { h.unmount() }
 })
 
-test('visible path reads overlap at most two pending decodes and keep prefetch behind them', async () => {
+async function checkVisibleOverlap(ownerWidth) {
+  const limit = ownerWidth + 2
   const waiting = []
-  const h = await harness({ trackCount: 10, beforeTrackDecode: (input, options) => {
+  const h = await harness({ ownerWidth, trackCount: 20, beforeTrackDecode: (input, options) => {
     if (input.sourcePath.endsWith('/0.flac')) return
     return new Promise(resolve => waiting.push({ options, resolve, path: input.sourcePath }))
   } })
@@ -682,29 +684,32 @@ test('visible path reads overlap at most two pending decodes and keep prefetch b
     await h.flush()
     const ids = detail.tracks.map(track => track.id)
     api.setVisibleTrackIds(detail.sourcePath, ids, false, true, {
-      atScrollStart: true, visibleIds: ids.slice(0, 7), prefetchIds: ids.slice(7),
+      atScrollStart: true, visibleIds: ids.slice(0, 16), prefetchIds: ids.slice(16),
     })
     await h.flush()
-    assert.equal(waiting.length, 2)
-    for (let i = 0; i < 4; i++) {
+    assert.equal(waiting.length, ownerWidth)
+    for (let i = 0; i < limit; i++) {
       waiting[i].options.onPredecodeStart()
       await h.flush()
     }
-    assert.equal(waiting.length, 4, 'two native slots plus at most two overlapping decodes')
+    assert.equal(waiting.length, limit, 'at most two returned paths may overlap native reads')
     assert(waiting.every(item => item.options.priority === 1))
     api.setVisibleTrackIds(detail.sourcePath, ids, false, true, { atScrollStart: false, visibleIds: ids })
-    waiting[0].resolve()
-    waiting[1].resolve()
+    for (const item of waiting.slice(ownerWidth)) item.resolve()
     await h.flush()
-    assert.equal(waiting.length, 4, 'scrolling restores the original width while earlier decodes drain')
+    assert.equal(waiting.length, limit, 'scrolling restores the original width while earlier decodes drain')
     h.unmount()
     for (const item of waiting) item.resolve()
     await h.flush()
-    assert.equal(waiting.length, 4, 'leaving the detail cannot admit more work')
+    assert.equal(waiting.length, limit, 'leaving the detail cannot admit more work')
   } finally {
     for (const item of waiting) item.resolve()
   }
-})
+}
+
+for (const width of [1, 2, 4, 6]) {
+  test('visible decode overlap stays bounded and excludes prefetch at width ' + width, () => checkVisibleOverlap(width))
+}
 
 test('shrinking a dense window keeps the pinned and requested rows during batch eviction', async () => {
   const h = await harness({ trackCount: 112 })

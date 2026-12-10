@@ -185,8 +185,9 @@ async function harness(options = {}) {
       if (configuredPixel === 'missing') return Promise.resolve(null)
       return Promise.resolve({ width: input.maxEdge, height: input.maxEdge, stride: input.maxEdge * 4, pixels: new Uint8ClampedArray(input.maxEdge * input.maxEdge * 4) })
     },
-    attemptTrackThumbnailPath: async (input) => {
+    attemptTrackThumbnailPath: async (input, attemptOptions) => {
       pathRequests.push({ kind: 'track', input })
+      if (options.beforeTrackDecode) await options.beforeTrackDecode(input, attemptOptions)
       if (pathOutcomeFor(input.maxEdge) === 'ready') {
         return { status: 'ready', image: { src: `asset://localhost/cache/track-${pathRequests.length}.jpg`, width: 256, height: 256, encodedBytes: 12 }, attemptId: `attempt-${pathRequests.length}` }
       }
@@ -603,6 +604,42 @@ test('a stable visible window drains without rebuilding demand for each cover', 
     assert.equal(admissions, 1)
     assert(identities <= ids.length)
   } finally { h.unmount() }
+})
+
+test('visible path reads overlap at most two pending decodes and keep prefetch behind them', async () => {
+  const waiting = []
+  const h = await harness({ trackCount: 10, beforeTrackDecode: (input, options) => {
+    if (input.sourcePath.endsWith('/0.flac')) return
+    return new Promise(resolve => waiting.push({ options, resolve, path: input.sourcePath }))
+  } })
+  try {
+    const detail = h.sources[0]
+    const api = h.render(true, detail)
+    await h.flush()
+    const ids = detail.tracks.map(track => track.id)
+    api.setVisibleTrackIds(detail.sourcePath, ids, false, true, {
+      atScrollStart: true, visibleIds: ids.slice(0, 7), prefetchIds: ids.slice(7),
+    })
+    await h.flush()
+    assert.equal(waiting.length, 2)
+    for (let i = 0; i < 4; i++) {
+      waiting[i].options.onPredecodeStart()
+      await h.flush()
+    }
+    assert.equal(waiting.length, 4, 'two native slots plus at most two overlapping decodes')
+    assert(waiting.every(item => item.options.priority === 1))
+    api.setVisibleTrackIds(detail.sourcePath, ids, false, true, { atScrollStart: false, visibleIds: ids })
+    waiting[0].resolve()
+    waiting[1].resolve()
+    await h.flush()
+    assert.equal(waiting.length, 4, 'scrolling restores the original width while earlier decodes drain')
+    h.unmount()
+    for (const item of waiting) item.resolve()
+    await h.flush()
+    assert.equal(waiting.length, 4, 'leaving the detail cannot admit more work')
+  } finally {
+    for (const item of waiting) item.resolve()
+  }
 })
 
 test('shrinking a dense window keeps the pinned and requested rows during batch eviction', async () => {

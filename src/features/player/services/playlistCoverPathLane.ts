@@ -192,6 +192,8 @@ export function notePathLanePresentationFailure(attemptId: string): void {
  * parameter documented as negative, which is what broke the previous attempt.
  */
 export type AttemptOptions = {
+  /** Called after a valid path has released its native slot and is ready for WebView decoding. */
+  onPredecodeStart?: () => void
   priority: PlaylistCoverPriority
   signal?: AbortSignal
   /** `true` while the requesting row/job is still valid and may publish. */
@@ -372,6 +374,7 @@ export async function runPreparedPathAttempt(
     return { status: 'fallback', reason: 'prepare' }
   }
 
+  options.onPredecodeStart?.()
   const predecode = await predecodeCoverImage(image, options)
   if (predecode.status === 'aborted' || abandoned(options)) return { status: 'dropped' }
   if (predecode.status === 'failed') {

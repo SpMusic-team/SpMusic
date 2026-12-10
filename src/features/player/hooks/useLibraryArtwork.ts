@@ -121,6 +121,7 @@ type Runtime = {
   detail: AudioFolderPlaylist | null
   detailTracksById: Map<string, AudioFolderTrackRef> | undefined
   detailPaths: Map<string, PlaylistCoverEdge>
+  detailAtScrollStart: boolean
   detailVisiblePaths: Set<string>
   cache: Map<string, CacheEntry>
   pendingReplacements: Map<string, { key: string; previous: CacheEntry; older: CacheEntry[] }>
@@ -308,7 +309,7 @@ export function useLibraryArtwork(sources: readonly AudioFolderPlaylist[], detai
       mounted: true, visible: false, controller: new AbortController(), revision: 0, sessionGeneration: nextCoverSessionGeneration(),
       descriptors: new Map(), previews: new Map(), desired: new Map(),
       pinned: new Set(), consumerPins: new Map(), rows: EMPTY_ROWS, shellRows: EMPTY_ROWS,
-      detail: null, detailTracksById: undefined, detailPaths: new Map(), detailVisiblePaths: new Set(), cache: new Map(), pendingReplacements: new Map(), failedUpgrades: new Set(),
+      detail: null, detailTracksById: undefined, detailPaths: new Map(), detailAtScrollStart: false, detailVisiblePaths: new Set(), cache: new Map(), pendingReplacements: new Map(), failedUpgrades: new Set(),
       detailScope: undefined,
       hero: {}, heroDesiredEdge: undefined, heroGeneration: 0, heroActive: false, heroPendingReplacements: new Map(), clearHero: () => {},
       recovery: createCoverRecoveryLedger(), recoveryEdge: new Map(), transientFailures: new Map(), publishSequences: new Map(), queued: new Set(), active: 0,
@@ -444,16 +445,20 @@ export function useLibraryArtwork(sources: readonly AudioFolderPlaylist[], detai
       for (const oldSource of oldSources) releasePlaylistCoverUrl(oldSource)
     }
     let backgroundActive = 0
+    let visiblePathsReturned = 0
     runtime.pump = () => {
       if (!runtime.mounted || !runtime.visible) return
       const width = coverOwnerAdmissionWidth()
-      if (runtime.active >= width) return
+      // At most two visible rows can overlap WebView decode with the next native reads.
+      const ownerLimit = width + (runtime.detailAtScrollStart ? Math.min(2, visiblePathsReturned) : 0)
+      if (runtime.active >= ownerLimit) return
       const previewPaths = new Set(runtime.previews.values())
       const priorityFor = (key: string) => previewPaths.has(key) ? 0 : runtime.detailVisiblePaths.has(key) ? 1 : 2
       const findNext = (allowBackground: boolean) => {
         for (const candidate of runtime.desired) {
           const [key, edge] = candidate
           if (!allowBackground && priorityFor(key) === 2) continue
+          if (runtime.active >= width && !runtime.detailVisiblePaths.has(key)) continue
           const descriptor = runtime.descriptors.get(key)
           const entry = runtime.cache.get(key)
           if (!descriptor?.available || runtime.queued.has(key)) continue
@@ -477,8 +482,8 @@ export function useLibraryArtwork(sources: readonly AudioFolderPlaylist[], detai
           if (entry.artworkRevision !== descriptor.artworkRevision && !runtime.failedUpgrades.has(key)) return candidate
         }
       }
-      while (runtime.active < width) {
-        const allowBackground = backgroundActive < Math.max(1, Math.min(2, width - 1))
+      while (runtime.active < ownerLimit) {
+        const allowBackground = runtime.active < width && backgroundActive < Math.max(1, Math.min(2, width - 1))
         const next = findNext(allowBackground)
         if (!next) break
         const [key, edge] = next
@@ -499,6 +504,7 @@ export function useLibraryArtwork(sources: readonly AudioFolderPlaylist[], detai
         runtime.active += 1
         if (background) backgroundActive += 1
         void (async () => {
+          let pathReturned = false
           let thumbnail: PlaylistCoverImage | undefined
           try {
             const generation = await ready
@@ -516,7 +522,15 @@ export function useLibraryArtwork(sources: readonly AudioFolderPlaylist[], detai
                 : runtime.detailVisiblePaths.has(key) ? 1 : 2
               // `current` is the positive predicate: it is `true` while this
               // descriptor/window may still publish.
-              const attemptOptions: AttemptOptions = { priority, signal: runtime.controller.signal, isCurrent: current }
+              const attemptOptions: AttemptOptions = {
+                priority, signal: runtime.controller.signal, isCurrent: current,
+                onPredecodeStart: () => {
+                  if (!runtime.detailAtScrollStart || !runtime.detailVisiblePaths.has(key)) return
+                  pathReturned = true
+                  visiblePathsReturned += 1
+                  runtime.pump()
+                },
+              }
               if (forcePixels) {
                 // Recovery for a first publish that failed in the DOM: the path lane
                 // produced exactly the URL the element could not display, so it is
@@ -663,6 +677,7 @@ export function useLibraryArtwork(sources: readonly AudioFolderPlaylist[], detai
           } finally {
             if (thumbnail) releasePlaylistCoverUrl(thumbnail.src)
             runtime.queued.delete(key)
+            if (pathReturned) visiblePathsReturned -= 1
             runtime.active -= 1
             if (background) backgroundActive -= 1
             runtime.pump()
@@ -1090,6 +1105,7 @@ export function useLibraryArtwork(sources: readonly AudioFolderPlaylist[], detai
       }
     }
     if (runtime.detail?.sourcePath !== detail?.sourcePath) {
+      runtime.detailAtScrollStart = false
       runtime.detailPaths.clear()
       runtime.detailVisiblePaths.clear()
     }
@@ -1184,6 +1200,7 @@ export function useLibraryArtwork(sources: readonly AudioFolderPlaylist[], detai
     // caller does not measure (plan R5).
     runtime.heroDesiredEdge = keepPersistentArtwork ? wantedHeroEdge(demand) : undefined
     runtime.detailPaths = paths
+    runtime.detailAtScrollStart = showArtwork && demand?.atScrollStart === true
     runtime.detailVisiblePaths = visiblePaths
     runtime.refresh()
   }, [])

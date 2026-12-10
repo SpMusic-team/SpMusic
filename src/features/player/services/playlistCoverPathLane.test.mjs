@@ -164,6 +164,22 @@ test('a settled attempt publishes when isCurrent reports the row is still valid'
   assert.equal(h.module.pathLaneAvailable(), true)
 })
 
+test('only a validated path frees a native slot before WebView decode finishes', async () => {
+  const h = await harness()
+  let returned = 0
+  const options = h.options({ onPredecodeStart: () => { returned += 1 } })
+  await h.module.runPreparedPathAttempt(h.call(null), options)
+  assert.equal(returned, 0)
+  const result = h.module.runPreparedPathAttempt(h.call(h.reference), options)
+  await h.driveDecode(image => {
+    assert.equal(returned, 1)
+    assert.equal(h.decoded.length, 0)
+    image.decode()
+  })
+  assert.equal((await result).status, 'ready')
+  assert.equal(returned, 1)
+})
+
 test('a superseded attempt is dropped at the command boundary without falling back', async () => {
   const h = await harness()
   const outcome = await h.module.runPreparedPathAttempt(

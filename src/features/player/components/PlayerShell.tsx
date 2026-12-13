@@ -75,6 +75,11 @@ function useStablePlaylistTrackRows(input: PlaylistTrackItemViewModel[]): Playli
   return snapshot.rows
 }
 
+function initialTileCount() {
+  const level = readLayoutLevel(PLAYLIST_LAYOUT_STORAGE_KEY, PLAYLIST_SONG_LAYOUTS.length, defaultPlaylistSongLevel())
+  return level === 2 ? PLAYLIST_SONG_LAYOUTS[level]!.columns * 6 : 0
+}
+
 export function PlayerShell() {
   const [streamShuffleSeed] = useState(() => Math.random())
   const [streamSort, setStreamSort] = useState<StreamSort>(() => {
@@ -171,11 +176,9 @@ export function PlayerShell() {
     && player.playbackSourceScope !== player.activePlaylistScope ? playbackSourcePlaylist ?? null : null
   const openingTiles = useMemo(() => {
     if (!isPlaylistOpen || libraryRoute.view !== 'tracks' || isBrowsingActive || playlistEntryPosition.target !== 'top') return 0
-    const level = readLayoutLevel(PLAYLIST_LAYOUT_STORAGE_KEY, PLAYLIST_SONG_LAYOUTS.length, defaultPlaylistSongLevel())
-    // Match the three rows of placeholders shown while the playlist metadata loads.
-    return level === 2 ? PLAYLIST_SONG_LAYOUTS[level]!.columns * 3 : 0
+    return initialTileCount()
   }, [isPlaylistOpen, libraryRoute.view, isBrowsingActive, playlistEntryPosition])
-  const { rows: libraryArtwork, artworkSource: libraryArtworkSource, setVisibleTrackIds: setLibraryVisibleTrackIds, retainSourcePaths: retainLibrarySourcePaths } = useLibraryArtwork(librarySources,
+  const { rows: libraryArtwork, artworkSource: libraryArtworkSource, setVisibleTrackIds: setLibraryVisibleTrackIds, retainSourcePaths: retainLibrarySourcePaths, prepareOpening } = useLibraryArtwork(librarySources,
     isPlaylistOpen && libraryRoute.view === 'tracks' && !isBrowsingActive ? browsedPlaylist ?? null : warmSource,
     isPlaylistOpen || Boolean(warmSource), warmSource ? player.track?.id : undefined, openingTiles)
   const artworkDetailPath = browsedPlaylist?.sourcePath
@@ -201,6 +204,10 @@ export function PlayerShell() {
   const openLibrary = () => selectLibraryCategory('playlists')
   const openLibraryOverview = () => { setPlaylistArtworkSettled(false); setIsPlaylistOpen(true); setLibraryRoute({ view: 'overview' }) }
   const browsePlaylist = (scope: string) => {
+    const target = librarySources.find(item => playlistScope(item) === scope)
+    if (target && (target.sourceKind === 'folder' || scope !== player.activePlaylistScope)) {
+      prepareOpening(target, initialTileCount())
+    }
     setPlaylistArtworkSettled(false)
     // Start the read-only tag pass in the same commit as the navigation, so the
     // detail page's first frame is already a loading state, never placeholder text.

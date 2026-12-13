@@ -384,6 +384,9 @@ export type PlayerPlaylistViewModel = PlaylistAddCallbacks & {
 
 export type PlaylistArtworkDemand = {
   atScrollStart?: boolean
+  scrollingFast?: boolean
+  sweepIds?: readonly string[]
+  scrollDirection?: -1 | 0 | 1
   visibleIds: readonly string[]
   prefetchIds: readonly string[]
   heldIds: readonly string[]

@@ -47,6 +47,7 @@ type PlaylistCardProps = {
   showReorderHandle?: boolean
   selected: boolean
   artworkVisible: boolean
+  denseTile?: boolean
   showExtendedMetadata: boolean
   showAudioFormatOnly?: boolean
   contentVisible: boolean
@@ -114,6 +115,7 @@ export const PlaylistCard = memo(function PlaylistCard({
   showReorderHandle = true,
   selected,
   artworkVisible,
+  denseTile,
   showExtendedMetadata,
   showAudioFormatOnly,
   contentVisible,
@@ -183,6 +185,13 @@ export const PlaylistCard = memo(function PlaylistCard({
           : track.hasLocalArtwork === false ? 'empty' : 'idle'
     : 'idle'
 
+  // Keep the button's text and cover box mounted when a thumbnail arrives.
+  // Only the image owns per-track reveal and error state.
+  const plainTile = denseTile && contentVisible && !selectMode && !unavailable
+    && !track.stream && !queued && rating === undefined && playCount === undefined
+    && (coverState === 'idle' || coverState === 'loading'
+      || (track.coverThumbnail && !coverUrl && !showExtendedMetadata && !showAudioFormatOnly && positionMs === undefined))
+
   return (
     <button
       type="button"
@@ -209,7 +218,15 @@ export const PlaylistCard = memo(function PlaylistCard({
       onPointerDown={longPress.onPointerDown}
       onContextMenu={longPress.onContextMenu}
     >
-      {contentVisible ? <PlaylistCardContent queued={queued} rating={rating} ratingMode={ratingMode} playCount={playCount} track={track} positionMs={positionMs} songKey={songKey} coverUrl={coverUrl} coverPresentation={coverPresentation} artworkVisible={artworkVisible}
+      {plainTile ? <>
+        <span className="playlist-card-cover" aria-hidden="true">
+          {track.coverThumbnail && <PlaylistCoverImage key={track.id} className="playlist-card-cover-image"
+            image={track.coverThumbnail} reveal presentation={track.coverPresentation} />}
+        </span>
+        <span className="playlist-card-title">{title}</span>
+        {track.artist?.trim() ? <span className="playlist-card-artist">{track.artist.trim()}</span> : null}
+      </> : contentVisible ? <PlaylistCardContent key={track.id}
+        queued={queued} rating={rating} ratingMode={ratingMode} playCount={playCount} track={track} positionMs={positionMs} songKey={songKey} coverUrl={coverUrl} coverPresentation={coverPresentation} artworkVisible={artworkVisible}
         selectMode={selectMode} showReorderHandle={showReorderHandle} unavailable={unavailable} showExtendedMetadata={showExtendedMetadata} showAudioFormatOnly={showAudioFormatOnly}
         coverState={coverState} coverFailed={coverFailed} onCoverFailed={onCoverFailed} /> : null}
     </button>

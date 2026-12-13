@@ -14,6 +14,7 @@ mod player_drag_diagnostics;
 #[cfg(target_os = "windows")]
 mod webview_gestures;
 mod webview_memory;
+mod webview_memory_mode;
 mod window_state;
 
 use std::sync::Once;
@@ -900,6 +901,14 @@ fn set_playlist_list_visible(
     memory.set_playlist_visible(&window, visible);
 }
 
+#[tauri::command]
+fn release_idle_playlist_nodes(
+    window: tauri::WebviewWindow,
+    memory: State<'_, WebviewMemoryCoordinator>,
+) {
+    memory.release_idle_playlist_nodes(&window);
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     init_tracing();
@@ -910,6 +919,8 @@ pub fn run() {
         debug_assertions = cfg!(debug_assertions),
         "starting SpMusic Tauri backend",
     );
+    #[cfg(windows)]
+    webview_memory_mode::configure_startup();
     #[allow(unused_mut)]
     let mut context = tauri::generate_context!();
     #[cfg(target_os = "windows")]
@@ -953,6 +964,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             window_show_when_ready,
+            webview_memory_mode::get_webview_memory_mode,
+            webview_memory_mode::set_webview_memory_mode,
             player_drag_diagnostics::player_drag_diagnostics_export,
             global_shortcuts_get_settings,
             global_shortcuts_update_settings,
@@ -999,6 +1012,7 @@ pub fn run() {
             audio_begin_playlist_cover_window,
             audio_playlist_decode_permit_width,
             set_playlist_list_visible,
+            release_idle_playlist_nodes,
             audio_load_playlist_cover_pixels,
             audio_load_track_thumbnail,
             audio_load_folder_thumbnail,

@@ -13,6 +13,7 @@ import { Field, FieldContent, FieldDescription, FieldGroup, FieldLabel, FieldTit
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { IconButton } from '@/features/player/components/IconButton'
+import { WebviewMemorySettingsField } from './WebviewMemorySettingsField'
 import { appCopy } from '@/features/player/model/playerCopy'
 import type { RatingMode } from '../model/trackRating'
 import type { PlaylistControllerMode } from '@/features/player/model/playlistControllerMode'
@@ -164,6 +165,7 @@ export function SettingsDialog({
               </SelectContent>
             </Select>
           </Field>
+          {settingsOpen && <WebviewMemorySettingsField />}
           {librarySettings ? (
             <Field className="player-settings-row player-settings-library-row" orientation="horizontal" aria-labelledby={libraryTitleId}>
               <FieldContent>

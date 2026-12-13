@@ -814,6 +814,20 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
   const artworkPrefetchKeyRef = useRef<string | null>(null)
   const playlistVisualGenerationRef = useRef(0)
   const playlistVisualDesiredIdsRef = useRef<ReadonlySet<string>>(new Set())
+  const playlistScrollingFastRef = useRef(false)
+  const playlistVisiblePathsReturnedRef = useRef(0)
+  const folderPlaylistTrackMapRef = useRef<{ playlist: AudioFolderPlaylist | null; byId: Map<string, AudioFolderTrackRef> }>({
+    playlist: null, byId: new Map(),
+  })
+  const getFolderTrackMap = (playlist: AudioFolderPlaylist | null | undefined) => {
+    const target = playlist ?? null
+    const cached = folderPlaylistTrackMapRef.current
+    if (cached.playlist === target) return cached.byId
+    const byId = new Map<string, AudioFolderTrackRef>()
+    if (target) for (const descriptor of target.tracks) byId.set(descriptor.id, descriptor)
+    folderPlaylistTrackMapRef.current = { playlist: target, byId }
+    return byId
+  }
   const visiblePlaylistTrackIdsRef = useRef<readonly string[]>([])
   const playlistArtworkDemandRef = useRef<PlaylistArtworkDemand | undefined>(undefined)
   const keepPersistentPlaylistArtworkRef = useRef(false)
@@ -867,24 +881,52 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
     }
     playlistArtworkStore.notifyAll()
   }, [folderPlaylist, presentationTrack?.id, playlistArtworkStore])
-  useLayoutEffect(() => { playlistArtworkStore.bind((key) => {
-    // A 4th element is the lane marker. Reading the tuple rather than the string
-    // keeps the row branch below byte-for-byte what it was.
-    const tuple = JSON.parse(key) as [string, string, string, string?]
-    if (isHeroArtworkKey(tuple)) {
-      const hero = playlistHeroSourceRef.current
-      // The hero triple must equal the hero slot's own resource. The first three
-      // elements are derived from the row key, so this only fails when the hero
-      // publication describes a different playlist/track/path.
-      if (!hero || hero.scope !== tuple[0] || hero.trackId !== tuple[1] || hero.sourcePath !== tuple[2]) {
-        return undefined
+  const parsedKeyCacheRef = useRef(new Map<string, [string, string, string, string?]>())
+  const subscribedKeysByTrackIdRef = useRef(new Map<string, Set<string>>())
+  useLayoutEffect(() => {
+    const parsedKeys = parsedKeyCacheRef.current
+    const subscribedKeysByTrackId = subscribedKeysByTrackIdRef.current
+    const parseKey = (key: string) => {
+      let tuple = parsedKeys.get(key)
+      if (!tuple) {
+        tuple = JSON.parse(key) as [string, string, string, string?]
+        parsedKeys.set(key, tuple)
       }
-      return playlistHeroVisualRef.current
+      return tuple
     }
-    const [scope, id, path] = tuple
-    if (artworkOwnerIdentityRef.current.scope !== scope || playlistVisualSourceRef.current.get(id) !== path) return undefined
-    return playlistTrackVisualsRef.current[id]
-  }) }, [playlistArtworkStore])
+    playlistArtworkStore.bind((key) => {
+      const tuple = parseKey(key)
+      if (isHeroArtworkKey(tuple)) {
+        const hero = playlistHeroSourceRef.current
+        // The hero triple must equal the hero slot's own resource. The first three
+        // elements are derived from the row key, so this only fails when the hero
+        // publication describes a different playlist/track/path.
+        if (!hero || hero.scope !== tuple[0] || hero.trackId !== tuple[1] || hero.sourcePath !== tuple[2]) {
+          return undefined
+        }
+        return playlistHeroVisualRef.current
+      }
+      const [scope, id, path] = tuple
+      if (artworkOwnerIdentityRef.current.scope !== scope || playlistVisualSourceRef.current.get(id) !== path) return undefined
+      return playlistTrackVisualsRef.current[id]
+    }, undefined, (key, subscribed) => {
+      const tuple = parseKey(key)
+      if (!subscribed) parsedKeys.delete(key)
+      if (isHeroArtworkKey(tuple)) return
+      const trackId = tuple[1]
+      let keys = subscribedKeysByTrackId.get(trackId)
+      if (subscribed) {
+        if (!keys) {
+          keys = new Set()
+          subscribedKeysByTrackId.set(trackId, keys)
+        }
+        keys.add(key)
+      } else if (keys) {
+        keys.delete(key)
+        if (keys.size === 0) subscribedKeysByTrackId.delete(trackId)
+      }
+    })
+  }, [playlistArtworkStore])
   const playlistArtworkSource = useMemo(() => ({ store: playlistArtworkStore,
     keyByTrackId: new Map(folderPlaylist?.tracks.map(item => [item.id,
       playlistArtworkKey(playlistScope(folderPlaylist), item.id, item.sourcePath)])),
@@ -892,9 +934,19 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
   const queueVisibleRef = useRef(queueOpen && playerVisible)
   useLayoutEffect(() => { queueVisibleRef.current = queueOpen && playerVisible }, [queueOpen, playerVisible])
   const persistentVisualsRef = useRef<{ first?: PlaylistTrackVisual; current?: PlaylistTrackVisual }>({})
-  const publishPlaylistVisuals = useCallback((next: Readonly<Record<string, PlaylistTrackVisual>>) => {
+  const publishPlaylistVisuals = useCallback((next: Readonly<Record<string, PlaylistTrackVisual>>, changedTrackIds?: readonly string[]) => {
     playlistTrackVisualsRef.current = next
-    playlistArtworkStore.notifyAll()
+    const subscribedKeysByTrackId = subscribedKeysByTrackIdRef.current
+    if (changedTrackIds?.length && subscribedKeysByTrackId.size > 0) {
+      const targetKeys = new Set<string>()
+      for (const trackId of changedTrackIds) {
+        const keys = subscribedKeysByTrackId.get(trackId)
+        if (keys) for (const key of keys) targetKeys.add(key)
+      }
+      if (targetKeys.size > 0) playlistArtworkStore.notify(targetKeys)
+    } else {
+      playlistArtworkStore.notifyAll()
+    }
     const { firstId, currentId } = artworkOwnerIdentityRef.current
     // Persistent hero/dock/queue consumers keep their normal shell snapshots.
     // Ordinary list thumbnails notify their own card instead of the whole shell.
@@ -995,6 +1047,8 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
   const playlistVisualRequiredIdsRef = useRef<ReadonlySet<string>>(new Set())
   const playlistOptionalIdleRef = useRef<OptionalIdleHandle | null>(null)
   const playlistOptionalIdleReadyRef = useRef(false)
+  const playlistFastScrollSettledAtRef = useRef(0)
+  const playlistOptionalDelayTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const playlistCoverClientIdRef = useRef<string | null>(null)
   if (playlistCoverClientIdRef.current === null) {
     playlistCoverClientIdRef.current = createPlaylistCoverClientId()
@@ -1288,6 +1342,10 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
     if (playlistOptionalIdleRef.current !== null) cancelOptionalArtworkIdle(playlistOptionalIdleRef.current)
     playlistOptionalIdleRef.current = null
     playlistOptionalIdleReadyRef.current = false
+    if (playlistOptionalDelayTimerRef.current !== null) {
+      clearTimeout(playlistOptionalDelayTimerRef.current)
+      playlistOptionalDelayTimerRef.current = null
+    }
     if (playlistCoverSessionRetryTimerRef.current) clearTimeout(playlistCoverSessionRetryTimerRef.current)
     playlistCoverSessionRetryTimerRef.current = null
     for (const timer of playlistVisualRetryTimersRef.current.values()) clearTimeout(timer)
@@ -3350,8 +3408,10 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
       startHero()
     }
     function pump(): void {
+      const width = playlistVisualAdmissionWidth()
+      const effectiveWidth = libraryVisibleRef.current && showPlaylistArtworkRef.current ? Math.min(width, 6) : width
       while (
-        playlistVisualHydrationActiveRef.current < playlistVisualAdmissionWidth()
+        playlistVisualHydrationActiveRef.current < effectiveWidth + Math.min(2, playlistVisiblePathsReturnedRef.current)
         && (playlistForcedRecoveryQueueRef.current.length > 0 || playlistVisualHydrationQueueRef.current.length > 0)
       ) {
         // A forced pixel recovery runs ahead of normal hydration: it was admitted
@@ -3359,14 +3419,49 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
         // gated by the idle path, which exists for optional warming only.
         const forced = playlistForcedRecoveryQueueRef.current.shift()
         if (forced) { startJob(forced); continue }
+        if (playlistScrollingFastRef.current) {
+          const currentTrackId = logicalCursorTrackIdRef.current
+            ?? presentationTrackRef.current?.id
+            ?? latestAudioStateRef.current?.currentTrackId
+          let fastPriorityIndex = currentTrackId
+            ? playlistVisualHydrationQueueRef.current.findIndex((candidate) => candidate.trackId === currentTrackId)
+            : -1
+          if (fastPriorityIndex < 0 && playlistVisualHydrationActiveRef.current < 2) {
+            const sweep = playlistArtworkDemandRef.current?.sweepIds
+            if (sweep) fastPriorityIndex = playlistVisualHydrationQueueRef.current.findIndex(job => sweep.includes(job.trackId))
+          }
+          if (fastPriorityIndex < 0) return
+          const urgentJob = playlistVisualHydrationQueueRef.current.splice(fastPriorityIndex, 1)[0]
+          if (!urgentJob) break
+          startJob(urgentJob)
+          continue
+        }
         const urgentIndex = playlistVisualHydrationQueueRef.current.findIndex((candidate) =>
           !candidate.optional || playlistVisualRequiredIdsRef.current.has(candidate.trackId))
+        if (playlistVisualHydrationActiveRef.current >= effectiveWidth && urgentIndex < 0) break
         if (urgentIndex < 0) {
           startHeroIfReady()
           // Nearby viewport overscan is bounded navigation demand. Waiting for
           // idle between its covers leaves the next rows cold during a drag.
           // Only optional warming of the whole playback source needs idle.
           const detailPrefetch = libraryVisibleRef.current && showPlaylistArtworkRef.current
+          if (detailPrefetch) {
+            const waitMs = 250 - (performance.now() - playlistFastScrollSettledAtRef.current)
+            if (waitMs > 0) {
+              if (playlistOptionalDelayTimerRef.current === null) {
+                playlistOptionalDelayTimerRef.current = setTimeout(() => {
+                  playlistOptionalDelayTimerRef.current = null
+                  pump()
+                }, waitMs)
+              }
+              return
+            }
+          }
+          // Dense windows can already own over a hundred decoded covers.
+          // Keep optional source decodes out of the last visible wave.
+          const demand = playlistArtworkDemandRef.current
+          const densePrefetch = detailPrefetch && demand && !demand.atScrollStart && demand.visibleIds.length >= 64
+          if (playlistVisualHydrationActiveRef.current >= (densePrefetch ? 1 : 2)) break
           if (!detailPrefetch && (!backgroundArtworkAllowedRef.current || playlistVisualHydrationActiveRef.current > 0)) return
           if (!detailPrefetch && !playlistOptionalIdleReadyRef.current) {
             if (playlistOptionalIdleRef.current === null) {
@@ -3401,10 +3496,11 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
         if (job.forcePixels) playlistArtworkRecoveryRef.current?.begin(job.trackId)
         let published = false
         let loadingSource = true
+        let pathReturned = false
         void (async () => {
             const jobIsStale = () => {
               const activePlaylist = folderPlaylistRef.current
-              const activeDescriptor = activePlaylist?.tracks.find((candidate) => candidate.id === job.trackId)
+              const activeDescriptor = getFolderTrackMap(activePlaylist).get(job.trackId)
               return playlistVisualGenerationRef.current !== job.generation
                 || playlistScopeEpochRef.current !== job.playlistEpoch
                 || playlistScopeRef.current !== job.scope
@@ -3432,7 +3528,16 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
               loadingSource = false
               const priority = job.trackId === currentTrackId ? 0
                 : libraryVisibleRef.current && playlistVisualRequiredIdsRef.current.has(job.trackId) ? 1 : 2
-              const attemptOptions: AttemptOptions = { priority, isCurrent }
+              const attemptOptions: AttemptOptions = {
+                priority,
+                isCurrent,
+                onPredecodeStart: () => {
+                  if (priority > 1 || pathReturned) return
+                  pathReturned = true
+                  playlistVisiblePathsReturnedRef.current += 1
+                  pump()
+                },
+              }
               if (job.forcePixels) {
                 // Forced recovery for a first publish that failed in the DOM. The
                 // path lane produced exactly the URL the element could not display,
@@ -3578,7 +3683,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
             // DOM verdict, exactly like the other two owners. The epoch stays spent:
             // the verdict is never allowed to re-arm it.
             if (job.forcePixels) playlistArtworkRecoveryRef.current?.published(job.trackId)
-            publishPlaylistVisuals(nextVisuals)
+            publishPlaylistVisuals(nextVisuals, [job.trackId])
             published = !hasUnrenderableCover
             if (previousThumbnail && previousVisual && previousEdge && coverThumbnail) {
               const pendingPrevious = playlistPendingReplacementRef.current.get(previousThumbnail.src)
@@ -3641,6 +3746,9 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
             playlistVisualRetryTimersRef.current.set(job.trackId, timer)
           })
           .finally(() => {
+            if (pathReturned) {
+              playlistVisiblePathsReturnedRef.current = Math.max(0, playlistVisiblePathsReturnedRef.current - 1)
+            }
             playlistVisualHydrationActiveRef.current -= 1
             if (playlistVisualHydrationActiveJobsRef.current.get(job.trackId) === job) {
               playlistVisualHydrationActiveJobsRef.current.delete(job.trackId)
@@ -3822,7 +3930,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
     keepPersistentPlaylistArtworkRef.current = keepPersistentArtwork
     showPlaylistArtworkRef.current = showArtwork
     const playlist = folderPlaylistRef.current
-    const descriptorsById = new Map(playlist?.tracks.map((descriptor) => [descriptor.id, descriptor]))
+    const descriptorsById = getFolderTrackMap(playlist)
     const orderedDesiredIds: string[] = []
     const seenIds = new Set<string>()
     const firstTrackId = keepPersistentArtwork ? playlist?.tracks[0]?.id : undefined
@@ -3877,6 +3985,12 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
       : [...foregroundArtworkIds, ...backgroundIds.filter((id) =>
         descriptorsById.get(id)?.available && !foregroundIds.has(id))]
     const currentDemand = showArtwork ? playlistArtworkDemandRef.current : undefined
+    const scrollingFast = Boolean(showArtwork && currentDemand?.scrollingFast === true)
+    const wasScrollingFast = playlistScrollingFastRef.current
+    playlistScrollingFastRef.current = scrollingFast
+    if (wasScrollingFast && !scrollingFast) {
+      playlistFastScrollSettledAtRef.current = performance.now()
+    }
     const visibleIds = new Set(showArtwork ? currentDemand?.visibleIds ?? trackIds : [])
     const heldIds = new Set(showArtwork ? currentDemand?.heldIds ?? [] : [])
     const heldOnly = (id: string) => heldIds.has(id) && !visibleIds.has(id) && id !== firstTrackId && id !== dockTrackId
@@ -3914,7 +4028,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
     // Reserve it alongside visible rows before retaining old grace leases;
     // otherwise dense layouts reveal cold covers on an ordinary wheel step.
     const requiredBytesForRows = artworkDesiredIds.reduce((total, id) => {
-      if (!detailArtworkWindow && !visibleIds.has(id) && !heldIds.has(id) && id !== firstTrackId && id !== dockTrackId) return total
+      if (!visibleIds.has(id) && !heldIds.has(id) && id !== firstTrackId && id !== dockTrackId) return total
       const targetEdge = targetEdgeFor(id)
       const current = playlistTrackVisualsRef.current[id]?.coverThumbnail
       const currentEdge = playlistVisualEdgeRef.current.get(id) ?? 0
@@ -3965,31 +4079,41 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
       if (!visual.coverThumbnail || !source || source !== normalizeAudioSourcePath(descriptorsById.get(id)?.sourcePath ?? '')) return []
       return [{ id, source, bytes: playlistImageBytes(visual.coverThumbnail) }]
     })
-    const requiredIds = new Set(artworkDesiredIds.filter((id) => detailArtworkWindow || visibleIds.has(id) || heldIds.has(id) || id === firstTrackId || id === dockTrackId))
+    const requiredIds = new Set(artworkDesiredIds.filter((id) => visibleIds.has(id) || heldIds.has(id) || id === firstTrackId || id === dockTrackId))
     playlistVisualRequiredIdsRef.current = requiredIds
     // Reserve warm resources before optional cold prefetch. The final retain
     // below reconciles leases against the actual accepted worker demand.
+    // Before the first measurement a small, fully mounted list can already
+    // have all its thumbnails ready. Don't evict them in the single commit
+    // between opening the panel and receiving its first viewport.
+    const awaitingSmallList = detailArtworkWindow && keepPersistentArtwork && !currentDemand
+      && trackIds.length === 0 && descriptorsById.size <= 100
+    const graceCapBytes = scrollingFast ? 0 : awaitingSmallList ? PLAYLIST_ARTWORK_RESIDENT_BUDGET : 4 * 1024 * 1024
     const reservedWarmIds = playlistArtworkGrace.retain(residents, requiredIds,
-      PLAYLIST_ARTWORK_RESIDENT_BUDGET - committedBytes - playlistArtworkInflightBudget())
+      Math.max(0, Math.min(PLAYLIST_ARTWORK_RESIDENT_BUDGET - committedBytes - playlistArtworkInflightBudget(), graceCapBytes)))
     let reservedWarmBytes = residents.reduce((sum, resident) => sum + (reservedWarmIds.has(resident.id) ? resident.bytes : 0), 0)
+    const optionalLimit = detailArtworkWindow ? 180 : Infinity
+    let admittedOptional = 0
     const budgetedIds = artworkDesiredIds.filter((id) => {
       if (requiredIds.has(id)) return true
+      if (admittedOptional >= optionalLimit) return false
       const current = playlistTrackVisualsRef.current[id]?.coverThumbnail
       const reservedBytes = reservedWarmIds.has(id) && current ? playlistImageBytes(current) : 0
       const bytes = Math.max(playlistArtworkBytes(targetEdgeFor(id)), current ? playlistImageBytes(current) : 0)
       if (committedBytes + reservedWarmBytes + bytes - reservedBytes + playlistArtworkInflightBudget() > PLAYLIST_ARTWORK_RESIDENT_BUDGET) return false
       reservedWarmBytes -= reservedBytes
       committedBytes += bytes
+      admittedOptional += 1
       return true
     })
     const desiredIds = new Set(budgetedIds)
     const warmIds = playlistArtworkGrace.retain(residents, desiredIds,
-      PLAYLIST_ARTWORK_RESIDENT_BUDGET - committedBytes - playlistArtworkInflightBudget())
+      Math.max(0, Math.min(PLAYLIST_ARTWORK_RESIDENT_BUDGET - committedBytes - playlistArtworkInflightBudget(), graceCapBytes)))
     const residentIds = new Set([...desiredIds, ...warmIds])
     // The hero tier participates in the key: a viewport change moves only the tier, and without
     // it here the early return below would skip the recompute entirely.
     const heroKey = heroEdge === undefined ? '' : JSON.stringify([heroEdge, heroDescriptor?.id, heroSourcePath, heroRevision])
-    const windowKey = `${playlistScopeEpochRef.current}\u0000${scope}\u0000${keepPersistentArtwork}\u0000${heroKey}\u0000${[...visibleIds].join('\u0000')}\u0001${[...heldIds].join('\u0000')}\u0002${budgetedIds.map((id) => `${id}:${normalizeAudioSourcePath(descriptorsById.get(id)?.sourcePath ?? '')}`).join('\u0000')}\u0003${[...warmIds].join('\u0000')}`
+    const windowKey = `${playlistScopeEpochRef.current}\u0000${scope}\u0000${keepPersistentArtwork}\u0000${scrollingFast}\u0000${heroKey}\u0000${[...visibleIds].join('\u0000')}\u0001${[...heldIds].join('\u0000')}\u0002${budgetedIds.map((id) => `${id}:${normalizeAudioSourcePath(descriptorsById.get(id)?.sourcePath ?? '')}`).join('\u0000')}\u0003${[...warmIds].join('\u0000')}`
     if (playlistVisualWindowKeyRef.current === windowKey) return
     playlistVisualWindowKeyRef.current = windowKey
     playlistHeroPendingStartRef.current = undefined

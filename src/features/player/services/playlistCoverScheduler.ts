@@ -36,6 +36,7 @@ type Consumer = {
 }
 
 type Job = {
+  openingTile?: 'navigation' | 'viewport'
   key: string
   load: () => Promise<unknown | null>
   priority: PlaylistCoverPriority
@@ -53,43 +54,16 @@ export type LaneJobIdentity = {
   maxEdge: number
 }
 
-type LaneScheduleOptions = { priority: PlaylistCoverPriority; signal?: AbortSignal; isCurrent?: () => boolean }
+type LaneScheduleOptions = { priority: PlaylistCoverPriority; signal?: AbortSignal; isCurrent?: () => boolean; openingTile?: Job['openingTile'] }
 
 /**
- * Ceiling for concurrent native cover invokes.
- *
- * Cover work is a mixed IO + CPU load, so the width is chosen to match what the
- * backend can actually execute rather than to fill the renderer's queue:
- *
- * - `src-tauri/src/audio/cover_pixels.rs` admits `available_parallelism() / 4`
- *   decode workers, floored at one and capped by `MAX_PLAYLIST_DECODE_PERMITS`
- *   (4). Offering more than four concurrent requests cannot start more decodes;
- *   it only deepens the backend queue, which delays the priority-0 current-track
- *   work that the ordering below is supposed to accelerate.
- * - One decode already saturates a core during the Lanczos3 reduction of a large
- *   cover, so four in-flight requests keep every decode slot busy without
- *   oversubscribing small machines.
- * - Resident artwork memory is bounded independently by the byte budgets inside
- *   `useLibraryArtwork` and `useAllSongsWindow`, so the width does not change
- *   steady-state memory; only the transient in-flight pixel buffers multiply
- *   (at most 4 x 512 x 512 x 4 bytes = 4 MiB).
- *
- * This module owns the bound for every lane (`scheduleTrackThumbnail`,
- * `schedulePlaylistCoverPixels`, and the asset path entries), and the hooks keep
- * their own per-consumer limits. The path lane is admitted from this same queue on
- * purpose: an asset request still triggers the backend's decode + Lanczos3 + JPEG
- * encode on a cold cache, so it costs the same permits as a pixel request.
+ * Default admission width until the host reports its decode capacity.
+ * An opening grid may queue extra 256px path requests during the first
+ * render. Pixel transfers, hero images and prefetch use the base width.
  */
-/** Default admit width when no capability report has arrived yet. */
 export const DEFAULT_MAX_CONCURRENT = 4
 
-/**
- * Admit width: the value the scheduler is currently using.
- *
- * The width is adjustable at runtime, so it is a live binding rather than a frozen constant.
- * Existing callers that only read it keep working, and the admission ceiling they observe is
- * the one actually in force.
- */
+/** Current base width, excluding queued opening requests. */
 export function maxConcurrentWidth(): number {
   return maxConcurrent
 }
@@ -122,6 +96,13 @@ const coverOwnerWidthListeners = new Set<() => void>()
 /** Row owners leave room for other work until the native capability is known. */
 export function coverOwnerAdmissionWidth(): number {
   return widthReported ? maxConcurrent : 2
+}
+
+// Keep native reads busy while the grid mounts. These are total path
+// requests, independent of how wide the native decoder pool can grow.
+export function openingPathLimit(width: number, phase?: Job['openingTile']) {
+  if (!phase || width < 4) return width
+  return Math.max(width, phase === 'navigation' ? 24 : 12)
 }
 
 export function subscribeCoverOwnerWidth(listener: () => void): () => void {
@@ -206,7 +187,9 @@ function pump() {
   // every call, so a freshly scheduled priority-0 job can overtake jobs already
   // waiting at priority 1 or 2 as soon as any slot frees up.
   pending.sort((left, right) => left.priority - right.priority || left.sequence - right.sequence)
-  while (activeCount < maxConcurrent && pending.length) {
+  while (pending.length) {
+    const next = pending[0]!
+    if (activeCount >= openingPathLimit(maxConcurrent, next.priority === 1 ? next.openingTile : undefined)) break
     const job = pending.shift()!
     if (!currentConsumers(job).length) {
       if (jobs.get(job.key) === job) jobs.delete(job.key)
@@ -283,7 +266,8 @@ export function scheduleLaneJob<T>(
   const key = laneJobKey(lane, kind, identity)
   let job = jobs.get(key)
   if (!job) {
-    job = { key, load, priority: options.priority, sequence: sequence++, consumers: new Set(), active: false }
+    const openingTile = lane === 'path' && kind === 'track' && identity.maxEdge === 256 ? options.openingTile : undefined
+    job = { key, load, priority: options.priority, sequence: sequence++, consumers: new Set(), active: false, openingTile }
     jobs.set(key, job)
     pending.push(job)
   } else if (options.priority < job.priority) {

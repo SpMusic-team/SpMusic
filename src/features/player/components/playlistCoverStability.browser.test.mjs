@@ -29,6 +29,8 @@ const fixtureLiteral = sharedTest.match(/const fixture = (`[\s\S]*?`)\r?\nconst 
 assert(fixtureLiteral, 'existing motion test exposes its deterministic native fixture')
 const fixture = runInNewContext(fixtureLiteral[1], { dependency })
   .replace('coverArt:{mimeType:', 'coverArt:window.config.noCover?null:{mimeType:')
+  .replaceAll(':fixtureCover', ":(i===1?fixtureCover.replaceAll('962aaa','0a5ac8'):fixtureCover)+'#track-'+i")
+  .replace('bytes.set(color,40+', "bytes.set((input.filePath?.endsWith('#track-1')||input.sourcePath?.endsWith('/1.flac'))?[10,90,200,255]:color,40+")
 const ordinaryReturnSource = sharedTest.slice(sharedTest.indexOf('async function ordinaryPlayerReturn(page) {'), sharedTest.indexOf('async function timingTrace(page,direction) {'))
 const ordinaryPlayerReturn = runInNewContext('(' + ordinaryReturnSource + ')', { assert, settled: async (page, target) => {
   await page.waitForFunction(target => document.querySelector(target) && !document.querySelector('.playlist-management'), target)
@@ -166,6 +168,13 @@ try {
     const errors = []
     page.on('pageerror', error => { errors.push(error.message); console.error('PAGE_ERROR', error.message) })
     await page.addInitScript(() => {
+      window.dockSelector = '.playlist-playback-track[data-swipe-plane="current"] :is(.playlist-playback-cover-image,.playlist-playback-cover-canvas)'
+      window.coverIdentity = image => {
+        if (image instanceof HTMLImageElement) return image.complete && image.naturalWidth ? image.currentSrc : null
+        if (!(image instanceof HTMLCanvasElement) || !image.width || !image.height) return null
+        const pixel = image.getContext('2d').getImageData(image.width / 2, image.height / 2, 1, 1).data
+        return pixel[3] ? pixel.join(',') : null
+      }
       localStorage.setItem('spmusic.player.startup-page.v1', 'media-library')
       const observer = new MutationObserver(() => {
         const overview = document.querySelector('.media-library-overview')
@@ -182,7 +191,7 @@ try {
     const pageFixture = reducedMotion === 'off' ? fixture.replace('root.render(', `const {defaultAppearance}=await import('/src/features/appearance/model/defaultAppearance.ts');const {saveAppearanceStorage}=await import('/src/features/appearance/model/appearanceStorage.ts');const theme={...defaultAppearance,id:'motion-off-test',name:'Motion off test',motion:{...defaultAppearance.motion,level:'off'}};saveAppearanceStorage({currentThemeId:theme.id,colorSchemePreference:'light',userThemes:[theme]});root.render(`) : fixture
     await page.route('**/__stability_fixture.js', route => route.fulfill({ contentType: 'text/javascript', body: pageFixture }))
     await page.route('**/__stability_test', route => route.fulfill({ contentType: 'text/html', body: html }))
-    await page.goto(origin + '/__stability_test')
+    await page.goto(origin + '/__stability_test', { waitUntil: 'commit' })
     await page.waitForFunction(() => Boolean(window.viewModel))
     if (!overviewBaseline) assert.deepEqual(await page.evaluate(() => window.initialOverviewMotion), { opacity: 1, x: 0, scale: 1 }, 'initial media library appears fully visible without an entry animation')
     await page.evaluate(() => window.viewModel.playback.onOpenAudio())
@@ -193,14 +202,14 @@ try {
     }
     await page.locator('.media-library-category[data-category-id="playlists"]').click()
     await page.getByRole('button', { name: '打开播放列表 Playlist a', exact: true }).click()
-    await page.waitForFunction(() => document.querySelector('.playlist-library-cover-image')?.complete && document.querySelector('.playlist-playback-cover-image')?.complete && !document.querySelector('.playlist-management'))
+    await page.waitForFunction(() => document.querySelector('.playlist-library-cover-image')?.complete && window.coverIdentity(document.querySelector(window.dockSelector)) && !document.querySelector('.playlist-management'))
     if (smoke) console.log('PASS initial management/detail exit cleanup')
     await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 800)))
     await page.evaluate(() => {
       window.coverFrames = []; window.coverNodeIds = new WeakMap(); window.coverNextId = 0; window.coverSampling = true
       const sample = () => {
         const frame = { time: performance.now(), dockCount: document.querySelectorAll('.playlist-playback-dock').length }
-        for (const [name, selector] of [['sidebar', '.playlist-library-sidebar:not([data-overlay]) .playlist-library-cover-image'], ['dock', '.playlist-playback-track[data-swipe-plane="current"] .playlist-playback-cover-image']]) {
+        for (const [name, selector] of [['sidebar', '.playlist-library-sidebar:not([data-overlay]) .playlist-library-cover-image'], ['dock', window.dockSelector]]) {
           frame[name] = [...document.querySelectorAll(selector)].map(image => {
             if (!window.coverNodeIds.has(image)) window.coverNodeIds.set(image, ++window.coverNextId)
             let opacity = 1; const fades = []; const hidden = []
@@ -210,14 +219,23 @@ try {
               if (Number(style.opacity) < .99) fades.push({ className: element.className?.baseVal ?? element.className, opacity: Number(style.opacity) })
               if (style.display === 'none' || style.visibility === 'hidden') { opacity = 0; hidden.push(element.className?.baseVal ?? element.className) }
             }
-            return { id: window.coverNodeIds.get(image), src: image.src, loaded: image.dataset.loaded, decoded: image.complete && image.naturalWidth > 0, opacity, fades, hidden }
+            const src = window.coverIdentity(image)
+            return { id: window.coverNodeIds.get(image), src, loaded: image.dataset.loaded, decoded: Boolean(src), opacity, fades, hidden }
           })
         }
         window.coverFrames.push(frame)
         if (window.coverSampling) requestAnimationFrame(sample)
       }
       requestAnimationFrame(sample)
-      window.beforeCoverRequests = window.calls.filter(call => call.command.includes('cover_pixels')).length
+      // Leaving detail withdraws its measured hero tier. The persistent dock
+      // and sidebar must keep their own images across that withdrawal.
+      window.isDetailHeroRead = ({command, input}) => command === 'audio_load_playlist_cover_pixels'
+        && input?.maxEdge === 512 && input.filePath?.endsWith('#track-0')
+      window.persistentReads = () => window.calls.filter(call =>
+        (call.command.includes('cover_pixels') || call.command === 'audio_load_track_thumbnail')
+        && !window.isDetailHeroRead(call)).length
+      window.beforeCoverRequests = window.persistentReads()
+      window.beforeHeroRequests = window.calls.filter(window.isDetailHeroRead).length
     })
     // Actual route callbacks are dispatched in alternating RAFs to cover a
     // user reversing a transition before AnimatePresence has removed its exit.
@@ -241,7 +259,8 @@ try {
     await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 700)))
     const evidence = await page.evaluate(() => {
       window.coverSampling = false
-      const result = { frames: window.coverFrames.length, coverRequestsBefore: window.beforeCoverRequests, coverRequestsAfter: window.calls.filter(call => call.command.includes('cover_pixels')).length }
+      const result = { frames: window.coverFrames.length, coverRequestsBefore: window.beforeCoverRequests,
+        coverRequestsAfter: window.persistentReads(), heroReads: window.calls.filter(window.isDetailHeroRead).length - window.beforeHeroRequests }
       for (const name of ['sidebar', 'dock']) {
         const frames = window.coverFrames.map(frame => ({ ...frame, score: 1 - frame[name].reduce((remaining, image) => remaining * (1 - image.opacity), 1) }))
         const worst = frames.reduce((a, b) => a.score < b.score ? a : b)
@@ -251,7 +270,8 @@ try {
     })
     report.push({ reducedMotion, ...evidence })
     assert.deepEqual(errors, [], 'no runtime errors')
-    assert.equal(evidence.coverRequestsAfter, evidence.coverRequestsBefore, 'route switch does not reload native artwork')
+    assert.equal(evidence.coverRequestsAfter, evidence.coverRequestsBefore, 'route switch does not reload persistent artwork')
+    assert(evidence.heroReads <= (smoke ? 0 : 4 + 8), 'at most one measured hero read per detail re-entry')
     assert.equal(evidence.sidebar.sources, 1, 'sidebar resource remains stable')
     assert.equal(evidence.dock.sources, 1, 'dock resource remains stable')
     if (!baseline) for (const name of ['sidebar', 'dock']) {
@@ -295,18 +315,19 @@ try {
       await page.locator('.window-bar button[aria-label="播放列表"]').click()
       await page.waitForFunction(() => document.querySelector('.playlist-panel') && !document.querySelector('.playlist-management'))
       report.push({ reducedMotion, interruptedReturnFrames: playerReturn.length, sharedGeometryRestored: reducedMotion === 'no-preference' })
-      const originalDockSrc = await page.locator('.playlist-playback-track[data-swipe-plane="current"] .playlist-playback-cover-image').getAttribute('src')
+      const originalDockSrc = await page.evaluate(() => window.coverIdentity(document.querySelector(window.dockSelector)))
+      assert(originalDockSrc)
       await page.evaluate(() => window.viewModel.playlist.onTrackSelect('a-1'))
       await page.waitForFunction(src => {
-        const image = document.querySelector('.playlist-playback-track[data-swipe-plane="current"] .playlist-playback-cover-image')
-        return window.viewModel.playback.track?.id === 'a-1' && !window.viewModel.playback.isSelectionPending && image?.src !== src && image?.complete && image.naturalWidth > 0
+        const next = window.coverIdentity(document.querySelector(window.dockSelector))
+        return window.viewModel.playback.track?.id === 'a-1' && !window.viewModel.playback.isSelectionPending && next && next !== src
       }, originalDockSrc)
       await page.evaluate(() => window.viewModel.playlist.library.onOpen())
       await page.waitForFunction(() => document.querySelector('.playlist-management') && !document.querySelector('.playlist-panel'))
-      assert.equal(await page.locator('.playlist-playback-track[data-swipe-plane="current"] .playlist-playback-cover-image').count(), 1, 'new song cover is retained by management')
+      assert.equal(await page.evaluate(() => document.querySelectorAll(window.dockSelector).length), 1, 'new song cover is retained by management')
       await page.evaluate(() => { Object.assign(window.config, { scope: 'empty-cover', noCover: true }); window.viewModel.playback.onOpenAudio() })
       await page.waitForFunction(() => window.viewModel.playback.track?.id === 'empty-cover-0' && !window.viewModel.playback.isSelectionPending)
-      await page.waitForFunction(() => !document.querySelector('.playlist-playback-track[data-swipe-plane="current"] .playlist-playback-cover-image'))
+      await page.waitForFunction(() => !document.querySelector(window.dockSelector))
       assert.equal(await page.locator('.playlist-playback-track[data-swipe-plane="current"][data-cover-state="empty"]').count(), 1, 'no-cover song shows the intended empty state')
       await page.setViewportSize({ width: 480, height: 800 })
       await page.getByRole('button', { name: '打开媒体库', exact: true }).click()

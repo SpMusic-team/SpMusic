@@ -328,6 +328,7 @@ async function harness(options = {}) {
     createPlaylistArtworkStore: (read, retain) => {
       let readSnapshot = read
       let retainSnapshot = retain
+      let observeSubscription
       const subscribers = new Map()
       const notify = (keys) => {
         for (const key of keys) {
@@ -343,13 +344,27 @@ async function harness(options = {}) {
       }
       return {
         getSnapshot: (key) => readSnapshot(key),
-        bind(nextRead, nextRetain) { readSnapshot = nextRead; retainSnapshot = nextRetain; notify(subscribers.keys()) },
+        bind(nextRead, nextRetain, nextObserver) {
+          readSnapshot = nextRead
+          retainSnapshot = nextRetain
+          observeSubscription = nextObserver
+          for (const key of subscribers.keys()) observeSubscription?.(key, true)
+          notify(subscribers.keys())
+        },
         subscribe(key, listener) {
           const entries = subscribers.get(key) ?? new Set()
+          const first = entries.size === 0
           const entry = { listener, snapshot: readSnapshot(key) }
           entries.add(entry)
           subscribers.set(key, entries)
-          return () => { entries.delete(entry); if (!entries.size) subscribers.delete(key) }
+          if (first) observeSubscription?.(key, true)
+          return () => {
+            entries.delete(entry)
+            if (!entries.size) {
+              subscribers.delete(key)
+              observeSubscription?.(key, false)
+            }
+          }
         },
         notify,
         notifyAll: () => notify(subscribers.keys()),

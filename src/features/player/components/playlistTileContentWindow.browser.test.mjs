@@ -86,6 +86,15 @@ async function jump(index, geometry) {
         const box = card.getBoundingClientRect()
         return box.bottom > top + 2 && box.top < bottom - 2
       })
+      // During a sweep row slots remain connected and CSS orders them.
+      // Compare actual screen order, never sort by the expected song IDs.
+      if (grid.querySelector('.playlist-sweep-band')) {
+        visible.sort((a, b) => {
+          const left = a.getBoundingClientRect()
+          const right = b.getBoundingClientRect()
+          return left.top - right.top || left.left - right.left
+        })
+      }
       return {
         expected, mounted: cards.length, height: panel.scrollHeight, top: panel.scrollTop,
         focused: document.activeElement?.dataset.playlistTrackId,
@@ -172,9 +181,11 @@ try {
   assert(Math.abs(deep.settled.top - deep.firstFrame.top) <= 1, 'updating mounted rows does not move the scroll position')
 
   await jump(330, first)
+  await page.waitForFunction(() => !document.querySelector('.playlist-sweep-band'))
   const edge = await page.locator('.playlist-grid').evaluate(grid => {
     const cards = [...grid.querySelectorAll('button[data-playlist-track-id]')]
     const indices = cards.map(card => Number(card.dataset.playlistTrackId.slice(2)))
+    if (indices.some((index, i) => i && index <= indices[i - 1])) throw new Error('resting DOM order diverged from track order')
     const boundary = indices.findIndex((index, position) => index >= 330 && indices[position + 1] > index + 1)
     if (boundary < 0) return null
     cards[boundary].focus({ preventScroll: true })

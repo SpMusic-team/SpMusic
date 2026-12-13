@@ -31,7 +31,7 @@ async function harness() {
   )
   assert.notEqual(patched, compiled, 'test substitutes only the native cover command boundary')
   const url = `data:text/javascript;base64,${Buffer.from(patched).toString('base64')}#${Math.random()}`
-  const { schedulePlaylistCoverPixels: schedule, scheduleTrackThumbnail, scheduleFolderThumbnail, DEFAULT_MAX_CONCURRENT, maxConcurrentWidth, setMaxConcurrent, resetMaxConcurrentForTests, coverOwnerAdmissionWidth, subscribeCoverOwnerWidth } = await import(url)
+  const { schedulePlaylistCoverPixels: schedule, scheduleLaneJob, scheduleTrackThumbnail, scheduleFolderThumbnail, DEFAULT_MAX_CONCURRENT, maxConcurrentWidth, setMaxConcurrent, resetMaxConcurrentForTests, coverOwnerAdmissionWidth, subscribeCoverOwnerWidth } = await import(url)
   const input = (name, windowGeneration = 1) => ({
     clientId: 'test-client', filePath: `/covers/${name}.flac`, maxEdge: 256, windowGeneration,
   })
@@ -55,12 +55,38 @@ async function harness() {
     assert.equal(pending.length, 0, 'drain settles every admitted request')
   }
   return {
-    schedule, scheduleTrackThumbnail, scheduleFolderThumbnail, DEFAULT_MAX_CONCURRENT, maxConcurrentWidth, setMaxConcurrent, resetMaxConcurrentForTests, calls, pending, input, flush,
+    schedule, scheduleLaneJob, scheduleTrackThumbnail, scheduleFolderThumbnail, DEFAULT_MAX_CONCURRENT, maxConcurrentWidth, setMaxConcurrent, resetMaxConcurrentForTests, calls, pending, input, flush,
     settle, fail, settleOldest, drain, coverOwnerAdmissionWidth, subscribeCoverOwnerWidth,
     get inFlight() { return pending.length },
     get maximumActive() { return maximumActive },
   }
 }
+
+test('only opening track paths can queue additional waves of reads', async () => {
+  for (const [lane, kind, edge, priority, width, expected, phase = 'viewport'] of [
+    ['path', 'track', 256, 1, 4, 24, 'navigation'],
+    ['path', 'track', 256, 1, 16, 24, 'navigation'],
+    ['path', 'track', 256, 1, 4, 12],
+    ['path', 'track', 256, 1, 2, 2],
+    ['path', 'track', 256, 2, 4, 4],
+    ['path', 'track', 512, 1, 4, 4],
+    ['path', 'folder', 256, 1, 4, 4],
+    ['pixels', 'track', 256, 1, 4, 4],
+  ]) {
+    const h = await harness()
+    h.setMaxConcurrent(width)
+    const tasks = Array.from({ length: 28 }, (_, i) => {
+      const input = h.input(i)
+      return h.scheduleLaneJob(lane, kind, { ...input, source: [input.filePath], maxEdge: edge },
+        () => globalThis.__playlistCoverSchedulerBackend(input), { priority, openingTile: phase })
+    })
+    await h.flush()
+    assert.equal(h.inFlight, expected)
+    await h.drain()
+    await Promise.all(tasks)
+    assert.equal(h.maximumActive, expected)
+  }
+})
 
 // Recorded before the fix: `active === false` admitted exactly one native invoke
 // for this whole module, and `playlistCoverScheduler.test.mjs` asserted it with

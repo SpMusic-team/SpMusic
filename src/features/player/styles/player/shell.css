@@ -80,6 +80,7 @@ body[data-player-background="solid"] .ambient-cover {
   background: var(--app-accent-soft);
   filter: brightness(var(--player-background-brightness)) saturate(var(--player-background-saturation));
 }
+.player-shell[data-playlist-detail-settled="true"] .ambient-cover,
 body[data-player-background="off"] .ambient-cover { display: none; }
 body[data-player-background="off"] .player-shell::before,
 body[data-player-background="off"] .player-shell::after { content: none; }

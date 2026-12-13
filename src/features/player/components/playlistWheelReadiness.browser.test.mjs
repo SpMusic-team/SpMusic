@@ -70,7 +70,31 @@ try {
     } else {
       await page.waitForFunction(() => window.viewModel.playlist.library.items.length > 0)
     }
+    const checkOpening = owner === 'browse' && level === 2 && Boolean(process.env.SPMUSIC_WHEEL_DENSE)
+    if (checkOpening) await page.evaluate(() => {
+      const raf = window.requestAnimationFrame
+      const cancel = window.cancelAnimationFrame
+      const pending = new Map()
+      let id = -1
+      window.requestAnimationFrame = callback => { pending.set(--id, callback); return id }
+      window.cancelAnimationFrame = key => { if (!pending.delete(key)) cancel.call(window, key) }
+      window.resumeFrames = () => {
+        window.requestAnimationFrame = raf
+        window.cancelAnimationFrame = cancel
+        for (const callback of pending.values()) window.requestAnimationFrame(callback)
+      }
+    })
     await page.evaluate(() => window.viewModel.playlist.library.onSelect(window.viewModel.playlist.library.items.find(item => item.sourceKind === 'm3u8').scope))
+    if (checkOpening) {
+      try {
+        // The nominal four columns only prime 12 covers. The actual wide
+        // viewport must continue requesting covers before the first frame.
+        await page.waitForFunction(() => document.querySelectorAll('.playlist-grid img').length > 12,
+          undefined, { polling: 25, timeout: 5000 })
+      } finally {
+        await page.evaluate(() => window.resumeFrames())
+      }
+    }
     await page.locator('.playlist-grid[data-content-window="bounded"]').waitFor()
     await page.waitForFunction(() => {
       const images = [...document.querySelectorAll('.playlist-grid img')]
@@ -78,12 +102,24 @@ try {
     })
     // A settled window, not instant native IO, supplies the next five rows.
     await page.waitForTimeout(1200)
+    if (checkOpening) {
+      const cover = page.locator('.playlist-grid .playlist-card:not([data-unavailable="true"]) .playlist-card-cover-image').first()
+      const style = await cover.evaluate(image => {
+        const parent = getComputedStyle(image.parentElement)
+        return { overflow: parent.overflow, radius: parent.borderRadius, imageRadius: getComputedStyle(image).borderRadius }
+      })
+      assert.equal(style.overflow, 'visible')
+      assert.notEqual(style.radius, '0px')
+      assert.equal(style.imageRadius, style.radius)
+    }
     for (const direction of [1, 1, -1]) {
       await page.waitForFunction(direction => {
         const grid = document.querySelector('.playlist-grid')
         const panel = grid.closest('.playlist-panel')
         const cards = [...grid.querySelectorAll('button[data-playlist-track-id]')]
-        const tops = [...new Set(cards.map(card => card.offsetTop))].sort((a, b) => a - b)
+        // Recycled rows have their own offset parents. Measure all cards
+        // in viewport coordinates, including the individually pinned rows.
+        const tops = [...new Set(cards.map(card => card.getBoundingClientRect().top))].sort((a, b) => a - b)
         const delta = direction * Math.min(...tops.slice(1).map((top, index) => top - tops[index])) * 5
         const clip = panel.getBoundingClientRect()
         const target = cards.filter(card => {
@@ -96,7 +132,7 @@ try {
         const grid = document.querySelector('.playlist-grid')
         const panel = grid.closest('.playlist-panel')
         const cards = () => [...grid.querySelectorAll('button[data-playlist-track-id]')]
-        const tops = [...new Set(cards().map(card => card.offsetTop))].sort((a, b) => a - b)
+        const tops = [...new Set(cards().map(card => card.getBoundingClientRect().top))].sort((a, b) => a - b)
         const stride = Math.min(...tops.slice(1).map((top, index) => top - tops[index]))
         const snapshot = () => {
           const clip = panel.getBoundingClientRect()
@@ -115,6 +151,50 @@ try {
       assert(result.mounted < 500, 'readiness remains local to the scroll window')
       console.log(JSON.stringify({owner, level, direction, entered:result.entered.length, ready:true}))
       await page.waitForTimeout(800)
+    }
+    if (level === 2) {
+      const sweep = await page.evaluate(async () => {
+        const grid = document.querySelector('.playlist-grid')
+        const panel = grid.closest('.playlist-panel')
+        const height = panel.scrollHeight
+        const samples = []
+        for (const sign of [1, -1]) {
+          for (let i = 0; i < 14; i++) {
+            panel.scrollTop += sign * 410
+            await new Promise(resolve => setTimeout(resolve, 18))
+            const cards = [...grid.querySelectorAll('[data-playlist-track-id]')]
+            const ids = cards.map(card => ({ id: card.dataset.playlistTrackId, rect: card.getBoundingClientRect() }))
+              .sort((a, b) => a.rect.top - b.rect.top || a.rect.left - b.rect.left).map(card => card.id)
+            samples.push({
+              drift: Math.abs(panel.scrollHeight - height),
+              duplicates: ids.length - new Set(ids).size,
+              blurred: cards.some(card => getComputedStyle(card.querySelector('.playlist-card-cover')).backgroundImage.includes('blob:')),
+              moving: Boolean(grid.querySelector('.playlist-sweep-band')),
+              ordered: ids.every((id, j) => !j || Number(id.split('-').at(-1)) > Number(ids[j-1].split('-').at(-1))),
+            })
+          }
+        }
+        return samples
+      })
+      assert(sweep.some(sample => sample.moving), owner + ' exercises recycled rows')
+      assert(!sweep.some(sample => sample.blurred), owner + ' never uses preview backgrounds')
+      assert(sweep.every(sample => sample.ordered && !sample.duplicates && sample.drift <= 1), JSON.stringify(sweep))
+      await page.waitForFunction(() => !document.querySelector('.playlist-grid[data-scrolling-fast],.playlist-sweep-row'))
+      const settled = await page.locator('.playlist-grid [data-playlist-track-id]').evaluateAll(cards => cards.map(card => Number(card.dataset.playlistTrackId.split('-').at(-1))))
+      assert(settled.every((id, i) => !i || id > settled[i-1]), 'restores sequential focus order')
+      if (process.env.SPMUSIC_WHEEL_DENSE) {
+        await page.waitForTimeout(250)
+        const beforeWheel = await page.evaluate(() => {
+          const grid = document.querySelector('.playlist-grid')
+          const count = grid.querySelectorAll('button[data-playlist-track-id]').length
+          grid.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 100 }))
+          return count
+        })
+        await page.waitForFunction(count =>
+          document.querySelectorAll('.playlist-grid button[data-playlist-track-id]').length > count, beforeWheel)
+        assert(await page.locator('.playlist-grid button[data-playlist-track-id]').count() < 500,
+          'switching from thumb drag to wheel expands only the ready band')
+      }
     }
   }
   assert.deepEqual(errors, [])

@@ -66,11 +66,16 @@ const ALLOWED_PATH_MAX_EDGES: [u32; 6] = [128, 256, 512, 1024, 1536, 2048];
 const MAX_PLAYLIST_CLIENTS: usize = 16;
 /// Caps simultaneous playlist and track cover decodes. Each active decode
 /// can hold a buffer up to [`MAX_DECODE_BYTES`] while resizing a large cover.
-const MAX_PLAYLIST_DECODE_PERMITS: usize = 4;
+const MAX_PLAYLIST_DECODE_PERMITS: usize = 6;
 
-/// Uses four fifths of the logical core count, clamped between one and the cap.
+/// Leave smaller machines at the original limit. The two extra slots
+/// on larger hosts are for foreground work only.
 fn playlist_decode_permits_for(parallelism: usize) -> usize {
-    (parallelism * 4 / 5).clamp(1, MAX_PLAYLIST_DECODE_PERMITS)
+    if parallelism >= 12 {
+        MAX_PLAYLIST_DECODE_PERMITS
+    } else {
+        (parallelism * 4 / 5).clamp(1, 4)
+    }
 }
 
 fn playlist_decode_permits() -> usize {
@@ -81,11 +86,6 @@ fn playlist_decode_permits() -> usize {
     let parallelism = std::thread::available_parallelism()
         .map(|parallelism| parallelism.get())
         .unwrap_or(1);
-    // The old rule divided by four and capped at four, so a 20-core host got 20 / 4 = 5
-    // clamped to 4 -- raising the cap alone changed nothing. Taking four fifths of the core
-    // count instead gives 16 here and took the same G scenario from 2112 ms to 1494 ms across
-    // three runs. The rule is strictly wider than the old `cores / 4` on every host above one
-    // core, and the clamp keeps a single-core host usable (`1 * 4 / 5` is zero).
     playlist_decode_permits_for(parallelism)
 }
 
@@ -116,17 +116,14 @@ fn max_playlist_requests() -> usize {
 /// whole pool, so a visible cover always finds a free slot even while a library-wide prefetch
 /// is running.
 ///
-/// A quarter of the width, not a fixed one: with a constant of 1 the reservation was 25% of a
-/// four-slot pool but only 6% of a sixteen-slot pool, so a background warmup could crowd out
-/// exactly the foreground work this reservation exists to protect.
+/// Preserve the original four-slot pool's maximum of three background jobs.
 fn background_reserved() -> usize {
     background_reserved_for(playlist_decode_permits())
 }
 
 /// Reservation rule, separated from the host lookup so every width can be asserted.
 ///
-/// The reservation is a quarter of the pool, floored at one and capped so at least one slot is
-/// always left for foreground work.
+/// Reserve at least one foreground slot, plus any capacity above four.
 ///
 /// A width of one stays at one reserved. That reads like a contradiction -- the reservation and
 /// the pool are the same size -- but it is the only value that preserves the pre-existing
@@ -137,7 +134,7 @@ fn background_reserved() -> usize {
 /// then retry", so a permanently unavailable background lane spins that loop forever on 1-2 core
 /// hosts and the warmup invoke never returns.
 fn background_reserved_for(width: usize) -> usize {
-    (width / 4).max(1).min(width.saturating_sub(1).max(1))
+    width.saturating_sub(3).max(1)
 }
 const MAX_PLAYLIST_FLIGHT_WAITERS: usize = 32;
 const THUMBNAIL_DIRECTORY: &str = "thumbnails";
@@ -154,7 +151,14 @@ const THUMBNAIL_PENDING_FILES: usize = 128;
 const THUMBNAIL_PENDING_BYTES: usize = 32 * 1024 * 1024;
 const THUMBNAIL_DISK_MAGIC: [u8; 4] = *b"SPTC";
 const THUMBNAIL_DISK_VERSION: u16 = 1;
-const THUMBNAIL_TRANSFORM_VERSION: u16 = 2;
+const THUMBNAIL_TRANSFORM_VERSION: u16 = 3;
+fn transform_version(edge: u32) -> u16 {
+    if cfg!(windows) && matches!(edge, 128 | 256) {
+        4
+    } else {
+        THUMBNAIL_TRANSFORM_VERSION
+    }
+}
 /// JPEG encoder parameter version (quality and chroma sampling).
 ///
 /// Deliberately independent from [`THUMBNAIL_DISK_VERSION`] and
@@ -1404,7 +1408,7 @@ impl PlaylistCoverRequestCoordinator {
             covers_root,
             source_hash,
             max_edge: input.max_edge,
-            transform_version: THUMBNAIL_TRANSFORM_VERSION,
+            transform_version: transform_version(input.max_edge),
             disk_version: THUMBNAIL_DISK_VERSION,
         };
         let leader = match self.flights.register(key)? {
@@ -2288,8 +2292,8 @@ fn load_playlist_cover_pixels_blocking_with_cache_path(
 
 fn thumbnail_filename(source_hash: blake3::Hash, max_edge: u32) -> String {
     format!(
-        "{}-{max_edge}-t{THUMBNAIL_TRANSFORM_VERSION}-d{THUMBNAIL_DISK_VERSION}.spxr",
-        source_hash.to_hex()
+        "{}-{max_edge}-t{}-d{THUMBNAIL_DISK_VERSION}.spxr",
+        source_hash.to_hex(), transform_version(max_edge)
     )
 }
 
@@ -2302,8 +2306,8 @@ fn thumbnail_filename(source_hash: blake3::Hash, max_edge: u32) -> String {
 /// invalidates both, which is the intended behaviour.
 fn playlist_thumbnail_path_filename(source_hash: blake3::Hash, max_edge: u32) -> String {
     format!(
-        "{}-{max_edge}-t{THUMBNAIL_TRANSFORM_VERSION}-j{THUMBNAIL_IMAGE_VERSION}.jpg",
-        source_hash.to_hex()
+        "{}-{max_edge}-t{}-j{THUMBNAIL_IMAGE_VERSION}.jpg",
+        source_hash.to_hex(), transform_version(max_edge)
     )
 }
 
@@ -2621,7 +2625,16 @@ fn read_playlist_thumbnail_path_cache(
         let _ = fs::remove_file(&path);
         return None;
     };
-    let _ = File::open(&path).and_then(|file| file.set_modified(SystemTime::now()));
+    // Publication immediately reads the new file back. Coalesce eviction
+    // timestamps within one second so that validation needs no second open.
+    if !metadata
+        .modified()
+        .ok()
+        .and_then(|mtime| mtime.elapsed().ok())
+        .is_some_and(|age| age < std::time::Duration::from_secs(1))
+    {
+        let _ = File::open(&path).and_then(|file| file.set_modified(SystemTime::now()));
+    }
     // Return the plain absolute path, never a `fs::canonicalize` result.
     //
     // On Windows `canonicalize` yields a verbatim path (`\\?\C:\...`). The asset
@@ -2916,7 +2929,9 @@ fn scan_thumbnail_usage(cache_dir: &Path) -> io::Result<ThumbnailUsage> {
         // Every managed encoding must be accounted here, or the files it writes
         // are invisible to the shared budget and grow the cache without bound.
         if managed_thumbnail_file(&entry.path()) {
-            let metadata = fs::symlink_metadata(entry.path())?;
+            // DirEntry does not follow symlinks and reuses the directory
+            // enumeration data on Windows. Avoid reopening every cached path.
+            let metadata = entry.metadata()?;
             if ordinary_file(&metadata) {
                 usage.bytes = usage.bytes.saturating_add(metadata.len());
                 usage.files += 1;
@@ -3301,8 +3316,13 @@ fn decode_and_pack_with_strategy(
     max_edge: u32,
     playlist: bool,
 ) -> Result<Vec<u8>, CoverPixelsError> {
+    let target = if playlist {
+        DecodeTarget::PlaylistPixels
+    } else {
+        DecodeTarget::Player
+    };
     let (image, width, height, source_width, source_height, orientation_applied, resized) =
-        decode_image(bytes, max_edge, playlist)?;
+        decode_image(bytes, max_edge, target)?;
     // `image` exposes ICC bytes but does not apply arbitrary embedded ICC profiles
     // during DynamicImage decoding. The protocol therefore deliberately describes
     // channel layout only and does not claim the returned values were converted to sRGB.
@@ -3318,6 +3338,97 @@ fn decode_and_pack_with_strategy(
     )
 }
 
+mod playlist_resize;
+
+const LARGE_PLAYLIST_BYTES: u64 = 8 * 1024 * 1024;
+// Allow four full 1024x1024 RGB frames, or more reduced JPEG frames.
+// Leave headroom for concurrent playback and WebView image uploads.
+const PLAYLIST_FRAME_BUDGET: u64 = 12 * 1024 * 1024;
+
+// Account for source frames on blocking workers, never on the async runtime.
+// These are header estimates, not an upper bound on codec scratch space or RSS.
+// An oversized source retains the exclusive access of the old write lock.
+#[derive(Default)]
+struct FrameBudget {
+    used: StdMutex<u64>,
+    available: Condvar,
+    admission: StdMutex<()>,
+}
+
+impl FrameBudget {
+    fn acquire(&self, decoded_bytes: u64) -> FrameReservation<'_> {
+        let charge = if decoded_bytes >= LARGE_PLAYLIST_BYTES {
+            PLAYLIST_FRAME_BUDGET
+        } else {
+            decoded_bytes
+        };
+        // Only one worker can wait for space. Later small decodes cannot
+        // repeatedly take the space an already waiting large frame needs.
+        let _turn = self.admission.lock().unwrap_or_else(|e| e.into_inner());
+        let used = self.used.lock().unwrap_or_else(|e| e.into_inner());
+        let mut used = self
+            .available
+            .wait_while(used, |used| *used + charge > PLAYLIST_FRAME_BUDGET)
+            .unwrap_or_else(|e| e.into_inner());
+        *used += charge;
+        FrameReservation {
+            budget: self,
+            charge,
+        }
+    }
+}
+
+struct FrameReservation<'a> {
+    budget: &'a FrameBudget,
+    charge: u64,
+}
+
+impl FrameReservation<'_> {
+    fn reduce_to(&mut self, bytes: u64) {
+        if bytes >= self.charge {
+            return;
+        }
+        *self.budget.used.lock().unwrap_or_else(|e| e.into_inner()) -= self.charge - bytes;
+        self.charge = bytes;
+        self.budget.available.notify_one();
+    }
+}
+
+impl Drop for FrameReservation<'_> {
+    fn drop(&mut self) {
+        self.reduce_to(0);
+    }
+}
+
+#[test]
+fn frame_budget_blocks_until_space_is_returned_and_keeps_large_images_exclusive() {
+    let budget = FrameBudget::default();
+    let mut first = budget.acquire(6 << 20);
+    let second = budget.acquire(6 << 20);
+    assert_eq!(*budget.used.lock().unwrap(), PLAYLIST_FRAME_BUDGET);
+    std::thread::scope(|scope| {
+        let next = scope.spawn(|| budget.acquire(3 << 20));
+        first.reduce_to(3 << 20);
+        let next = next.join().unwrap();
+        assert_eq!(*budget.used.lock().unwrap(), PLAYLIST_FRAME_BUDGET);
+        drop((first, second, next));
+    });
+    assert_eq!(*budget.used.lock().unwrap(), 0);
+    let large = budget.acquire(MAX_DECODE_BYTES);
+    assert_eq!(*budget.used.lock().unwrap(), PLAYLIST_FRAME_BUDGET);
+    drop(large);
+    assert_eq!(*budget.used.lock().unwrap(), 0);
+}
+
+static PLAYLIST_FRAME_GATE: OnceLock<FrameBudget> = OnceLock::new();
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DecodeTarget {
+    Player,
+    PlaylistPixels,
+    PlaylistJpeg,
+}
+
 /// Decode, orient, pre-reduce, and Lanczos3-resize one cover.
 ///
 /// Both encoders share this seam so the JPEG and SPXR lanes always receive the
@@ -3330,7 +3441,7 @@ fn decode_and_pack_with_strategy(
 fn decode_image(
     bytes: &[u8],
     max_edge: u32,
-    playlist: bool,
+    target: DecodeTarget,
 ) -> Result<
     (
         DynamicImage,
@@ -3357,8 +3468,20 @@ fn decode_image(
     let mut decoder = reader.into_decoder().map_err(invalid_image)?;
     let (encoded_width, encoded_height) = decoder.dimensions();
     let decoded_bytes = decoder.total_bytes();
-    validate_source_dimensions(encoded_width, encoded_height, decoded_bytes)?;
-
+    let playlist = target != DecodeTarget::Player;
+    let full_size = validate_source_dimensions(encoded_width, encoded_height, decoded_bytes);
+    if let Err(error) = &full_size {
+        let reduced_only = target == DecodeTarget::PlaylistJpeg
+            && matches!(max_edge, 128 | 256)
+            && bytes.starts_with(&[0xff, 0xd8])
+            && encoded_width <= MAX_SOURCE_EDGE
+            && encoded_height <= MAX_SOURCE_EDGE
+            && decoded_bytes <= MAX_DECODE_BYTES
+            && u64::from(encoded_width) * u64::from(encoded_height) > MAX_SOURCE_PIXELS;
+        if !reduced_only {
+            return Err(error.clone());
+        }
+    }
     // Account for the decoder's output buffer before granting its internal allocation
     // budget. `max_alloc` is best-effort in image, while the dimension and byte checks
     // above are enforced independently by this command.
@@ -3375,6 +3498,66 @@ fn decode_image(
 
     let orientation = decoder.orientation().map_err(invalid_image)?;
     let orientation_applied = orientation != Orientation::NoTransforms;
+    #[cfg(windows)]
+    let native = if playlist && full_size.is_ok() {
+        playlist_resize::native_scaled_jpeg(bytes, (encoded_width, encoded_height), max_edge)
+    } else {
+        None
+    };
+    #[cfg(not(windows))]
+    let native: Option<(image::RgbImage, FrameReservation<'static>)> = None;
+    let (mut reduced_frame, mut reservation) = match native {
+        Some((rgb, guard)) => (Some(rgb), Some(guard)),
+        None => (None, playlist.then(|| {
+            PLAYLIST_FRAME_GATE
+                .get_or_init(FrameBudget::default)
+                .acquire(decoded_bytes)
+        })),
+    };
+    if reduced_frame.is_none() && playlist && max_edge <= 256 && decoded_bytes >= 16 * 1024 * 1024 {
+        reduced_frame = playlist_resize::scaled_jpeg(bytes, (encoded_width, encoded_height), max_edge);
+    }
+    if let Some(rgb) = reduced_frame {
+        drop(decoder);
+        let mut reduced = DynamicImage::ImageRgb8(rgb);
+        reduced.apply_orientation(orientation);
+        let (sw, sh) = match orientation {
+            Orientation::Rotate90
+            | Orientation::Rotate270
+            | Orientation::Rotate90FlipH
+            | Orientation::Rotate270FlipH => (encoded_height, encoded_width),
+            _ => (encoded_width, encoded_height),
+        };
+        let (w, h) = scaled_dimensions(sw, sh, max_edge)?;
+        let output = playlist_resize::resize(&reduced.into_rgb8(), w, h);
+        return Ok((
+            DynamicImage::ImageRgb8(output),
+            w,
+            h,
+            sw,
+            sh,
+            orientation_applied,
+            true,
+        ));
+    }
+    // A failed or unsupported reduced decode must never expand an oversize
+    // image. The SPXR lane also requires the original geometry to be valid.
+    full_size?;
+    if playlist
+        && !orientation_applied
+        && decoded_bytes >= LARGE_PLAYLIST_BYTES
+        && bytes.starts_with(b"\x89PNG\r\n\x1a\n")
+    {
+        let size = (encoded_width, encoded_height);
+        let (w, h) = scaled_dimensions(size.0, size.1, max_edge)?;
+        if let Some(pre) = playlist_pre_dimensions(size, (w, h)) {
+            if let Some(reduced) = playlist_resize::reduce_rgba_png(bytes, size, pre) {
+                drop(decoder);
+                let image = DynamicImage::ImageRgba8(reduced).resize_exact(w, h, FilterType::Lanczos3);
+                return Ok((image, w, h, size.0, size.1, false, true));
+            }
+        }
+    }
     let mut image = DynamicImage::from_decoder(decoder).map_err(invalid_image)?;
     image.apply_orientation(orientation);
 
@@ -3391,10 +3574,30 @@ fn decode_image(
                 // image's thumbnail_exact averages integer pixel blocks. It
                 // operates on the same straight channels as the existing
                 // resize, without introducing a color-space/alpha conversion.
-                image = image.thumbnail_exact(pre_width, pre_height);
+                image = match &image {
+                    DynamicImage::ImageRgb8(rgb) => {
+                        playlist_resize::reduce_rgb(rgb, pre_width, pre_height)
+                            .map(DynamicImage::ImageRgb8)
+                            .unwrap_or_else(|| image.thumbnail_exact(pre_width, pre_height))
+                    }
+                    _ => image.thumbnail_exact(pre_width, pre_height),
+                };
+                // The original allocation is gone. Allow the next large decode
+                // to overlap the final pass only once we fit the small lane.
+                if let Some(guard) = &mut reservation {
+                    let reduced_bytes = image.as_bytes().len() as u64;
+                    if reduced_bytes < LARGE_PLAYLIST_BYTES {
+                        guard.reduce_to(reduced_bytes);
+                    }
+                }
             }
         }
-        image = image.resize_exact(width, height, FilterType::Lanczos3);
+        image = match &image {
+            DynamicImage::ImageRgb8(rgb) if playlist => {
+                DynamicImage::ImageRgb8(playlist_resize::resize(rgb, width, height))
+            }
+            _ => image.resize_exact(width, height, FilterType::Lanczos3),
+        };
     }
 
     Ok((
@@ -3425,7 +3628,7 @@ fn decode_playlist_image(
     ),
     CoverPixelsError,
 > {
-    decode_image(bytes, max_edge, true)
+    decode_image(bytes, max_edge, DecodeTarget::PlaylistJpeg)
 }
 
 /// Encodes a playlist cover as baseline JPEG (decision 3.6).
@@ -4608,8 +4811,69 @@ mod tests {
     }
 
     #[test]
+    fn oversized_jpeg_never_falls_back_to_a_full_frame() {
+        // A progressive frame is ineligible for the sequential IDCT path.
+        let mut bytes = jpeg_with_orientation(8, 8, 1);
+        let sof = bytes.windows(2).position(|v| v == [0xff, 0xc0]).unwrap();
+        bytes[sof + 5..sof + 9].copy_from_slice(&[0x24, 0x9f, 0x24, 0x9f]);
+        bytes[sof + 1] = 0xc2;
+        for (edge, target) in [
+            (256, DecodeTarget::PlaylistJpeg),
+            (512, DecodeTarget::PlaylistJpeg),
+            (256, DecodeTarget::PlaylistPixels),
+            (256, DecodeTarget::Player),
+        ] {
+            assert!(matches!(
+                decode_image(&bytes, edge, target).unwrap_err().code,
+                CoverPixelsErrorCode::ImageTooLarge
+            ));
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_reduced_jpeg_checks_size_channels_and_rotation() {
+        let bytes = jpeg_with_orientation(1600, 1200, 6);
+        let (rgb, lease) = playlist_resize::native_scaled_jpeg(&bytes, (1600, 1200), 256).unwrap();
+        assert_eq!(rgb.dimensions(), (800, 600));
+        assert_eq!(lease.charge, 800 * 600 * 3);
+        for (actual, expected) in rgb.get_pixel(100, 100).0.into_iter().zip([12, 34, 56]) {
+            assert!(actual.abs_diff(expected) <= 3);
+        }
+        drop((rgb, lease));
+        assert!(playlist_resize::native_scaled_jpeg(&bytes, (1600, 1201), 256).is_none());
+        assert!(playlist_resize::native_scaled_jpeg(&bytes, (1600, 1200), 512).is_none());
+        assert!(playlist_resize::native_scaled_jpeg(&bytes[..bytes.len()-2], (1600, 1200), 256).is_none());
+        let (image, w, h, sw, sh, oriented, resized) = decode_playlist_image(&bytes, 256).unwrap();
+        assert!(oriented && resized);
+        assert_eq!((sw, sh), (1200, 1600));
+        assert_eq!((w, h), (192, 256));
+        assert_eq!(image.dimensions(), (w, h));
+    }
+
+    #[test]
+    fn scaled_jpeg_keeps_original_dimensions_and_orientation() {
+        let bytes = jpeg_with_orientation(3000, 2000, 6);
+        #[cfg(windows)]
+        {
+            let (rgb, lease) =
+                playlist_resize::native_scaled_jpeg(&bytes, (3000, 2000), 256).unwrap();
+            assert_eq!(rgb.dimensions(), (750, 500));
+            assert_eq!(lease.charge, 750 * 500 * 3);
+        }
+        let scaled = playlist_resize::scaled_jpeg(&bytes, (3000, 2000), 256).unwrap();
+        assert_eq!(scaled.dimensions(), (1500, 1000));
+        let (output, w, h, sw, sh, oriented, resized) = decode_playlist_image(&bytes, 256).unwrap();
+        assert_eq!((sw, sh), (2000, 3000));
+        assert_eq!((w, h), scaled_dimensions(sw, sh, 256).unwrap());
+        assert_eq!(output.dimensions(), (w, h));
+        assert!(oriented && resized);
+        assert!(playlist_resize::scaled_jpeg(&bytes, (3000, 2000), 512).is_none());
+    }
+
+    #[test]
     fn playlist_pre_reduction_keeps_geometry_and_isolates_player_strategy() {
-        assert_eq!(THUMBNAIL_TRANSFORM_VERSION, 2);
+        assert_eq!(THUMBNAIL_TRANSFORM_VERSION, 3);
         assert_eq!(
             playlist_pre_dimensions((2048, 1024), (256, 128)),
             Some((1024, 512))
@@ -5267,10 +5531,7 @@ mod tests {
         let expected = load_playlist_cover_pixels_blocking(dir.path(), path, 128).unwrap();
         THUMBNAIL_WRITER.get().unwrap().wait_idle();
         let thumbs = dir.path().join("audio").join(THUMBNAIL_DIRECTORY);
-        let key = format!(
-            "{}-128-t{THUMBNAIL_TRANSFORM_VERSION}-d{THUMBNAIL_DISK_VERSION}.spxr",
-            blake3::hash(&bytes).to_hex()
-        );
+        let key = thumbnail_filename(blake3::hash(&bytes), 128);
         fs::write(thumbs.join(&key), b"broken").unwrap();
         fs::write(thumbs.join(".tmp-dead"), b"partial").unwrap();
         OpenOptions::new()
@@ -5720,9 +5981,9 @@ mod tests {
         // Decision 3.2 / acceptance 4: an encoding missing from this list is
         // invisible to both the usage scan and eviction, i.e. unbounded growth.
         assert!(managed_thumbnail_file(Path::new(
-            "abc-256-t2-d1.spxr"
+            "abc-256-t3-d1.spxr"
         )));
-        assert!(managed_thumbnail_file(Path::new("abc-256-t2-j1.jpg")));
+        assert!(managed_thumbnail_file(Path::new("abc-256-t3-j1.jpg")));
         assert!(!managed_thumbnail_file(Path::new("abc.png")));
         assert!(!managed_thumbnail_file(Path::new(".tmp-123-456")));
         assert!(!managed_thumbnail_file(Path::new("no-extension")));
@@ -5731,19 +5992,22 @@ mod tests {
     #[test]
     fn thumbnail_path_filename_is_distinct_from_spxr_and_keeps_transform_version() {
         let hash = blake3::hash(b"cover");
+        let version = if cfg!(windows) { 4 } else { 3 };
+        assert_eq!(transform_version(128), version);
+        assert_eq!(transform_version(512), 3);
         assert_eq!(
             playlist_thumbnail_path_filename(hash, 256),
-            format!("{}-256-t2-j1.jpg", hash.to_hex())
+            format!("{}-256-t{version}-j1.jpg", hash.to_hex())
         );
         // Both lanes must invalidate together when the transform version moves,
         // so the JPEG key has to carry the same marker, and differ everywhere
         // else (extension + version tag) so they never collide.
-        assert!(playlist_thumbnail_path_filename(hash, 256).contains("-t2-"));
+        assert!(thumbnail_filename(hash, 256).contains(&format!("-t{version}-")));
         assert_ne!(
             playlist_thumbnail_path_filename(hash, 256),
             thumbnail_filename(hash, 256)
         );
-        assert_eq!(THUMBNAIL_TRANSFORM_VERSION, 2);
+        assert_eq!(THUMBNAIL_TRANSFORM_VERSION, 3);
         assert_eq!(THUMBNAIL_DISK_VERSION, 1);
     }
 
@@ -5752,9 +6016,9 @@ mod tests {
         let directory = TestDirectory::new();
         let thumbs = directory.path().join("audio").join(THUMBNAIL_DIRECTORY);
         fs::create_dir_all(&thumbs).unwrap();
-        fs::write(thumbs.join("a-256-t2-j1.jpg"), [0xFFu8; 8]).unwrap();
-        fs::write(thumbs.join("b-256-t2-j1.jpg"), [0xFFu8; 8]).unwrap();
-        fs::write(thumbs.join("c-256-t2-d1.spxr"), [1u8; 8]).unwrap();
+        fs::write(thumbs.join("a-256-t3-j1.jpg"), [0xFFu8; 8]).unwrap();
+        fs::write(thumbs.join("b-256-t3-j1.jpg"), [0xFFu8; 8]).unwrap();
+        fs::write(thumbs.join("c-256-t3-d1.spxr"), [1u8; 8]).unwrap();
         let usage = scan_thumbnail_usage(&thumbs).unwrap();
         assert_eq!(usage.files, 3, "both managed encodings are counted");
         assert_eq!(usage.bytes, 24);
@@ -5773,7 +6037,7 @@ mod tests {
             playlist_thumbnail_path_from_bytes(directory.path(), &bytes, blake3::hash(&bytes), 256, || true)
                 .expect("publish thumbnail JPEG");
         assert_eq!((published.width, published.height), (64, 48));
-        assert!(published.path.ends_with("-256-t2-j1.jpg"));
+        assert!(published.path.ends_with(&format!("-256-t{}-j1.jpg", transform_version(256))));
         // The frontend hands this string straight to `convertFileSrc`, so it must
         // stay a plain path. On Windows a `fs::canonicalize` result starts with
         // `\\?\`, which the asset protocol cannot serve; every list cover would
@@ -5803,7 +6067,7 @@ mod tests {
         let raw = fs::read(&published.path).unwrap();
         assert_eq!(&raw[..2], [0xFF, 0xD8]);
         assert_eq!(&raw[raw.len() - 2..], [0xFF, 0xD9]);
-        assert!(read_playlist_thumbnail_path_cache(&thumbs, "missing-256-t2-j1.jpg", 256).is_none());
+        assert!(read_playlist_thumbnail_path_cache(&thumbs, "missing-256-t3-j1.jpg", 256).is_none());
     }
 
     #[test]
@@ -5812,10 +6076,10 @@ mod tests {
         let thumbs = directory.path().join("audio").join(THUMBNAIL_DIRECTORY);
         fs::create_dir_all(&thumbs).unwrap();
         // Right extension, wrong container: must not be served as a hit.
-        fs::write(thumbs.join("bad-256-t2-j1.jpg"), b"not a jpeg").unwrap();
-        assert!(read_playlist_thumbnail_path_cache(&thumbs, "bad-256-t2-j1.jpg", 256).is_none());
+        fs::write(thumbs.join("bad-256-t3-j1.jpg"), b"not a jpeg").unwrap();
+        assert!(read_playlist_thumbnail_path_cache(&thumbs, "bad-256-t3-j1.jpg", 256).is_none());
         assert!(
-            !thumbs.join("bad-256-t2-j1.jpg").exists(),
+            !thumbs.join("bad-256-t3-j1.jpg").exists(),
             "an invalid entry is evicted so the next request regenerates it"
         );
     }
@@ -5917,7 +6181,7 @@ mod tests {
         let payload = decode_playlist_and_pack(&png_bytes(64, 48), 256).unwrap();
         assert!(valid_cached_spxr(&payload, 256));
         let filename = thumbnail_filename(blake3::hash(&payload), 256);
-        assert!(filename.ends_with("-256-t2-d1.spxr"));
+        assert!(filename.ends_with(&format!("-256-t{}-d1.spxr", transform_version(256))));
         assert!(matches!(
             write_thumbnail_cache(&thumbs, &filename, &payload),
             ThumbnailWriteOutcome::Written
@@ -6038,7 +6302,7 @@ mod tests {
         fs::create_dir_all(&thumbs).unwrap();
 
         // Valid markers, but above THUMBNAIL_PATH_MAX_BYTES.
-        let oversized_name = "oversized-256-t2-j1.jpg";
+        let oversized_name = "oversized-256-t3-j1.jpg";
         let mut oversized = Vec::with_capacity(THUMBNAIL_PATH_MAX_BYTES as usize + 4);
         oversized.extend_from_slice(&[0xFF, 0xD8]);
         oversized.resize(THUMBNAIL_PATH_MAX_BYTES as usize + 2, 0);
@@ -6048,13 +6312,13 @@ mod tests {
         assert!(!thumbs.join(oversized_name).exists());
 
         // Empty file: a truncated publish must never be served.
-        let empty_name = "empty-256-t2-j1.jpg";
+        let empty_name = "empty-256-t3-j1.jpg";
         fs::write(thumbs.join(empty_name), b"").unwrap();
         assert!(read_playlist_thumbnail_path_cache(&thumbs, empty_name, 256).is_none());
         assert!(!thumbs.join(empty_name).exists());
 
         // Right size, wrong container: missing EOI is not a decodable JPEG.
-        let truncated_name = "truncated-256-t2-j1.jpg";
+        let truncated_name = "truncated-256-t3-j1.jpg";
         let mut truncated = png_bytes(8, 8);
         truncated[0] = 0xFF;
         truncated[1] = 0xD8;
@@ -6063,13 +6327,13 @@ mod tests {
         assert!(!thumbs.join(truncated_name).exists());
 
         // A directory wearing the managed extension is not an ordinary file.
-        let directory_name = "dir-256-t2-j1.jpg";
+        let directory_name = "dir-256-t3-j1.jpg";
         fs::create_dir(thumbs.join(directory_name)).unwrap();
         assert!(read_playlist_thumbnail_path_cache(&thumbs, directory_name, 256).is_none());
 
         // A structurally valid JPEG wider than any allowed playlist edge cannot
         // have come from this lane, so it must be treated as corrupt as well.
-        let wide_name = "wide-256-t2-j1.jpg";
+        let wide_name = "wide-256-t3-j1.jpg";
         let wide =
             encode_playlist_jpeg(decode_playlist_image(&patterned_png(600, 8), 1024).unwrap().0)
                 .unwrap();
@@ -6154,7 +6418,7 @@ mod tests {
         )
         .expect("folder artwork lookup")
         .expect("an ordinary directory image is a confirmed cover");
-        assert!(published.path.ends_with("-256-t2-j1.jpg"));
+        assert!(published.path.ends_with(&format!("-256-t{}-j1.jpg", transform_version(256))));
         assert!(Path::new(&published.path).is_file());
         assert!(!published.path.starts_with(r"\\?\"));
         assert_eq!((published.width, published.height), (64, 48));
@@ -6461,7 +6725,7 @@ mod tests {
             .unwrap();
 
             // Exactly cap bytes -> accepted.
-            let exact_name = format!("{}-{}-t2-j1.jpg", blake3::hash(b"exact"), edge);
+            let exact_name = format!("{}-{}-t3-j1.jpg", blake3::hash(b"exact"), edge);
             let exact = pad_jpeg_to(&base, cap as usize);
             assert_eq!(exact.len() as u64, cap);
             fs::write(thumbs.join(&exact_name), &exact).unwrap();
@@ -6473,7 +6737,7 @@ mod tests {
             assert_eq!(hit.unwrap().byte_len, cap, "reported length is the validated one");
 
             // cap + 1 bytes -> refused and removed.
-            let over_name = format!("{}-{}-t2-j1.jpg", blake3::hash(b"over"), edge);
+            let over_name = format!("{}-{}-t3-j1.jpg", blake3::hash(b"over"), edge);
             let over = pad_jpeg_to(&base, cap as usize + 1);
             assert_eq!(over.len() as u64, cap + 1);
             fs::write(thumbs.join(&over_name), &over).unwrap();
@@ -6506,7 +6770,7 @@ mod tests {
         let edge = 512u32;
         let cap = thumbnail_path_max_bytes_for_edge(edge);
         let filename = playlist_thumbnail_path_filename(blake3::hash(b"oversize-output"), edge);
-        assert!(filename.ends_with("-512-t2-j1.jpg"));
+        assert!(filename.ends_with("-512-t3-j1.jpg"));
 
         // ONE directory variable, created before the call: this is the directory handed to
         // the publisher AND the directory the assertion joins with. Using two different
@@ -6560,7 +6824,7 @@ mod tests {
         let source_hash = blake3::hash(b"same-name-replacement");
         let name = playlist_thumbnail_path_filename(source_hash, 512);
         assert!(
-            name.ends_with("-512-t2-j1.jpg"),
+            name.ends_with("-512-t3-j1.jpg"),
             "the key under test must be the real 512 tier: {name}"
         );
         let path = thumbs.join(&name);
@@ -6787,7 +7051,7 @@ mod tests {
                     .unwrap_or_else(|e| panic!("playlist path entry refused edge {edge}: {e:?}"))
                     .unwrap_or_else(|| panic!("playlist path entry returned None at {edge}"));
                 assert!(
-                    published.path.ends_with(&format!("-{edge}-t2-j1.jpg")),
+                    published.path.ends_with(&format!("-{edge}-t{}-j1.jpg", transform_version(edge))),
                     "the derived key must carry the requested edge {edge}: {}",
                     published.path
                 );
@@ -6818,7 +7082,7 @@ mod tests {
                     .unwrap_or_else(|e| panic!("track path entry refused edge {edge}: {e:?}"))
                     .unwrap_or_else(|| panic!("track path entry returned None at {edge}"));
                 assert!(
-                    published.path.ends_with(&format!("-{edge}-t2-j1.jpg")),
+                    published.path.ends_with(&format!("-{edge}-t{}-j1.jpg", transform_version(edge))),
                     "the derived key must carry the requested edge {edge}: {}",
                     published.path
                 );
@@ -6843,7 +7107,7 @@ mod tests {
                     .unwrap_or_else(|e| panic!("folder path entry refused edge {edge}: {e:?}"))
                     .unwrap_or_else(|| panic!("folder path entry returned None at {edge}"));
                 assert!(
-                    published.path.ends_with(&format!("-{edge}-t2-j1.jpg")),
+                    published.path.ends_with(&format!("-{edge}-t{}-j1.jpg", transform_version(edge))),
                     "the derived key must carry the requested edge {edge}: {}",
                     published.path
                 );
@@ -6961,7 +7225,7 @@ mod tests {
     #[test]
     fn playlist_decode_width_matches_the_documented_core_count_table() {
         // Pinned expectations: if the rule changes, this table is the review checkpoint.
-        let cases = [(1usize, 1usize), (2, 1), (4, 3), (5, 4), (6, 4), (8, 4), (16, 4), (32, 4)];
+        let cases = [(1usize, 1usize), (2, 1), (4, 3), (5, 4), (6, 4), (8, 4), (11, 4), (12, 6), (16, 6), (32, 6)];
         for (cores, expected) in cases {
             assert_eq!(
                 playlist_decode_permits_for(cores),
@@ -6972,12 +7236,7 @@ mod tests {
     }
 
     #[test]
-    fn background_reservation_keeps_a_quarter_of_the_pool_for_foreground() {
-        // The reservation used to be a fixed single slot, which was 25% of a four-slot pool but
-        // only 6% of a sixteen-slot one. Deriving it from the width restores the original
-        // promise: a background warmup can never crowd out the foreground work it exists to
-        // protect.
-        //
+    fn background_reservation_keeps_extra_slots_for_foreground() {
         // A one-slot pool reserves its single slot, which reads as a contradiction but is the
         // behaviour that predates this change. It is safe because `try_acquire_background`
         // yields whenever a foreground request is registered, and because returning zero there
@@ -6985,6 +7244,7 @@ mod tests {
         for width in 1..=64usize {
             let reserved = background_reserved_for(width);
             let ceiling = width.saturating_sub(reserved).max(1);
+            assert!(ceiling <= 3, "foreground expansion must not widen warmup");
             assert!(reserved >= 1, "width {width}: at least one slot must stay reserved");
             assert!(
                 ceiling < width || width == 1,
@@ -7005,7 +7265,7 @@ mod tests {
         // up". The rule below pins the property that matters: for every width, an *idle* pool
         // still yields a background permit. `None` remains legal only while the foreground holds
         // the pool, which is the yield path.
-        for width in 1..=4usize {
+        for width in 1..=MAX_PLAYLIST_DECODE_PERMITS {
             let reserved = background_reserved_for(width);
             let ceiling = width.saturating_sub(reserved).max(1);
             assert!(
@@ -7028,7 +7288,7 @@ mod tests {
     #[test]
     fn background_reservation_matches_the_documented_table() {
         // Pinned expectations so a future width change is a visible review point.
-        let cases = [(1usize, 1usize, 1usize), (4, 1, 3), (8, 2, 6), (16, 4, 12), (32, 8, 24)];
+        let cases = [(1usize, 1usize, 1usize), (2, 1, 1), (4, 1, 3), (6, 3, 3), (8, 5, 3)];
         for (width, reserved, ceiling) in cases {
             assert_eq!(background_reserved_for(width), reserved, "width {width} reserve");
             let computed = width.saturating_sub(reserved).max(1);

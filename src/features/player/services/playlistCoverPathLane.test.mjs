@@ -42,7 +42,11 @@ async function harness() {
       images.push(this)
     }
     removeAttribute(name) {
-      if (name === 'src') this.src = ''
+      if (name === 'src') {
+        this.src = ''
+        this.complete = false
+        this.naturalWidth = 0
+      }
     }
     addEventListener(name, handler) {
       const set = this.listeners.get(name) ?? new Set()
@@ -164,6 +168,29 @@ test('a settled attempt publishes when isCurrent reports the row is still valid'
   assert.equal(h.module.pathLaneAvailable(), true)
 })
 
+test('completed preloaders are reused without retaining a source or an old callback', async () => {
+  const h = await harness()
+  for (let i = 0; i < 16; i++) {
+    const path = '/cache/' + i + '.jpg'
+    const outcome = h.module.runPreparedPathAttempt(h.call({ ...h.reference, path }), h.options())
+    await h.flush()
+    const image = h.pendingImage
+    assert.equal(image.src, 'asset://localhost/' + path)
+    image.decode()
+    assert.equal((await outcome).status, 'ready')
+    assert.equal(image.src, '')
+    assert.equal(image.onload, null)
+  }
+  assert.equal(h.images.length, 1)
+  const failed = h.module.runPreparedPathAttempt(h.call(h.reference), h.options())
+  await h.driveDecode(image => image.fail())
+  await failed
+  const retry = h.module.runPreparedPathAttempt(h.call(h.reference), h.options())
+  await h.driveDecode(image => image.decode())
+  assert.equal((await retry).status, 'ready')
+  assert.equal(h.images.length, 2, 'failed elements never return to the pool')
+})
+
 test('only a validated path frees a native slot before WebView decode finishes', async () => {
   const h = await harness()
   let returned = 0
@@ -247,8 +274,16 @@ test('an abort during predecode drops the attempt and clears the temporary src',
   await h.flush()
   const image = h.pendingImage
   assert(image, 'predecode started')
+  const discarded = []
+  image.ownerDocument = {
+    defaultView: {},
+    implementation: { createHTMLDocument: () => ({
+      adoptNode(node) { discarded.push([node, node.onload, node.onerror]) },
+    }) },
+  }
   controller.abort()
   assert.equal((await outcome).status, 'dropped')
+  assert.deepEqual(discarded, [[image, null, null]], 'detach abandoned requests only after listeners are removed')
   assert.equal(image.src, '', 'the temporary Image must not keep the asset request alive')
   assert.equal(image.onload, null, 'the load listener is removed on abort')
   assert.equal(image.onerror, null, 'the error listener is removed on abort')

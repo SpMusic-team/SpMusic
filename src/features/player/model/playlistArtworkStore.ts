@@ -20,7 +20,7 @@ export type PlaylistArtworkSnapshot = Readonly<{
 export type PlaylistArtworkStore = ReturnType<typeof createPlaylistArtworkStore>
 export type PlaylistArtworkSource = Readonly<{
   store: PlaylistArtworkStore
-  keyByTrackId: ReadonlyMap<string, string>
+  keyByTrackId: Pick<ReadonlyMap<string, string>, 'get'>
 }>
 
 /**
@@ -124,6 +124,7 @@ export function createPlaylistArtworkStore(
 ) {
   let readSnapshot = read
   let retainSnapshot = retain
+  let onSubscriptionChange: ((key: string, subscribed: boolean) => void) | undefined
   const listeners = new Map<string, Set<{ listener: () => void; snapshot: PlaylistArtworkSnapshot | undefined }>>()
   const notify = (keys: Iterable<string>) => {
     for (const key of keys) {
@@ -139,17 +140,33 @@ export function createPlaylistArtworkStore(
   }
   return {
     getSnapshot: (key: string) => readSnapshot(key),
-    bind(reader: typeof read, retainer?: typeof retain) {
+    bind(reader: typeof read, retainer?: typeof retain, subscriptionObserver?: typeof onSubscriptionChange) {
       readSnapshot = reader
       retainSnapshot = retainer
+      if (onSubscriptionChange !== subscriptionObserver) {
+        for (const key of listeners.keys()) onSubscriptionChange?.(key, false)
+        onSubscriptionChange = subscriptionObserver
+        for (const key of listeners.keys()) onSubscriptionChange?.(key, true)
+      }
       notify(listeners.keys())
     },
     subscribe(key: string, listener: () => void) {
-      const entries = listeners.get(key) ?? new Set()
+      let entries = listeners.get(key)
+      const isNewKey = !entries
+      if (!entries) {
+        entries = new Set()
+        listeners.set(key, entries)
+      }
       const entry = { listener, snapshot: readSnapshot(key) }
       entries.add(entry)
-      listeners.set(key, entries)
-      return () => { entries.delete(entry); if (!entries.size) listeners.delete(key) }
+      if (isNewKey) onSubscriptionChange?.(key, true)
+      return () => {
+        if (!entries.delete(entry)) return
+        if (!entries.size) {
+          listeners.delete(key)
+          onSubscriptionChange?.(key, false)
+        }
+      }
     },
     notify,
     notifyAll: () => notify(listeners.keys()),

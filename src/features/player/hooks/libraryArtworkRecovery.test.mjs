@@ -307,6 +307,7 @@ async function harness(options = {}) {
       },
     }
     const coverOwnerAdmissionWidth = () => window.ownerWidth
+    const openingPathLimit = (width, phase) => !phase || width < 4 ? width : Math.max(width, phase === 'navigation' ? 24 : 12)
     const subscribeCoverOwnerWidth = () => () => {}
     const createImageBitmap = () => globalThis.__libraryArtworkTest.createImageBitmap()
     const fetch = (...args) => globalThis.__libraryArtworkTest.fetch(...args)
@@ -333,6 +334,7 @@ async function harness(options = {}) {
     const createPlaylistArtworkStore = (read, retain) => {
       let readSnapshot = read
       let retainSnapshot = retain
+      let onSubscriptionChange
       const subscribers = new Map()
       const notify = (keys) => {
         for (const key of keys) {
@@ -348,13 +350,32 @@ async function harness(options = {}) {
       }
       return {
         getSnapshot: (key) => readSnapshot(key),
-        bind(read, retain) { readSnapshot = read; retainSnapshot = retain; notify(subscribers.keys()) },
+        bind(read, retain, subscriptionObserver) {
+          readSnapshot = read
+          retainSnapshot = retain
+          onSubscriptionChange = subscriptionObserver
+          if (subscriptionObserver) {
+            for (const key of subscribers.keys()) subscriptionObserver(key, true)
+          }
+          notify(subscribers.keys())
+        },
         subscribe(key, listener) {
-          const entries = subscribers.get(key) ?? new Set()
+          let entries = subscribers.get(key)
+          const isNewKey = !entries
+          if (!entries) {
+            entries = new Set()
+            subscribers.set(key, entries)
+          }
           const entry = { listener, snapshot: readSnapshot(key) }
           entries.add(entry)
-          subscribers.set(key, entries)
-          return () => { entries.delete(entry); if (!entries.size) subscribers.delete(key) }
+          if (isNewKey) onSubscriptionChange?.(key, true)
+          return () => {
+            entries.delete(entry)
+            if (!entries.size) {
+              subscribers.delete(key)
+              onSubscriptionChange?.(key, false)
+            }
+          }
         },
         notify,
         notifyAll: () => notify(subscribers.keys()),
@@ -584,6 +605,21 @@ test('switching detail reuses the scan but selects the displayed playlist for sh
   } finally { h.unmount() }
 })
 
+test('lazy row keys keep the owning snapshot when first read after navigation', async () => {
+  const h = await harness({ trackCount: 4 })
+  try {
+    const [album, other] = h.sources
+    const shared = album.tracks[2]
+    const alternate = { ...other, tracks: [shared, ...other.tracks] }
+    const first = h.render(true, alternate).artworkSource.keyByTrackId
+    const second = h.render(true, album).artworkSource.keyByTrackId
+    assert.deepEqual(JSON.parse(second.get(shared.id)), ['folder\u0000/music/album', shared.id, shared.sourcePath])
+    assert.deepEqual(JSON.parse(first.get(shared.id)), ['folder\u0000/music/other', shared.id, shared.sourcePath])
+    assert.equal(first.get('track-1'), second.get('track-1'))
+    assert.equal(first.get('absent'), undefined)
+  } finally { h.unmount() }
+})
+
 test('whole-list readers get immutable snapshots while cards receive individual publications', async () => {
   const h = await harness({ trackCount: 4 })
   try {
@@ -636,6 +672,63 @@ test('a stable visible window drains without rebuilding demand for each cover', 
   } finally { h.unmount() }
 })
 
+test('click-time reads start before mounting and are adopted once by the selected detail', async () => {
+  const h = await harness({ trackCount: 100, ownerWidth: 4, openingTiles: 24 })
+  try {
+    const detail = h.sources[0]
+    const overview = h.render()
+    await h.flush()
+    overview.prepareOpening(detail, 24)
+    assert.equal(h.pathRequests.length, 24)
+    const api = h.render(true, detail)
+    await h.flush()
+    assert.equal(h.pathRequests.length, 24)
+    for (const track of detail.tracks.slice(0, 24)) {
+      const key = api.artworkSource.keyByTrackId.get(track.id)
+      assert(api.artworkSource.store.getSnapshot(key)?.coverThumbnail)
+    }
+  } finally { h.unmount() }
+})
+
+test('dense opening finishes visible rows before upgrading the header', async () => {
+  let resume
+  const gate = new Promise(resolve => { resume = resolve })
+  const h = await harness({ trackCount: 84, ownerWidth: 4,
+    beforeTrackDecode: input => input.sourcePath.endsWith('/83.flac') ? gate : undefined })
+  try {
+    const detail = h.sources[0]
+    const api = h.render(true, detail)
+    await h.flush()
+    const ids = detail.tracks.map(track => track.id)
+    api.setVisibleTrackIds(detail.sourcePath, ids, true, true, { atScrollStart: true, visibleIds: ids, heroEdge: 512 })
+    await h.flush()
+    assert.equal(h.pathRequests.length, 84)
+    assert.equal(h.hero()?.coverThumbnail, undefined)
+    resume()
+    await h.flush()
+    assert(h.hero()?.coverThumbnail)
+  } finally { resume(); h.unmount() }
+})
+
+test('a superseded opening cannot publish into a different detail', async () => {
+  let resume
+  const gate = new Promise(resolve => { resume = resolve })
+  const h = await harness({ trackCount: 32, ownerWidth: 4, openingTiles: 12, beforeTrackDecode: () => gate })
+  try {
+    const [first, other] = h.sources
+    const overview = h.render()
+    await h.flush()
+    overview.prepareOpening(first, 12)
+    overview.prepareOpening(other, 12)
+    const api = h.render(true, other)
+    resume()
+    await h.flush()
+    const { store, keyByTrackId } = api.artworkSource
+    assert.equal(store.getSnapshot(keyByTrackId.get(first.tracks[0].id)), undefined)
+    assert(store.getSnapshot(keyByTrackId.get(other.tracks[0].id))?.coverThumbnail)
+  } finally { resume(); h.unmount() }
+})
+
 test('opening demand stops at the initial tiles and yields to a measured window', async () => {
   const h = await harness({ trackCount: 100, openingTiles: 12 })
   try {
@@ -651,7 +744,7 @@ test('opening demand stops at the initial tiles and yields to a measured window'
   } finally { h.unmount() }
 })
 
-test('a delayed frame does not hold a full batch of visible covers', async () => {
+async function checkDelayedBatch(atScrollStart) {
   const h = await harness({ trackCount: 32 })
   try {
     const detail = h.sources[0]
@@ -661,17 +754,81 @@ test('a delayed frame does not hold a full batch of visible covers', async () =>
     const { store, keyByTrackId } = api.artworkSource
     const updates = []
     const unsubscribe = ids.map(id => store.subscribe(keyByTrackId.get(id), () => updates.push(id)))
-    api.setVisibleTrackIds(detail.sourcePath, ids, false, true, { atScrollStart: true, visibleIds: ids })
+    api.setVisibleTrackIds(detail.sourcePath, ids, false, true, { atScrollStart, visibleIds: ids })
     await new Promise(resolve => setImmediate(resolve))
-    assert.equal(updates.length, 24)
+    assert.equal(updates.length, atScrollStart ? ids.length - 1 : 24)
     await h.flush()
     assert.deepEqual(new Set(updates), new Set(ids.slice(1)))
     assert.equal(updates.length, ids.length - 1)
     for (const stop of unsubscribe) stop()
   } finally { h.unmount() }
+}
+
+test('a delayed frame does not hold a full batch away from the top', () => checkDelayedBatch(false))
+test('the last partial batch at the top also flushes before a delayed frame', () => checkDelayedBatch(true))
+
+test('a dense landing pipelines only visible path reads and a sweep restores the narrow limit', async () => {
+  const waiting = []
+  const h = await harness({ ownerWidth: 4, trackCount: 140, beforeTrackDecode(input, options) {
+    if (input.sourcePath.endsWith('/0.flac')) return
+    return new Promise(resolve => waiting.push({ options, resolve }))
+  } })
+  try {
+    const detail = h.sources[0]
+    const api = h.render(true, detail)
+    await h.flush()
+    const ids = detail.tracks.map(track => track.id)
+    const first = ids.slice(1, 65)
+    api.setVisibleTrackIds(detail.sourcePath, first, false, true, { visibleIds: first, atScrollStart: false })
+    await h.flush()
+    assert.equal(waiting.length, 12)
+    assert(waiting.every(({ options }) => options.priority === 1 && options.openingTile === 'viewport'))
+    const second = ids.slice(70)
+    api.setVisibleTrackIds(detail.sourcePath, second, false, true, {
+      visibleIds: second, scrollingFast: true, sweepIds: second, atScrollStart: false,
+    })
+    for (const job of waiting.splice(0)) job.resolve()
+    await h.flush()
+    assert.equal(waiting.length, 2)
+    assert(waiting.every(({ options }) => options.openingTile === undefined))
+  } finally {
+    h.unmount()
+    for (const job of waiting) job.resolve()
+  }
 })
 
-async function checkVisibleOverlap(ownerWidth) {
+test('dense prefetch waits for visible reads and proceeds one at a time', async () => {
+  const waiting = []
+  const h = await harness({ ownerWidth: 4, trackCount: 67, beforeTrackDecode: (input, options) => {
+    // Track zero supplies the detail header before the first viewport report.
+    if (input.sourcePath.endsWith('/0.flac')) return
+    if (options.priority === 2 || input.sourcePath.endsWith('/63.flac')) {
+      return new Promise(resolve => waiting.push({ priority: options.priority, resolve }))
+    }
+  } })
+  try {
+    const detail = h.sources[0]
+    const api = h.render(true, detail)
+    await h.flush()
+    const ids = detail.tracks.map(track => track.id)
+    api.setVisibleTrackIds(detail.sourcePath, ids, false, true, {
+      atScrollStart: false, visibleIds: ids.slice(0, 64), prefetchIds: ids.slice(64),
+    })
+    for (let round = 0; round < 4; round++) await h.flush()
+    assert.deepEqual(waiting.map(job => job.priority), [1])
+    for (let i = 0; i < 3; i++) {
+      waiting[i].resolve()
+      await h.flush()
+      assert.equal(waiting.length, i + 2)
+      assert.equal(waiting[i + 1].priority, 2)
+    }
+  } finally {
+    h.unmount()
+    for (const job of waiting) job.resolve()
+  }
+})
+
+async function checkVisibleOverlap(ownerWidth, atScrollStart) {
   const limit = ownerWidth + 2
   const waiting = []
   const h = await harness({ ownerWidth, trackCount: 20, beforeTrackDecode: (input, options) => {
@@ -684,7 +841,7 @@ async function checkVisibleOverlap(ownerWidth) {
     await h.flush()
     const ids = detail.tracks.map(track => track.id)
     api.setVisibleTrackIds(detail.sourcePath, ids, false, true, {
-      atScrollStart: true, visibleIds: ids.slice(0, 16), prefetchIds: ids.slice(16),
+      atScrollStart, visibleIds: ids.slice(0, 16), prefetchIds: ids.slice(16),
     })
     await h.flush()
     assert.equal(waiting.length, ownerWidth)
@@ -694,10 +851,12 @@ async function checkVisibleOverlap(ownerWidth) {
     }
     assert.equal(waiting.length, limit, 'at most two returned paths may overlap native reads')
     assert(waiting.every(item => item.options.priority === 1))
-    api.setVisibleTrackIds(detail.sourcePath, ids, false, true, { atScrollStart: false, visibleIds: ids })
+    api.setVisibleTrackIds(detail.sourcePath, ids, false, true, {
+      atScrollStart: false, scrollingFast: true, visibleIds: ids, sweepIds: ids,
+    })
     for (const item of waiting.slice(ownerWidth)) item.resolve()
     await h.flush()
-    assert.equal(waiting.length, limit, 'scrolling restores the original width while earlier decodes drain')
+    assert.equal(waiting.length, limit, 'fast scrolling prevents new admissions while earlier decodes drain')
     h.unmount()
     for (const item of waiting) item.resolve()
     await h.flush()
@@ -708,8 +867,35 @@ async function checkVisibleOverlap(ownerWidth) {
 }
 
 for (const width of [1, 2, 4, 6]) {
-  test('visible decode overlap stays bounded and excludes prefetch at width ' + width, () => checkVisibleOverlap(width))
+  for (const atStart of [true, false]) {
+    test(`bounded visible overlap excludes prefetch at width ${width}, atStart=${atStart}`,
+      () => checkVisibleOverlap(width, atStart))
+  }
 }
+
+test('replacing a full viewport publishes both arriving and evicted snapshots', async () => {
+  const h = await harness({ trackCount: 162 })
+  try {
+    const detail = h.sources[0]
+    const api = h.render(true, detail)
+    const { store, keyByTrackId } = api.artworkSource
+    const ids = detail.tracks.map(track => track.id)
+    const show = async visibleIds => {
+      api.setVisibleTrackIds(detail.sourcePath, visibleIds, false, true, { visibleIds, atScrollStart: false })
+      await h.flush()
+      await h.flush()
+    }
+    await show(ids.slice(1, 81))
+    const notices = []
+    const off = [ids[2], ids[160]].map(id => {
+      const key = keyByTrackId.get(id)
+      return store.subscribe(key, () => notices.push([id, Boolean(store.getSnapshot(key)?.presentation)]))
+    })
+    await show(ids.slice(81, 161))
+    assert.deepEqual(notices, [[ids[2], false], [ids[160], true]])
+    for (const stop of off) stop()
+  } finally { h.unmount() }
+})
 
 test('shrinking a dense window keeps the pinned and requested rows during batch eviction', async () => {
   const h = await harness({ trackCount: 112 })

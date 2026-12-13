@@ -16,6 +16,31 @@ const image = (name: string): PlaylistArtworkSnapshot => ({
   coverThumbnail: { src: `blob:${name}`, width: 256, height: 256, encodedBytes: 262184 },
 })
 
+test('rebinding hands live keys to the new owner and late cleanup cannot remove a new subscription', () => {
+  const rows = new Map<string, PlaylistArtworkSnapshot>()
+  const read = (key: string) => rows.get(key)
+  const store = createPlaylistArtworkStore(read)
+  const changes: string[] = []
+  const observe = (owner: string) => (key: string, active: boolean) => changes.push(owner + (active ? '+' : '-') + key)
+  const offFirst = store.subscribe('song', () => {})
+  const offSecond = store.subscribe('song', () => {})
+  store.bind(read, undefined, observe('old'))
+  const current = observe('new')
+  store.bind(read, undefined, current)
+  store.bind(read, undefined, current)
+  offFirst()
+  assert.deepEqual(changes, ['old+song', 'old-song', 'new+song'])
+  offSecond()
+  let notices = 0
+  const offLast = store.subscribe('song', () => notices++)
+  offSecond()
+  rows.set('song', image('new'))
+  store.notify(['song'])
+  assert.equal(notices, 1)
+  offLast()
+  assert.deepEqual(changes.slice(3), ['new-song', 'new+song', 'new-song'])
+})
+
 test('publication notifies only the subscribed song whose canonical snapshot changed', () => {
   const rows = new Map<string, PlaylistArtworkSnapshot>()
   const store = createPlaylistArtworkStore(key => rows.get(key))

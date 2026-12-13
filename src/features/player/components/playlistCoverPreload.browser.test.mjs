@@ -100,13 +100,20 @@ window.backendInvoke=async(command,args)=>{
 };
 const root=ReactDOM.createRoot(document.getElementById('root'));
 window.unmountFixture=()=>root.unmount();
+// Visual publications notify track subscribers independently of the player shell.
+function FixtureCover({source,track}){
+ const key=source?.keyByTrackId.get(track.id);
+ const subscribe=React.useCallback(listener=>key?source.store.subscribe(key,listener):()=>{},[source,key]);
+ const visual=React.useSyncExternalStore(subscribe,()=>key?source.store.getSnapshot(key):undefined);
+ return visual?.coverThumbnail?React.createElement(PlaylistCoverImage,{image:visual.coverThumbnail}):React.createElement('span',{'data-placeholder':track.id},track.title);
+}
 function Fixture(){
  const [open,setOpen]=React.useState(false);const player=useAudioPlayer(open);
  const durations=usePlaylistLibraryDurations(player.playlistDurationTracks??EMPTY_TRACKS,player.playlistDurationScope,EMPTY_LIBRARY,EMPTY_DURATIONS);window.durationData=durations;
  window.player=player;window.showFixture=()=>setOpen(true);window.hideFixture=()=>setOpen(false);
  window.readFixture=()=>({ids:player.queueTracks.map(t=>t.id),visualIds:Object.keys(player.playlistTrackVisuals),ready:Object.entries(player.playlistTrackVisuals).filter(([,v])=>v.coverThumbnail&&isPlaylistCoverDecoded(v.coverThumbnail)).map(([id])=>id),metadata:Object.keys(player.playlistTrackMetadata)});
  React.useLayoutEffect(()=>{if(open)window.trace.push({type:'paint',images:[...document.querySelectorAll('img')].map(e=>({src:e.src,loaded:e.dataset.loaded})),placeholders:document.querySelectorAll('[data-placeholder]').length,time:performance.now()})});
- return React.createElement('main',{'data-view':open?'playlist':'player'},open&&player.queueTracks.map(t=>{const image=player.playlistTrackVisuals[t.id]?.coverThumbnail;return image?React.createElement(PlaylistCoverImage,{key:t.id,image}):React.createElement('span',{key:t.id,'data-placeholder':t.id},t.title)}));
+ return React.createElement('main',{'data-view':open?'playlist':'player'},open&&player.queueTracks.map(track=>React.createElement(FixtureCover,{key:track.id,track,source:player.playlistArtworkSource})));
 }
 root.render(React.createElement(Fixture));
 `
@@ -154,16 +161,18 @@ try {
     // "more than one in flight" proof lives in playlistCoverScheduler.test.mjs
     // and in playlistCoverPreload's own gated case further down this file.
     assert(before.maxActive <= 4, 'shared thumbnail scheduler stays within its admission ceiling')
-    assert.equal(before.requests, 13, 'first-track persisted thumbnail is upgraded for the hero after the list')
+    assert.equal(before.requests, 12, 'closed list preloads rows without a measured hero')
     assert.equal(await page.locator('img').count(), 0, 'preload does not mount playlist DOM')
     await page.evaluate(() => window.showFixture())
     await page.waitForFunction(() => document.querySelectorAll('img').length === 12)
     const paints = await page.evaluate(() => window.trace.filter(e=>e.type==='paint'))
     assert(paints[0].images.every(i=>i.loaded==='true'), 'all first-entry consumers are ready in their first commit')
     assert.equal(paints[0].placeholders, 0)
-    await page.evaluate(() => {window.hideFixture();window.showFixture();window.player.setVisiblePlaylistTrackIds(window.readFixture().ids,true,true,{visibleIds:window.readFixture().ids,prefetchIds:[],coverCssPixels:128,dpr:1})})
+    await page.evaluate(() => {window.hideFixture();window.showFixture();window.player.setVisiblePlaylistTrackIds(window.readFixture().ids,true,true,{visibleIds:window.readFixture().ids,prefetchIds:[],coverCssPixels:128,dpr:1,heroEdge:1024})})
+    await page.waitForFunction(() => window.calls.some(c => c.input?.maxEdge === 512 && ['audio_load_playlist_cover_pixels','audio_load_track_thumbnail'].includes(c.command)))
     await page.waitForTimeout(100)
-    assert.equal(await page.evaluate(() => window.calls.filter(c=>['audio_load_playlist_cover_pixels','audio_load_track_thumbnail'].includes(c.command)).length), 13, 'same-quality entry reuses URLs')
+    const reads = await page.evaluate(() => window.calls.filter(c=>['audio_load_playlist_cover_pixels','audio_load_track_thumbnail'].includes(c.command)).map(c => [c.input.sourcePath ?? c.input.filePath, c.input.maxEdge]))
+    assert.equal(reads.length, 13, 'same-quality entry reuses URLs: ' + JSON.stringify(reads))
     report.push({case:'closed preload and first commit',...before})
   }
   assert.deepEqual(errors, [])
@@ -179,7 +188,7 @@ try {
     const preparedRows=await metadataBlocked.evaluate(()=>({summary:window.player.playlistTrackSummariesByScope[window.player.activePlaylistScope]['a-1'],duration:window.durationData.durationsByScope.get(window.player.playlistDurationScope).get('/audio/a/1.flac')}))
     assert.equal(preparedRows.summary.title,'Song 1');assert.equal(preparedRows.summary.artist,'Artist');assert.equal(preparedRows.summary.album,'Album');assert.equal(preparedRows.duration,180000,'duration lane supplies the real per-song duration')
     const visualFields=await metadataBlocked.evaluate(()=>Object.keys(window.player.playlistTrackVisuals['a-1']).sort())
-    assert.deepEqual(visualFields,['coverThumbnail','coverTone','hasLocalArtwork','id'],'visual results cannot overwrite text or duration')
+    assert.deepEqual(visualFields,['coverThumbnail','coverTone','hasLocalArtwork','id','presentation'],'visual results cannot overwrite text or duration')
     assert.deepEqual(metadataBlockedErrors,[])
     report.push({case:'summary/duration/artwork complete without full player hydration',ready:12,visualFields,preparedRows})
     await metadataBlocked.close()
@@ -209,7 +218,7 @@ try {
     await select(sourceRetry,{sourceFailures:2})
     await waitReady(sourceRetry,12)
     const sourceRequests=await sourceRetry.evaluate(()=>window.calls.filter(call=>['audio_probe_playlist_cover','audio_load_track_thumbnail'].includes(call.command)).length)
-    assert.equal(sourceRequests,15,'source capacity errors use the bounded retry budget and hero upgrade')
+    assert.equal(sourceRequests,14,'12 closed-list rows plus two recoverable source retries')
     assert.deepEqual(sourceRetryErrors,[])
     report.push({case:'recoverable source errors',requests:sourceRequests})
     await sourceRetry.close()
@@ -240,8 +249,10 @@ try {
 
     const {page: mismatched,errors:mismatchedErrors}=await open()
     await select(mismatched,{sourceMismatch:true})
-    await waitReady(mismatched,11)
-    assert.equal(await mismatched.evaluate(()=>window.created.length),12,'mismatched 512px hero identity retains the verified persisted thumbnail')
+    await waitReady(mismatched,12)
+    await mismatched.evaluate(()=>window.player.setVisiblePlaylistTrackIds(window.readFixture().ids,true,true,{visibleIds:window.readFixture().ids,prefetchIds:[],coverCssPixels:128,dpr:1,heroEdge:1024}))
+    await mismatched.waitForFunction(()=>window.calls.some(c=>c.command==='audio_probe_playlist_cover'))
+    assert.equal(await mismatched.evaluate(()=>window.created.length),12,'mismatched hero identity retains the verified persisted thumbnail')
     assert.deepEqual(mismatchedErrors,[])
     report.push({case:'source identity mismatch is discarded',created:0})
     await mismatched.close()
@@ -287,7 +298,7 @@ try {
     await select(retry,{failures:2})
     await waitReady(retry,12)
     const retries=await retry.evaluate(()=>({requests:window.calls.filter(c=>['audio_load_playlist_cover_pixels','audio_load_track_thumbnail'].includes(c.command)).length,maxActive:window.maxActive}))
-    assert.equal(retries.requests,15)
+    assert.equal(retries.requests,14)
     // Recoverable failures must release their slot so the bounded pool keeps
     // refilling; the request count above proves refilling, and the ceiling
     // proves it never exceeds the admission bound. Ungated responses cannot
@@ -305,14 +316,11 @@ try {
       return count>100&&performance.now()-window.observedAt>250;
     })
     const budget=await bounded.evaluate(()=>({ready:window.readFixture().ready.length,bytes:Object.values(window.player.playlistTrackVisuals).reduce((sum,v)=>sum+(v.coverThumbnail?v.coverThumbnail.encodedBytes+v.coverThumbnail.width*v.coverThumbnail.height*4:0),0),maxActive:window.maxActive}))
-    // The resident budget was halved from 96 MiB to 48 MiB, so the observable
-    // list admission count roughly halves with it. The assertion still proves
-    // byte-driven admission (more than a small fixed count) rather than a cap.
     assert(budget.ready>50&&budget.ready<1000,'all-list eligibility is limited by bytes rather than a small fixed count')
     // The inflight reservation covers every slot the shared scheduler may have
     // in flight (MAX_CONCURRENT x the largest 512px edge), so resident images
-    // must leave exactly that much headroom inside the 48 MiB budget.
-    assert(budget.bytes+4*512*512*4<=48*1024*1024,'resident images leave the four-slot inflight reservation')
+    // must leave that much headroom inside the 96 MiB budget.
+    assert(budget.bytes+4*512*512*4<=96*1024*1024,'resident images leave the four-slot inflight reservation')
     // Ungated responses settle within their own microtask here, so this only
     // proves the lane stays bounded; the concurrency proof lives in
     // playlistCoverScheduler.test.mjs where the native boundary is held open.

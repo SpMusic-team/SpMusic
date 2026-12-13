@@ -1,10 +1,18 @@
 import { flushSync } from 'react-dom'
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import type { PlaylistTrackItemViewModel } from '../model/playerUiViewModel'
-import { playlistReadyMargin } from '../model/playlistScrollReadiness'
+import { PLAYLIST_READY_ROWS, playlistReadyMargin } from '../model/playlistScrollReadiness'
 
-type Geometry = { columns: number; gap: number; heights: readonly number[] }
-type Viewport = { first: number; end: number }
+export type TileWindowScrollLayout = Readonly<{
+  columns: number
+  rowGap: number
+  rowStride: number
+  coverWidth: number
+  offsets: readonly number[]
+}>
+
+type Geometry = { columns: number; gap: number; coverWidth: number; heights: readonly number[] }
+type Viewport = { first: number; end: number; visFirst: number; visEnd: number }
 type TrackWindow = { first: number; end: number }
 type Options = {
   enabled: boolean
@@ -20,8 +28,11 @@ type Options = {
   appearance: object
 }
 
-const EMPTY_VIEWPORT: Viewport = { first: 0, end: 0 }
-const FALLBACK = { columns: 0, gap: 0, heights: [] }
+const EMPTY_VIEWPORT: Viewport = { first: 0, end: 0, visFirst: 0, visEnd: 0 }
+const FALLBACK: Geometry = { columns: 0, gap: 0, coverWidth: 0, heights: [] }
+export const SWEEP_MARGIN_ROWS = 2
+export const COMPACT_SWEEP_MARGIN_ROWS = 1
+export const SWEEP_REUSE_MS = 240
 export const TILE_HEIGHT_SAMPLES = [
   { title: '', secondary: '' },
   { title: 'A', secondary: '' },
@@ -50,11 +61,23 @@ function readGeometry(grid: HTMLElement, expectedSamples: number): Geometry {
   const measure = grid.querySelector<HTMLElement>('.playlist-tile-measure')
   const scale = measure ? measure.getBoundingClientRect().height / 64 : 0
   if (style.display !== 'grid' || !columns.every(column => /^[\d.]+px$/.test(column)) || !Number.isFinite(gap) || !scale) return FALLBACK
+  // Tile heights are sampled at one width. Mixed tracks need live layout.
+  if (expectedSamples > 1 && columns.some(column => column !== columns[0])) return FALLBACK
   // Normalize the height read against a ruler in the same transformed subtree.
   // Retain Chromium's fractional layout pixels so long spacers do not drift.
   const heights = [...measure!.children].map(element => Math.round(element.getBoundingClientRect().height / scale * 64) / 64)
   if (heights.length !== expectedSamples || heights.some(height => !Number.isFinite(height) || height <= 0)) return FALLBACK
-  return { columns: columns.length, gap, heights }
+  const cover = grid.querySelector<HTMLElement>('.playlist-card-cover')
+  const coverWidth = cover ? cover.getBoundingClientRect().width : 0
+  return { columns: columns.length, gap, coverWidth, heights }
+}
+
+function sameNumbers(left: readonly number[], right: readonly number[]) {
+  return left.length === right.length && left.every((value, index) => value === right[index])
+}
+
+function sameViewport(left: Viewport, right: Viewport) {
+  return left.first === right.first && left.end === right.end && left.visFirst === right.visFirst && left.visEnd === right.visEnd
 }
 
 function rowOffsets(shapes: string, geometry: Geometry) {
@@ -123,6 +146,9 @@ export function usePlaylistTileRenderWindow(options: Options) {
   const { enabled, level, fixedCardHeight, present, panelRef, gridRef, tracks, trackIdsKey, firstFocusable, lastFocusable, appearance } = options
   const [measurement, setMeasurement] = useState<{ appearance: object; level: number; geometry: Geometry }>()
   const [viewport, setViewport] = useState(EMPTY_VIEWPORT)
+  // Geometry and artwork demand include the whole ready band from the start.
+  // Mount the extra buttons after the first paint, or before any interaction.
+  const [opening, setOpening] = useState(() => enabled && level === 2)
   const committedViewport = useRef(EMPTY_VIEWPORT)
   useLayoutEffect(() => { committedViewport.current = viewport }, [viewport])
   const [focusedId, setFocusedId] = useState<string>()
@@ -139,13 +165,60 @@ export function usePlaylistTileRenderWindow(options: Options) {
   }, [enabled, fixedCardHeight, tracks])
   const offsets = useMemo(() => geometry?.columns ? rowOffsets(shapes, geometry) : undefined, [geometry, shapes])
   const getTrackIndex = useMemo(() => createTrackIndexLookup(enabled ? tracks : undefined), [enabled, tracks])
+  const focusedIndex = focusedId === undefined ? -1 : getTrackIndex(focusedId) ?? -1
   const latestOffsets = useRef(offsets)
   useLayoutEffect(() => { latestOffsets.current = offsets }, [offsets])
   const shapesRef = useRef(shapes)
   useLayoutEffect(() => { shapesRef.current = shapes }, [shapes])
   const lastSizeRef = useRef<{ panelW: number; panelH: number; gridW: number }>({ panelW: -1, panelH: -1, gridW: -1 })
+
+  const pendingScrollFrameRef = useRef<number | null>(null)
+  const settleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const lastViewportCommitAtRef = useRef(0)
   const measureRef = useRef<() => void>(() => {})
   const refreshRef = useRef<(synchronous?: boolean, viewports?: number) => void>(() => {})
+
+  const compactSweep = useRef(false)
+  const computeRowWindow = useCallback((
+    currentOffsets: readonly number[],
+    top: number,
+    height: number,
+    activeScroll: boolean,
+    viewports = 1,
+  ): Viewport => {
+    const totalRows = Math.max(0, currentOffsets.length - 1)
+    const visFirst = Math.max(0, rowAfter(currentOffsets, top) - 1)
+    const visEnd = Math.min(totalRows, rowAfter(currentOffsets, top + height))
+    const rowStride = Math.max(...(geometryRef.current?.heights ?? [0])) + (geometryRef.current?.gap ?? 0)
+    if (!activeScroll && viewports === 1) {
+      return {
+        visFirst,
+        visEnd,
+        first: Math.max(0, visFirst - PLAYLIST_READY_ROWS),
+        end: Math.min(totalRows, visEnd + PLAYLIST_READY_ROWS),
+      }
+    }
+    if (!activeScroll || viewports > 1) {
+      const margin = playlistReadyMargin(
+        viewports > 1 ? height * viewports : Math.min(height, rowStride * PLAYLIST_READY_ROWS),
+        rowStride,
+      )
+      return {
+        visFirst,
+        visEnd,
+        first: Math.max(0, rowAfter(currentOffsets, top - margin) - 1),
+        end: Math.min(totalRows, rowAfter(currentOffsets, top + height + margin)),
+      }
+    }
+    // Reversing direction must not invalidate two rows of the just-painted
+    // band. Keep the same total overscan on both sides of the viewport.
+    // Keep the same one-row DOM buffer during a thumb sweep and after
+    // release. Artwork demand uses the same margin after settling.
+    const margin = level === 2 && compactSweep.current ? COMPACT_SWEEP_MARGIN_ROWS : SWEEP_MARGIN_ROWS
+    const first = Math.max(0, visFirst - margin)
+    const end = Math.min(totalRows, visEnd + margin)
+    return { visFirst, visEnd, first, end }
+  }, [level])
 
   const refresh = useCallback((synchronous = false, viewports = 1) => {
     const panel = panelRef.current
@@ -154,19 +227,66 @@ export function usePlaylistTileRenderWindow(options: Options) {
     if (!panel || !grid || !currentOffsets) return
     const top = -gridTop(panel, grid)
     const height = panel.clientHeight
-    const margin = playlistReadyMargin(height * viewports, Math.max(...(geometryRef.current?.heights ?? [0])) + (geometryRef.current?.gap ?? 0))
-    const first = Math.max(0, rowAfter(currentOffsets, top - margin) - 1)
-    const end = rowAfter(currentOffsets, top + height + margin)
+    const nextViewport = computeRowWindow(
+      currentOffsets, top, height, synchronous && viewports === 1, viewports,
+    )
+    const { visFirst, visEnd } = nextViewport
     if (synchronous) {
       const committed = committedViewport.current
-      if (committed.first === first && committed.end === end) return
-      // The scroll event runs before the next RAF. A separate RAF commit can
-      // leave the scrollport blank on a large thumb move or programmatic jump.
-      flushSync(() => { setViewport({ first, end }) })
+      const covered = committed.first <= visFirst && committed.end >= visEnd
+      const completelyUncovered = committed.end <= visFirst || committed.first >= visEnd
+      if (!covered) {
+        if (pendingScrollFrameRef.current !== null) {
+          cancelAnimationFrame(pendingScrollFrameRef.current)
+          pendingScrollFrameRef.current = null
+        }
+        lastViewportCommitAtRef.current = performance.now()
+        // Partial misses must not wait another animation frame. Reserve
+        // synchronous React work for jumps that leave the entire band.
+        if (completelyUncovered) flushSync(() => { setViewport(nextViewport) })
+        else setViewport(nextViewport)
+        return
+      }
+      if (sameViewport(committed, nextViewport)) return
+      if (pendingScrollFrameRef.current === null) {
+        pendingScrollFrameRef.current = requestAnimationFrame(() => {
+          pendingScrollFrameRef.current = null
+          const curPanel = panelRef.current
+          const curGrid = gridRef.current
+          const curOffsets = latestOffsets.current
+          if (!curPanel || !curGrid || !curOffsets) return
+          const curTop = -gridTop(curPanel, curGrid)
+          const now = performance.now()
+          const next = computeRowWindow(curOffsets, curTop, curPanel.clientHeight, true, 1)
+          const cur = committedViewport.current
+          if (sameViewport(next, cur)) return
+          const curCovered = cur.first <= next.visFirst && cur.end >= next.visEnd
+          if (curCovered && cur.first < next.visFirst && cur.end > next.visEnd
+            && now - lastViewportCommitAtRef.current < 16) {
+            pendingScrollFrameRef.current = requestAnimationFrame(() => {
+              pendingScrollFrameRef.current = null
+              const deferredPanel = panelRef.current
+              const deferredGrid = gridRef.current
+              const deferredOffsets = latestOffsets.current
+              if (!deferredPanel || !deferredGrid || !deferredOffsets) return
+              const deferredTop = -gridTop(deferredPanel, deferredGrid)
+              const deferredNext = computeRowWindow(
+                deferredOffsets, deferredTop, deferredPanel.clientHeight, true, 1,
+              )
+              lastViewportCommitAtRef.current = performance.now()
+              setViewport(prev => sameViewport(prev, deferredNext) ? prev : deferredNext)
+            })
+            return
+          }
+          lastViewportCommitAtRef.current = now
+          setViewport(prev => sameViewport(prev, next) ? prev : next)
+        })
+      }
       return
     }
-    setViewport(previous => previous.first === first && previous.end === end ? previous : { first, end })
-  }, [panelRef, gridRef])
+    lastViewportCommitAtRef.current = performance.now()
+    setViewport(previous => sameViewport(previous, nextViewport) ? previous : nextViewport)
+  }, [panelRef, gridRef, computeRowWindow])
   const measure = useCallback(() => {
     const panel = panelRef.current
     const grid = gridRef.current
@@ -174,7 +294,8 @@ export function usePlaylistTileRenderWindow(options: Options) {
     if (panel) lastSizeRef.current = { panelW: panel.clientWidth, panelH: panel.clientHeight, gridW: grid.clientWidth }
     const next = readGeometry(grid, fixedCardHeight ? 1 : TILE_HEIGHT_SAMPLES.length)
     setMeasurement(previous => previous?.level === level && previous.appearance === appearance && previous.geometry.columns === next.columns
-      && previous.geometry.gap === next.gap && next.heights.every((height, index) => height === previous.geometry.heights[index])
+      && previous.geometry.gap === next.gap
+      && sameNumbers(previous.geometry.heights, next.heights)
       ? previous : { appearance, level, geometry: next })
     if (panel && next.columns > 0) {
       const nextOffsets = rowOffsets(shapesRef.current, next)
@@ -184,10 +305,14 @@ export function usePlaylistTileRenderWindow(options: Options) {
       const height = panel.clientHeight
       const totalHeight = nextOffsets.length > 1 ? nextOffsets[nextOffsets.length - 1] - next.gap : 0
       const clampedTop = Math.max(0, Math.min(top, Math.max(0, totalHeight - height)))
-      const margin = playlistReadyMargin(height, Math.max(...next.heights) + next.gap)
-      const first = Math.max(0, rowAfter(nextOffsets, clampedTop - margin) - 1)
-      const end = rowAfter(nextOffsets, clampedTop + height + margin)
-      setViewport(previous => previous.first === first && previous.end === end ? previous : { first, end })
+      const totalRows = Math.max(0, nextOffsets.length - 1)
+      const visFirst = Math.max(0, rowAfter(nextOffsets, clampedTop) - 1)
+      const visEnd = Math.min(totalRows, rowAfter(nextOffsets, clampedTop + height))
+      const first = Math.max(0, visFirst - PLAYLIST_READY_ROWS)
+      const end = Math.min(totalRows, visEnd + PLAYLIST_READY_ROWS)
+      const nextViewport: Viewport = { first, end, visFirst, visEnd }
+      lastViewportCommitAtRef.current = performance.now()
+      setViewport(previous => sameViewport(previous, nextViewport) ? previous : nextViewport)
     }
   }, [appearance, fixedCardHeight, gridRef, level, panelRef])
   useLayoutEffect(() => {
@@ -205,9 +330,53 @@ export function usePlaylistTileRenderWindow(options: Options) {
     const panel = panelRef.current
     const grid = gridRef.current
     if (!enabled || !present || !panel || !grid) return
-    const onScroll = () => refreshRef.current(true)
+    if (!opening) return
+    const expand = () => setOpening(false)
+    const timer = window.setTimeout(expand, 360)
+    panel.addEventListener('wheel', expand, { passive: true })
+    panel.addEventListener('scroll', expand, { passive: true })
+    panel.addEventListener('keydown', expand)
+    panel.addEventListener('pointerdown', expand)
+    return () => {
+      window.clearTimeout(timer)
+      panel.removeEventListener('wheel', expand)
+      panel.removeEventListener('scroll', expand)
+      panel.removeEventListener('keydown', expand)
+      panel.removeEventListener('pointerdown', expand)
+    }
+  }, [enabled, present, gridRef, panelRef, opening])
+  useLayoutEffect(() => {
+    const panel = panelRef.current
+    const grid = gridRef.current
+    if (!enabled || !present || !panel || !grid) return
+    // After a thumb drag, keep a one-row buffer around the settled viewport.
+    // The independent artwork window still warms nearby rows on both sides.
+    compactSweep.current = false
+    let wheelUntil = 0
+    const prepareWheel = () => {
+      wheelUntil = performance.now() + 200
+      if (compactSweep.current) {
+        compactSweep.current = false
+        refreshRef.current(false, 1)
+      }
+    }
+    const onScroll = () => {
+      if (level === 2 && grid.dataset.scrollingFast === 'true' && performance.now() > wheelUntil) compactSweep.current = true
+      if (settleTimerRef.current !== null) clearTimeout(settleTimerRef.current)
+      settleTimerRef.current = setTimeout(() => {
+        settleTimerRef.current = null
+        if (compactSweep.current) {
+          const offsets = latestOffsets.current
+          if (!offsets) return
+          const next = computeRowWindow(offsets, -gridTop(panel, grid), panel.clientHeight, true)
+          setViewport(previous => sameViewport(previous, next) ? previous : next)
+        } else refreshRef.current(false, 1)
+      }, compactSweep.current ? SWEEP_REUSE_MS : 100)
+      refreshRef.current(true)
+    }
     const onFocusIn = (event: FocusEvent) => {
       const target = event.target instanceof HTMLElement ? event.target : null
+      if (target?.closest('.playlist-sweep-band, .playlist-static-band')) pendingFocus.current = target.dataset.playlistTrackId
       setFocusedId(target?.dataset.playlistTrackId)
     }
     const onFocusOut = (event: FocusEvent) => {
@@ -224,25 +393,43 @@ export function usePlaylistTileRenderWindow(options: Options) {
     observer.observe(panel)
     observer.observe(grid)
     panel.addEventListener('scroll', onScroll, { passive: true })
+    panel.addEventListener('wheel', prepareWheel, { passive: true })
+    panel.addEventListener('keydown', prepareWheel)
     grid.addEventListener('focusin', onFocusIn)
     grid.addEventListener('focusout', onFocusOut)
-    if (document.activeElement instanceof HTMLElement && grid.contains(document.activeElement)) setFocusedId(document.activeElement.dataset.playlistTrackId)
+    if (document.activeElement instanceof HTMLElement && grid.contains(document.activeElement)) {
+      setFocusedId(document.activeElement.dataset.playlistTrackId)
+    }
     document.fonts.addEventListener('loadingdone', onFontLoad)
     return () => {
+      if (pendingScrollFrameRef.current !== null) {
+        cancelAnimationFrame(pendingScrollFrameRef.current)
+        pendingScrollFrameRef.current = null
+      }
+      if (settleTimerRef.current !== null) {
+        clearTimeout(settleTimerRef.current)
+        settleTimerRef.current = null
+      }
       observer.disconnect()
       panel.removeEventListener('scroll', onScroll)
+      panel.removeEventListener('wheel', prepareWheel)
+      panel.removeEventListener('keydown', prepareWheel)
       grid.removeEventListener('focusin', onFocusIn)
       grid.removeEventListener('focusout', onFocusOut)
       document.fonts.removeEventListener('loadingdone', onFontLoad)
     }
-  }, [enabled, present, gridRef, panelRef])
+  }, [enabled, present, gridRef, panelRef, level, computeRowWindow])
   // Track/filter changes can relocate the grid without resizing the panel.
   useLayoutEffect(() => { if (enabled && present) refresh() }, [enabled, present, offsets, trackIdsKey, refresh])
-  const focusedIndex = focusedId === undefined ? -1 : getTrackIndex(focusedId) ?? -1
-  const windows = useMemo(() => geometry?.columns
-    ? buildWindows(viewport, geometry.columns, tracks.length, [firstFocusable, lastFocusable, focusedIndex])
-    : [{ first: 0, end: geometry === undefined && enabled ? Math.min(60, tracks.length) : tracks.length }],
-  [geometry, enabled, viewport, tracks.length, firstFocusable, lastFocusable, focusedIndex])
+  const windows = useMemo(() => {
+    // The independent measurement ruler needs no live song buttons.
+    if (enabled && level === 2 && !measurement) return []
+    if (!geometry?.columns) return [{ first: 0, end: enabled ? Math.min(60, tracks.length) : tracks.length }]
+    const mounted = opening && level === 2 && viewport.visFirst === 0
+      ? { ...viewport, end: Math.min(viewport.end, viewport.visEnd + 1) }
+      : viewport
+    return buildWindows(mounted, geometry.columns, tracks.length, [firstFocusable, lastFocusable, focusedIndex])
+  }, [geometry, measurement, opening, level, enabled, viewport, tracks.length, firstFocusable, lastFocusable, focusedIndex])
 
   const spacerHeight = useCallback((first: number, end: number) => offsets && geometry
     ? offsets[Math.ceil(end / geometry.columns)] - offsets[Math.floor(first / geometry.columns)] - geometry.gap
@@ -274,8 +461,46 @@ export function usePlaylistTileRenderWindow(options: Options) {
     pendingFocus.current = id
     return true
   }
+  const scrollLayout = useMemo<TileWindowScrollLayout | undefined>(() => {
+    if (!offsets || !geometry || !geometry.columns) return undefined
+    const rowStride = Math.max(...geometry.heights) + geometry.gap
+    return { columns: geometry.columns, rowGap: geometry.gap, rowStride, coverWidth: geometry.coverWidth, offsets }
+  }, [offsets, geometry])
+  const getVisibleTrackBands = useCallback((readyMargin: number) => {
+    const panel = panelRef.current
+    const grid = gridRef.current
+    if (!panel || !grid || !offsets || !geometry || !geometry.columns) return null
+    const top = -gridTop(panel, grid)
+    const height = panel.clientHeight
+    const totalRows = Math.max(0, offsets.length - 1)
+    const bandFirst = Math.max(0, rowAfter(offsets, top - readyMargin) - 1)
+    const bandEnd = Math.min(totalRows, rowAfter(offsets, top + height + readyMargin))
+    const visFirst = Math.max(0, rowAfter(offsets, top) - 1)
+    const visEnd = Math.min(totalRows, rowAfter(offsets, top + height))
+    return {
+      columns: geometry.columns,
+      coverWidth: geometry.coverWidth,
+      rowStride: Math.max(...geometry.heights) + geometry.gap,
+      panelHeight: height,
+      top,
+      bottom: top + height,
+      bandFirst,
+      bandEnd,
+      visFirst,
+      visEnd,
+      offsets,
+    }
+  }, [panelRef, gridRef, offsets, geometry])
+
+  const visibleTrackRange = useMemo(() => geometry?.columns
+    ? { first: viewport.visFirst * geometry.columns, end: viewport.visEnd * geometry.columns, columns: geometry.columns }
+    : undefined, [geometry, viewport.visFirst, viewport.visEnd])
+
+  const bounded = Boolean(offsets && isCurrentMeasurement)
+
   return {
-    windows, spacerHeight, getTrackIndex, moveToIndex, focusIndex, refresh,
-    bounded: Boolean(offsets && isCurrentMeasurement), measuring: enabled && !isCurrentMeasurement,
+    windows, viewport, focusedIndex, spacerHeight, getTrackIndex, moveToIndex, focusIndex, refresh,
+    scrollLayout, getVisibleTrackBands, visibleTrackRange,
+    bounded, measuring: enabled && !isCurrentMeasurement,
   }
 }

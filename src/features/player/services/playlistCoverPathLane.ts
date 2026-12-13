@@ -192,6 +192,8 @@ export function notePathLanePresentationFailure(attemptId: string): void {
  * parameter documented as negative, which is what broke the previous attempt.
  */
 export type AttemptOptions = {
+  /** Initial visible tiles only. The native decoder still owns its permit limit. */
+  openingTile?: 'navigation' | 'viewport'
   /** Called after a valid path has released its native slot and is ready for WebView decoding. */
   onPredecodeStart?: () => void
   priority: PlaylistCoverPriority
@@ -274,13 +276,17 @@ type PredecodeResult = { status: 'decoded' } | { status: 'aborted' } | { status:
  * ignored by the `settled` flag, and the temporary element's `src` is cleared so
  * the pending fetch is dropped rather than merely ignored.
  */
+const idlePreloaders: HTMLImageElement[] = []
+let inactiveDocument: Document | undefined
+
 function predecodeCoverImage(image: PlaylistCoverImage, options: AttemptOptions): Promise<PredecodeResult> {
-  const element = new Image()
+  const element = idlePreloaders.pop() ?? new Image()
+  element.alt = ''
   element.decoding = 'async'
   return new Promise<PredecodeResult>((resolve) => {
     let settled = false
     let timer: ReturnType<typeof setTimeout> | undefined
-    const finish = (result: PredecodeResult) => {
+    const finish = (result: PredecodeResult, loaded = false) => {
       if (settled) return
       settled = true
       if (timer !== undefined) {
@@ -299,14 +305,26 @@ function predecodeCoverImage(image: PlaylistCoverImage, options: AttemptOptions)
       // through its own decode. Dropping the `src` also cancels a decode that is
       // still in flight, so an abandoned attempt cannot keep a protocol request
       // alive in the background.
+      // Only a delivered load event completes the element's lifecycle.
+      // Never reuse an aborted, timed-out or synchronously completed request
+      // whose old event might still be queued.
+      const reusable = loaded && result.status === 'decoded' && idlePreloaders.length < 12
+      if (!reusable && element.ownerDocument?.defaultView) {
+        // Blink can retain discarded, never-mounted images through the active
+        // document's viewport listeners even after src is cleared. Detach
+        // them from that document before clearing the final request.
+        inactiveDocument ??= element.ownerDocument.implementation.createHTMLDocument()
+        inactiveDocument.adoptNode(element)
+      }
       element.removeAttribute('src')
+      if (reusable) idlePreloaders.push(element)
       resolve(result)
     }
     const onAbort = () => finish({ status: 'aborted' })
     element.onload = () => {
       finish(element.complete && element.naturalWidth > 0
         ? { status: 'decoded' }
-        : { status: 'failed', reason: 'decode' })
+        : { status: 'failed', reason: 'decode' }, true)
     }
     element.onerror = () => finish({ status: 'failed', reason: 'decode' })
     options.signal?.addEventListener('abort', onAbort, { once: true })
@@ -483,6 +501,7 @@ function enterPixelLaneOnFailure(run: () => Promise<PreparedPathOutcome>): Promi
 
 /** Test seam: restore the initial session state. */
 export function resetPathLaneForTest(): void {
+  idlePreloaders.length = 0
   consecutiveFailures = 0
   disabled = false
   attemptSequence = 0

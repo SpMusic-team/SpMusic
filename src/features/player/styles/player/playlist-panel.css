@@ -417,11 +417,16 @@
 
 /* Empty offscreen roots retain measured intrinsic height. Grid can still
    stretch them to their row's maximum, just as it stretches a complete card. */
+.playlist-grid[data-content-window="bounded"] .playlist-card {
+  contain: layout style;
+}
+
 .playlist-grid[data-content-window="bounded"] .playlist-card[data-content-visible="false"] {
   min-height: var(--playlist-card-slot-min-height, 0px);
 }
 
 .playlist-card-cover {
+  contain: layout style paint;
   position: relative;
   width: var(--playlist-cover-size, 135px);
   height: var(--playlist-cover-size, 135px);
@@ -449,7 +454,7 @@
 .playlist-card-cover-image[data-loaded="true"] { opacity: 1; }
 
 .playlist-card-cover-image[data-loaded="true"][data-reveal="new"] {
-  animation: playlist-card-cover-reveal var(--app-motion-fast, 160ms) var(--app-motion-easing, ease) both;
+  animation: playlist-card-cover-reveal var(--app-motion-fast, 160ms) var(--app-motion-easing, ease) backwards;
 }
 
 @keyframes playlist-card-cover-reveal {
@@ -867,6 +872,16 @@
   border-radius: 16px;
 }
 
+/* Avoid a rounded ancestor clip for every animated image in the dense
+   grid. Keep clipping overlays in selection mode and on unavailable items. */
+.playlist-grid[data-layout-level="2"] .playlist-card:not([data-select-mode="true"], [data-unavailable="true"]) .playlist-card-cover {
+  overflow: visible;
+}
+
+.playlist-grid[data-layout-level="2"] .playlist-card-cover-image {
+  border-radius: inherit;
+}
+
 .playlist-grid[data-layout-flow="tile"] .playlist-card-copy {
   width: min(100%, var(--playlist-cover-size));
   align-self: center;
@@ -889,7 +904,23 @@
 
 .playlist-grid[data-layout-level="1"] .playlist-card-copy { width: 135px; }
 
+/* Only uniform measured rows can skip intrinsic grid sizing. Measurement
+   samples remain auto-sized so font and layout changes still invalidate it. */
+.playlist-grid[data-fixed-tiles="true"] > .playlist-card {
+  height: var(--measured-tile-height);
+  contain: size layout style;
+}
+
 .playlist-grid[data-layout-level="2"] .playlist-card-copy { width: 100px; }
+.playlist-grid[data-layout-level="2"] .playlist-card > :is(.playlist-card-title, .playlist-card-artist) {
+  width: 100px;
+  overflow: clip;
+  align-self: center;
+}
+.playlist-grid[data-layout-level="2"] .playlist-card > .playlist-card-artist {
+  /* The tile gap is 10px, the two text lines inside the copy use 3px. */
+  margin-top: -7px;
+}
 
 .playlist-grid[data-layout-flow="row"] .playlist-card {
   --playlist-card-gap: clamp(12px, 2.4vw, 24px);
@@ -1086,3 +1117,23 @@
 .playlist-card-queue-mark { display: inline-block; width: var(--playlist-rating-thumb-size); height: var(--playlist-rating-thumb-size); flex: 0 0 var(--playlist-rating-thumb-size); background: currentColor; mask-size: contain; mask-repeat: no-repeat; mask-position: center; }
 .playlist-card-queue-mark.is-stars { width: var(--playlist-rating-star-size); height: var(--playlist-rating-star-size); flex-basis: var(--playlist-rating-star-size); }
 .playlist-card-badges { display: inline-flex; align-items: center; gap: 4px; }
+
+.playlist-sweep-band, .playlist-static-band {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  reading-flow: flex-visual;
+  gap: 21px;
+  contain: layout style;
+}
+.playlist-sweep-row, .playlist-static-row {
+  height: var(--measured-tile-height);
+  display: flex;
+  gap: 21px;
+  contain: size layout style;
+}
+.playlist-grid[data-layout-level="2"] :is(.playlist-sweep-row, .playlist-static-row) > .playlist-card {
+  flex: 0 0 var(--playlist-tile-column-width);
+  height: var(--measured-tile-height);
+  contain: size layout style;
+}

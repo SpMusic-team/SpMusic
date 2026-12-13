@@ -1,5 +1,5 @@
 import { useLibrarySearch } from '../hooks/useLibrarySearch'
-import { playlistReadyMargin } from '../model/playlistScrollReadiness'
+import { PLAYLIST_READY_ROWS, playlistReadyMargin } from '../model/playlistScrollReadiness'
 import { useCollectionDetailPresence } from '../hooks/useCollectionDetailPresence'
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type SyntheticEvent } from 'react'
 import { PLAYLIST_SONG_LAYOUTS, PLAYLIST_LAYOUT_STORAGE_KEY, defaultPlaylistSongLevel, type PlaylistSongLayoutDescriptor } from '@/features/player/model/playlistSongLayouts'
@@ -17,7 +17,8 @@ import { PlaylistCoverImage } from '@/features/player/components/PlaylistCoverIm
 import { PlaylistPlaybackDock } from '@/features/player/components/PlaylistPlaybackDock'
 import { PlaylistLibrarySidebar } from '@/features/player/components/PlaylistLibrarySidebar'
 import { useCollectionLayout } from '@/features/player/hooks/useCollectionLayout'
-import { TILE_HEIGHT_SAMPLES, usePlaylistTileRenderWindow } from '@/features/player/hooks/usePlaylistTileRenderWindow'
+import { COMPACT_SWEEP_MARGIN_ROWS, SWEEP_MARGIN_ROWS, SWEEP_REUSE_MS, TILE_HEIGHT_SAMPLES, usePlaylistTileRenderWindow } from '@/features/player/hooks/usePlaylistTileRenderWindow'
+import { useIdlePlaylistCollection } from '@/features/player/hooks/usePlaylistMemoryTarget'
 import { usePlaylistSongReorder } from '@/features/player/hooks/usePlaylistSongReorder'
 import { mergeFilteredSongOrder } from '@/features/player/model/manualSongOrderStorage'
 import { CollectionHero } from '@/features/player/components/CollectionHero'
@@ -157,6 +158,8 @@ const NO_HERO_ARTWORK: HeroArtworkSnapshot = {
  */
 type PublishedArtworkWindow = {
   atScrollStart: boolean
+  scrollingFast: boolean
+  scrollDirection: PlaylistArtworkDirection
   owner: number
   heroEdge: number
   coverCssPixels: number
@@ -657,7 +660,17 @@ export function PlaylistPanel({
   useLayoutEffect(() => {
     if (!tileWindow.measuring) flushTransition()
   }, [layoutLevel, tileWindow.measuring, flushTransition])
-  const { measuring: measuringTileWindow, moveToIndex: moveToTileIndex, getTrackIndex, refresh: refreshTileWindow } = tileWindow
+  const { measuring: measuringTileWindow, moveToIndex: moveToTileIndex, getTrackIndex, refresh: refreshTileWindow, getVisibleTrackBands, bounded: tileWindowBounded, scrollLayout } = tileWindow
+  const [sweepRows, setSweepRows] = useState(0)
+  useIdlePlaylistCollection(panelRef, tileWindowBounded && layout.level === 2 && isPresent)
+  const scrollLayoutRef = useRef(scrollLayout)
+  useLayoutEffect(() => { scrollLayoutRef.current = scrollLayout }, [scrollLayout])
+  const getVisibleTrackBandsRef = useRef(getVisibleTrackBands)
+  useLayoutEffect(() => { getVisibleTrackBandsRef.current = getVisibleTrackBands }, [getVisibleTrackBands])
+  const tileWindowBoundedRef = useRef(tileWindowBounded)
+  useLayoutEffect(() => { tileWindowBoundedRef.current = tileWindowBounded }, [tileWindowBounded])
+  const displayedTracksRef = useRef(displayedTracks)
+  useLayoutEffect(() => { displayedTracksRef.current = displayedTracks }, [displayedTracks])
   const totalClock = formatPlaylistDurationLabel({
     status: totalDurationStatus, totalSeconds: totalDurationSeconds,
   }, tracks.length)
@@ -886,45 +899,92 @@ export function PlaylistPanel({
     // bounded grace policy independently of these row geometry reports.
     metadataWindowKeyRef.current = null
     let frameId: number | null = null
+    let fastScrollTimer: ReturnType<typeof setTimeout> | null = null
+    let firstStepTimer: ReturnType<typeof setTimeout> | undefined
+    let releaseRowsTimer: ReturnType<typeof setTimeout> | undefined
     let disposed = false
     let cardIndex: PlaylistCardIndex | null = null
     let indexDirty = true
     let previousScrollTop = panel.scrollTop
     let direction: PlaylistArtworkDirection = 0
+    let scrollingFast = false
+    let lastSweepPublish = -Infinity
+    let settledSweepTop: number | undefined
+    let speedWindowAbsDelta = 0
+    let speedWindowStartAt = performance.now()
     const transformingCards = new Set<EventTarget>()
     const publish = () => {
       frameId = null
       if (disposed) return
-      const panelRect = panel.getBoundingClientRect()
-      // The translucent playback dock overlays the scrollport; it does not
-      // shorten it. Covers behind it remain physical viewport demand so they
-      // are ready as the dock moves or a card emerges from underneath it.
-      const viewportBottom = panelRect.bottom
-      const sample = grid.querySelector<HTMLElement>('[data-playlist-track-id]')
-      const rowStride = (sample?.getBoundingClientRect().height ?? 0) + (Number.parseFloat(getComputedStyle(grid).rowGap) || 0)
-      const readyMargin = playlistReadyMargin(panelRect.height, rowStride)
-      if (indexDirty) {
-        cardIndex = buildPlaylistCardIndex(grid, panel)
-        indexDirty = false
-      }
-      const candidates = cardIndex && transformingCards.size === 0
-        ? indexedPlaylistCandidates(cardIndex, grid, panel, panelRect.top - readyMargin, viewportBottom + readyMargin)
-        : null
-      if (cardIndex && !candidates && transformingCards.size === 0
-        && !grid.querySelector('.playlist-card:active')) indexDirty = true
-      const cards = candidates?.cards ?? grid.querySelectorAll<HTMLElement>('[data-playlist-track-id]')
-      const end = candidates?.end ?? cards.length
+      // Coalesce intermediate viewports. The last visible row in admission
+      // order is entering the screen, so its covers have the longest to paint.
+      if (layout.showArtwork && scrollingFast && publishedArtworkRef.current?.scrollingFast === true
+        && publishedArtworkRef.current.owner === artworkOwnerId && tileWindowBoundedRef.current
+        && publishedArtworkRef.current.scrollDirection === direction && performance.now() - lastSweepPublish < 96) return
+      if (scrollingFast) lastSweepPublish = performance.now()
       const entries: (PlaylistArtworkOrderEntry & { trackId: string })[] = []
-      for (let domIndex = candidates?.start ?? 0; domIndex < end; domIndex++) {
-        const card = cards[domIndex]
-        const trackId = card.dataset.playlistTrackId
-        if (!trackId) continue
-        const rect = card.getBoundingClientRect()
-        if (rect.bottom <= panelRect.top - readyMargin || rect.top >= viewportBottom + readyMargin) continue
-        const inViewport = rect.bottom > panelRect.top && rect.top < viewportBottom
-        const side = inViewport ? 0 : rect.bottom <= panelRect.top ? -1 : 1
-        const viewportDistance = inViewport ? 0 : side < 0 ? panelRect.top - rect.bottom : rect.top - viewportBottom
-        entries.push({ trackId, domIndex, inViewport, viewportDistance, rowTop: card.offsetTop, side })
+      let fastCoverCssPixels = 0
+      const tracksSnapshot = displayedTracksRef.current
+      const scrollLayout = scrollLayoutRef.current
+      if (tileWindowBoundedRef.current && transformingCards.size === 0 && scrollLayout && getVisibleTrackBandsRef.current) {
+        // After a sweep, warm both directions without decoding a full extra
+        // screen on each side. The next movement restores wheel readiness.
+        const readyMargin = layout.level === 2 && settledSweepTop === panel.scrollTop
+          ? COMPACT_SWEEP_MARGIN_ROWS * scrollLayout.rowStride
+          : playlistReadyMargin(panel.clientHeight, scrollLayout.rowStride)
+        const bands = getVisibleTrackBandsRef.current(readyMargin)
+        if (bands) {
+          fastCoverCssPixels = bands.coverWidth
+          const { columns, offsets, top, bottom, bandFirst, bandEnd } = bands
+          for (let row = bandFirst; row < bandEnd; row += 1) {
+            const rowStartTop = offsets[row]!
+            const rowBottom = offsets[row + 1]! - scrollLayout.rowGap
+            if (rowBottom <= top - readyMargin || rowStartTop >= bottom + readyMargin) continue
+            const inViewport = rowBottom > top && rowStartTop < bottom
+            if (scrollingFast && !inViewport) continue
+            const side: -1 | 0 | 1 = inViewport ? 0 : rowBottom <= top ? -1 : 1
+            const viewportDistance = inViewport ? 0 : side < 0 ? top - rowBottom : rowStartTop - bottom
+            const firstIdx = row * columns
+            const lastIdx = Math.min(tracksSnapshot.length, firstIdx + columns)
+            for (let idx = firstIdx; idx < lastIdx; idx += 1) {
+              const track = tracksSnapshot[idx]
+              if (!track) continue
+              entries.push({ trackId: track.id, domIndex: idx, inViewport, viewportDistance, rowTop: rowStartTop, side })
+            }
+          }
+        }
+      }
+      if (!fastCoverCssPixels && entries.length === 0) {
+        const panelRect = panel.getBoundingClientRect()
+        // The translucent playback dock overlays the scrollport; it does not
+        // shorten it. Covers behind it remain physical viewport demand so they
+        // are ready as the dock moves or a card emerges from underneath it.
+        const viewportBottom = panelRect.bottom
+        const sample = grid.querySelector<HTMLElement>('[data-playlist-track-id]')
+        const rowStride = (sample?.getBoundingClientRect().height ?? 0) + (Number.parseFloat(getComputedStyle(grid).rowGap) || 0)
+        const readyMargin = playlistReadyMargin(panelRect.height, rowStride)
+        if (indexDirty) {
+          cardIndex = buildPlaylistCardIndex(grid, panel)
+          indexDirty = false
+        }
+        const candidates = cardIndex && transformingCards.size === 0
+          ? indexedPlaylistCandidates(cardIndex, grid, panel, panelRect.top - readyMargin, viewportBottom + readyMargin)
+          : null
+        if (cardIndex && !candidates && transformingCards.size === 0
+          && !grid.querySelector('.playlist-card:active')) indexDirty = true
+        const cards = candidates?.cards ?? grid.querySelectorAll<HTMLElement>('[data-playlist-track-id]')
+        const end = candidates?.end ?? cards.length
+        for (let domIndex = candidates?.start ?? 0; domIndex < end; domIndex++) {
+          const card = cards[domIndex]
+          const trackId = card.dataset.playlistTrackId
+          if (!trackId) continue
+          const rect = card.getBoundingClientRect()
+          if (rect.bottom <= panelRect.top - readyMargin || rect.top >= viewportBottom + readyMargin) continue
+          const inViewport = rect.bottom > panelRect.top && rect.top < viewportBottom
+          const side = inViewport ? 0 : rect.bottom <= panelRect.top ? -1 : 1
+          const viewportDistance = inViewport ? 0 : side < 0 ? panelRect.top - rect.bottom : rect.top - viewportBottom
+          entries.push({ trackId, domIndex, inViewport, viewportDistance, rowTop: card.offsetTop, side })
+        }
       }
       const orderedEntries = orderPlaylistArtworkRows(entries, direction)
       if (!layout.showArtwork) {
@@ -968,27 +1028,43 @@ export function PlaylistPanel({
       for (const id of heldIds) nextWindow.add(id)
       for (const id of prefetchTrackIds) nextWindow.add(id)
       const orderedIds = [...nextWindow]
-      const cover = grid.querySelector<HTMLElement>('.playlist-card-cover')
-      const coverCssPixels = cover?.getBoundingClientRect().width ?? 128
+      const coverCssPixels = fastCoverCssPixels || (grid.querySelector<HTMLElement>('.playlist-card-cover')?.getBoundingClientRect().width ?? 128)
       const dpr = window.devicePixelRatio || 1
       // A new owner or hero tier must receive the window even when the card IDs match.
       const heroEdge = heroTier ?? 0
       const atScrollStart = panel.scrollTop <= 0
       const published = publishedArtworkRef.current
-      if (published && published.atScrollStart === atScrollStart && published.owner === artworkOwnerId && published.heroEdge === heroEdge
+      if (published && published.atScrollStart === atScrollStart
+        && published.scrollingFast === scrollingFast
+        && published.scrollDirection === direction
+        && published.owner === artworkOwnerId && published.heroEdge === heroEdge
         && published.coverCssPixels === coverCssPixels && published.dpr === dpr
         && sameTrackOrder(visibleTrackIds, published.visibleIds) && sameTrackOrder(orderedIds, published.orderedIds)) return
       if (published?.atScrollStart !== atScrollStart) setAtArtworkStart(atScrollStart)
       const previousWindow = artworkWindowIdsRef.current
       const windowChanged = nextWindow.size !== previousWindow.size || orderedIds.some(id => !previousWindow.has(id))
-      publishedArtworkRef.current = { atScrollStart, owner: artworkOwnerId, heroEdge, coverCssPixels, dpr, visibleIds: visibleTrackIds, orderedIds }
+      publishedArtworkRef.current = {
+        atScrollStart,
+        scrollingFast,
+        scrollDirection: direction,
+        owner: artworkOwnerId,
+        heroEdge,
+        coverCssPixels,
+        dpr,
+        visibleIds: visibleTrackIds,
+        orderedIds,
+      }
       if (windowChanged) {
         artworkWindowIdsRef.current = nextWindow
-        setArtworkWindowIds(nextWindow)
+        if (!tileWindowBoundedRef.current) setArtworkWindowIds(nextWindow)
       }
       onVisibleTrackIdsChange(orderedIds, true, true, {
         atScrollStart,
+        scrollingFast,
+        scrollDirection: direction,
         visibleIds: visibleTrackIds,
+        sweepIds: scrollingFast && tileWindowBoundedRef.current && layout.level === 2
+          ? visibleTrackIds.slice(-Math.min(12, scrollLayout?.columns ?? 1)) : undefined,
         prefetchIds: prefetchTrackIds,
         heldIds: [...heldIds],
         coverCssPixels,
@@ -999,14 +1075,107 @@ export function PlaylistPanel({
     const schedulePublish = () => {
       if (frameId === null) frameId = requestAnimationFrame(publish)
     }
+    const syncScrollingFastAttr = (fast: boolean) => {
+      const stride = scrollLayoutRef.current?.rowStride
+      // Restore visible-cover demand immediately on release. Keep the recycled
+      // row nodes for a quick re-grab, without extending the fast-scroll state.
+      clearTimeout(releaseRowsTimer)
+      if (fast && stride && layout.level === 2) {
+        setSweepRows(Math.ceil(panel.clientHeight / stride) + 2 * SWEEP_MARGIN_ROWS + 1)
+      } else {
+        releaseRowsTimer = setTimeout(() => setSweepRows(0), SWEEP_REUSE_MS)
+      }
+      if (fast) grid.dataset.scrollingFast = 'true'
+      else delete grid.dataset.scrollingFast
+    }
+    const clearFastScroll = (publishNow: boolean) => {
+      if (fastScrollTimer !== null) {
+        clearTimeout(fastScrollTimer)
+        fastScrollTimer = null
+      }
+      if (!scrollingFast) return
+      scrollingFast = false
+      settledSweepTop = publishNow ? panel.scrollTop : undefined
+      syncScrollingFastAttr(false)
+      speedWindowAbsDelta = 0
+      speedWindowStartAt = performance.now()
+      if (publishNow && !disposed) {
+        if (frameId !== null) {
+          cancelAnimationFrame(frameId)
+          frameId = null
+        }
+        publish()
+      }
+    }
     const onScroll = () => {
+      clearTimeout(firstStepTimer)
+      firstStepTimer = undefined
       const top = panel.scrollTop
+      const now = performance.now()
       const delta = top - previousScrollTop
+      if (delta !== 0) settledSweepTop = undefined
       if (delta !== 0) direction = delta < 0 ? -1 : 1
       previousScrollTop = top
-      schedulePublish()
+      const absDelta = Math.abs(delta)
+      const rowStride = scrollLayoutRef.current?.rowStride || 200
+      const elapsed = now - speedWindowStartAt
+      // The first thumb movement after a pause can already cross several
+      // rows. Do not start a full screen of reads for that transient window.
+      if (!scrollingFast && layout.level === 2 && tileWindowBoundedRef.current
+        && absDelta >= PLAYLIST_READY_ROWS * rowStride) {
+        scrollingFast = true
+        syncScrollingFastAttr(true)
+      }
+      if (elapsed > 96) {
+        speedWindowAbsDelta = absDelta
+        speedWindowStartAt = now
+      } else {
+        speedWindowAbsDelta += absDelta
+        if (elapsed >= 12) {
+          if (speedWindowAbsDelta >= rowStride * Math.max(1.2, (elapsed / 16) * 0.5)) {
+            if (!scrollingFast) {
+              scrollingFast = true
+              syncScrollingFastAttr(true)
+            }
+          } else if (scrollingFast && elapsed >= 32 && speedWindowAbsDelta < rowStride * 0.45) {
+            clearFastScroll(false)
+          }
+          if (elapsed >= 32) {
+            speedWindowAbsDelta = 0
+            speedWindowStartAt = now
+          }
+        }
+      }
+      if (scrollingFast) {
+        if (fastScrollTimer !== null) clearTimeout(fastScrollTimer)
+        fastScrollTimer = setTimeout(() => {
+          fastScrollTimer = null
+          clearFastScroll(true)
+        }, 64)
+      }
+      // An isolated wheel step is already covered by the ready band. Give
+      // a following thumb event a chance to narrow demand before starting
+      // a whole viewport of reads for the first intermediate position.
+      if (!scrollingFast && elapsed > 96 && layout.level === 2
+        && tileWindowBoundedRef.current && absDelta >= rowStride && top > 0) {
+        firstStepTimer = setTimeout(() => {
+          firstStepTimer = undefined
+          schedulePublish()
+        }, 28)
+      } else schedulePublish()
+    }
+    const onPointerRelease = () => {
+      if (firstStepTimer !== undefined) {
+        clearTimeout(firstStepTimer)
+        firstStepTimer = undefined
+        schedulePublish()
+      }
+      if (scrollingFast) {
+        clearFastScroll(true)
+      }
     }
     const invalidateIndex = () => {
+      if (tileWindowBoundedRef.current) return
       indexDirty = true
       schedulePublish()
     }
@@ -1027,7 +1196,18 @@ export function PlaylistPanel({
       if (layout.showArtwork) clearArtworkWindow()
       onVisibleTrackIdsChange([], true, layout.showArtwork)
     }
-    if (cards.length > 0) schedulePublish()
+    if (cards.length > 0) {
+      // The initial placeholder count uses nominal columns. A wide tile grid
+      // can mount many more rows before the first animation frame. Wait for
+      // the parent artwork owner to commit, then report the measured window.
+      if (layout.level === 2 && panel.scrollTop === 0 && tileWindowBounded) {
+        queueMicrotask(() => {
+          if (disposed || scrollingFast || panel.scrollTop !== 0) return
+          if (frameId !== null) cancelAnimationFrame(frameId)
+          publish()
+        })
+      } else schedulePublish()
+    }
     panel.addEventListener('scroll', onScroll, { passive: true })
     grid.addEventListener('transitionrun', onTransformStart)
     grid.addEventListener('transitionend', onTransformEnd)
@@ -1038,6 +1218,8 @@ export function PlaylistPanel({
     resizeObserver.observe(panel)
     resizeObserver.observe(grid)
     window.addEventListener('resize', invalidateIndex)
+    window.addEventListener('pointerup', onPointerRelease, { capture: true, passive: true })
+    window.addEventListener('mouseup', onPointerRelease, { capture: true, passive: true })
     let resolution = window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`)
     const onResolutionChange = () => {
       resolution.removeEventListener('change', onResolutionChange)
@@ -1054,6 +1236,7 @@ export function PlaylistPanel({
     }
     return () => {
       disposed = true
+      clearTimeout(firstStepTimer)
       panel.removeEventListener('scroll', onScroll)
       grid.removeEventListener('transitionrun', onTransformStart)
       grid.removeEventListener('transitionend', onTransformEnd)
@@ -1061,10 +1244,16 @@ export function PlaylistPanel({
       mutationObserver.disconnect()
       resizeObserver.disconnect()
       window.removeEventListener('resize', invalidateIndex)
+      window.removeEventListener('pointerup', onPointerRelease, { capture: true })
+      window.removeEventListener('mouseup', onPointerRelease, { capture: true })
       resolution.removeEventListener('change', onResolutionChange)
       if (frameId !== null) cancelAnimationFrame(frameId)
+      if (fastScrollTimer !== null) clearTimeout(fastScrollTimer)
+      clearTimeout(releaseRowsTimer)
+      delete grid.dataset.scrollingFast
+      setSweepRows(0)
     }
-  }, [filteredTrackIdsKey, firstFilteredTrackId, layout.level, layout.showArtwork, metadataStatus, onVisibleTrackIdsChange, artworkOwnerId, artworkWindowRevision, clearArtworkWindow, heroTier])
+  }, [filteredTrackIdsKey, firstFilteredTrackId, layout.level, layout.showArtwork, metadataStatus, onVisibleTrackIdsChange, artworkOwnerId, artworkWindowRevision, clearArtworkWindow, heroTier, tileWindowBounded])
 
   const playableTrackId = filteredTracks.find((track) => !unavailable.has(track.id))?.id
   const shuffleTracks = useMemo(() => filteredTracks.filter((track) => !unavailable.has(track.id)
@@ -1132,42 +1321,59 @@ export function PlaylistPanel({
   }, [firstTrack?.coverImageFallback])
   const showExtendedMetadata = layout.flow !== 'tile'
   const { windows, spacerHeight } = tileWindow
+  const uniformHeight = useMemo(() => {
+    if (!tileWindowBounded || layout.level !== 2 || !scrollLayout) return
+    const { offsets, rowGap } = scrollLayout
+    const step = offsets[1]
+    if (step > rowGap && offsets.every((offset, row) => offset === row * step)) return step - rowGap
+  }, [tileWindowBounded, layout.level, scrollLayout])
   // Present the initial batch together with the panel entry, without queuing a
   // separate opacity animation for every decoded tile in the densest grid.
   const immediateTileCovers = atArtworkStart && tileWindow.bounded && layout.level === 2
-  const renderCard = useCallback((track: PlaylistTrackItemViewModel, index: number) => (
-    <PlaylistCard
-      key={track.id}
-      track={track}
-      artworkSource={artworkSource}
-      fallbackArtworkSource={fallbackArtworkSource}
-      index={index}
-      current={track.id === currentTrackId}
-      unavailable={unavailable.has(track.id)}
-      canActivate={onTrackSelect !== undefined}
-      selectMode={selectMode}
-      selected={selectedIds.has(track.id)}
-      artworkVisible={artworkWindowIds.has(track.id)}
-      showExtendedMetadata={showExtendedMetadata}
-      // Text and duration are prepared before this grid mounts. Keep them in
-      // every card's first DOM frame; only the artwork window remains lazy.
-      contentVisible
-      contentRepresentative={false}
-      coverFailed={failedCoverSources.get(track.id) === `${track.coverImage ?? track.coverImageFallback}\0${track.coverImageFallback ?? ''}`}
-      onCoverFailed={handleCoverFailed}
-      onActivate={handleActivate}
-      onToggleSelect={handleToggleSelect}
-      // Deliberately independent of presence. `useIsPresent` flips on the exact
-      // frame this panel starts leaving AnimatePresence, so routing it through
-      // this prop invalidated the memo on every one of N cards and made exit
-      // animation start with a full-list reconciliation. Long-press during exit
-      // is still impossible: the section is `inert` while `!isPresent`.
-      onEnterSelectMode={handleEnterSelectMode}
-    />
-  ), [artworkSource, fallbackArtworkSource, currentTrackId, unavailable, onTrackSelect, selectMode, selectedIds,
-    artworkWindowIds, showExtendedMetadata, handleActivate, handleToggleSelect, handleEnterSelectMode,
+  const renderCard = useCallback((track: PlaylistTrackItemViewModel, index: number, slot?: number) => {
+    return (
+      <PlaylistCard
+        key={slot ?? track.id}
+        track={track}
+        artworkSource={artworkSource}
+        fallbackArtworkSource={fallbackArtworkSource}
+        index={index}
+        current={track.id === currentTrackId}
+        unavailable={unavailable.has(track.id)}
+        canActivate={onTrackSelect !== undefined}
+        selectMode={selectMode}
+        selected={selectedIds.has(track.id)}
+        artworkVisible={tileWindow.bounded || artworkWindowIds.has(track.id)}
+        denseTile={tileWindow.bounded && layout.level === 2}
+        showExtendedMetadata={showExtendedMetadata}
+        // Text and duration are prepared before this grid mounts. Keep them in
+        // every card's first DOM frame; only the artwork window remains lazy.
+        contentVisible
+        contentRepresentative={false}
+        coverFailed={failedCoverSources.get(track.id) === `${track.coverImage ?? track.coverImageFallback}\0${track.coverImageFallback ?? ''}`}
+        onCoverFailed={handleCoverFailed}
+        onActivate={handleActivate}
+        onToggleSelect={handleToggleSelect}
+        // Deliberately independent of presence. `useIsPresent` flips on the exact
+        // frame this panel starts leaving AnimatePresence, so routing it through
+        // this prop invalidated the memo on every one of N cards and made exit
+        // animation start with a full-list reconciliation. Long-press during exit
+        // is still impossible: the section is `inert` while `!isPresent`.
+        onEnterSelectMode={handleEnterSelectMode}
+      />
+    )
+  }, [artworkSource, fallbackArtworkSource, currentTrackId, unavailable, onTrackSelect, selectMode, selectedIds,
+    tileWindow.bounded, layout.level, artworkWindowIds, showExtendedMetadata, handleActivate, handleToggleSelect, handleEnterSelectMode,
     failedCoverSources, handleCoverFailed])
+  const { viewport, focusedIndex } = tileWindow
   const cards = useMemo(() => {
+    // Keep a uniform middle band connected across releases and re-grabs.
+    // Pinned rows, selection, and keyboard focus keep the original song keys.
+    const columns = scrollLayout?.columns ?? 0
+    const rowCount = viewport.end - viewport.first
+    const slots = uniformHeight && !selectMode && focusedIndex < 0 && columns > 0
+      ? Math.max(32, rowCount, sweepRows) * columns : 0
+    const lastPinned = slots ? (Math.ceil(displayedTracks.length / columns) - 1) * columns : 0
     const children = []
     let previousEnd = 0
     const addSpacer = (end: number) => {
@@ -1176,12 +1382,34 @@ export function PlaylistPanel({
     }
     for (const window of windows) {
       if (window.first > previousEnd) addSpacer(window.first)
-      for (let index = window.first; index < window.end; index += 1) children.push(renderCard(displayedTracks[index], index))
+      // Keep the same keyed band even when the viewport touches a pinned
+      // boundary row. Otherwise the first drag remounts every card at once.
+      const firstRow = Math.max(window.first, columns)
+      const lastRow = Math.min(window.end, lastPinned)
+      if (slots && firstRow < lastRow && window.first <= viewport.visFirst * columns
+        && window.end > viewport.visFirst * columns) {
+        for (let i = window.first; i < firstRow; i++) children.push(renderCard(displayedTracks[i], i))
+        // Keep row nodes connected when direction changes. The visual and
+        // reading order follow the source index, independently of slot order.
+        const rows: React.ReactNode[] = []
+        for (let first = firstRow; first < lastRow; first += columns) {
+          const row = []
+          for (let i = first; i < first + columns; i++) row.push(renderCard(displayedTracks[i], i, i - first))
+          const slot = (first % slots) / columns
+          const element = <div key={slot} style={{ order: first }} className={sweepRows ? 'playlist-sweep-row' : 'playlist-static-row'}>{row}</div>
+          if (sweepRows) rows[slot] = element
+          else rows.push(element)
+        }
+        children.push(<div key="sweep" className={sweepRows ? 'playlist-sweep-band' : 'playlist-static-band'}>{rows}</div>)
+        for (let i = lastRow; i < window.end; i++) children.push(renderCard(displayedTracks[i], i))
+      } else {
+        for (let i = window.first; i < window.end; i++) children.push(renderCard(displayedTracks[i], i))
+      }
       previousEnd = window.end
     }
     if (previousEnd < displayedTracks.length) addSpacer(displayedTracks.length)
     return children
-  }, [displayedTracks, renderCard, spacerHeight, windows])
+  }, [displayedTracks, renderCard, spacerHeight, windows, scrollLayout, uniformHeight, focusedIndex, viewport, sweepRows, selectMode])
 
   const currentCollectionItem = useMemo(
     () => library?.currentScope ? library.items.find(item => item.scope === library.currentScope) : undefined,
@@ -1363,8 +1591,9 @@ export function PlaylistPanel({
             data-layout-level={layout.level}
             data-layout-flow={layout.flow}
             data-layout-columns={layout.columns}
+            data-fixed-tiles={uniformHeight ? 'true' : undefined}
             data-cover-motion={appearanceMotion.disabled || immediateTileCovers ? 'off' : undefined}
-            style={{ ...layout.style, touchAction: 'pan-y' }}
+            style={{ ...layout.style, touchAction: 'pan-y', ...(uniformHeight ? { '--measured-tile-height': uniformHeight + 'px' } : {}) }}
           >
             {tileWindowEnabled ? <div className="playlist-tile-measure" aria-hidden="true" inert>
               {(layout.flow === 'tile' ? TILE_HEIGHT_SAMPLES : TILE_HEIGHT_SAMPLES.slice(0, 1)).map((sample, index) => <button key={index} type="button" className="playlist-card" tabIndex={-1}>

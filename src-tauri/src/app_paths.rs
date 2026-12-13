@@ -30,14 +30,7 @@ impl AppPaths {
             operation = "app.paths.prepare",
             "preparing platform app directories",
         );
-        let project_dirs =
-            ProjectDirs::from("app", "SpMusic", "SpMusic").ok_or(AppPathsError::Unavailable)?;
-        let paths = Self {
-            config_dir: project_dirs.config_dir().to_path_buf(),
-            data_dir: project_dirs.data_dir().to_path_buf(),
-            cache_dir: project_dirs.cache_dir().to_path_buf(),
-        };
-
+        let paths = Self::resolve()?;
         paths.ensure_created()?;
         tracing::info!(
             operation = "app.paths.prepare",
@@ -47,6 +40,16 @@ impl AppPaths {
             "prepared platform app directories",
         );
         Ok(paths)
+    }
+
+    pub fn resolve() -> Result<Self, AppPathsError> {
+        let project_dirs =
+            ProjectDirs::from("app", "SpMusic", "SpMusic").ok_or(AppPathsError::Unavailable)?;
+        Ok(Self {
+            config_dir: project_dirs.config_dir().to_path_buf(),
+            data_dir: project_dirs.data_dir().to_path_buf(),
+            cache_dir: project_dirs.cache_dir().to_path_buf(),
+        })
     }
 
     fn ensure_created(&self) -> Result<(), AppPathsError> {

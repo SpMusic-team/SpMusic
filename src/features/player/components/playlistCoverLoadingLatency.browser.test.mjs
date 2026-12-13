@@ -72,7 +72,11 @@ async function measure(baseline = false) {
     await page.evaluate(() => window.viewModel.playlist.onOpenChange(true))
     await page.waitForFunction(() => Boolean(document.querySelector('.playlist-loading-card')))
     await page.evaluate(() => { window.summaryGate = false; window.summaryWaiters.splice(0).forEach(resolve => resolve()) })
-    await page.waitForFunction(() => document.querySelectorAll('.playlist-grid [data-playlist-track-id]').length === 600)
+    await page.waitForFunction(baseline => {
+      const grid = document.querySelector('.playlist-grid')
+      const count = grid?.querySelectorAll('[data-playlist-track-id]').length ?? 0
+      return baseline ? count === 600 : grid?.dataset.contentWindow === 'bounded' && count > 0 && count < 600
+    }, baseline)
     // One settled frame puts initial mounting outside the measured arrival window.
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
     await page.evaluate(() => { window.coverMetrics = { renders: 0, cardRects: 0 }; window.measureStart = performance.now(); window.calls = [] })

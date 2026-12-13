@@ -30,7 +30,7 @@ import {
   beginAudioPlaylistCoverWindow, probeAudioPlaylistCover,
   type AudioFolderPlaylist, type AudioFolderTrackRef,
 } from '@/features/player/services/audioCommands'
-import { coverOwnerAdmissionWidth, schedulePlaylistCoverPixels, scheduleTrackThumbnail, subscribeCoverOwnerWidth } from '@/features/player/services/playlistCoverScheduler'
+import { coverOwnerAdmissionWidth, openingPathLimit, schedulePlaylistCoverPixels, scheduleTrackThumbnail, subscribeCoverOwnerWidth } from '@/features/player/services/playlistCoverScheduler'
 import {
   attemptPlaylistCoverThumbnailPath,
   attemptTrackThumbnailPath,
@@ -119,10 +119,14 @@ type Runtime = {
   rows: ReadonlyMap<string, ArtworkRow> | undefined
   shellRows: ReadonlyMap<string, ArtworkRow>
   detail: AudioFolderPlaylist | null
+  pendingOpen?: AudioFolderPlaylist
   detailTracksById: Map<string, AudioFolderTrackRef> | undefined
   detailPaths: Map<string, PlaylistCoverEdge>
-  detailAtScrollStart: boolean
   detailVisiblePaths: Set<string>
+  openingMisses?: Set<string>
+  scrollingFast: boolean
+  sweepPaths?: Set<string>
+  scrollDirection: -1 | 0 | 1
   cache: Map<string, CacheEntry>
   pendingReplacements: Map<string, { key: string; previous: CacheEntry; older: CacheEntry[] }>
   failedUpgrades: Set<string>
@@ -207,6 +211,20 @@ function readArtworkRows(runtime: Runtime): ReadonlyMap<string, ArtworkRow> {
   return rows
 }
 
+function seedOpening(runtime: Runtime, target: AudioFolderPlaylist | null, count: number) {
+  runtime.detailPaths.clear()
+  runtime.detailVisiblePaths.clear()
+  runtime.openingMisses = undefined
+  if (!target || count <= 0) return
+  for (const track of target.tracks.slice(0, count)) {
+    if (!track.available) continue
+    const key = normalizeAudioSourcePath(track.sourcePath)
+    runtime.detailPaths.set(key, 256)
+    runtime.detailVisiblePaths.add(key)
+  }
+  runtime.openingMisses = new Set([...runtime.detailVisiblePaths].filter(path => !runtime.cache.has(path)))
+}
+
 function protectedArtworkPaths(runtime: Runtime): Set<string> {
   const paths = new Set([...runtime.detailVisiblePaths, ...runtime.pinned, ...runtime.consumerPins.keys()])
   for (const key of runtime.previews.values()) if (runtime.descriptors.get(key)?.available) paths.add(key)
@@ -249,40 +267,74 @@ export function useLibraryArtwork(sources: readonly AudioFolderPlaylist[], detai
   const runtimeRef = useRef<Runtime | null>(null)
   const [rows, setRows] = useState<ReadonlyMap<string, ArtworkRow>>(EMPTY_ROWS)
   const [artworkStore] = useState(() => createPlaylistArtworkStore(() => undefined))
-  useLayoutEffect(() => { artworkStore.bind((key) => {
-    const tuple = JSON.parse(key) as [string, string, string, string?]
-    const runtime = runtimeRef.current
-    if (isHeroArtworkKey(tuple)) {
-      const hero = runtime?.hero
-      const source = hero?.source
-      // The hero triple must equal the slot's own resource; the first three
-      // elements come from the row key, so this only fails when the slot
-      // describes a different playlist/track/path.
-      if (!hero?.visual || !source
-        || source.scope !== tuple[0] || source.trackId !== tuple[1] || source.sourcePath !== tuple[2]) return undefined
-      return hero.visual
+  const parsedKeyCacheRef = useRef(new Map<string, [string, string, string, string?]>())
+  const subscribedKeysByPathRef = useRef(new Map<string, Set<string>>())
+  useLayoutEffect(() => {
+    const parsedKeys = parsedKeyCacheRef.current
+    const subscribedKeysByPath = subscribedKeysByPathRef.current
+    const parseKey = (key: string) => {
+      let tuple = parsedKeys.get(key)
+      if (!tuple) {
+        tuple = JSON.parse(key) as [string, string, string, string?]
+        parsedKeys.set(key, tuple)
+      }
+      return tuple
     }
-    const [, id, path] = tuple
-    const descriptor = runtime?.descriptors.get(path)
-    const entry = runtime?.cache.get(path)
-    return descriptor?.id === id && entry?.trackId === id ? entry.row : undefined
-  }, (key) => {
-    const tuple = JSON.parse(key) as [string, string, string, string?]
-    const runtime = runtimeRef.current
-    // The hero never enters `runtime.cache`, so it must not pin a row path: a
-    // pin would keep a row-key lease for a resource this lane does not own.
-    if (isHeroArtworkKey(tuple)) return () => {}
-    const [, , path] = tuple
-    if (!runtime?.mounted) return () => {}
-    const previous = runtime.consumerPins.get(path) ?? 0
-    runtime.consumerPins.set(path, previous + 1)
-    if (previous === 0) runtime.refresh()
-    return () => {
-      const count = runtime.consumerPins.get(path) ?? 0
-      if (count > 1) runtime.consumerPins.set(path, count - 1)
-      else if (runtime.consumerPins.delete(path) && runtime.mounted) runtime.refresh()
-    }
-  }) }, [artworkStore])
+    artworkStore.bind((key) => {
+      const tuple = parseKey(key)
+      const runtime = runtimeRef.current
+      if (isHeroArtworkKey(tuple)) {
+        const hero = runtime?.hero
+        const source = hero?.source
+        // The hero triple must equal the slot's own resource; the first three
+        // elements come from the row key, so this only fails when the slot
+        // describes a different playlist/track/path.
+        if (!hero?.visual || !source
+          || source.scope !== tuple[0] || source.trackId !== tuple[1] || source.sourcePath !== tuple[2]) return undefined
+        return hero.visual
+      }
+      const [, id, path] = tuple
+      const descriptor = runtime?.descriptors.get(path)
+      const entry = runtime?.cache.get(path)
+      return descriptor?.id === id && entry?.trackId === id ? entry.row : undefined
+    }, (key) => {
+      const tuple = parseKey(key)
+      const runtime = runtimeRef.current
+      // The hero never enters `runtime.cache`, so it must not pin a row path: a
+      // pin would keep a row-key lease for a resource this lane does not own.
+      if (isHeroArtworkKey(tuple)) return () => {}
+      const [, , path] = tuple
+      if (!runtime?.mounted) return () => {}
+      const previous = runtime.consumerPins.get(path) ?? 0
+      runtime.consumerPins.set(path, previous + 1)
+      if (previous === 0) runtime.refresh()
+      return () => {
+        const count = runtime.consumerPins.get(path) ?? 0
+        if (count > 1) runtime.consumerPins.set(path, count - 1)
+        else if (runtime.consumerPins.delete(path) && runtime.mounted) runtime.refresh()
+      }
+    }, (key, subscribed) => {
+      const tuple = parseKey(key)
+      if (!subscribed) parsedKeys.delete(key)
+      if (isHeroArtworkKey(tuple)) return
+      const [, , path] = tuple
+      const normalized = normalizeAudioSourcePath(path)
+      if (subscribed) {
+        let keys = subscribedKeysByPath.get(normalized)
+        if (!keys) {
+          keys = new Set()
+          subscribedKeysByPath.set(normalized, keys)
+        }
+        keys.add(key)
+      } else {
+        const keys = subscribedKeysByPath.get(normalized)
+        if (keys) {
+          keys.delete(key)
+          if (!keys.size) subscribedKeysByPath.delete(normalized)
+        }
+      }
+    })
+  }, [artworkStore])
   const detailScope = useMemo(() => {
     if (!detail) return undefined
     const path = normalizeAudioSourcePath(detail.sourcePath)
@@ -303,24 +355,45 @@ export function useLibraryArtwork(sources: readonly AudioFolderPlaylist[], detai
     }
     return index
   }, [sources])
-  const artworkSource = useMemo(() => {
-    const keyByTrackId = new Map<string, string>()
+  // Index the library once per scan. Only serialize a key when a card,
+  // presentation or fallback consumer actually requests it.
+  const libraryKeys = useMemo(() => {
+    const index = new Map<string, { scope: string; path: string; key?: string }>()
     for (const source of sources) {
-      if (source === detail) continue
       const scope = `${source.sourceKind}\u0000${normalizeAudioSourcePath(source.sourcePath)}`
       for (const item of source.tracks) {
-        keyByTrackId.set(item.id, playlistArtworkKey(scope, item.id, item.sourcePath))
+        index.set(item.id, { scope, path: item.sourcePath })
       }
     }
-    // A track may occur in several playlists. Consumers in the displayed
-    // detail need that playlist's key, which is also where its hero publishes.
-    if (detail && detailScope) {
-      for (const item of detail.tracks) {
-        keyByTrackId.set(item.id, playlistArtworkKey(detailScope, item.id, item.sourcePath))
-      }
+    return index
+  }, [sources])
+  const detailTracksById = useMemo(() => {
+    if (!detail) return undefined
+    const index = new Map<string, AudioFolderTrackRef>()
+    for (const track of detail.tracks) index.set(track.id, track)
+    return index
+  }, [detail])
+  const artworkSource = useMemo(() => {
+    const overrides = new Map<string, string>()
+    const keyByTrackId = {
+      get(id: string) {
+        const item = libraryKeys.get(id)
+        const track = detailTracksById?.get(id)
+        // A shared track belongs to the displayed detail for this snapshot.
+        if (track && detailScope && (item?.scope !== detailScope || item.path !== track.sourcePath)) {
+          let key = overrides.get(id)
+          if (!key) {
+            key = playlistArtworkKey(detailScope, id, track.sourcePath)
+            overrides.set(id, key)
+          }
+          return key
+        }
+        if (!item) return undefined
+        return item.key ??= playlistArtworkKey(item.scope, id, item.path)
+      },
     }
     return { store: artworkStore, keyByTrackId }
-  }, [sources, detail, detailScope, artworkStore])
+  }, [libraryKeys, detailTracksById, detailScope, artworkStore])
 
 
   useEffect(() => {
@@ -328,7 +401,7 @@ export function useLibraryArtwork(sources: readonly AudioFolderPlaylist[], detai
       mounted: true, visible: false, controller: new AbortController(), revision: 0, sessionGeneration: nextCoverSessionGeneration(),
       descriptors: new Map(), previews: new Map(), desired: new Map(),
       pinned: new Set(), consumerPins: new Map(), rows: EMPTY_ROWS, shellRows: EMPTY_ROWS,
-      detail: null, detailTracksById: undefined, detailPaths: new Map(), detailAtScrollStart: false, detailVisiblePaths: new Set(), cache: new Map(), pendingReplacements: new Map(), failedUpgrades: new Set(),
+      detail: null, detailTracksById: undefined, detailPaths: new Map(), detailVisiblePaths: new Set(), scrollingFast: false, scrollDirection: 0, cache: new Map(), pendingReplacements: new Map(), failedUpgrades: new Set(),
       detailScope: undefined,
       hero: {}, heroDesiredEdge: undefined, heroGeneration: 0, heroActive: false, heroPendingReplacements: new Map(), clearHero: () => {},
       recovery: createCoverRecoveryLedger(), recoveryEdge: new Map(), transientFailures: new Map(), publishSequences: new Map(), queued: new Set(), active: 0,
@@ -336,17 +409,23 @@ export function useLibraryArtwork(sources: readonly AudioFolderPlaylist[], detai
     }
     runtimeRef.current = runtime
     const clientId = `library-artwork-${globalThis.crypto?.randomUUID?.() ?? Math.random().toString(36).slice(2)}`
-    const ready = beginAudioPlaylistCoverWindow(clientId).catch((error: unknown) => {
+    let readyGeneration: number | undefined
+    const ready = beginAudioPlaylistCoverWindow(clientId).then(generation => {
+      readyGeneration = generation
+      return generation
+    }).catch((error: unknown) => {
       console.warn('无法创建媒体库封面窗口', error)
       return null
     })
+    const dirtyPaths = new Set<string>()
     const trimCache = () => {
       const desired = runtime.desired
       let changed = false
-      if (runtime.cache.size > Math.max(MAX_RESIDENT, desired.size)) {
+      const residentFloor = runtime.detail ? MAX_RESIDENT : 0
+      if (runtime.cache.size > Math.max(residentFloor, desired.size)) {
         const retained = protectedArtworkPaths(runtime)
         for (const key of desired.keys()) retained.add(key)
-        const residentLimit = Math.max(MAX_RESIDENT, retained.size)
+        const residentLimit = Math.max(residentFloor, retained.size)
         // The limit covers the whole retained set, so an oversized cache always
         // has enough stale entries. Map order preserves the eviction order.
         for (const [key, entry] of runtime.cache) {
@@ -354,6 +433,7 @@ export function useLibraryArtwork(sources: readonly AudioFolderPlaylist[], detai
           if (retained.has(key)) continue
           if (entry.row.coverThumbnail) releasePlaylistCoverUrl(entry.row.coverThumbnail.src)
           runtime.cache.delete(key)
+          dirtyPaths.add(key)
           changed = true
           for (const [src, pending] of runtime.pendingReplacements) {
             if (pending.key !== key) continue
@@ -370,6 +450,7 @@ export function useLibraryArtwork(sources: readonly AudioFolderPlaylist[], detai
       for (const [key, entry] of runtime.cache) {
         if (runtime.desired.has(key) || entry.row.coverThumbnail) continue
         runtime.cache.delete(key)
+        dirtyPaths.add(key)
         changed = true
       }
       // The recovery record is per key and must not outlive its row: a record for a
@@ -403,30 +484,70 @@ export function useLibraryArtwork(sources: readonly AudioFolderPlaylist[], detai
     }
     let pendingVisible = 0
     let notificationFrame: number | undefined
-    const notifyRows = () => {
-      pendingVisible = 0
-      notificationFrame = undefined
-      if (runtime.mounted) artworkStore.notifyAll()
-    }
-    const publish = (batchVisible = false) => {
-      const evicted = trimCache()
-      // Cards read individual cache entries through the store. Only materialize
-      // the immutable whole-list snapshot when a reader actually needs it.
-      runtime.rows = undefined
-      // WebView may defer a frame throughout a burst of cached path replies.
-      // Flush a full batch immediately and leave the tail to the next frame.
-      if (batchVisible && !evicted && ++pendingVisible < MAX_VISIBLE_BATCH) {
-        notificationFrame ??= requestAnimationFrame(notifyRows)
-      } else {
-        if (notificationFrame !== undefined) cancelAnimationFrame(notificationFrame)
-        notifyRows()
-      }
+    const updateShellRowsIfNeeded = () => {
       const changed = (key: string) => runtime.shellRows.get(key) !== runtime.cache.get(key)?.row
       const first = runtime.detail?.tracks[0]
       if ((first && changed(normalizeAudioSourcePath(first.sourcePath))) || [...runtime.previews.values()].some(changed)) {
         runtime.shellRows = readArtworkRows(runtime)
         setRows(runtime.shellRows)
       }
+    }
+    const notifyDirtyOrAll = (all: boolean) => {
+      pendingVisible = 0
+      notificationFrame = undefined
+      if (!runtime.mounted) {
+        dirtyPaths.clear()
+        return
+      }
+      if (all) {
+        dirtyPaths.clear()
+        artworkStore.notifyAll()
+      } else if (dirtyPaths.size > 0) {
+        const targetKeys = new Set<string>()
+        const subscribedKeysByPath = subscribedKeysByPathRef.current
+        for (const path of dirtyPaths) {
+          const keys = subscribedKeysByPath.get(path)
+          if (keys) for (const k of keys) targetKeys.add(k)
+        }
+        dirtyPaths.clear()
+        if (targetKeys.size > 0) artworkStore.notify(targetKeys)
+      }
+      updateShellRowsIfNeeded()
+    }
+    const flushDirtyFrame = () => notifyDirtyOrAll(false)
+    const publish = (batchCoalesce = false, dirtyPath?: string) => {
+      // A delayed first animation frame can hold the last, partial batch
+      // even after all visible images have been decoded. Flush it once.
+      const openingComplete = dirtyPath !== undefined
+        && runtime.openingMisses?.delete(dirtyPath)
+        && runtime.openingMisses.size === 0
+      trimCache()
+      // Cards read individual cache entries through the store. Only materialize
+      // the immutable whole-list snapshot when a reader actually needs it.
+      runtime.rows = undefined
+      // Evicting an old row while publishing a new one invalidates just
+      // those paths. Keep both in the same frame instead of waking every card.
+      if (dirtyPath !== undefined) {
+        dirtyPaths.add(dirtyPath)
+        if (!batchCoalesce) {
+          if (notificationFrame !== undefined) cancelAnimationFrame(notificationFrame)
+          notifyDirtyOrAll(false)
+          return
+        }
+        const batchSize = runtime.openingMisses?.size && runtime.detailVisiblePaths.size >= 64
+          ? 40 : MAX_VISIBLE_BATCH
+        const immediateVisibleFlush = runtime.detailVisiblePaths.has(dirtyPath)
+          && ++pendingVisible >= batchSize
+        if (immediateVisibleFlush || openingComplete) {
+          if (notificationFrame !== undefined) cancelAnimationFrame(notificationFrame)
+          notifyDirtyOrAll(false)
+        } else {
+          notificationFrame ??= requestAnimationFrame(flushDirtyFrame)
+        }
+        return
+      }
+      if (notificationFrame !== undefined) cancelAnimationFrame(notificationFrame)
+      notifyDirtyOrAll(true)
     }
     /**
      * Notify the hero key.
@@ -483,14 +604,22 @@ export function useLibraryArtwork(sources: readonly AudioFolderPlaylist[], detai
       if (!runtime.mounted || !runtime.visible) return
       const width = coverOwnerAdmissionWidth()
       // At most two visible rows can overlap WebView decode with the next native reads.
-      const ownerLimit = width + (runtime.detailAtScrollStart ? Math.min(2, visiblePathsReturned) : 0)
+      const opening = width >= 4 && !runtime.scrollingFast && (runtime.openingMisses?.size ?? 0) > 0
+      const landing = width >= 4 && !runtime.scrollingFast && !runtime.openingMisses
+        && runtime.detailVisiblePaths.size >= 64
+      const pathLimit = openingPathLimit(width, opening ? runtime.pendingOpen ? 'navigation' : 'viewport'
+        : landing ? 'viewport' : undefined)
+      const ownerLimit = pathLimit + (!runtime.scrollingFast ? Math.min(2, visiblePathsReturned) : 0)
       if (runtime.active >= ownerLimit) return
       const previewPaths = new Set(runtime.previews.values())
       const priorityFor = (key: string) => previewPaths.has(key) ? 0 : runtime.detailVisiblePaths.has(key) ? 1 : 2
       const findNext = (allowBackground: boolean) => {
         for (const candidate of runtime.desired) {
           const [key, edge] = candidate
-          if (!allowBackground && priorityFor(key) === 2) continue
+          const priority = priorityFor(key)
+          if (runtime.scrollingFast && priority > 0
+            && (priority !== 1 || runtime.active >= 2 || !runtime.sweepPaths?.has(key))) continue
+          if (!allowBackground && priority === 2) continue
           if (runtime.active >= width && !runtime.detailVisiblePaths.has(key)) continue
           const descriptor = runtime.descriptors.get(key)
           const entry = runtime.cache.get(key)
@@ -516,7 +645,9 @@ export function useLibraryArtwork(sources: readonly AudioFolderPlaylist[], detai
         }
       }
       while (runtime.active < ownerLimit) {
-        const allowBackground = runtime.active < width && backgroundActive < Math.max(1, Math.min(2, width - 1))
+        const densePrefetch = !runtime.openingMisses && runtime.detailVisiblePaths.size >= 64
+        const allowBackground = densePrefetch ? runtime.active === 0
+          : runtime.active < width && backgroundActive < Math.max(1, Math.min(2, width - 1))
         const next = findNext(allowBackground)
         if (!next) break
         const [key, edge] = next
@@ -540,7 +671,7 @@ export function useLibraryArtwork(sources: readonly AudioFolderPlaylist[], detai
           let pathReturned = false
           let thumbnail: PlaylistCoverImage | undefined
           try {
-            const generation = await ready
+            const generation = readyGeneration ?? await ready
             if (!current()) return
             if (generation === null) throw new Error('媒体库封面窗口不可用')
             let hasLocalArtwork = false
@@ -551,14 +682,17 @@ export function useLibraryArtwork(sources: readonly AudioFolderPlaylist[], detai
               // real failure. `missing` from the path lane is a confirmed-absent
               // verdict and is published as a placeholder, never as a reason to
               // spend a second decode on the same absence.
-              const priority = [...runtime.previews.values()].includes(key) ? 0
+              const priority = previewPaths.has(key) ? 0
                 : runtime.detailVisiblePaths.has(key) ? 1 : 2
               // `current` is the positive predicate: it is `true` while this
               // descriptor/window may still publish.
               const attemptOptions: AttemptOptions = {
+                openingTile: opening && !forcePixels && runtime.openingMisses?.has(key)
+                  ? runtime.pendingOpen ? 'navigation' : 'viewport'
+                  : landing && !forcePixels && priority === 1 ? 'viewport' : undefined,
                 priority, signal: runtime.controller.signal, isCurrent: current,
                 onPredecodeStart: () => {
-                  if (!runtime.detailAtScrollStart || !runtime.detailVisiblePaths.has(key)) return
+                  if (runtime.scrollingFast || !runtime.detailVisiblePaths.has(key)) return
                   pathReturned = true
                   visiblePathsReturned += 1
                   runtime.pump()
@@ -688,10 +822,7 @@ export function useLibraryArtwork(sources: readonly AudioFolderPlaylist[], detai
             // A forced recovery now waits for the DOM verdict on its replacement.
             // The epoch is spent either way; only its phase changes.
             if (forcePixels) runtime.recovery.published(key)
-            publish(runtime.detailAtScrollStart && runtime.detailVisiblePaths.has(key) && !forcePixels)
-            // Publishing a row does not change the visible window or its pins.
-            // The finally block releases this slot and pumps the current demand.
-            if (runtime.heroDesiredEdge !== undefined) startHeroJob()
+            publish(!forcePixels, key)
           } catch (error) {
             if (current()) {
               // Settle this descriptor/window without claiming absent artwork
@@ -701,6 +832,7 @@ export function useLibraryArtwork(sources: readonly AudioFolderPlaylist[], detai
               // back to the path lane (that is the URL the DOM just rejected) and it
               // must not queue another job while the row stays visible.
               if (forcePixels) runtime.recovery.settle(key)
+              runtime.openingMisses?.delete(key)
               const previous = runtime.cache.get(key)
               runtime.cache.set(key, { edge: 512, trackId: descriptor.id, artworkRevision: descriptor.artworkRevision, row: previous?.row ?? {} })
               publish()
@@ -714,6 +846,9 @@ export function useLibraryArtwork(sources: readonly AudioFolderPlaylist[], detai
             runtime.active -= 1
             if (background) backgroundActive -= 1
             runtime.pump()
+            // Also recheck after a failed or superseded row, so a hole in
+            // the opening set cannot permanently postpone the header upgrade.
+            if (runtime.heroDesiredEdge !== undefined) startHeroJob()
           }
         })()
       }
@@ -743,6 +878,9 @@ export function useLibraryArtwork(sources: readonly AudioFolderPlaylist[], detai
         return
       }
       if (runtime.heroActive) return
+      // The header can already show the first track's 256px image. Avoid
+      // competing for a decode slot while a dense opening is still loading.
+      if (runtime.openingMisses?.size && runtime.detailVisiblePaths.size >= 64 && runtime.active > 0) return
       const first = detail.tracks[0]
       const source = libraryHeroSource(runtime)
       if (!first || !source) return
@@ -859,8 +997,9 @@ export function useLibraryArtwork(sources: readonly AudioFolderPlaylist[], detai
       // Size admission and eviction against the same readiness window. Dense
       // layouts must prepare every nearby row even when the screen alone uses
       // all 80 nominal slots; otherwise a wheel step reveals cold thumbnails.
+      const optionalLimit = Math.min(runtime.detailPaths.size, 180)
       runtime.desired = runtime.visible
-        ? admitLibraryArtwork(required, runtime.detailPaths, protectedArtworkPaths(runtime))
+        ? admitLibraryArtwork(required, runtime.detailPaths, protectedArtworkPaths(runtime), Infinity, optionalLimit)
         : new Map()
       if (trimCache()) publish()
       runtime.pump()
@@ -888,27 +1027,38 @@ export function useLibraryArtwork(sources: readonly AudioFolderPlaylist[], detai
     }
     observeTree(document.documentElement)
     const mutations = new MutationObserver((records) => {
-      let removed = false
+      let previewsChanged = false
+      let checkDisconnected = false
       for (const record of records) {
         if (record.type === 'attributes' && record.target instanceof Element) {
           runtime.previews.delete(record.target)
           observer.unobserve(record.target)
           observed.delete(record.target)
           observeTree(record.target)
-          removed = true
+          previewsChanged = true
+          continue
         }
-        for (const node of record.addedNodes) if (node instanceof Element) observeTree(node)
-        if (record.removedNodes.length) removed = true
+        // `.playlist-grid` virtual-window commits only mount/unmount track cards and
+        // spacers, which never carry `[data-library-cover-source]`. Skipping them keeps
+        // continuous scrolling from scanning subtrees and triggering `runtime.refresh()`.
+        if (record.target instanceof Element && record.target.classList.contains('playlist-grid')) continue
+        for (const node of record.addedNodes) {
+          if (!(node instanceof Element)) continue
+          if (node.classList.contains('playlist-card') || node.classList.contains('playlist-tile-spacer')) continue
+          observeTree(node)
+        }
+        if (record.removedNodes.length && observed.size > 0) checkDisconnected = true
       }
-      if (removed) {
+      if (checkDisconnected) {
         for (const element of observed) {
           if (element.isConnected) continue
           observer.unobserve(element)
           observed.delete(element)
           runtime.previews.delete(element)
+          previewsChanged = true
         }
-        runtime.refresh()
       }
+      if (previewsChanged) runtime.refresh()
     })
     mutations.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-library-cover-source'] })
     const retireReplacement = (src: string) => {
@@ -1106,7 +1256,10 @@ export function useLibraryArtwork(sources: readonly AudioFolderPlaylist[], detai
     if (!runtime) return
     const previousHero = libraryHeroSource(runtime)
     const previousDetailScope = runtime.detailScope
-    runtime.revision += 1
+    // Adopt the click-time reads only for the exact snapshot that started them.
+    const prepared = runtime.pendingOpen
+    runtime.pendingOpen = undefined
+    if (!prepared || prepared !== detail || runtime.descriptors !== descriptors) runtime.revision += 1
     runtime.descriptors = descriptors
     for (const [key, entry] of runtime.cache) {
       const descriptor = runtime.descriptors.get(key)
@@ -1123,6 +1276,7 @@ export function useLibraryArtwork(sources: readonly AudioFolderPlaylist[], detai
       }
       if (entry.row.coverThumbnail) releasePlaylistCoverUrl(entry.row.coverThumbnail.src)
       runtime.cache.delete(key)
+      runtime.rows = undefined
       runtime.failedUpgrades.delete(key)
       runtime.recovery.forget(key)
       runtime.recoveryEdge.delete(key)
@@ -1134,27 +1288,14 @@ export function useLibraryArtwork(sources: readonly AudioFolderPlaylist[], detai
         runtime.pendingReplacements.delete(src)
       }
     }
-    if (runtime.detail?.sourcePath !== detail?.sourcePath) {
-      runtime.detailAtScrollStart = false
-      runtime.detailPaths.clear()
-      runtime.detailVisiblePaths.clear()
-      // Let the first small batch run during navigation. The measured viewport
-      // replaces this demand and still owns all subsequent scrolling.
-      if (detail && openingTiles > 0 && !warmTrackId) {
-        runtime.detailAtScrollStart = true
-        for (const track of detail.tracks.slice(0, openingTiles)) {
-          if (!track.available) continue
-          const key = normalizeAudioSourcePath(track.sourcePath)
-          runtime.detailPaths.set(key, 256)
-          runtime.detailVisiblePaths.add(key)
-        }
-      }
+    if (prepared || runtime.detail?.sourcePath !== detail?.sourcePath) {
+      seedOpening(runtime, detail, warmTrackId ? 0 : openingTiles)
     } else if (runtime.detail?.tracks !== detail?.tracks) {
       const detailPaths = new Set(detail?.tracks.map((descriptor) => normalizeAudioSourcePath(descriptor.sourcePath)))
       for (const key of runtime.detailPaths.keys()) if (!detailPaths.has(key)) runtime.detailPaths.delete(key)
       for (const key of runtime.detailVisiblePaths) if (!detailPaths.has(key)) runtime.detailVisiblePaths.delete(key)
     }
-    if (runtime.detail?.tracks !== detail?.tracks) runtime.detailTracksById = undefined
+    runtime.detailTracksById = detailTracksById
     runtime.detail = detail
     runtime.detailScope = detailScope
     // The first row is seeded as an ORDINARY row. It used to be seeded at a
@@ -1175,11 +1316,14 @@ export function useLibraryArtwork(sources: readonly AudioFolderPlaylist[], detai
       runtime.clearHero()
     }
     runtime.refresh()
-    runtime.rows = undefined
-    runtime.shellRows = readArtworkRows(runtime)
     artworkStore.notifyAll()
-    setRows(runtime.shellRows)
-  }, [descriptors, detail, detailScope, warmTrackId, openingTiles, artworkStore])
+    // Changing the detail alone does not change the shared artwork rows.
+    const snapshot = readArtworkRows(runtime)
+    if (runtime.shellRows !== snapshot) {
+      runtime.shellRows = snapshot
+      setRows(snapshot)
+    }
+  }, [descriptors, detail, detailScope, detailTracksById, warmTrackId, openingTiles, artworkStore])
 
   useEffect(() => {
     const runtime = runtimeRef.current
@@ -1210,13 +1354,7 @@ export function useLibraryArtwork(sources: readonly AudioFolderPlaylist[], detai
     // whether the HERO asks for a high tier, never whether the first row does.
     const first = keepPersistentArtwork ? playlist.tracks[0] : undefined
     if (first?.available) visiblePaths.add(normalizeAudioSourcePath(first.sourcePath))
-    if (showArtwork) {
-      // A scroll changes the demand window, while the playlist snapshot stays
-      // the same. Build its index on the first artwork demand of each snapshot.
-      if (!runtime.detailTracksById) {
-        runtime.detailTracksById = new Map()
-        for (const descriptor of playlist.tracks) runtime.detailTracksById.set(descriptor.id, descriptor)
-      }
+    if (showArtwork && runtime.detailTracksById) {
       const descriptors = runtime.detailTracksById
       const visibleIds = demand?.visibleIds ?? trackIds
       for (const id of visibleIds) {
@@ -1242,8 +1380,16 @@ export function useLibraryArtwork(sources: readonly AudioFolderPlaylist[], detai
     // caller does not measure (plan R5).
     runtime.heroDesiredEdge = keepPersistentArtwork ? wantedHeroEdge(demand) : undefined
     runtime.detailPaths = paths
-    runtime.detailAtScrollStart = showArtwork && demand?.atScrollStart === true
     runtime.detailVisiblePaths = visiblePaths
+    runtime.scrollingFast = showArtwork && demand?.scrollingFast === true
+    runtime.openingMisses = demand?.atScrollStart && !runtime.scrollingFast && visiblePaths.size >= MAX_VISIBLE_BATCH
+      ? new Set([...visiblePaths].filter(path => !runtime.cache.has(path)))
+      : undefined
+    runtime.sweepPaths = runtime.scrollingFast && demand?.sweepIds ? new Set(demand.sweepIds.flatMap(id => {
+      const descriptor = runtime.detailTracksById?.get(id)
+      return descriptor ? [normalizeAudioSourcePath(descriptor.sourcePath)] : []
+    })) : undefined
+    runtime.scrollDirection = demand?.scrollDirection ?? 0
     runtime.refresh()
   }, [])
 
@@ -1259,5 +1405,16 @@ export function useLibraryArtwork(sources: readonly AudioFolderPlaylist[], detai
     runtime.refresh()
   }, [])
 
-  return { get rows() { return runtimeRef.current ? readArtworkRows(runtimeRef.current) : rows }, artworkSource, setVisibleTrackIds, retainSourcePaths }
+  const prepareOpening = useCallback((target: AudioFolderPlaylist, count: number) => {
+    const runtime = runtimeRef.current
+    if (!runtime?.mounted || !runtime.visible || runtime.detail || !count) return
+    // Dispatch through the existing owner before React mounts the detail grid.
+    // The measured window takes over after the navigation commit.
+    runtime.revision += 1
+    runtime.pendingOpen = target
+    seedOpening(runtime, target, count)
+    runtime.refresh()
+  }, [])
+
+  return { get rows() { return runtimeRef.current ? readArtworkRows(runtimeRef.current) : rows }, artworkSource, setVisibleTrackIds, retainSourcePaths, prepareOpening }
 }

@@ -45,13 +45,15 @@ import { ArtworkCanvas } from '@/features/player/components/ArtworkCanvas'
 import { appCopy } from '@/features/player/model/playerCopy'
 import { readPlaylistControllerMode, persistPlaylistControllerMode, type PlaylistControllerMode } from '@/features/player/model/playlistControllerMode'
 import { isShortcutCaptureSuspended } from '@/features/shortcuts/services/globalShortcutCommands'
-import type { TrackFeedback } from '@/features/player/model/playerTypes'
+import type { TrackArtworkPrefetchCandidate, TrackFeedback } from '@/features/player/model/playerTypes'
 import {
   useArtworkResourceConsumer,
   useArtworkVisualResource,
   type ArtworkVisualLayer,
 } from '@/features/player/hooks/useArtworkVisualResource'
 import type { PlayerPlaybackViewModel, PlayerUiViewModel, TrackCardPreviewToken } from '@/features/player/model/playerUiViewModel'
+
+const EMPTY_ARTWORK_PREFETCH: readonly TrackArtworkPrefetchCandidate[] = []
 import { getTrackCardOpacity, getTrackCardPose, trackCardTransform, type TrackCardPose, type TrackCardRole } from '@/features/player/model/trackCardTransition'
 import { createTrackCardMotionTail, createTrackCardOvershootReturn } from '@/features/player/model/trackCardMotionTail'
 import {
@@ -986,7 +988,7 @@ export function PlayerSurface({
       return true
     }).slice(0, 16)
   }, [playlist.library?.allSongs, playlist.currentTrackId])
-  useAllSongsWindow(warmSongs, preloadPanelRef, preloadListRef, preloadAllSongs, true, allSongsCoverStore, 16)
+  useAllSongsWindow(warmSongs, preloadPanelRef, preloadListRef, preloadAllSongs && !(playlist.isOpen && !playlist.library?.isOpen), true, allSongsCoverStore, 16)
   const { appearance } = useAppearance()
   // The default heavily blurred decoration can use a small backing store.
   // A weaker blur or user CSS can expose detail from that store.
@@ -1157,13 +1159,22 @@ export function PlayerSurface({
     playback.artwork ?? null,
     track,
     playback.detailsPending ?? false,
-    playback.artworkPrefetchCandidates ?? (playback.artworkPrefetchCandidate ? [playback.artworkPrefetchCandidate] : []),
+    playlist.isOpen || searchOpen
+      ? EMPTY_ARTWORK_PREFETCH
+      : (playback.artworkPrefetchCandidates ?? (playback.artworkPrefetchCandidate ? [playback.artworkPrefetchCandidate] : EMPTY_ARTWORK_PREFETCH)),
     playback.selectionActivitySequence ?? 0,
     playback.selectionVisualIntent ?? null,
     playlist.isOpen ? dockPreviewToken : trackCardPreviewToken,
   )
   const [startupArtworkTimedOut, setStartupArtworkTimedOut] = useState(false)
   const [startupSurfaceSettled, setStartupSurfaceSettled] = useState(false)
+  const [playlistDetailOpaque, setPlaylistDetailOpaque] = useState(false)
+  const isPlaylistDetailOpen = playlist.isOpen && !playlist.library?.isOpen
+  if (!isPlaylistDetailOpen && playlistDetailOpaque) setPlaylistDetailOpaque(false)
+  const handlePlaylistDetailEntrySettled = useCallback(() => {
+    setPlaylistDetailOpaque(true)
+    onPlaylistNavigationSettled?.()
+  }, [onPlaylistNavigationSettled])
   useEffect(() => {
     if (!startupReady || currentArtworkReady || startupArtworkTimedOut || startupSurfaceSettled) return
     const watchdog = window.setTimeout(() => setStartupArtworkTimedOut(true), 15_000)
@@ -3335,6 +3346,7 @@ export function PlayerSurface({
         aria-hidden={!firstSurfaceReady || undefined}
         data-library-open={playlist.isOpen || searchOpen || undefined}
         data-library-overview={searchOpen || playlist.isOpen && playlist.library?.route?.view === 'overview' || undefined}
+        data-playlist-detail-settled={playlistDetailOpaque ? 'true' : undefined}
         data-content-state={contentState}
         data-playlist-transport-only-busy={playlistTransportOnlyBusy ? '' : undefined}
         data-window-fullscreen={nativeWindowState.fullscreen}
@@ -3647,7 +3659,7 @@ export function PlayerSurface({
             ) : null}
             {playlist.isOpen && !playlist.library?.isOpen ? (
               <OwnedPlaylistPanel
-              onEntrySettled={onPlaylistNavigationSettled}
+              onEntrySettled={handlePlaylistDetailEntrySettled}
               controllerMode={controllerMode}
               key={playlist.deleteScope ?? playlist.library?.currentScope ?? playlist.playlistName ?? 'playlist'}
               ownerStateRef={playlistWindowOwnersRef}

@@ -27,6 +27,20 @@ type PlaylistCoverImageProps = ({ image: PlaylistCoverImageResource; src?: never
   onError?: (event: SyntheticEvent<HTMLImageElement>) => void
 }
 
+let reducedMotionQuery: MediaQueryList | undefined
+let reducedMotionMatches = false
+function prefersReducedMotion(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false
+  if (!reducedMotionQuery) {
+    reducedMotionQuery = window.matchMedia('(prefers-reduced-motion: reduce)')
+    reducedMotionMatches = reducedMotionQuery.matches
+    reducedMotionQuery.addEventListener?.('change', (event) => {
+      reducedMotionMatches = event.matches
+    })
+  }
+  return reducedMotionMatches
+}
+
 export function PlaylistCoverImage({ image, src, className, reveal = false, presentation, onError }: PlaylistCoverImageProps) {
   const source = image ? image.src : src!
   const imageRef = useRef<HTMLImageElement>(null)
@@ -49,11 +63,12 @@ export function PlaylistCoverImage({ image, src, className, reveal = false, pres
     if (reveal) {
       // A fallback may change element.src without changing the original prop.
       // Consume only the source which actually succeeded, after DOM commit.
-      const originalSucceeded = actualSource === new URL(source, window.location.href).href
+      const originalSucceeded = actualSource === source
+        || actualSource === new URL(source, window.location.href).href
       const identity = image && originalSucceeded ? image : actualSource
       if (!presentedInThisElement.current) {
         const motionDisabled = Boolean(element.closest('.spmusic-app[data-motion="off"], .playlist-grid[data-cover-motion="off"]'))
-          || window.matchMedia('(prefers-reduced-motion: reduce)').matches
+          || prefersReducedMotion()
         setRevealOnLoad(!motionDisabled && !isPlaylistCoverPresented(identity))
       }
       markPlaylistCoverPresented(identity)
@@ -78,6 +93,7 @@ export function PlaylistCoverImage({ image, src, className, reveal = false, pres
   useLayoutEffect(() => {
     const element = imageRef.current
     if (!element) return
+    if (!element.getAttribute('src') && source) element.setAttribute('src', source)
     acceptLoadedImage(element)
     // A cached resource can already be complete before React attaches `onLoad`, so
     // both outcomes must be decided here rather than waiting for an event that is
@@ -91,7 +107,7 @@ export function PlaylistCoverImage({ image, src, className, reveal = false, pres
         report(element, 'failed')
       }
     }
-  }, [acceptLoadedImage, report])
+  }, [acceptLoadedImage, report, source])
 
   useLayoutEffect(() => {
     const element = imageRef.current
@@ -106,6 +122,14 @@ export function PlaylistCoverImage({ image, src, className, reveal = false, pres
       element.removeEventListener('animationcancel', finishReveal)
     }
   }, [loaded, revealOnLoad])
+
+  useLayoutEffect(() => () => {
+    const element = imageRef.current
+    if (!element) return
+    element.onload = null
+    element.onerror = null
+    element.removeAttribute('src')
+  }, [])
 
   return (
     <img

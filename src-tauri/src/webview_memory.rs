@@ -32,9 +32,27 @@ mod platform {
     pub(super) struct Policy {
         unfocused: AtomicBool,
         playlist_visible: AtomicBool,
+        last_collection: std::sync::Mutex<Option<std::time::Instant>>,
     }
 
     impl Policy {
+        fn admit_collection(&self, now: std::time::Instant) -> bool {
+            if self.unfocused.load(Ordering::SeqCst)
+                || !self.playlist_visible.load(Ordering::SeqCst)
+            {
+                return false;
+            }
+            let mut last = self
+                .last_collection
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if last.is_some_and(|time| now.duration_since(time).as_secs() < 6) {
+                return false;
+            }
+            *last = Some(now);
+            true
+        }
+
         pub(super) fn set_focused(&self, focused: bool) -> bool {
             self.unfocused.swap(!focused, Ordering::SeqCst) != !focused
         }
@@ -116,6 +134,40 @@ mod platform {
         }
     }
 
+    pub(super) fn collect_idle(window: &WebviewWindow, policy: Arc<Policy>) {
+        use webview2_com::CallDevToolsProtocolMethodCompletedHandler;
+        use windows_core_061::w;
+        if !crate::webview_memory_mode::normal_mode_active() {
+            return;
+        }
+        if let Err(error) = window.with_webview(move |view| {
+            if !policy.admit_collection(std::time::Instant::now()) {
+                return;
+            }
+            let done = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(|result, _| {
+                if let Err(error) = result {
+                    tracing::warn!(%error, "WebView2 idle playlist collection failed");
+                }
+                Ok(())
+            }));
+            // The fixed operation runs on the controller's COM thread.
+            let result = unsafe {
+                view.controller().CoreWebView2().and_then(|core| {
+                    core.CallDevToolsProtocolMethod(
+                        w!("HeapProfiler.collectGarbage"),
+                        w!("{}"),
+                        &done,
+                    )
+                })
+            };
+            if let Err(error) = result {
+                tracing::warn!(%error, "WebView2 idle playlist collection unavailable");
+            }
+        }) {
+            tracing::warn!(%error, "unable to enqueue idle playlist collection");
+        }
+    }
+
     fn set_memory_target(
         platform_webview: &tauri::webview::PlatformWebview,
         target: MemoryTarget,
@@ -129,6 +181,20 @@ mod platform {
     #[cfg(test)]
     mod tests {
         use super::{MemoryTarget, Policy};
+
+        #[test]
+        fn collection_requires_a_focused_list_and_a_quiet_interval() {
+            let policy = Policy::default();
+            let now = std::time::Instant::now();
+            assert!(!policy.admit_collection(now));
+            policy.set_playlist_visible(true);
+            policy.set_focused(false);
+            assert!(!policy.admit_collection(now));
+            policy.set_focused(true);
+            assert!(policy.admit_collection(now));
+            assert!(!policy.admit_collection(now + std::time::Duration::from_secs(5)));
+            assert!(policy.admit_collection(now + std::time::Duration::from_secs(6)));
+        }
 
         #[test]
         fn closing_the_list_uses_the_current_focus() {
@@ -164,6 +230,15 @@ pub struct WebviewMemoryCoordinator {
 }
 
 impl WebviewMemoryCoordinator {
+    pub fn release_idle_playlist_nodes(&self, window: &WebviewWindow) {
+        #[cfg(target_os = "windows")]
+        if window.label() == "main" {
+            platform::collect_idle(window, self.policy.clone());
+        }
+        #[cfg(not(target_os = "windows"))]
+        let _ = window;
+    }
+
     pub fn install(window: &WebviewWindow) -> Self {
         let coordinator = Self::default();
         #[cfg(target_os = "windows")]

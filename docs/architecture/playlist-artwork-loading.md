@@ -31,6 +31,7 @@ source_documents:
   - "docs/changes/bugs/BUG-0017.md"
   - "docs/decisions/2026-07-09-document-metadata-standard.md"
   - "docs/test/opt-0018-round14-15-first-screen-and-playback-memory-2026-12-14.md"
+  - "docs/test/opt-0018-round16-fallback-pinning-and-path-cache-ablation-2026-12-14.md"
 ---
 
 # 播放列表封面加载现状与性能优化边界
@@ -186,3 +187,4 @@ Windows 的 128/256 px 列表图片使用 t4 变换版本，路径与像素缓�
 2. **歌单页头主图圆角去容器裁剪**：[playlist-panel.css](../../src/features/player/styles/player/playlist-panel.css) 将 `.playlist-hero-artwork` 容器改为 `overflow: visible`，并通过 `border-radius: inherit` 把圆角裁剪交由子元素 `.playlist-hero-image` 与 `::after` 边框层自行绘制，在保留圆角、阴影与精选样式的同时降低低内存起拖时的容器合成卡顿风险。
 3. **密集视口宽限预算收零**：[useAudioPlayer.ts](../../src/features/player/hooks/useAudioPlayer.ts) 在密集详图视口（`visibleIds.size >= 64`）下将滑出视口封面的 `graceCapBytes` 置 `0`，避免挤占驻留与播放态内存余量。
 4. **歌单打开期间舞台封面限帽与隐藏环境画布卸载**：[PlayerSurface.tsx](../../src/features/player/components/PlayerSurface.tsx) 在 `playlist.isOpen || searchOpen` 期间向 [useArtworkVisualResource.ts](../../src/features/player/hooks/useArtworkVisualResource.ts) 传入 `maxEdgeCap = 256`，使播放栏小图阶段仅按 `256px` 解码与复用，并在布局副作用中立即淘汰非固定且 `decodedEdge > effectiveCoverMaxEdge` 的闲置注册表大图、`shrinkIdle` 归零空闲高分画布池（同步在租约归还时按 `backingCap` 即时收缩）；当 `playlistDetailOpaque` 为真且歌单完全遮挡舞台时卸载隐藏的 `<AmbientArtwork>` 节点（`markArtworkExitComplete` 的 `'ambient'` 与 `'cover'` 均由 `PlayerSurface.tsx` 驱动，不受节点卸载影响）。关闭歌单解除 `maxEdgeCap` 后，若活动或缓存图层解码边长不足，Hook 保留现有低清图层可见不断帧，并在高分辨率图层重解码就绪后无缝替换（验证见 [useArtworkVisualResourceCap.test.mjs](../../src/features/player/hooks/useArtworkVisualResourceCap.test.mjs)）。
+5. **播放态非队列展开时按需释放只读库回退封面**：从浏览态点歌开播切入 `useAudioPlayer` 接管后，普通列表卡片通过 [PlaylistCard.tsx](../../src/features/player/components/PlaylistCard.tsx) 的 `fallbackArtworkSource.store.retain` 按可见窗口实时租借与释放回退缩略图，而 `useAudioPlayer` 不再把普通行缩略图写入 `player.playlistTrackVisuals` 顶层状态。因此在 [PlayerShell.tsx](../../src/features/player/components/PlayerShell.tsx) 仅当 `player.queueOpen` 为真时对全量列表计算 `readOnlyArtworkFallbackPaths`；队列未展开时仅保留首曲与当前曲目（`index === 0 || row.id === player.track?.id`）的行级回退钉住，避免 `useLibraryArtwork` 把开屏期间已生成的整屏回退封面长期钉死在 `runtime.pinned` 中。

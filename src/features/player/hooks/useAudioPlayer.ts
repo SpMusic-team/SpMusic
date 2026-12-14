@@ -57,7 +57,7 @@ import {
   type PlaylistHeroSource,
 } from '@/features/player/model/playlistArtworkStore'
 import { playlistArtworkRevision } from '@/features/player/model/playlistArtworkRevision'
-import { DEFAULT_MAX_CONCURRENT, maxConcurrentWidth, setMaxConcurrent, schedulePlaylistCoverPixels, scheduleTrackThumbnail } from '@/features/player/services/playlistCoverScheduler'
+import { DEFAULT_MAX_CONCURRENT, maxConcurrentWidth, openingPathLimit, setMaxConcurrent, schedulePlaylistCoverPixels, scheduleTrackThumbnail } from '@/features/player/services/playlistCoverScheduler'
 import {
   attemptPlaylistCoverThumbnailPath,
   attemptTrackThumbnailPath,
@@ -3409,7 +3409,12 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
     }
     function pump(): void {
       const width = playlistVisualAdmissionWidth()
-      const effectiveWidth = libraryVisibleRef.current && showPlaylistArtworkRef.current ? Math.min(width, 6) : width
+      const detailOpen = libraryVisibleRef.current && showPlaylistArtworkRef.current
+      const denseLanding = detailOpen && width >= 4 && !playlistScrollingFastRef.current
+        && playlistVisualRequiredIdsRef.current.size >= 64
+      const effectiveWidth = detailOpen
+        ? denseLanding ? openingPathLimit(width, 'viewport') : Math.min(width, 6)
+        : width
       while (
         playlistVisualHydrationActiveRef.current < effectiveWidth + Math.min(2, playlistVisiblePathsReturnedRef.current)
         && (playlistForcedRecoveryQueueRef.current.length > 0 || playlistVisualHydrationQueueRef.current.length > 0)
@@ -3528,8 +3533,11 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
               loadingSource = false
               const priority = job.trackId === currentTrackId ? 0
                 : libraryVisibleRef.current && playlistVisualRequiredIdsRef.current.has(job.trackId) ? 1 : 2
+              const denseLanding = libraryVisibleRef.current && showPlaylistArtworkRef.current
+                && !playlistScrollingFastRef.current && playlistVisualRequiredIdsRef.current.size >= 64
               const attemptOptions: AttemptOptions = {
                 priority,
+                openingTile: priority === 1 && denseLanding && !job.forcePixels ? 'viewport' : undefined,
                 isCurrent,
                 onPredecodeStart: () => {
                   if (priority > 1 || pathReturned) return

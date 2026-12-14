@@ -107,16 +107,65 @@ pub(super) fn native_scaled_jpeg(
     Some((pixels, reservation))
 }
 
-/// Match thumbnail_exact for integer RGBA blocks without keeping the source
-/// frame resident alongside the result. Call only after source validation.
-pub(super) fn reduce_rgba_png(
+/// Match thumbnail_exact for integer RGBA or RGB blocks without keeping the
+/// source frame resident alongside the result. Call only after source validation.
+fn reduce_png_blocks<const CHANNELS: usize>(
+    reader: &mut png::Reader<std::io::Cursor<&[u8]>>,
+    size: (u32, u32),
+    pre: (u32, u32),
+    factor: u32,
+) -> Option<Vec<u8>> {
+    let width = pre.0 as usize;
+    let factor_usize = factor as usize;
+    let out_len = width.checked_mul(pre.1 as usize)?.checked_mul(CHANNELS)?;
+    let mut reduced = Vec::with_capacity(out_len);
+    let mut sums = vec![[0u32; CHANNELS]; width];
+    let expected_row_len = size.0 as usize * CHANNELS;
+    let mut rows_remaining = size.1 as usize;
+    for _ in 0..pre.1 {
+        let block_h = rows_remaining.min(factor_usize);
+        rows_remaining -= block_h;
+        sums.fill([0u32; CHANNELS]);
+        for _ in 0..block_h {
+            let row = reader.next_row().ok()??;
+            if row.data().len() != expected_row_len {
+                return None;
+            }
+            for (sum, block) in sums
+                .iter_mut()
+                .zip(row.data().chunks(factor_usize * CHANNELS))
+            {
+                for pixel in block.chunks_exact(CHANNELS) {
+                    for (channel, value) in sum.iter_mut().zip(pixel) {
+                        *channel += u32::from(*value);
+                    }
+                }
+            }
+        }
+        for (x, sum) in sums.iter().enumerate() {
+            let block_w = if x + 1 == width {
+                size.0 as usize - x * factor_usize
+            } else {
+                factor_usize
+            };
+            let count = (block_w * block_h) as u32;
+            for channel in sum {
+                reduced.push(((channel + count / 2) / count) as u8);
+            }
+        }
+    }
+    reader.finish().ok()?;
+    Some(reduced)
+}
+
+pub(super) fn reduce_png(
     bytes: &[u8],
     size: (u32, u32),
     pre: (u32, u32),
-) -> Option<RgbaImage> {
-    let factor = size.0.checked_div(pre.0)?;
+) -> Option<image::DynamicImage> {
+    let factor = size.0.div_ceil(pre.0);
     if !(2..=32).contains(&factor)
-        || (pre.0.checked_mul(factor)?, pre.1.checked_mul(factor)?) != size
+        || (size.0.div_ceil(factor), size.1.div_ceil(factor)) != pre
     {
         return None;
     }
@@ -127,39 +176,35 @@ pub(super) fn reduce_rgba_png(
     if (info.width, info.height) != size
         || info.interlaced
         || info.animation_control.is_some()
-        || info.color_type != png::ColorType::Rgba
         || info.bit_depth != png::BitDepth::Eight
     {
         return None;
     }
-
-    let count = factor * factor;
-    let mut reduced = RgbaImage::new(pre.0, pre.1);
-    let mut sums = vec![[0u32; 4]; pre.0 as usize];
-    for output in reduced.rows_mut() {
-        sums.fill([count / 2; 4]);
-        for _ in 0..factor {
-            let row = reader.next_row().ok()??;
-            if row.data().len() != size.0 as usize * 4 {
-                return None;
-            }
-            for (sum, block) in sums
-                .iter_mut()
-                .zip(row.data().chunks_exact(factor as usize * 4))
-            {
-                for pixel in block.chunks_exact(4) {
-                    for (channel, value) in sum.iter_mut().zip(pixel) {
-                        *channel += u32::from(*value);
-                    }
-                }
-            }
+    match info.color_type {
+        png::ColorType::Rgba => {
+            let raw = reduce_png_blocks::<4>(&mut reader, size, pre, factor)?;
+            RgbaImage::from_raw(pre.0, pre.1, raw).map(image::DynamicImage::ImageRgba8)
         }
-        for (pixel, sum) in output.zip(&sums) {
-            pixel.0 = sum.map(|channel| (channel / count) as u8);
+        png::ColorType::Rgb => {
+            let raw = reduce_png_blocks::<3>(&mut reader, size, pre, factor)?;
+            RgbImage::from_raw(pre.0, pre.1, raw).map(image::DynamicImage::ImageRgb8)
         }
+        _ => None,
     }
-    reader.finish().ok()?;
-    Some(reduced)
+}
+
+/// Match thumbnail_exact for integer RGBA blocks without keeping the source
+/// frame resident alongside the result. Call only after source validation.
+#[cfg(test)]
+pub(super) fn reduce_rgba_png(
+    bytes: &[u8],
+    size: (u32, u32),
+    pre: (u32, u32),
+) -> Option<RgbaImage> {
+    match reduce_png(bytes, size, pre)? {
+        image::DynamicImage::ImageRgba8(image) => Some(image),
+        _ => None,
+    }
 }
 
 /// Use reduced IDCT only after the normal header and allocation checks.
@@ -328,6 +373,77 @@ fn streaming_png_matches_thumbnail_exact_including_alpha() {
         assert!(reduce_rgba_png(&bytes, size, (36, 29)).is_none());
         assert!(reduce_rgba_png(&bytes[..bytes.len() / 2], size, (37, 29)).is_none());
     }
+}
+
+#[test]
+fn streaming_rgb_png_matches_thumbnail_exact() {
+    for factor in [2, 3] {
+        let size = (37 * factor, 29 * factor);
+        let pixels = RgbImage::from_fn(size.0, size.1, |x, y| {
+            image::Rgb([x as u8, y as u8, (x ^ y) as u8])
+        });
+        let source = image::DynamicImage::ImageRgb8(pixels);
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        source
+            .write_to(&mut bytes, image::ImageFormat::Png)
+            .unwrap();
+        let bytes = bytes.into_inner();
+        let image::DynamicImage::ImageRgb8(output) = reduce_png(&bytes, size, (37, 29)).unwrap()
+        else {
+            panic!("expected Rgb8 output");
+        };
+        assert!(output == source.thumbnail_exact(37, 29).into_rgb8());
+        assert!(reduce_png(&bytes, size, (36, 29)).is_none());
+        assert!(reduce_png(&bytes[..bytes.len() / 2], size, (37, 29)).is_none());
+    }
+}
+
+#[test]
+fn streaming_png_handles_odd_dimensions_without_cropping() {
+    let size = (75u32, 59u32);
+    let expected_pre = (38u32, 30u32);
+
+    let rgba = image::DynamicImage::ImageRgba8(RgbaImage::from_fn(size.0, size.1, |x, y| {
+        if x == size.0 - 1 && y == size.1 - 1 {
+            image::Rgba([200, 100, 50, 250])
+        } else {
+            image::Rgba([40, 80, 120, 200])
+        }
+    }));
+    let mut rgba_bytes = std::io::Cursor::new(Vec::new());
+    rgba.write_to(&mut rgba_bytes, image::ImageFormat::Png).unwrap();
+    let image::DynamicImage::ImageRgba8(reduced_rgba) =
+        reduce_png(&rgba_bytes.into_inner(), size, expected_pre).unwrap()
+    else {
+        panic!("expected Rgba8 output");
+    };
+    assert_eq!(reduced_rgba.dimensions(), expected_pre);
+    assert_eq!(reduced_rgba.get_pixel(0, 0).0, [40, 80, 120, 200]);
+    assert_eq!(
+        reduced_rgba.get_pixel(expected_pre.0 - 1, expected_pre.1 - 1).0,
+        [200, 100, 50, 250]
+    );
+
+    let rgb = image::DynamicImage::ImageRgb8(RgbImage::from_fn(size.0, size.1, |x, _y| {
+        if x == size.0 - 1 {
+            image::Rgb([180, 60, 90])
+        } else {
+            image::Rgb([20, 40, 60])
+        }
+    }));
+    let mut rgb_bytes = std::io::Cursor::new(Vec::new());
+    rgb.write_to(&mut rgb_bytes, image::ImageFormat::Png).unwrap();
+    let image::DynamicImage::ImageRgb8(reduced_rgb) =
+        reduce_png(&rgb_bytes.into_inner(), size, expected_pre).unwrap()
+    else {
+        panic!("expected Rgb8 output");
+    };
+    assert_eq!(reduced_rgb.dimensions(), expected_pre);
+    assert_eq!(reduced_rgb.get_pixel(0, 0).0, [20, 40, 60]);
+    assert_eq!(
+        reduced_rgb.get_pixel(expected_pre.0 - 1, expected_pre.1 - 1).0,
+        [180, 60, 90]
+    );
 }
 
 #[test]

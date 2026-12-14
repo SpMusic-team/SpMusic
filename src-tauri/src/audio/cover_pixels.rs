@@ -3311,6 +3311,27 @@ fn playlist_pre_dimensions(source: (u32, u32), target: (u32, u32)) -> Option<(u3
     (factor >= 2).then(|| (source.0.div_ceil(factor), source.1.div_ceil(factor)))
 }
 
+/// For playlist (>= 4 MiB decoded) 1024..2047px PNGs targeting <= 256px tiles
+/// (including odd dimensions such as 1425x1425 as well as 2000x2000 and
+/// 1500x1500), allow a 2:1 streaming integer block reduction retaining >= 2x
+/// target resolution without allocating the full uncompressed frame.
+fn playlist_streaming_png_pre_dimensions(
+    source: (u32, u32),
+    target: (u32, u32),
+    max_edge: u32,
+) -> Option<(u32, u32)> {
+    if let Some(pre) = playlist_pre_dimensions(source, target) {
+        return Some(pre);
+    }
+    if max_edge <= 256 {
+        let pre = (source.0.div_ceil(2), source.1.div_ceil(2));
+        if pre.0 >= target.0.checked_mul(2)? && pre.1 >= target.1.checked_mul(2)? {
+            return Some(pre);
+        }
+    }
+    None
+}
+
 fn decode_and_pack_with_strategy(
     bytes: &[u8],
     max_edge: u32,
@@ -3341,6 +3362,7 @@ fn decode_and_pack_with_strategy(
 mod playlist_resize;
 
 const LARGE_PLAYLIST_BYTES: u64 = 8 * 1024 * 1024;
+const STREAMING_PNG_MIN_BYTES: u64 = 4 * 1024 * 1024;
 // Allow four full 1024x1024 RGB frames, or more reduced JPEG frames.
 // Leave headroom for concurrent playback and WebView image uploads.
 const PLAYLIST_FRAME_BUDGET: u64 = 12 * 1024 * 1024;
@@ -3545,15 +3567,20 @@ fn decode_image(
     full_size?;
     if playlist
         && !orientation_applied
-        && decoded_bytes >= LARGE_PLAYLIST_BYTES
+        && decoded_bytes >= STREAMING_PNG_MIN_BYTES
         && bytes.starts_with(b"\x89PNG\r\n\x1a\n")
     {
         let size = (encoded_width, encoded_height);
         let (w, h) = scaled_dimensions(size.0, size.1, max_edge)?;
-        if let Some(pre) = playlist_pre_dimensions(size, (w, h)) {
-            if let Some(reduced) = playlist_resize::reduce_rgba_png(bytes, size, pre) {
+        if let Some(pre) = playlist_streaming_png_pre_dimensions(size, (w, h), max_edge) {
+            if let Some(reduced) = playlist_resize::reduce_png(bytes, size, pre) {
                 drop(decoder);
-                let image = DynamicImage::ImageRgba8(reduced).resize_exact(w, h, FilterType::Lanczos3);
+                let image = match &reduced {
+                    DynamicImage::ImageRgb8(rgb) => {
+                        DynamicImage::ImageRgb8(playlist_resize::resize(rgb, w, h))
+                    }
+                    _ => reduced.resize_exact(w, h, FilterType::Lanczos3),
+                };
                 return Ok((image, w, h, size.0, size.1, false, true));
             }
         }
@@ -4911,6 +4938,57 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn playlist_streaming_png_pre_reduction_covers_2000px_and_1500px_tiles() {
+        assert_eq!(
+            playlist_streaming_png_pre_dimensions((2000, 2000), (256, 256), 256),
+            Some((1000, 1000))
+        );
+        assert_eq!(
+            playlist_streaming_png_pre_dimensions((1500, 1500), (256, 256), 256),
+            Some((750, 750))
+        );
+        assert_eq!(
+            playlist_streaming_png_pre_dimensions((1000, 1000), (256, 256), 256),
+            None
+        );
+        assert_eq!(
+            playlist_streaming_png_pre_dimensions((1729, 1729), (256, 256), 256),
+            Some((865, 865))
+        );
+        assert_eq!(
+            playlist_streaming_png_pre_dimensions((1425, 1425), (256, 256), 256),
+            Some((713, 713))
+        );
+        assert_eq!(
+            playlist_streaming_png_pre_dimensions((2048, 1024), (512, 256), 512),
+            None
+        );
+
+        let rgba_2000 = patterned_png(2000, 2000);
+        let packed = decode_playlist_and_pack(&rgba_2000, 256).unwrap();
+        assert!(valid_cached_spxr(&packed, 256));
+        assert_eq!((u32_at(&packed, 8), u32_at(&packed, 12)), (256, 256));
+
+        let rgba_1425 = patterned_png(1425, 1425);
+        let (odd_decoded, ow, oh, osw, osh, ooriented, oresized) =
+            decode_playlist_image(&rgba_1425, 256).unwrap();
+        assert_eq!((ow, oh, osw, osh, ooriented, oresized), (256, 256, 1425, 1425, false, true));
+        assert_eq!(odd_decoded.dimensions(), (256, 256));
+
+        let rgb_1500 = image::DynamicImage::ImageRgb8(image::RgbImage::from_fn(1500, 1500, |x, y| {
+            image::Rgb([(x * 3) as u8, (y * 5) as u8, ((x ^ y) * 7) as u8])
+        }));
+        let mut rgb_bytes = std::io::Cursor::new(Vec::new());
+        rgb_1500
+            .write_to(&mut rgb_bytes, image::ImageFormat::Png)
+            .unwrap();
+        let (decoded, w, h, sw, sh, oriented, resized) =
+            decode_playlist_image(&rgb_bytes.into_inner(), 256).unwrap();
+        assert_eq!((w, h, sw, sh, oriented, resized), (256, 256, 1500, 1500, false, true));
+        assert_eq!(decoded.dimensions(), (256, 256));
     }
 
     #[test]

@@ -302,8 +302,8 @@ async function harness(options = {}) {
       if (configuredPixel === 'missing') return Promise.resolve(null)
       return Promise.resolve({ width: input.maxEdge, height: input.maxEdge, stride: input.maxEdge * 4, pixels: new Uint8ClampedArray(input.maxEdge * input.maxEdge * 4) })
     },
-    attemptTrackThumbnailPath: async (input) => {
-      pathRequests.push({ kind: 'track', input })
+    attemptTrackThumbnailPath: async (input, options) => {
+      pathRequests.push({ kind: 'track', input, options })
       if (holdPath) await holdPath(input)
       if (configuredPath === 'ready') {
         return { status: 'ready', image: { src: `asset://localhost/cache/player-track-${pathRequests.length}.jpg`, width: 256, height: 256, encodedBytes: 12 }, attemptId: `attempt-${pathRequests.length}` }
@@ -311,8 +311,8 @@ async function harness(options = {}) {
       if (configuredPath === 'missing') return { status: 'missing' }
       return { status: 'fallback', reason: 'decode' }
     },
-    attemptPlaylistCoverThumbnailPath: async (input) => {
-      pathRequests.push({ kind: 'cover', input })
+    attemptPlaylistCoverThumbnailPath: async (input, options) => {
+      pathRequests.push({ kind: 'cover', input, options })
       if (holdPath) await holdPath(input)
       if (configuredPath === 'ready') {
         return { status: 'ready', image: { src: `asset://localhost/cache/player-cover-${pathRequests.length}.jpg`, width: input.maxEdge, height: input.maxEdge, encodedBytes: 24 }, attemptId: `cover-attempt-${pathRequests.length}` }
@@ -432,6 +432,7 @@ async function harness(options = {}) {
     // silently disables the resident-budget guard rather than failing loudly.
     DEFAULT_MAX_CONCURRENT: 4,
     maxConcurrentWidth: () => 4,
+    openingPathLimit: (width, phase) => !phase || width < 4 ? width : Math.max(width, phase === 'navigation' ? 24 : 12),
     setMaxConcurrent: () => false,
     thumbnailPathMaxBytesForEdge: (edge) => Math.min(16 * 1024 * 1024, Math.max(1024 * 1024, edge * edge / 2)),
     AUDIO_PLAYLIST_TRACK_SUMMARY_BATCH_LIMIT: 200,
@@ -1146,6 +1147,34 @@ test('an optional active hero waits for the outstanding visible row reads', asyn
   } finally {
     resolveWindow(5)
     releaseRows()
+    h.unmount()
+  }
+})
+
+test('dense playlist landing raises urgent visible 256px concurrency to openingPathLimit viewport and tags openingTile', async () => {
+  let releaseHold
+  const gate = new Promise((resolve) => { releaseHold = resolve })
+  const h = await harness({
+    trackCount: 80,
+    queryPermitWidth: async () => 6,
+    holdPath: (input) => (input.maxEdge === 256 && !input.sourcePath.endsWith('/0.flac') ? gate : undefined),
+  })
+  try {
+    await h.flush()
+    const visibleIds = sources0(h).slice(1, 65).map((track) => track.id)
+    h.api().setVisiblePlaylistTrackIds(visibleIds, true, false, {
+      visibleIds,
+      prefetchIds: [],
+      heldIds: [],
+      coverCssPixels: 128,
+      dpr: 1,
+    })
+    await h.flush()
+    const visible256 = h.pathRequests.filter(({ kind, input }) => kind === 'track' && input.maxEdge === 256)
+    const viewport256 = visible256.filter(({ options }) => options?.priority === 1 && options?.openingTile === 'viewport')
+    assert.equal(viewport256.length, 12)
+  } finally {
+    releaseHold?.()
     h.unmount()
   }
 })

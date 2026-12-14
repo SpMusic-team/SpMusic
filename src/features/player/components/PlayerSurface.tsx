@@ -1165,6 +1165,8 @@ export function PlayerSurface({
     playback.selectionActivitySequence ?? 0,
     playback.selectionVisualIntent ?? null,
     playlist.isOpen ? dockPreviewToken : trackCardPreviewToken,
+    false,
+    playlist.isOpen || searchOpen ? 256 : undefined,
   )
   const [startupArtworkTimedOut, setStartupArtworkTimedOut] = useState(false)
   const [startupSurfaceSettled, setStartupSurfaceSettled] = useState(false)
@@ -3353,7 +3355,7 @@ export function PlayerSurface({
         aria-busy={contentState === 'loading'}
         aria-labelledby="app-title"
       >
-        {artworkSlots.map((layer, slot) => (
+        {!playlistDetailOpaque ? artworkSlots.map((layer, slot) => (
           <AmbientArtwork
             key={`ambient-slot:${slot}`}
             maxBackingEdge={ambientBackingEdge}
@@ -3377,7 +3379,7 @@ export function PlayerSurface({
             outgoingReturnToCenter={retiringTrackCardSession?.outgoingLayerId === layer?.id && layer?.phase === 'exiting'
               ? retiringTrackCardSession?.outgoingReturnToCenter : renderedTrackCardSession?.outgoingReturnToCenter}
           />
-        ))}
+        )) : null}
         {playlist.isOpen ? artworkSlots.map((layer, slot) => (
           <ArtworkReadinessProbe
             key={`artwork-readiness:${slot}`}

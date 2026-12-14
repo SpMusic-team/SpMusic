@@ -25,7 +25,10 @@ import { playlistScope, useAudioPlayer } from '@/features/player/hooks/useAudioP
 import { usePlaylistLibraryDurations } from '@/features/player/hooks/usePlaylistDuration'
 import { usePlaylistMemoryTarget } from '@/features/player/hooks/usePlaylistMemoryTarget'
 import { readLayoutLevel } from '@/features/player/hooks/useCollectionLayout'
-import { PLAYLIST_LAYOUT_STORAGE_KEY, PLAYLIST_SONG_LAYOUTS, defaultPlaylistSongLevel } from '@/features/player/model/playlistSongLayouts'
+import {
+  PLAYLIST_LAYOUT_STORAGE_KEY, PLAYLIST_SONG_LAYOUTS,
+  defaultPlaylistSongLevel, estimatePlaylistOpeningTileCount,
+} from '@/features/player/model/playlistSongLayouts'
 import { useLibraryArtwork } from '@/features/player/hooks/useLibraryArtwork'
 import { playlistDisplayName } from '@/features/player/model/audioTrackModel'
 import { formatPlaylistDurationLabel } from '@/features/player/model/playlistDuration'
@@ -77,7 +80,7 @@ function useStablePlaylistTrackRows(input: PlaylistTrackItemViewModel[]): Playli
 
 function initialTileCount() {
   const level = readLayoutLevel(PLAYLIST_LAYOUT_STORAGE_KEY, PLAYLIST_SONG_LAYOUTS.length, defaultPlaylistSongLevel())
-  return level === 2 ? PLAYLIST_SONG_LAYOUTS[level]!.columns * 6 : 0
+  return estimatePlaylistOpeningTileCount(level)
 }
 
 export function PlayerShell() {

@@ -54,7 +54,7 @@
 .playlist-hero-artwork {
   position: absolute;
   inset: 0;
-  overflow: hidden;
+  overflow: visible;
   border-radius: inherit;
   /* The hero always sits on the placeholder surface, cover or not, so a hero
      cover dissolves in over the same material the cards use instead of the
@@ -67,6 +67,7 @@
   position: absolute;
   inset: 0;
   width: 100%;
+  border-radius: inherit;
   /* Fit into the enlarged crop before cancelling the frame's vertical scale.
      This preserves the source ratio and fills the entire extended region. */
   height: calc(100% * var(--playlist-hero-overscroll-scale, 1));
@@ -102,6 +103,7 @@
 .playlist-hero-artwork::after {
   position: absolute;
   inset: 0;
+  border-radius: inherit;
   content: '';
   pointer-events: none;
   background: linear-gradient(to top, rgb(15 23 31 / 24%), transparent 42%);

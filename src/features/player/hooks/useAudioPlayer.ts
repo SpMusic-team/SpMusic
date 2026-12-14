@@ -4088,7 +4088,10 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
     // between opening the panel and receiving its first viewport.
     const awaitingSmallList = detailArtworkWindow && keepPersistentArtwork && !currentDemand
       && trackIds.length === 0 && descriptorsById.size <= 100
-    const graceCapBytes = scrollingFast ? 0 : awaitingSmallList ? PLAYLIST_ARTWORK_RESIDENT_BUDGET : 4 * 1024 * 1024
+    const denseDetailViewport = detailArtworkWindow && visibleIds.size >= 64
+    const graceCapBytes = (scrollingFast || denseDetailViewport)
+      ? 0
+      : awaitingSmallList ? PLAYLIST_ARTWORK_RESIDENT_BUDGET : 4 * 1024 * 1024
     const reservedWarmIds = playlistArtworkGrace.retain(residents, requiredIds,
       Math.max(0, Math.min(PLAYLIST_ARTWORK_RESIDENT_BUDGET - committedBytes - playlistArtworkInflightBudget(), graceCapBytes)))
     let reservedWarmBytes = residents.reduce((sum, resident) => sum + (reservedWarmIds.has(resident.id) ? resident.bytes : 0), 0)

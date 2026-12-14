@@ -42,6 +42,17 @@ type ArtworkCanvasLease = {
   release: () => void
 }
 
+const artworkDecodedEdges = new WeakMap<OwnedArtworkResource, number>()
+
+function isResourceEdgeSufficient(
+  resource: OwnedArtworkResource,
+  minEdge: AudioLoadCoverPixelsInput['maxEdge'],
+): boolean {
+  if (!resource.view) return true
+  const decodedEdge = artworkDecodedEdges.get(resource)
+  return decodedEdge === undefined || decodedEdge >= minEdge
+}
+
 type ArtworkCanvasPool = {
   diagnosticId: number
   acquire: (
@@ -49,6 +60,7 @@ type ArtworkCanvasPool = {
     backingEdge: AudioLoadCoverPixelsInput['maxEdge'],
     purpose: 'foreground' | 'prefetch',
   ) => Promise<ArtworkCanvasLease | null>
+  shrinkIdle: (maxEdge: number) => void
   hasAvailable: () => boolean
   waitForAvailable: () => Promise<boolean>
   dispose: () => void
@@ -211,6 +223,8 @@ function forkLoadedArtworkResource(loaded: LoadedArtworkResource): LoadedArtwork
     isReleased: () => released || sharedResource.isReleased(),
   }
   diagnosticResourceStates.set(resource, () => ({ references: referenceCount, cacheReleased, released }))
+  const sharedEdge = artworkDecodedEdges.get(sharedResource)
+  if (sharedEdge !== undefined) artworkDecodedEdges.set(resource, sharedEdge)
   return { resource, fallbackSource: loaded.fallbackSource }
 }
 
@@ -274,6 +288,7 @@ function createArtworkCanvasPool(): ArtworkCanvasPool {
   const available = [...entries]
 
   let disposed = false
+  let backingCap = Number.POSITIVE_INFINITY
   const waiters: ArtworkCanvasWaiter[] = []
   const availabilityWaiters = new Set<(available: boolean) => void>()
   const poolId = diagnosticObjectId(entries)
@@ -333,13 +348,19 @@ function createArtworkCanvasPool(): ArtworkCanvasPool {
           pending.resolve(null)
         }
         available.push(entry)
-        entry.idleResetTimer = window.setTimeout(() => {
-          entry.idleResetTimer = null
-          if (disposed || !available.includes(entry) || entry.backingEdge === 0) return
+        if (entry.backingEdge > backingCap) {
           entry.canvas.width = 0
           entry.canvas.height = 0
           entry.backingEdge = 0
-        }, ARTWORK_CANVAS_IDLE_RESET_MS)
+        } else {
+          entry.idleResetTimer = window.setTimeout(() => {
+            entry.idleResetTimer = null
+            if (disposed || !available.includes(entry) || entry.backingEdge === 0) return
+            entry.canvas.width = 0
+            entry.canvas.height = 0
+            entry.backingEdge = 0
+          }, ARTWORK_CANVAS_IDLE_RESET_MS)
+        }
         publishAvailability(true)
       },
     }
@@ -379,6 +400,20 @@ function createArtworkCanvasPool(): ArtworkCanvasPool {
         waiters.push(pending)
         signal.addEventListener('abort', pending.abort, { once: true })
       })
+    },
+    shrinkIdle: (maxEdge) => {
+      if (disposed) return
+      backingCap = maxEdge
+      for (const entry of available) {
+        if (entry.backingEdge <= maxEdge) continue
+        if (entry.idleResetTimer !== null) {
+          window.clearTimeout(entry.idleResetTimer)
+          entry.idleResetTimer = null
+        }
+        entry.canvas.width = 0
+        entry.canvas.height = 0
+        entry.backingEdge = 0
+      }
     },
     hasAvailable: () => !disposed && available.length > 0,
     waitForAvailable: () => {
@@ -676,9 +711,13 @@ export function useArtworkVisualResource(
   selectionVisualIntent: TrackSelectionVisualIntent | null,
   previewToken: TrackCardPreviewToken | null = null,
   suspended = false,
+  maxEdgeCap?: AudioLoadCoverPixelsInput['maxEdge'],
 ): UseArtworkVisualResourceResult {
   const [layers, setLayers] = useState<ArtworkVisualLayer[]>([])
   const [coverMaxEdge, setCoverMaxEdge] = useState(selectCoverMaxEdge)
+  const effectiveCoverMaxEdge = maxEdgeCap !== undefined
+    ? Math.min(coverMaxEdge, maxEdgeCap) as AudioLoadCoverPixelsInput['maxEdge']
+    : coverMaxEdge
   const [prefetchRetryRevision, setPrefetchRetryRevision] = useState(0)
   const [paintedPreviewTokenId, setPaintedPreviewTokenId] = useState<number | null>(null)
   const paintedLayerIdsRef = useRef(new Set<number>())
@@ -802,6 +841,7 @@ export function useArtworkVisualResource(
   const commitCanvasLease = useCallback((
     lease: ArtworkCanvasLease,
     contentRect: ArtworkContentRect,
+    decodedEdge?: number,
   ) => {
     contentRevisionRef.current += 1
     const view: ArtworkSourceView = Object.freeze({
@@ -809,7 +849,9 @@ export function useArtworkVisualResource(
       ...contentRect,
       contentRevision: contentRevisionRef.current,
     })
-    return createOwnedArtworkResource(lease, view, true)
+    const resource = createOwnedArtworkResource(lease, view, true)
+    if (decodedEdge !== undefined) artworkDecodedEdges.set(resource, decodedEdge)
+    return resource
   }, [])
 
   const loadArtworkResourceRaw = useCallback(async (
@@ -833,7 +875,7 @@ export function useArtworkVisualResource(
       // Only the module scheduler calls this executor, so availability cannot
       // be consumed by another queued decode between this check and acquire.
       // Acquiring before invoking also bounds decoded RGBA to the one active job.
-      return canvasPool.acquire(new AbortController().signal, coverMaxEdge, getPurpose())
+      return canvasPool.acquire(new AbortController().signal, effectiveCoverMaxEdge, getPurpose())
     }
     // 排队等 canvas 期间消费者可能已经全部离开（快速连拖时的常态）。
     // 此时既不该占槽，也不该发起解码。
@@ -857,7 +899,7 @@ export function useArtworkVisualResource(
           const contentRect = await writeImageToCanvas(
             candidate,
             lease,
-            coverMaxEdge,
+            effectiveCoverMaxEdge,
             signal,
             () => lease.isActive(),
           )
@@ -866,7 +908,7 @@ export function useArtworkVisualResource(
             return null
           }
           return {
-            resource: commitCanvasLease(lease, contentRect),
+            resource: commitCanvasLease(lease, contentRect, effectiveCoverMaxEdge),
             fallbackSource: candidate === primary ? secondary : undefined,
           }
         } catch {
@@ -879,10 +921,10 @@ export function useArtworkVisualResource(
 
     if (!requestFilePath) return loadImageFallback()
     try {
-      if (isPlayerDragDiagnosticsRecording()) recordPlayerDragDiagnostic('artwork.decode.request', { fileId: playerDragDiagnosticId(requestFilePath), edge: coverMaxEdge, purpose: getPurpose() })
+      if (isPlayerDragDiagnosticsRecording()) recordPlayerDragDiagnostic('artwork.decode.request', { fileId: playerDragDiagnosticId(requestFilePath), edge: effectiveCoverMaxEdge, purpose: getPurpose() })
       const pixels = await loadAudioCoverPixels({
         filePath: requestFilePath,
-        maxEdge: coverMaxEdge,
+        maxEdge: effectiveCoverMaxEdge,
         requestId: nextCoverRequestId(),
       })
       if (isPlayerDragDiagnosticsRecording()) recordPlayerDragDiagnostic('artwork.decode.ready', { fileId: playerDragDiagnosticId(requestFilePath), active: lease.isActive() })
@@ -898,7 +940,7 @@ export function useArtworkVisualResource(
         return null
       }
       return {
-        resource: commitCanvasLease(lease, contentRect),
+        resource: commitCanvasLease(lease, contentRect, effectiveCoverMaxEdge),
         fallbackSource: primary ?? secondary,
       }
     } catch (error: unknown) {
@@ -910,7 +952,7 @@ export function useArtworkVisualResource(
       if (!lease.isActive()) return null
       return loadImageFallback()
     }
-  }, [commitCanvasLease, coverMaxEdge, getCanvasPool, reclaimIdleRegistryResource])
+  }, [commitCanvasLease, effectiveCoverMaxEdge, getCanvasPool, reclaimIdleRegistryResource])
 
   const loadArtworkResource = useCallback((
     artwork: TrackArtwork,
@@ -923,7 +965,7 @@ export function useArtworkVisualResource(
       artwork.coverFilePath ?? '',
       artwork.coverImage ?? '',
       artwork.coverImageFallback ?? '',
-      coverMaxEdge,
+      effectiveCoverMaxEdge,
     ].join('\u0000')
     return scheduleArtworkLoad(
       identity,
@@ -931,7 +973,27 @@ export function useArtworkVisualResource(
       purpose,
       (getPurpose, isWanted) => loadArtworkResourceRaw(artwork, getPurpose, isWanted),
     )
-  }, [coverMaxEdge, loadArtworkResourceRaw])
+  }, [effectiveCoverMaxEdge, loadArtworkResourceRaw])
+
+  useLayoutEffect(() => {
+    const pool = canvasPoolRef.current
+    if (!pool) return
+    if (maxEdgeCap !== undefined) {
+      const preparedResource = preparedArtworkRef.current?.resource
+      const promotedResource = promotedArtworkRef.current?.resource
+      for (const [identity, entry] of resourceRegistryRef.current) {
+        const decodedEdge = artworkDecodedEdges.get(entry.resource)
+        if (decodedEdge === undefined || decodedEdge <= effectiveCoverMaxEdge) continue
+        if (entry.resource === preparedResource || entry.resource === promotedResource) continue
+        if (pinnedIdentitiesRef.current.has(identity)) continue
+        if (layersRef.current.some((layer) => layer.identity === identity)) continue
+        if (queuedLayerRef.current?.identity === identity) continue
+        if (!entry.resource.releaseCacheIfIdle()) continue
+        resourceRegistryRef.current.delete(identity)
+      }
+    }
+    pool.shrinkIdle(effectiveCoverMaxEdge)
+  }, [effectiveCoverMaxEdge, maxEdgeCap, pinnedIdentities])
 
   useLayoutEffect(() => {
     latestRequestRef.current = {
@@ -1335,7 +1397,10 @@ export function useArtworkVisualResource(
       }
     }
 
-    const cached = registryGet(identity)
+    const rawCached = registryGet(identity)
+    const cached = rawCached && isResourceEdgeSufficient(rawCached.resource, effectiveCoverMaxEdge)
+      ? rawCached
+      : undefined
     if (cached) {
       installPreview(cached)
       return
@@ -1375,6 +1440,7 @@ export function useArtworkVisualResource(
     }
   }, [
     createLayer,
+    effectiveCoverMaxEdge,
     loadArtworkResource,
     prefetchCandidates,
     previewToken,
@@ -1501,7 +1567,7 @@ export function useArtworkVisualResource(
     }
 
     const pool = getCanvasPool()
-    void pool.acquire(controller.signal, coverMaxEdge, 'foreground').then(async (lease) => {
+    void pool.acquire(controller.signal, effectiveCoverMaxEdge, 'foreground').then(async (lease) => {
       if (!lease) return
       if (!isCurrent() || !lease.isActive()) {
         lease.release()
@@ -1511,7 +1577,7 @@ export function useArtworkVisualResource(
         const contentRect = await writeImageToCanvas(
           failedLayer.fallbackSource!,
           lease,
-          coverMaxEdge,
+          effectiveCoverMaxEdge,
           controller.signal,
           () => isCurrent() && lease.isActive(),
         )
@@ -1519,13 +1585,13 @@ export function useArtworkVisualResource(
           lease.release()
           return
         }
-        installFallback(commitCanvasLease(lease, contentRect))
+        installFallback(commitCanvasLease(lease, contentRect, effectiveCoverMaxEdge))
       } catch {
         lease.release()
         if (isCurrent()) installFallback(createOwnedArtworkResource())
       }
     })
-  }, [commitCanvasLease, coverMaxEdge, createLayer, enqueueOrInstall, getCanvasPool, registryDelete, registrySet, releaseLayerOwner, replaceLayers, scheduleSlotRelease])
+  }, [commitCanvasLease, createLayer, effectiveCoverMaxEdge, enqueueOrInstall, getCanvasPool, registryDelete, registrySet, releaseLayerOwner, replaceLayers, scheduleSlotRelease])
 
   const markExitComplete = useCallback((layerId: number, consumer: ArtworkLayerConsumer) => {
     const layer = layersRef.current.find((candidate) => candidate.id === layerId)
@@ -1615,7 +1681,8 @@ export function useArtworkVisualResource(
 
     // The adjacent warm lane may already own this cover. Keep its registry
     // resource shared with any preview layer instead of decoding a second lease.
-    if (registryGet(identity)) {
+    const standbyCached = registryGet(identity)
+    if (standbyCached && isResourceEdgeSufficient(standbyCached.resource, effectiveCoverMaxEdge)) {
       if (isPlayerDragDiagnosticsRecording()) recordPlayerDragDiagnostic('artwork.prepared.cache-hit', { identity: playerDragDiagnosticId(identity) })
       return
     }
@@ -1653,7 +1720,7 @@ export function useArtworkVisualResource(
     })
     preparedArtworkRef.current = nextPrepared
   }, [
-    coverMaxEdge,
+    effectiveCoverMaxEdge,
     evictPreparedArtwork,
     layers,
     loadArtworkResource,
@@ -1730,7 +1797,7 @@ export function useArtworkVisualResource(
     for (const candidate of candidates) {
       const identity = artworkResourceIdentity(candidate.track, candidate.artwork)
       const cached = registryGet(identity)
-      if (cached) {
+      if (cached && isResourceEdgeSufficient(cached.resource, effectiveCoverMaxEdge)) {
         if (standbyIdentities.has(identity)) installStandby(candidate, cached)
         continue
       }
@@ -1780,6 +1847,7 @@ export function useArtworkVisualResource(
     }
   }, [
     createLayer,
+    effectiveCoverMaxEdge,
     layers,
     loadArtworkResource,
     prefetchRetryRevision,
@@ -1885,7 +1953,7 @@ export function useArtworkVisualResource(
     const existingActive = layersRef.current.find(
       (layer) => layer.phase === 'active' && layer.identity === identity,
     )
-    if (existingActive) {
+    if (existingActive && isResourceEdgeSufficient(existingActive.resource, effectiveCoverMaxEdge)) {
       registryGet(identity)
       const obsoleteIncoming = layersRef.current.find((layer) => layer.phase === 'incoming')
       if (obsoleteIncoming) {
@@ -1996,7 +2064,10 @@ export function useArtworkVisualResource(
       return
     }
 
-    const cached = registryGet(identity)
+    const rawCached = registryGet(identity)
+    const cached = rawCached && isResourceEdgeSufficient(rawCached.resource, effectiveCoverMaxEdge)
+      ? rawCached
+      : undefined
     if (cached) {
       enqueueOrInstall(createLayer(
         latest.track,
@@ -2092,7 +2163,7 @@ export function useArtworkVisualResource(
       })
   }, [
     commitCanvasLease,
-    coverMaxEdge,
+    effectiveCoverMaxEdge,
     createLayer,
     clearRegistry,
     currentTransitionIntent,

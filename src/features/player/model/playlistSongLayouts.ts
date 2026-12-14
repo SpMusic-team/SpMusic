@@ -26,3 +26,29 @@ export const PLAYLIST_LAYOUT_STORAGE_KEY = 'spmusic.playlist.layout-level.v1'
 export const ALL_SONGS_LAYOUT_STORAGE_KEY = 'spmusic.all-songs.layout-level.v1'
 export const defaultPlaylistSongLevel = () => typeof window !== 'undefined' && window.innerWidth > 1024 ? 0 : 3
 export const defaultAllSongsLevel = () => 4
+
+const DENSE_TILE_COLUMN_WIDTH = 130
+const DENSE_TILE_GAP = 21
+const DENSE_OPENING_ROWS = 6
+const DENSE_OPENING_MAX_TILES = 96
+
+/** Estimate visible opening tiles for the dense tile grid from viewport width. */
+export function estimatePlaylistOpeningTileCount(
+  level: number,
+  viewportWidth = typeof window !== 'undefined' ? window.innerWidth : undefined,
+): number {
+  if (level !== 2) return 0
+  const fallbackColumns = PLAYLIST_SONG_LAYOUTS[2]!.columns
+  if (typeof viewportWidth !== 'number' || !Number.isFinite(viewportWidth) || viewportWidth <= 0) {
+    return fallbackColumns * DENSE_OPENING_ROWS
+  }
+  // Matches `.playlist-panel` sidebar/padding and `.playlist-grid[data-layout-level="2"]`.
+  const gridWidth = viewportWidth > 1024
+    ? viewportWidth - 320 - 50 + 16
+    : Math.max(DENSE_TILE_COLUMN_WIDTH, viewportWidth - 16)
+  const columns = Math.max(
+    fallbackColumns,
+    Math.floor((gridWidth + DENSE_TILE_GAP) / (DENSE_TILE_COLUMN_WIDTH + DENSE_TILE_GAP)),
+  )
+  return Math.min(DENSE_OPENING_MAX_TILES, columns * DENSE_OPENING_ROWS)
+}

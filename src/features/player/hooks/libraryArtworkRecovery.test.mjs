@@ -298,6 +298,7 @@ async function harness(options = {}) {
       playlistCoverImageFromPixels, isPlaylistCoverDecoded, decodePlaylistCover,
       selectHeroEdge, isHeroEdge, HERO_MAX_EDGE,
       URL, document, IntersectionObserver, ResizeObserver, MutationObserver } = globalThis.__libraryArtworkTest
+    const invalidateVerifiedTrackThumbnailPath = () => {}
     const window = globalThis.__libraryArtworkTest
     const JSON = {
       parse: globalThis.JSON.parse,

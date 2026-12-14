@@ -61,6 +61,7 @@ import { DEFAULT_MAX_CONCURRENT, maxConcurrentWidth, openingPathLimit, setMaxCon
 import {
   attemptPlaylistCoverThumbnailPath,
   attemptTrackThumbnailPath,
+  invalidateVerifiedTrackThumbnailPath,
   type AttemptOptions,
 } from '@/features/player/services/playlistCoverPathLane'
 import { HERO_MAX_EDGE, isHeroEdge, type HeroEdge } from '@/features/player/services/heroCoverEdge'
@@ -3535,9 +3536,14 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
                 : libraryVisibleRef.current && playlistVisualRequiredIdsRef.current.has(job.trackId) ? 1 : 2
               const denseLanding = libraryVisibleRef.current && showPlaylistArtworkRef.current
                 && !playlistScrollingFastRef.current && playlistVisualRequiredIdsRef.current.size >= 64
+              const currentPlaylist = folderPlaylistRef.current
+              const verifiedCacheKey = !job.forcePixels && currentPlaylist
+                ? `${job.scope}\u0000${job.normalizedSourcePath}\u0000${playlistArtworkRevision(currentPlaylist)}\u0000256`
+                : undefined
               const attemptOptions: AttemptOptions = {
                 priority,
                 openingTile: priority === 1 && denseLanding && !job.forcePixels ? 'viewport' : undefined,
+                verifiedCacheKey,
                 isCurrent,
                 onPredecodeStart: () => {
                   if (priority > 1 || pathReturned) return
@@ -4509,6 +4515,15 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
       // "upgrades" or "downgrades" the request behind the user's back.
       const failedEdge = playlistVisualEdgeRef.current.get(trackId) ?? 256
       const edge: PlaylistArtworkEdge = failedEdge <= 256 ? 256 : failedEdge
+      if (edge <= 256) {
+        const activePlaylist = folderPlaylistRef.current
+        const desc = getFolderTrackMap(activePlaylist).get(trackId)
+        if (activePlaylist && desc) {
+          invalidateVerifiedTrackThumbnailPath(
+            `${playlistScope(activePlaylist)}\u0000${normalizeAudioSourcePath(desc.sourcePath)}\u0000${playlistArtworkRevision(activePlaylist)}\u0000256`,
+          )
+        }
+      }
       // The claim holds `queued`; it becomes `running` only when the job is admitted
       // inside the hydration pump, so a job dropped before admission does not burn
       // the epoch. Anything other than `spent` is a queued or in-flight epoch.

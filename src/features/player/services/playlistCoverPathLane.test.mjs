@@ -747,3 +747,78 @@ test('a stale or cancelled optional hero read is still dropped, not fallen back'
   assert.equal(cancelled.status, 'dropped', 'a superseded read is dropped even when it was refused for size')
   assert.equal(h.module.pathLaneAvailable(), true)
 })
+
+test('verifiedCacheKey reuses cached 256px URL without re-invoking native command and evicts cleanly on revision bump or decode failure', async () => {
+  const h = await harness()
+  const input = { clientId: 'c', sourcePath: '/music/cached.flac', maxEdge: 256, windowGeneration: 1 }
+  h.respond({ path: '/cache/cached-v1.jpg', width: 256, height: 256, byteLength: 4321 })
+  let predecodeCalls = 0
+  const firstPromise = h.module.attemptTrackThumbnailPath(input, h.options({
+    verifiedCacheKey: 'scope\u0000/music/cached.flac\u0000rev1\u0000256',
+    onPredecodeStart: () => { predecodeCalls += 1 },
+  }))
+  await h.driveDecode((image) => image.decode())
+  const first = await firstPromise
+  assert.equal(first.status, 'ready')
+  assert.equal(h.requests.length, 1)
+  assert.equal(predecodeCalls, 1)
+
+  // Second attempt with same verifiedCacheKey skips native IPC and re-predecodes cached URL.
+  const secondPromise = h.module.attemptTrackThumbnailPath(input, h.options({
+    verifiedCacheKey: 'scope\u0000/music/cached.flac\u0000rev1\u0000256',
+    onPredecodeStart: () => { predecodeCalls += 1 },
+  }))
+  await h.driveDecode((image) => image.decode())
+  const second = await secondPromise
+  assert.equal(second.status, 'ready')
+  assert.equal(second.image.src, first.image.src)
+  assert.equal(h.requests.length, 1, 'cache hit must not call native loadAudioTrackThumbnailPath again')
+  assert.equal(predecodeCalls, 2)
+
+  // Revision bump changes verifiedCacheKey and calls native command again.
+  h.respond({ path: '/cache/cached-v2.jpg', width: 256, height: 256, byteLength: 5432 })
+  const thirdPromise = h.module.attemptTrackThumbnailPath(input, h.options({
+    verifiedCacheKey: 'scope\u0000/music/cached.flac\u0000rev2\u0000256',
+  }))
+  await h.driveDecode((image) => image.decode())
+  const third = await thirdPromise
+  assert.equal(third.status, 'ready')
+  assert.equal(third.image.src, 'asset://localhost//cache/cached-v2.jpg')
+  assert.equal(h.requests.length, 2)
+
+  // Stale cached URL failing predecode evicts entry and transparently falls back to native command without tripping breaker.
+  h.respond({ path: '/cache/cached-rebuilt.jpg', width: 256, height: 256, byteLength: 6000 })
+  const stalePromise = h.module.attemptTrackThumbnailPath(input, h.options({
+    verifiedCacheKey: 'scope\u0000/music/cached.flac\u0000rev2\u0000256',
+  }))
+  await h.driveDecode((image) => image.fail())
+  await h.driveDecode((image) => image.decode())
+  const recovered = await stalePromise
+  assert.equal(recovered.status, 'ready')
+  assert.equal(recovered.image.src, 'asset://localhost//cache/cached-rebuilt.jpg')
+  assert.equal(h.requests.length, 3)
+  assert.equal(h.module.pathLaneStats().directFailures, 0)
+
+  // Explicit invalidation forces a fresh native lookup.
+  h.module.invalidateVerifiedTrackThumbnailPath('scope\u0000/music/cached.flac\u0000rev2\u0000256')
+  h.respond({ path: '/cache/cached-fresh.jpg', width: 256, height: 256, byteLength: 7000 })
+  const fourthPromise = h.module.attemptTrackThumbnailPath(input, h.options({
+    verifiedCacheKey: 'scope\u0000/music/cached.flac\u0000rev2\u0000256',
+  }))
+  await h.driveDecode((image) => image.decode())
+  const fourth = await fourthPromise
+  assert.equal(fourth.status, 'ready')
+  assert.equal(fourth.image.src, 'asset://localhost//cache/cached-fresh.jpg')
+  assert.equal(h.requests.length, 4)
+
+  // resetPathLaneForTest clears cached entries.
+  h.module.resetPathLaneForTest()
+  h.respond({ path: '/cache/cached-after-reset.jpg', width: 256, height: 256, byteLength: 8000 })
+  const fifthPromise = h.module.attemptTrackThumbnailPath(input, h.options({
+    verifiedCacheKey: 'scope\u0000/music/cached.flac\u0000rev2\u0000256',
+  }))
+  await h.driveDecode((image) => image.decode())
+  const fifth = await fifthPromise
+  assert.equal(fifth.status, 'ready')
+  assert.equal(h.requests.length, 5)
+})

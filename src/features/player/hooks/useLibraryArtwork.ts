@@ -34,6 +34,7 @@ import { coverOwnerAdmissionWidth, openingPathLimit, schedulePlaylistCoverPixels
 import {
   attemptPlaylistCoverThumbnailPath,
   attemptTrackThumbnailPath,
+  invalidateVerifiedTrackThumbnailPath,
   type AttemptOptions,
 } from '@/features/player/services/playlistCoverPathLane'
 import { HERO_MAX_EDGE, isHeroEdge, selectHeroEdge, type HeroEdge } from '@/features/player/services/heroCoverEdge'
@@ -421,7 +422,7 @@ export function useLibraryArtwork(sources: readonly AudioFolderPlaylist[], detai
     const trimCache = () => {
       const desired = runtime.desired
       let changed = false
-      const residentFloor = runtime.detail ? MAX_RESIDENT : 0
+      const residentFloor = runtime.detail && runtime.detailVisiblePaths.size < 64 ? MAX_RESIDENT : 0
       if (runtime.cache.size > Math.max(residentFloor, desired.size)) {
         const retained = protectedArtworkPaths(runtime)
         for (const key of desired.keys()) retained.add(key)
@@ -690,6 +691,7 @@ export function useLibraryArtwork(sources: readonly AudioFolderPlaylist[], detai
                 openingTile: opening && !forcePixels && runtime.openingMisses?.has(key)
                   ? runtime.pendingOpen ? 'navigation' : 'viewport'
                   : landing && !forcePixels && priority === 1 ? 'viewport' : undefined,
+                verifiedCacheKey: !forcePixels ? `${key}\u0000${descriptor.artworkRevision ?? 0}\u0000256` : undefined,
                 priority, signal: runtime.controller.signal, isCurrent: current,
                 onPredecodeStart: () => {
                   if (runtime.scrollingFast || !runtime.detailVisiblePaths.has(key)) return
@@ -1183,6 +1185,7 @@ export function useLibraryArtwork(sources: readonly AudioFolderPlaylist[], detai
       // edge forever. `entry.edge` is the edge the failed publication was produced at, so
       // for tiers above 256 it is the correct retry edge (plan §5.4 L4).
       const failedEdge: PlaylistCoverEdge = entry.edge <= 256 ? 256 : toPlaylistCoverEdge(entry.edge)
+      if (failedEdge <= 256) invalidateVerifiedTrackThumbnailPath(`${key}\u0000${descriptor.artworkRevision ?? 0}\u0000256`)
       runtime.recoveryEdge.set(key, failedEdge)
       runtime.transientFailures.delete(key)
       runtime.failedUpgrades.delete(key)

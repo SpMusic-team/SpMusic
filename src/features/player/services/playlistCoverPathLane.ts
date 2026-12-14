@@ -196,6 +196,8 @@ export type AttemptOptions = {
   openingTile?: 'navigation' | 'viewport'
   /** Called after a valid path has released its native slot and is ready for WebView decoding. */
   onPredecodeStart?: () => void
+  /** Revision-scoped key for in-session reuse of a previously verified 256px thumbnail URL. */
+  verifiedCacheKey?: string
   priority: PlaylistCoverPriority
   signal?: AbortSignal
   /** `true` while the requesting row/job is still valid and may publish. */
@@ -277,7 +279,23 @@ type PredecodeResult = { status: 'decoded' } | { status: 'aborted' } | { status:
  * the pending fetch is dropped rather than merely ignored.
  */
 const idlePreloaders: HTMLImageElement[] = []
+const MAX_VERIFIED_TRACK_PATHS = 4096
+const verifiedTrackPaths = new Map<string, PlaylistCoverImage>()
 let inactiveDocument: Document | undefined
+
+function rememberVerifiedTrackThumbnailPath(cacheKey: string, image: PlaylistCoverImage): void {
+  verifiedTrackPaths.delete(cacheKey)
+  verifiedTrackPaths.set(cacheKey, image)
+  if (verifiedTrackPaths.size > MAX_VERIFIED_TRACK_PATHS) {
+    const oldest = verifiedTrackPaths.keys().next().value
+    if (oldest !== undefined) verifiedTrackPaths.delete(oldest)
+  }
+}
+
+/** Evict a previously verified thumbnail path entry (e.g. after a DOM display failure). */
+export function invalidateVerifiedTrackThumbnailPath(cacheKey?: string): void {
+  if (cacheKey) verifiedTrackPaths.delete(cacheKey)
+}
 
 function predecodeCoverImage(image: PlaylistCoverImage, options: AttemptOptions): Promise<PredecodeResult> {
   const element = idlePreloaders.pop() ?? new Image()
@@ -308,7 +326,7 @@ function predecodeCoverImage(image: PlaylistCoverImage, options: AttemptOptions)
       // Only a delivered load event completes the element's lifecycle.
       // Never reuse an aborted, timed-out or synchronously completed request
       // whose old event might still be queued.
-      const reusable = loaded && result.status === 'decoded' && idlePreloaders.length < 12
+      const reusable = loaded && result.status === 'decoded' && idlePreloaders.length < 24
       if (!reusable && element.ownerDocument?.defaultView) {
         // Blink can retain discarded, never-mounted images through the active
         // document's viewport listeners even after src is cleared. Detach
@@ -454,13 +472,37 @@ export function schedulePlaylistCoverThumbnailPath(
 }
 
 /** One complete track-thumbnail attempt through the asset path lane. */
-export function attemptTrackThumbnailPath(
+export async function attemptTrackThumbnailPath(
   input: AudioLoadTrackThumbnailPathInput,
   options: AttemptOptions,
 ): Promise<PreparedPathOutcome> {
-  return enterPixelLaneOnFailure(
-    () => pathLaneAvailable() ? runPreparedPathAttempt(() => scheduleTrackThumbnailPath(input, options), options) : Promise.resolve(PATH_LANE_DISABLED),
-  )
+  return enterPixelLaneOnFailure(async () => {
+    if (!pathLaneAvailable()) return PATH_LANE_DISABLED
+    if (abandoned(options)) return { status: 'dropped' }
+    const cacheKey = options.verifiedCacheKey
+    if (cacheKey) {
+      const cached = verifiedTrackPaths.get(cacheKey)
+      if (cached) {
+        verifiedTrackPaths.delete(cacheKey)
+        verifiedTrackPaths.set(cacheKey, cached)
+        options.onPredecodeStart?.()
+        const predecode = await predecodeCoverImage(cached, options)
+        if (predecode.status === 'aborted' || abandoned(options)) return { status: 'dropped' }
+        if (predecode.status === 'decoded') {
+          markPlaylistCoverDecoded(cached)
+          notePathLaneSuccess()
+          attemptSequence += 1
+          return { status: 'ready', image: cached, attemptId: `attempt-${attemptSequence}` }
+        }
+        // Cached URL became unreadable on disk/cache; evict and fall back to the native command once
+        // without tripping the session path-lane breaker.
+        verifiedTrackPaths.delete(cacheKey)
+      }
+    }
+    const outcome = await runPreparedPathAttempt(() => scheduleTrackThumbnailPath(input, options), options)
+    if (outcome.status === 'ready' && cacheKey) rememberVerifiedTrackThumbnailPath(cacheKey, outcome.image)
+    return outcome
+  })
 }
 
 /** One complete folder-thumbnail attempt through the asset path lane. */
@@ -502,6 +544,7 @@ function enterPixelLaneOnFailure(run: () => Promise<PreparedPathOutcome>): Promi
 /** Test seam: restore the initial session state. */
 export function resetPathLaneForTest(): void {
   idlePreloaders.length = 0
+  verifiedTrackPaths.clear()
   consecutiveFailures = 0
   disabled = false
   attemptSequence = 0

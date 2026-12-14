@@ -34,9 +34,13 @@ source_documents:
   - "docs/test/opt-0018-round16-fallback-pinning-and-path-cache-ablation-2026-12-14.md"
   - "docs/test/opt-0018-round17-large-png-streaming-and-playback-landing-2026-12-14.md"
   - "docs/test/opt-0018-round18-layer-release-and-verified-path-reuse-2026-12-14.md"
+  - "docs/test/opt-0018-round19-pipeline-latency-and-publish-batching-2026-12-14.md"
   - "src-tauri/src/audio/cover_pixels/playlist_resize.rs"
+  - "src-tauri/src/webview_memory.rs"
+  - "src-tauri/src/webview_memory_mode.rs"
   - "src/features/player/services/playlistCoverScheduler.ts"
   - "src/features/player/services/playlistCoverPathLane.ts"
+  - "src/features/player/hooks/usePlaylistMemoryTarget.ts"
 ---
 
 # 播放列表封面加载现状与性能优化边界
@@ -197,3 +201,10 @@ Windows 的 128/256 px 列表图片使用 t4 变换版本，路径与像素缓�
 7. **播放态高密度落点并发对齐**：[useAudioPlayer.ts](../../src/features/player/hooks/useAudioPlayer.ts) 在歌单详情可见、未处于快拖且必要可见曲目 `>= 64`、原生解码宽度 `>= 4` 时，将 `pumpPlaylistVisualHydration` 并发与优先级-1 256 px 路径请求的 `openingTile` 与 [useLibraryArtwork.ts](../../src/features/player/hooks/useLibraryArtwork.ts) 对齐到 `openingPathLimit(width, 'viewport')`（12 并发），后台预取仍受限在 1–2 个并发以内。
 8. **已校验 256 px 缩略图路径的修订号作用域复用**：[playlistCoverPathLane.ts](../../src/features/player/services/playlistCoverPathLane.ts) 为 256 px 曲目缩略图路径通道维护有界 LRU（最多 `4096` 项纯 `{ src, width, height, encodedBytes }` 元数据，不保留图像或 Blob 实例），仅在传入 `verifiedCacheKey`（由列表作用域/路径与 `artworkRevision` 构成）时跳过重复的 Tauri `audio_load_track_thumbnail_path` IPC 并直接走 `predecodeCoverImage` 校验；`idlePreloaders` 复用池上限维持 `24` 以完全覆盖 `ownerLimit = 14` 与 `navigation = 24` 并发，避免溢出的 `HTMLImageElement` 经 `inactiveDocument` 频繁丢弃重建；预解码失败自动剔除缓存并透明回源原生路径（不计入熔断打击），DOM 展示失败由 [useLibraryArtwork.ts](../../src/features/player/hooks/useLibraryArtwork.ts) 与 [useAudioPlayer.ts](../../src/features/player/hooks/useAudioPlayer.ts) 主动失效对应 `verifiedCacheKey`。
 9. **密集浏览视口零离线驻留底线**：[useLibraryArtwork.ts](../../src/features/player/hooks/useLibraryArtwork.ts) 在 `detailVisiblePaths.size >= 64` 时将 `trimCache` 的 `residentFloor` 设 `0`（仅 `< 64` 卡片小列表保留 `MAX_RESIDENT = 80` 驻留底线），及时释放离屏列表项 URL，与播放态 `graceCapBytes = 0` 保持对称。
+
+### Round 19 衍生缓存去 `sync_all`、同步命中归还、发布合批与全模式闲置 GC（`r19c`）
+
+10. **衍生缩略图缓存移除 `sync_all` 屏障并收紧待写字节上限**：[cover_pixels.rs](../../src-tauri/src/audio/cover_pixels.rs) 移除衍生缩略图索引与缓存文件写入（`write_thumbnail_index`、`write_thumbnail_file`）上的阻塞式 `file.sync_all()` 调用，继续保留同目录唯一临时文件创建、原子重命名以及命中时的头/长度/编码完整性校验；同步将后台待写队列内存上限 `THUMBNAIL_PENDING_BYTES` 从 `32 MiB` 收紧至 `4 MiB`（`THUMBNAIL_PENDING_FILES` 保持 `128` 项），原始封面路径与持久安全约束不变。
+11. **路径预加载器同步缓存命中的延迟归还**：[playlistCoverPathLane.ts](../../src/features/player/services/playlistCoverPathLane.ts) 为路径通道维护 `pathLaneResetGeneration` 世代计数；`predecodeCoverImage` 遇到浏览器缓存同步命中（`complete && naturalWidth > 0`）时不再通过 `inactiveDocument` 抛弃重建，而是在清空回调与属性后以 `setTimeout(..., 0)` 宏任务将元素安全归还 `idlePreloaders` 复用池，并用世代校验拦截队列重置后的迟到归还（单测见 [playlistCoverPathLane.test.mjs](../../src/features/player/services/playlistCoverPathLane.test.mjs)）。
+12. **播放态密集视口视觉发布合批与作用域通知**：[useAudioPlayer.ts](../../src/features/player/hooks/useAudioPlayer.ts) 为歌单视觉发布引入 `pendingPlaylistVisualUpdatesRef` / `pendingPlaylistVisualFrameRef`、`clearPendingPlaylistVisualUpdates` 与 `flushPendingPlaylistVisualUpdates`。当必要可见曲目达到 `>= 64` 时，普通行视觉更新按 `requestAnimationFrame`（或累计 `12` 条上限）合并提交，仅 `forcePixels`、`firstId`、`currentId` 与 `< 64` 小视口维持即时发布；条目驱逐或异常回退时按精确 `changedTrackIds` 范围通知，避免全表 `notifyAll()`。
+13. **全模式闲置节点 GC 与冷加载保护**：[webview_memory.rs](../../src-tauri/src/webview_memory.rs) 与 [webview_memory_mode.rs](../../src-tauri/src/webview_memory_mode.rs) 取消 `collect_idle` 仅限普通模式的限制（移除 `normal_mode_active`），使普通模式与低内存模式在窗口聚焦、歌单可见且满足 `Policy::admit_collection` 6 秒节流条件时均可执行固定 `HeapProfiler.collectGarbage`；前端 [usePlaylistMemoryTarget.ts](../../src/features/player/hooks/usePlaylistMemoryTarget.ts) 保留 `clientHeight * 28`、`420 ms` 与 `6500 ms` 阈值不变，仅在触发 `release_idle_playlist_nodes` 前探测是否存在 `.playlist-card[data-cover-state="loading"]` 加载中卡片，若存在则按 `120 ms` 退避延后（最多重试 `8` 次）。

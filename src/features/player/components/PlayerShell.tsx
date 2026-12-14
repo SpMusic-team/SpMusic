@@ -338,13 +338,21 @@ export function PlayerShell() {
       const durationMs = durations?.get(descriptor?.sourcePath ?? '')
       return (item.durationSeconds ?? 0) > 0 || durationMs == null ? item : { ...item, durationSeconds: durationMs / 1000 }
     })
-    const fallbackSourcePaths = readOnlyArtworkFallbackPaths(timedTracks, sourcePathById, libraryArtwork)
+    // Cards in PlaylistPanel read & retain fallbacks on demand through
+    // `fallbackArtworkSource`; only the queue drawer (when open) and the
+    // persistent first/current shell rows need row-level fallback pinning.
+    const fallbackRows = player.queueOpen
+      ? timedTracks
+      : timedTracks.filter((row, index) => index === 0 || row.id === player.track?.id)
+    const fallbackSourcePaths = readOnlyArtworkFallbackPaths(fallbackRows, sourcePathById, libraryArtwork)
+    const fallbackRowIds = player.queueOpen ? null : new Set(fallbackRows.map((row) => row.id))
     const tracks = timedTracks.map((row) => {
+      if (fallbackRowIds && !fallbackRowIds.has(row.id)) return row
       const sourcePath = sourcePathById.get(row.id)
       return withReadOnlyArtworkFallback(row, sourcePath ? libraryArtwork.get(sourcePath) : undefined)
     })
     return { tracks, fallbackSourcePaths }
-  }, [rawPlaylistTracks, player.playlistDurationTracks, player.activePlaylistScope, durationData.durationsByScope, libraryArtwork])
+  }, [rawPlaylistTracks, player.playlistDurationTracks, player.activePlaylistScope, player.queueOpen, player.track?.id, durationData.durationsByScope, libraryArtwork])
   const playlistTracks = useStablePlaylistTrackRows(playlistPresentation.tracks)
   const libraryFallbackSourcePaths = playlistPresentation.fallbackSourcePaths
   const isSongsCategoryOpen = isSearchOpen || isPlaylistOpen && libraryRoute.view === 'category' && ['queue', 'streams', 'songs', 'recent-played', 'recent-added', 'lowest-rated', 'highest-rated', 'most-played', 'long-tracks', 'bookmarks', 'folders', 'folder', 'album', 'artist', 'album-artist', 'composer', 'year', 'genre'].includes(libraryRoute.categoryId)

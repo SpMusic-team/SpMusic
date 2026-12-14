@@ -2,6 +2,14 @@ import type { AudioFolderPlaylist } from '@/features/player/services/audioComman
 import { isPlaybackQueueOrigin, type PlaybackQueuePlaylist } from './playbackQueue.ts'
 
 const STORAGE_KEY = 'spmusic.player.session.v1'
+const POSITION_STORAGE_KEY = 'spmusic.player.session.position.v1'
+
+export type SavedPlaybackPosition = {
+  version: 1
+  sourcePath: string
+  playlistSourcePath: string
+  positionMs: number
+}
 
 export type SavedPlaybackSession = {
   version: 1
@@ -49,15 +57,51 @@ export function readPlaybackSession(): SavedPlaybackSession | null {
     }
     if (playlist.folderMode !== undefined && (playlist.sourceKind !== 'folder'
       || !['library', 'file'].includes(playlist.folderMode))) return null
-    return session as SavedPlaybackSession
+    const saved = session as SavedPlaybackSession
+    const checkpoint = readPlaybackPosition(saved.sourcePath, saved.playlist.sourcePath)
+    return checkpoint === null ? saved : { ...saved, positionMs: checkpoint }
   } catch {
     return null
+  }
+}
+
+function readPlaybackPosition(sourcePath: string, playlistSourcePath: string): number | null {
+  try {
+    const raw = window.localStorage.getItem(POSITION_STORAGE_KEY)
+    if (!raw) return null
+    const value: unknown = JSON.parse(raw)
+    if (!value || typeof value !== 'object') return null
+    const checkpoint = value as Partial<SavedPlaybackPosition>
+    if (checkpoint.version !== 1
+      || checkpoint.sourcePath !== sourcePath
+      || checkpoint.playlistSourcePath !== playlistSourcePath
+      || !Number.isFinite(checkpoint.positionMs)
+      || (checkpoint.positionMs ?? -1) < 0) return null
+    return checkpoint.positionMs!
+  } catch {
+    return null
+  }
+}
+
+export function persistPlaybackPosition(position: Omit<SavedPlaybackPosition, 'version'>): void {
+  if (!position.sourcePath || !position.playlistSourcePath
+    || !Number.isFinite(position.positionMs) || position.positionMs < 0) return
+  try {
+    window.localStorage.setItem(POSITION_STORAGE_KEY, JSON.stringify({
+      version: 1,
+      sourcePath: position.sourcePath,
+      playlistSourcePath: position.playlistSourcePath,
+      positionMs: position.positionMs,
+    } satisfies SavedPlaybackPosition))
+  } catch {
+    // Playback must remain usable when local storage is unavailable or full.
   }
 }
 
 export function persistPlaybackSession(session: SavedPlaybackSession): void {
   try {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(session))
+    window.localStorage.removeItem(POSITION_STORAGE_KEY)
   } catch {
     // Playback must remain usable when local storage is unavailable or full.
   }
@@ -66,6 +110,7 @@ export function persistPlaybackSession(session: SavedPlaybackSession): void {
 export function clearPlaybackSession(): void {
   try {
     window.localStorage.removeItem(STORAGE_KEY)
+    window.localStorage.removeItem(POSITION_STORAGE_KEY)
   } catch {
     // An unavailable store is already equivalent to an empty saved session.
   }

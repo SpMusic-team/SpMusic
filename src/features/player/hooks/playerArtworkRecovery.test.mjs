@@ -381,6 +381,7 @@ async function harness(options = {}) {
     persistRepeatMode: () => {},
     readPlaybackSession: () => null,
     clearPlaybackSession: () => {},
+    persistPlaybackPosition: () => {},
     persistPlaybackSession: () => {},
     readBookmarks: () => [],
     writeBookmarks: () => {},

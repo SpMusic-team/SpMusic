@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   clearPlaybackSession,
+  persistPlaybackPosition,
   persistPlaybackSession,
   readPlaybackSession,
   type SavedPlaybackSession,
@@ -89,6 +90,33 @@ test('restored All Songs queues keep the sort that started playback', () => with
   assert.equal(readPlaybackSession(), null)
   saved.playlist.customPlaylist.playbackQueue.kind = 'most-played'
   values.set(key, JSON.stringify(saved))
+  assert.equal(readPlaybackSession(), null)
+}))
+
+test('position checkpoints refine the active session without duplicating stale checkpoints', () => withStore((values) => {
+  persistPlaybackSession(session)
+  persistPlaybackPosition({
+    sourcePath: session.sourcePath,
+    playlistSourcePath: session.playlist.sourcePath,
+    positionMs: 91_250,
+  })
+  assert.equal(readPlaybackSession()?.positionMs, 91_250)
+  persistPlaybackPosition({
+    sourcePath: 'C:/Music/other.flac',
+    playlistSourcePath: session.playlist.sourcePath,
+    positionMs: 12_000,
+  })
+  assert.equal(readPlaybackSession()?.positionMs, 42_500)
+  persistPlaybackSession({ ...session, positionMs: 5_000 })
+  assert.equal(values.size, 1)
+  assert.equal(readPlaybackSession()?.positionMs, 5_000)
+  persistPlaybackPosition({
+    sourcePath: session.sourcePath,
+    playlistSourcePath: session.playlist.sourcePath,
+    positionMs: 77_000,
+  })
+  clearPlaybackSession()
+  assert.equal(values.size, 0)
   assert.equal(readPlaybackSession(), null)
 }))
 

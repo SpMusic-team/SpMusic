@@ -39,6 +39,7 @@ import { hasSongSortOptions, playbackQueueOrigin, type AllSongsPlaybackSort, typ
 import { createCategoryShuffleOrder, createFlatCategoryShuffleOrder, createPageShuffleOrder, createShuffleSessionOrder, resolveCategoryTrackOrder, resolvePageShuffleTarget, type ActiveShuffleMode, type CategoryShuffleSession, type FlatCategoryTrackEntry, type GlobalFlatShuffleSession, type PageShuffleSession, type ShuffleTrack } from '@/features/player/model/pageShuffleSession'
 import {
   clearPlaybackSession,
+  persistPlaybackPosition,
   persistPlaybackSession,
   readPlaybackSession,
   type SavedPlaybackSession,
@@ -1451,6 +1452,23 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
     [folderPlaylist],
   )
 
+  const persistedSessionIdentityRef = useRef<{
+    sourcePath: string
+    playlist: AudioFolderPlaylist
+    selectedIndex: number
+    wasPlaying: boolean
+    wasPaused: boolean
+    queueOpen: boolean
+    volume: number
+  } | null>(null)
+  const lastPersistedPositionMsRef = useRef<number | null>(null)
+
+  const clearSavedPlaybackSession = useCallback(() => {
+    persistedSessionIdentityRef.current = null
+    lastPersistedPositionMsRef.current = null
+    clearPlaybackSession()
+  }, [])
+
   const persistCurrentSession = useCallback(() => {
     if (sessionRestorePendingRef.current) return
     const state = latestAudioStateRef.current
@@ -1459,24 +1477,74 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
     if (!state?.currentTrackId || !current || !playlist
       || current.id !== state.currentTrackId
       || !playlist.tracks.some((item) => item.id === current.id && item.sourcePath === current.sourcePath)) return
-    const positionSeconds = timelinePositionRef.current
+    const selectedIndex = playlist.sourceKind === 'custom'
+      ? playbackTrackIndex(current.id) ?? playlist.selectedIndex
+      : playlist.selectedIndex
+    const positionMs = Math.max(0, Math.min(state.durationMs ?? Number.POSITIVE_INFINITY,
+      Math.round(timelinePositionRef.current * 1000)))
+    const wasPlaying = state.phase === 'playing'
+    const wasPaused = state.phase === 'paused'
     persistPlaybackSession({
       version: 1,
       sourcePath: current.sourcePath,
       playlist: playlist.sourceKind === 'custom'
-        ? { sourceKind: 'custom', sourcePath: playlist.sourcePath, customPlaylist: { ...playlist, selectedIndex: playbackTrackIndex(current.id) ?? playlist.selectedIndex } }
+        ? { sourceKind: 'custom', sourcePath: playlist.sourcePath, customPlaylist: { ...playlist, selectedIndex } }
         : playlist.sourceKind === 'folder'
           ? { sourceKind: 'folder', sourcePath: playlist.sourcePath,
             folderMode: libraryPlaylistObjectsRef.current.has(playlist) ? 'library' : 'file' }
           : { sourceKind: playlist.sourceKind, sourcePath: playlist.sourcePath },
-      positionMs: Math.max(0, Math.min(state.durationMs ?? Number.POSITIVE_INFINITY,
-        Math.round(positionSeconds * 1000))),
-      wasPlaying: state.phase === 'playing',
-      wasPaused: state.phase === 'paused',
+      positionMs,
+      wasPlaying,
+      wasPaused,
       queueOpen,
       volume,
     })
+    persistedSessionIdentityRef.current = {
+      sourcePath: current.sourcePath,
+      playlist,
+      selectedIndex,
+      wasPlaying,
+      wasPaused,
+      queueOpen,
+      volume,
+    }
+    lastPersistedPositionMsRef.current = positionMs
   }, [playbackTrackIndex, queueOpen, volume])
+
+  const persistCurrentPositionCheckpoint = useCallback(() => {
+    if (sessionRestorePendingRef.current) return
+    const state = latestAudioStateRef.current
+    const current = audioTrackRef.current
+    const playlist = folderPlaylistRef.current
+    if (!state?.currentTrackId || !current || !playlist || current.id !== state.currentTrackId) return
+    const selectedIndex = playlist.sourceKind === 'custom'
+      ? playbackTrackIndex(current.id) ?? playlist.selectedIndex
+      : playlist.selectedIndex
+    const positionMs = Math.max(0, Math.min(state.durationMs ?? Number.POSITIVE_INFINITY,
+      Math.round(timelinePositionRef.current * 1000)))
+    const wasPlaying = state.phase === 'playing'
+    const wasPaused = state.phase === 'paused'
+    const lastIdentity = persistedSessionIdentityRef.current
+    const sameIdentity = lastIdentity !== null
+      && lastIdentity.sourcePath === current.sourcePath
+      && lastIdentity.playlist === playlist
+      && lastIdentity.selectedIndex === selectedIndex
+      && lastIdentity.wasPlaying === wasPlaying
+      && lastIdentity.wasPaused === wasPaused
+      && lastIdentity.queueOpen === queueOpen
+      && lastIdentity.volume === volume
+    if (!sameIdentity) {
+      persistCurrentSession()
+      return
+    }
+    if (lastPersistedPositionMsRef.current === positionMs) return
+    persistPlaybackPosition({
+      sourcePath: current.sourcePath,
+      playlistSourcePath: playlist.sourcePath,
+      positionMs,
+    })
+    lastPersistedPositionMsRef.current = positionMs
+  }, [persistCurrentSession, playbackTrackIndex, queueOpen, volume])
 
   useEffect(() => {
     persistCurrentSession()
@@ -1484,10 +1552,13 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
 
   useEffect(() => {
     let checkpoint: number | null = null
-    const flush = () => persistCurrentSession()
+    const flush = () => persistCurrentPositionCheckpoint()
+    const tickCheckpoint = () => {
+      if (latestAudioStateRef.current?.phase === 'playing') persistCurrentPositionCheckpoint()
+    }
     const startCheckpoint = () => {
       if (checkpoint !== null) return
-      checkpoint = window.setInterval(persistCurrentSession, 1000)
+      checkpoint = window.setInterval(tickCheckpoint, 1000)
     }
     const stopCheckpoint = () => {
       if (checkpoint === null) return
@@ -1516,7 +1587,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
       window.removeEventListener('beforeunload', flush)
       document.removeEventListener('visibilitychange', handleVisibilityChange)
     }
-  }, [persistCurrentSession])
+  }, [persistCurrentPositionCheckpoint])
 
   function transportOperationInProgress() {
     return bookmarkRestoringRef.current || deletePendingRef.current || transportCommandRunningRef.current
@@ -6425,7 +6496,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
       // state. A late response must not repaint the startup placeholder.
       startupRestoreTimedOutRef.current = true
       sessionRestorePendingRef.current = false
-      clearPlaybackSession()
+      clearSavedPlaybackSession()
       selectionRequestIdRef.current += 1
       audioStateRequestGenerationRef.current += 1
       pendingSelectionRef.current = null
@@ -6444,7 +6515,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
       console.warn('恢复上次播放超时')
     }, 15_000)
     return () => window.clearTimeout(watchdog)
-  }, [clearPresentationTrack, savedSession])
+  }, [clearPresentationTrack, clearSavedPlaybackSession, savedSession])
 
   useEffect(() => {
     if (!sessionRestorePendingRef.current || sessionRestoreStartedRef.current) return
@@ -6503,7 +6574,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
         if (!playlist || playlist.sourceKind !== saved.playlist.sourceKind
           || normalizeAudioSourcePath(playlist.sourcePath) !== normalizeAudioSourcePath(saved.playlist.sourcePath)
           || !target?.available) {
-          clearPlaybackSession()
+          clearSavedPlaybackSession()
           return
         }
         if ((playlist as PlaybackQueuePlaylist).libraryQueueEntryIds) { libraryQueueCursorRef.current = { scope: playlistScope(playlist), index: playlist.selectedIndex }; setCurrentQueueEntryId((playlist as PlaybackQueuePlaylist).libraryQueueEntryIds?.[playlist.selectedIndex] ?? null) }
@@ -6551,7 +6622,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
         confirmedVolumeRef.current = saved.volume
       } catch (error) {
         if (!cancelled() && selectionRequestIdRef.current === (restoreSelectionId ?? 0)) {
-          clearPlaybackSession()
+          clearSavedPlaybackSession()
           console.warn('恢复上次播放失败', error)
           // A partially restored native track must never become the first
           // visible loading frame. If possible, expose its confirmed paused
@@ -6587,6 +6658,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
     activatePlaylistScope,
     applyAudioState,
     clearPresentationTrack,
+    clearSavedPlaybackSession,
     loadFolderAudioTrack,
     playlistRestorePending,
     streamsLoading,
@@ -7368,7 +7440,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
       trackCardPreviewIdRef.current += 1; preparedTrackCardPreviewRef.current = null
       libraryQueueCursorRef.current = null; libraryQueuePendingCursorRef.current = null; setCurrentQueueEntryId(null)
       activatePlaylistScope({ ...active, tracks: [], selectedIndex: 0, libraryQueueEntryIds: [] } as PlaybackQueuePlaylist)
-      clearPlaybackSession()
+      clearSavedPlaybackSession()
     }
     toast.success('已清空队列'); return true
   }
@@ -7438,7 +7510,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
     if (active && !playbackQueueOrigin(active) && playlistScope(active) === targetScope) {
       activatePlaylistScope(next)
       refreshPlaylistVisualDemandRef.current()
-      if (audioTrackRef.current && !next.tracks.some(item => item.id === audioTrackRef.current!.id)) clearPlaybackSession()
+      if (audioTrackRef.current && !next.tracks.some(item => item.id === audioTrackRef.current!.id)) clearSavedPlaybackSession()
       else persistCurrentSession()
     } else if (active) {
       const origin = playbackQueueOrigin(active)
@@ -7451,7 +7523,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
       }
     }
     ensurePlaylistSummaries(targetScope, next)
-  }, [activatePlaylistScope, ensurePlaylistSummaries, persistCurrentSession])
+  }, [activatePlaylistScope, clearSavedPlaybackSession, ensurePlaylistSummaries, persistCurrentSession])
 
   const addToPlaylist = useCallback<PlaylistAddAction>(async (snapshot, targetScope, position = 'end') => {
     const keys = [...new Set(snapshot.songKeys)]
@@ -7582,7 +7654,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
         const byId = new Map(previous.map(item => [item.id, item]))
         return playlistTrackSummaries(next).map(item => byId.get(item.id) ?? item)
       })
-      if (latestAudioStateRef.current?.currentTrackId && !next.tracks.some(item => item.id === latestAudioStateRef.current!.currentTrackId)) clearPlaybackSession()
+      if (latestAudioStateRef.current?.currentTrackId && !next.tracks.some(item => item.id === latestAudioStateRef.current!.currentTrackId)) clearSavedPlaybackSession()
       else persistCurrentSession()
     } else if (active) {
       const origin = playbackQueueOrigin(active)
@@ -7595,7 +7667,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
       }
     }
     ensurePlaylistSummaries(scope, next)
-  }, [ensurePlaylistSummaries, persistCurrentSession])
+  }, [clearSavedPlaybackSession, ensurePlaylistSummaries, persistCurrentSession])
 
   const reorderSongs = useCallback<SongReorderAction>(async request => {
     const failed = (errorMessage: string) => { toast.error(errorMessage); return { ok: false, errorMessage } }
@@ -7855,7 +7927,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
             && !next.tracks.some(item => item.id === audioTrackRef.current!.id)) {
             // Keep live audio playing, but do not restore an obsolete source
             // snapshot that would put its removed relationship back on restart.
-            clearPlaybackSession()
+            clearSavedPlaybackSession()
           }
         }
       }
@@ -7879,7 +7951,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
           logicalCursorTrackIdRef.current = null
           desiredAudioTrackIdRef.current = null
           setSelectionVisualIntent(null)
-          clearPlaybackSession()
+          clearSavedPlaybackSession()
         }
         applyAudioState(result.state, true)
       }
@@ -7901,7 +7973,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
       setTransportBusy(transportCommandRunningRef.current || activePlaybackTransitionRef.current !== null
         || Boolean(latestAudioStateRef.current?.transportTransition))
     }
-  }, [activatePlaylistScope, applyAudioState, ensurePlaylistSummaries, findPlaylistForScope, persistedCustomPlaylists, selectableSourceTracks, selectedLibraryTracks, libraryRestorePending, playlistRestorePending, libraryStatus])
+  }, [activatePlaylistScope, applyAudioState, clearSavedPlaybackSession, ensurePlaylistSummaries, findPlaylistForScope, persistedCustomPlaylists, selectableSourceTracks, selectedLibraryTracks, libraryRestorePending, playlistRestorePending, libraryStatus])
   const activeFolderPaths = useMemo(() => folderSettings?.roots.filter(isRootSelectionActive).map(root => root.path) ?? [], [folderSettings])
   const visibleSessionPlaylists = useMemo(() => sessionPlaylists.filter(source => source.sourceKind !== 'folder'), [sessionPlaylists])
   const visibleLibraryFolderPlaylists = useMemo(() => libraryFolderPlaylists.flatMap(source => {

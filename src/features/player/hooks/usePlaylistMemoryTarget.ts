@@ -44,13 +44,24 @@ export function useIdlePlaylistCollection(panelRef: RefObject<HTMLElement | null
       lastTop = top
       if (!panel.clientHeight || distance < panel.clientHeight * 28) return
       timer = window.setTimeout(() => {
-        idle = window.requestIdleCallback(() => {
-          idle = undefined
-          if (!document.hasFocus() || !panel.isConnected || panel.scrollTop !== lastTop) return
-          distance = 0
-          lastRun = performance.now()
-          void invoke('release_idle_playlist_nodes').catch(error => console.warn('播放列表空闲回收失败', error))
-        })
+        const scheduleIdle = (retriesLeft: number) => {
+          const hasLoadingCards = typeof panel.querySelector === 'function'
+            && panel.querySelector('.playlist-card[data-cover-state="loading"]') !== null
+          if (hasLoadingCards && retriesLeft > 0) {
+            timer = window.setTimeout(() => scheduleIdle(retriesLeft - 1), 120)
+            return
+          }
+          idle = window.requestIdleCallback(() => {
+            idle = undefined
+            if (!document.hasFocus() || !panel.isConnected || panel.scrollTop !== lastTop) return
+            if (typeof panel.querySelector === 'function'
+              && panel.querySelector('.playlist-card[data-cover-state="loading"]') !== null) return
+            distance = 0
+            lastRun = performance.now()
+            void invoke('release_idle_playlist_nodes').catch(error => console.warn('播放列表空闲回收失败', error))
+          })
+        }
+        scheduleIdle(8)
       }, Math.max(420, lastRun + 6500 - performance.now()))
     }
     panel.addEventListener('scroll', onScroll, { passive: true })

@@ -102,10 +102,6 @@ mod windows {
         });
     }
 
-    pub(crate) fn normal_mode_active() -> bool {
-        STARTUP_MODE.get().is_some_and(|startup| !startup.low_memory)
-    }
-
     pub(super) fn get(paths: &AppPaths) -> Result<WebviewMemoryMode, String> {
         let startup = STARTUP_MODE.get().ok_or("尚未初始化 WebView2 内存模式")?;
         let low_memory = read_preference(&paths.config_dir)
@@ -156,9 +152,6 @@ mod windows {
 
 #[cfg(windows)]
 pub(crate) use windows::configure_startup;
-
-#[cfg(windows)]
-pub(crate) use windows::normal_mode_active;
 
 #[tauri::command]
 pub(crate) fn get_webview_memory_mode(

@@ -148,7 +148,7 @@ const THUMBNAIL_INDEX_LEN: usize = 93;
 static THUMBNAIL_INDEX_TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 const THUMBNAIL_TEMP_STALE_AGE: std::time::Duration = std::time::Duration::from_secs(600);
 const THUMBNAIL_PENDING_FILES: usize = 128;
-const THUMBNAIL_PENDING_BYTES: usize = 32 * 1024 * 1024;
+const THUMBNAIL_PENDING_BYTES: usize = 4 * 1024 * 1024;
 const THUMBNAIL_DISK_MAGIC: [u8; 4] = *b"SPTC";
 const THUMBNAIL_DISK_VERSION: u16 = 1;
 const THUMBNAIL_TRANSFORM_VERSION: u16 = 3;
@@ -1735,7 +1735,8 @@ fn write_track_index(
             .create_new(true)
             .open(&temporary)?;
         file.write_all(&bytes)?;
-        file.sync_all()?;
+        // Derived index files are regeneratable cache artifacts protected by
+        // unique temp-file creation, atomic replacement, and blake3 checksums.
         drop(file);
         match fs::symlink_metadata(&target) {
             Ok(metadata) if !ordinary_file(&metadata) => {
@@ -2877,7 +2878,8 @@ fn write_thumbnail_cache_with_limits(
     };
     let outcome = (|| -> Result<ThumbnailWriteOutcome, (&'static str, io::Error)> {
         file.write_all(&encoded).map_err(|error| ("write", error))?;
-        file.sync_all().map_err(|error| ("sync", error))?;
+        // Derived thumbnails are regeneratable cache files protected by unique
+        // temp-file creation, atomic rename, and decode validation on read.
         drop(file);
         if thumbnail_target_present(&target).map_err(|error| ("target_metadata", error))? {
             return Ok(ThumbnailWriteOutcome::AlreadyPresent);

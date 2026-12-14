@@ -935,6 +935,8 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
   const queueVisibleRef = useRef(queueOpen && playerVisible)
   useLayoutEffect(() => { queueVisibleRef.current = queueOpen && playerVisible }, [queueOpen, playerVisible])
   const persistentVisualsRef = useRef<{ first?: PlaylistTrackVisual; current?: PlaylistTrackVisual }>({})
+  const pendingPlaylistVisualUpdatesRef = useRef(new Map<string, PlaylistTrackVisual>())
+  const pendingPlaylistVisualFrameRef = useRef<number | null>(null)
   const publishPlaylistVisuals = useCallback((next: Readonly<Record<string, PlaylistTrackVisual>>, changedTrackIds?: readonly string[]) => {
     playlistTrackVisualsRef.current = next
     const subscribedKeysByTrackId = subscribedKeysByTrackIdRef.current
@@ -945,7 +947,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
         if (keys) for (const key of keys) targetKeys.add(key)
       }
       if (targetKeys.size > 0) playlistArtworkStore.notify(targetKeys)
-    } else {
+    } else if (!changedTrackIds || changedTrackIds.length > 0) {
       playlistArtworkStore.notifyAll()
     }
     const { firstId, currentId } = artworkOwnerIdentityRef.current
@@ -959,6 +961,37 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
       setPlaylistTrackVisuals(next)
     }
   }, [playlistArtworkStore])
+  const clearPendingPlaylistVisualUpdates = useCallback(() => {
+    if (pendingPlaylistVisualFrameRef.current !== null) {
+      cancelAnimationFrame(pendingPlaylistVisualFrameRef.current)
+      pendingPlaylistVisualFrameRef.current = null
+    }
+    const pending = pendingPlaylistVisualUpdatesRef.current
+    if (pending.size === 0) return
+    for (const [trackId, visual] of pending) {
+      const committedSrc = playlistTrackVisualsRef.current[trackId]?.coverThumbnail?.src
+      if (visual.coverThumbnail && visual.coverThumbnail.src !== committedSrc) {
+        releasePlaylistCoverUrl(visual.coverThumbnail.src)
+      }
+    }
+    pending.clear()
+  }, [])
+  const flushPendingPlaylistVisualUpdates = useCallback(() => {
+    if (pendingPlaylistVisualFrameRef.current !== null) {
+      cancelAnimationFrame(pendingPlaylistVisualFrameRef.current)
+      pendingPlaylistVisualFrameRef.current = null
+    }
+    const pending = pendingPlaylistVisualUpdatesRef.current
+    if (pending.size === 0) return
+    const nextVisuals: Record<string, PlaylistTrackVisual> = { ...playlistTrackVisualsRef.current }
+    const changedTrackIds: string[] = []
+    for (const [trackId, visual] of pending) {
+      nextVisuals[trackId] = visual
+      changedTrackIds.push(trackId)
+    }
+    pending.clear()
+    publishPlaylistVisuals(nextVisuals, changedTrackIds)
+  }, [publishPlaylistVisuals])
 
   const playlistDesiredEdgeRef = useRef(new Map<string, PlaylistArtworkEdge>())
   /**
@@ -1376,13 +1409,14 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
     playlistHeroSettledRef.current.clear()
     clearPlaylistHero()
     void requestPlaylistCoverWindowGeneration().catch(() => undefined)
+    clearPendingPlaylistVisualUpdates()
     releasePlaylistVisuals(playlistTrackVisualsRef.current)
     playlistTrackVisualsRef.current = {}
     playlistVisualEdgeRef.current.clear()
     playlistVisualSourceRef.current.clear()
     playlistDesiredEdgeRef.current.clear()
     playlistArtworkStore.notifyAll()
-  }, [requestPlaylistCoverWindowGeneration, playlistArtworkGrace, playlistArtworkStore, clearPlaylistHero])
+  }, [requestPlaylistCoverWindowGeneration, playlistArtworkGrace, playlistArtworkStore, clearPlaylistHero, clearPendingPlaylistVisualUpdates])
 
   // Summary caches are owned by scope, so they are only released on disposal.
   // The mount body resets the guard: a StrictMode remount must not leave every
@@ -2650,6 +2684,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
     playlistTrackMetadataRef.current = {}
     setPlaylistTrackMetadata({})
     playlistVisualWindowKeyRef.current = null
+    clearPendingPlaylistVisualUpdates()
     releasePlaylistVisuals(playlistTrackVisualsRef.current)
     playlistTrackVisualsRef.current = {}
     playlistVisualEdgeRef.current.clear()
@@ -2685,7 +2720,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
     setFolderPlaylist(playlist)
     // The real activation owns the duration source now.
     setPendingDurationPlaylist(null)
-  }, [applyFolderManualOrder, commitPlaylistSummaryStatus, ensurePlaylistCoverSession, ensurePlaylistSummaries, playlistArtworkGrace, publishPlaylistVisuals, clearPlaylistHero])
+  }, [applyFolderManualOrder, commitPlaylistSummaryStatus, ensurePlaylistCoverSession, ensurePlaylistSummaries, playlistArtworkGrace, publishPlaylistVisuals, clearPlaylistHero, clearPendingPlaylistVisualUpdates])
 
   const resolveSelectionTracks = useCallback((selection: PlaybackQueueSelection): {
     tracks: AudioFolderTrackRef[]
@@ -3658,7 +3693,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
 
             if (
               jobIsStale()
-              || (playlistTrackVisualsRef.current[job.trackId]
+              || ((playlistTrackVisualsRef.current[job.trackId] ?? pendingPlaylistVisualUpdatesRef.current.get(job.trackId))
                 && !playlistVisualStaleIdsRef.current.has(job.trackId)
                 // Exact match, not "at least": a measured tier must match the layout, so a hero
                 // at 1536 with a 1024 target is OUT of date and its replacement must publish.
@@ -3668,7 +3703,8 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
               if (coverThumbnail) releasePlaylistCoverUrl(coverThumbnail.src)
               return
             }
-            const previousVisual = playlistTrackVisualsRef.current[job.trackId]
+            const previousVisual = pendingPlaylistVisualUpdatesRef.current.get(job.trackId)
+              ?? playlistTrackVisualsRef.current[job.trackId]
             const previousThumbnail = previousVisual?.coverThumbnail
             const previousEdge = playlistVisualEdgeRef.current.get(job.trackId)
             if (hasUnrenderableCover) {
@@ -3688,8 +3724,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
               ...(coverThumbnail ? { presentation: playlistVisualPresentation(job.trackId,
                 JSON.stringify(['playlist', job.trackId, job.normalizedSourcePath]), coverThumbnail) } : {}),
             }
-            const nextVisuals = { ...playlistTrackVisualsRef.current, [job.trackId]: visual }
-            playlistTrackVisualsRef.current = nextVisuals
+            pendingPlaylistVisualUpdatesRef.current.set(job.trackId, visual)
             playlistVisualStaleIdsRef.current.delete(job.trackId)
             if (!hasUnrenderableCover) playlistVisualEdgeRef.current.set(job.trackId, edge)
             playlistVisualSourceRef.current.set(job.trackId, job.normalizedSourcePath)
@@ -3697,7 +3732,14 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
             // DOM verdict, exactly like the other two owners. The epoch stays spent:
             // the verdict is never allowed to re-arm it.
             if (job.forcePixels) playlistArtworkRecoveryRef.current?.published(job.trackId)
-            publishPlaylistVisuals(nextVisuals, [job.trackId])
+            const { firstId, currentId } = artworkOwnerIdentityRef.current
+            const immediateBatch = job.forcePixels
+              || job.trackId === firstId
+              || job.trackId === currentId
+              || playlistVisualRequiredIdsRef.current.size < 64
+              || pendingPlaylistVisualUpdatesRef.current.size >= 12
+            if (immediateBatch) flushPendingPlaylistVisualUpdates()
+            else pendingPlaylistVisualFrameRef.current ??= requestAnimationFrame(flushPendingPlaylistVisualUpdates)
             published = !hasUnrenderableCover
             if (previousThumbnail && previousVisual && previousEdge && coverThumbnail) {
               const pendingPrevious = playlistPendingReplacementRef.current.get(previousThumbnail.src)
@@ -3791,7 +3833,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
           })
     }
     pump()
-  }, [playlistVisualAdmissionWidth, playlistVisualPresentation, publishPlaylistVisuals])
+  }, [playlistVisualAdmissionWidth, playlistVisualPresentation, flushPendingPlaylistVisualUpdates])
 
   useEffect(() => {
     let cancelled = false
@@ -4086,6 +4128,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
         },
       )
     }
+    flushPendingPlaylistVisualUpdates()
     let committedBytes = requiredBytes + oldReplacementBytes + activeBytes
     const currentVisuals = playlistTrackVisualsRef.current
     const residents = Object.entries(currentVisuals).flatMap(([id, visual]) => {
@@ -4157,9 +4200,11 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
       Object.entries(currentVisuals).filter(([trackId]) => residentIds.has(trackId)
         && playlistVisualSourceRef.current.get(trackId) === normalizeAudioSourcePath(descriptorsById.get(trackId)?.sourcePath ?? '')),
     )
+    const evictedTrackIds: string[] = []
     for (const [trackId, visual] of Object.entries(currentVisuals)) {
       const sourceChanged = playlistVisualSourceRef.current.get(trackId) !== normalizeAudioSourcePath(descriptorsById.get(trackId)?.sourcePath ?? '')
       const leftDemand = !residentIds.has(trackId)
+      if (leftDemand || sourceChanged) evictedTrackIds.push(trackId)
       // Leaving demand is a documented retry trigger: the row is no longer on
       // screen, so the transient verdict from the spent epoch must not follow it
       // back in. A source change is an identity change and re-arms the same way.
@@ -4190,7 +4235,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
       ? currentVisuals
       : retained
     playlistTrackVisualsRef.current = nextVisuals
-    if (nextVisuals !== currentVisuals) publishPlaylistVisuals(nextVisuals)
+    if (nextVisuals !== currentVisuals) publishPlaylistVisuals(nextVisuals, evictedTrackIds)
 
     const backendWindowGeneration = ensurePlaylistCoverSession()
     if (!playlist || desiredIds.size === 0) {
@@ -4307,7 +4352,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
         refreshPlaylistVisualDemandRef.current()
       }, 500 * playlistCoverSessionFailuresRef.current)
     })
-  }, [pumpPlaylistVisualHydration, ensurePlaylistCoverSession, playlistArtworkGrace, publishPlaylistVisuals, startPlaylistHeroJob, clearPlaylistHero])
+  }, [pumpPlaylistVisualHydration, ensurePlaylistCoverSession, playlistArtworkGrace, publishPlaylistVisuals, flushPendingPlaylistVisualUpdates, startPlaylistHeroJob, clearPlaylistHero])
 
   useEffect(() => {
     refreshPlaylistVisualDemandRef.current = () => setVisiblePlaylistTrackIds(
@@ -4435,7 +4480,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
         const restored = { ...playlistTrackVisualsRef.current, [pending.trackId]: pending.previous }
         playlistTrackVisualsRef.current = restored
         playlistVisualEdgeRef.current.set(pending.trackId, pending.edge)
-        publishPlaylistVisuals(restored)
+        publishPlaylistVisuals(restored, [pending.trackId])
         const [nextFallback, ...remainingFallbacks] = pending.olderVisuals
         if (pending.previous.coverThumbnail && nextFallback?.visual.coverThumbnail) {
           playlistPendingReplacementRef.current.set(pending.previous.coverThumbnail.src, {
@@ -4506,7 +4551,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
         playlistTrackVisualsRef.current = next
         playlistVisualEdgeRef.current.delete(trackId)
         playlistVisualSourceRef.current.delete(trackId)
-        publishPlaylistVisuals(next)
+        publishPlaylistVisuals(next, [trackId])
         releasePlaylistCoverUrl(src)
         return
       }
@@ -4536,7 +4581,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
       playlistTrackVisualsRef.current = next
       playlistVisualEdgeRef.current.delete(trackId)
       playlistVisualSourceRef.current.delete(trackId)
-      publishPlaylistVisuals(next)
+      publishPlaylistVisuals(next, [trackId])
       releasePlaylistCoverUrl(src)
       queueForcedPixels(trackId, edge)
     }

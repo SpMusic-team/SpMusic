@@ -137,9 +137,6 @@ mod platform {
     pub(super) fn collect_idle(window: &WebviewWindow, policy: Arc<Policy>) {
         use webview2_com::CallDevToolsProtocolMethodCompletedHandler;
         use windows_core_061::w;
-        if !crate::webview_memory_mode::normal_mode_active() {
-            return;
-        }
         if let Err(error) = window.with_webview(move |view| {
             if !policy.admit_collection(std::time::Instant::now()) {
                 return;

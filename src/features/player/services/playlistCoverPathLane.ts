@@ -282,6 +282,7 @@ const idlePreloaders: HTMLImageElement[] = []
 const MAX_VERIFIED_TRACK_PATHS = 4096
 const verifiedTrackPaths = new Map<string, PlaylistCoverImage>()
 let inactiveDocument: Document | undefined
+let pathLaneResetGeneration = 0
 
 function rememberVerifiedTrackThumbnailPath(cacheKey: string, image: PlaylistCoverImage): void {
   verifiedTrackPaths.delete(cacheKey)
@@ -298,13 +299,14 @@ export function invalidateVerifiedTrackThumbnailPath(cacheKey?: string): void {
 }
 
 function predecodeCoverImage(image: PlaylistCoverImage, options: AttemptOptions): Promise<PredecodeResult> {
+  const generation = pathLaneResetGeneration
   const element = idlePreloaders.pop() ?? new Image()
   element.alt = ''
   element.decoding = 'async'
   return new Promise<PredecodeResult>((resolve) => {
     let settled = false
     let timer: ReturnType<typeof setTimeout> | undefined
-    const finish = (result: PredecodeResult, loaded = false) => {
+    const finish = (result: PredecodeResult, loaded = false, syncComplete = false) => {
       if (settled) return
       settled = true
       if (timer !== undefined) {
@@ -324,10 +326,12 @@ function predecodeCoverImage(image: PlaylistCoverImage, options: AttemptOptions)
       // still in flight, so an abandoned attempt cannot keep a protocol request
       // alive in the background.
       // Only a delivered load event completes the element's lifecycle.
-      // Never reuse an aborted, timed-out or synchronously completed request
-      // whose old event might still be queued.
+      // For synchronous cache hits (`complete && naturalWidth > 0`), defer
+      // pooling by one macrotask so any queued browser load task drains while
+      // `onload` is null instead of leaking fresh `<img>` nodes to `inactiveDocument`.
       const reusable = loaded && result.status === 'decoded' && idlePreloaders.length < 24
-      if (!reusable && element.ownerDocument?.defaultView) {
+      const deferReuse = !reusable && syncComplete && result.status === 'decoded' && idlePreloaders.length < 24
+      if (!reusable && !deferReuse && element.ownerDocument?.defaultView) {
         // Blink can retain discarded, never-mounted images through the active
         // document's viewport listeners even after src is cleared. Detach
         // them from that document before clearing the final request.
@@ -336,6 +340,13 @@ function predecodeCoverImage(image: PlaylistCoverImage, options: AttemptOptions)
       }
       element.removeAttribute('src')
       if (reusable) idlePreloaders.push(element)
+      else if (deferReuse) {
+        setTimeout(() => {
+          if (generation === pathLaneResetGeneration && idlePreloaders.length < 24) {
+            idlePreloaders.push(element)
+          }
+        }, 0)
+      }
       resolve(result)
     }
     const onAbort = () => finish({ status: 'aborted' })
@@ -350,7 +361,7 @@ function predecodeCoverImage(image: PlaylistCoverImage, options: AttemptOptions)
     element.src = image.src
     // A fully cached URL can report completion synchronously; the load event is
     // then redundant, and `element.onload` would never fire again.
-    if (element.complete && element.naturalWidth > 0) finish({ status: 'decoded' })
+    if (element.complete && element.naturalWidth > 0) finish({ status: 'decoded' }, false, true)
   })
 }
 
@@ -543,6 +554,7 @@ function enterPixelLaneOnFailure(run: () => Promise<PreparedPathOutcome>): Promi
 
 /** Test seam: restore the initial session state. */
 export function resetPathLaneForTest(): void {
+  pathLaneResetGeneration += 1
   idlePreloaders.length = 0
   verifiedTrackPaths.clear()
   consecutiveFailures = 0

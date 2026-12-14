@@ -822,3 +822,61 @@ test('verifiedCacheKey reuses cached 256px URL without re-invoking native comman
   assert.equal(fifth.status, 'ready')
   assert.equal(h.requests.length, 5)
 })
+
+test('synchronously complete predecodes return image elements to the pool after a macrotask without stale onload interference', async () => {
+  const h = await harness()
+  const BaseFakeImage = globalThis.__pathLaneTest.FakeImage
+  const created = []
+  globalThis.__pathLaneTest.FakeImage = class SyncFakeImage extends BaseFakeImage {
+    constructor() {
+      super()
+      created.push(this)
+    }
+    set src(value) {
+      this._src = value
+      if (value && value.includes('sync-hit')) {
+        this.complete = true
+        this.naturalWidth = 64
+        // Simulate a browser-queued load event firing synchronously/late with onload nulled.
+        queueMicrotask(() => { this.onload?.() })
+      }
+    }
+    get src() {
+      return this._src ?? ''
+    }
+  }
+
+  h.respond({ path: '/cache/sync-hit.jpg', width: 256, height: 256, byteLength: 4321 })
+  const first = await h.module.runPreparedPathAttempt(
+    () => h.module.scheduleTrackThumbnailPath({ clientId: 'c', sourcePath: '/music/s1.flac', maxEdge: 256, windowGeneration: 1 }, h.options()),
+    h.options(),
+  )
+  assert.equal(first.status, 'ready')
+  assert.equal(created.length, 1)
+
+  // Before the macrotask flush, the sync-hit element stays quarantined from immediate synchronous reuse.
+  h.respond({ path: '/cache/async-next.jpg', width: 256, height: 256, byteLength: 4321 })
+  const overlappingPromise = h.module.runPreparedPathAttempt(
+    () => h.module.scheduleTrackThumbnailPath({ clientId: 'c', sourcePath: '/music/s2.flac', maxEdge: 256, windowGeneration: 1 }, h.options()),
+    h.options(),
+  )
+  await h.driveDecode((image) => image.decode())
+  const overlapping = await overlappingPromise
+  assert.equal(overlapping.status, 'ready')
+  assert.equal(created.length, 2)
+
+  // Wait one macrotask so the deferred sync-hit element returns to idlePreloaders, then reuse it.
+  await new Promise((resolve) => setTimeout(resolve, 10))
+  h.respond({ path: '/cache/async-reused.jpg', width: 256, height: 256, byteLength: 4321 })
+  const reusedPromise = h.module.runPreparedPathAttempt(
+    () => h.module.scheduleTrackThumbnailPath({ clientId: 'c', sourcePath: '/music/s3.flac', maxEdge: 256, windowGeneration: 1 }, h.options()),
+    h.options(),
+  )
+  await h.flush()
+  assert.equal(created[0].src, 'asset://localhost//cache/async-reused.jpg')
+  created[0].decode()
+  await h.flush()
+  const reused = await reusedPromise
+  assert.equal(reused.status, 'ready')
+  assert.equal(created.length, 2, 'sync-hit preloader element must be reused after macrotask drain')
+})

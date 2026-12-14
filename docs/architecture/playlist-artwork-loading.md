@@ -17,7 +17,11 @@ source_documents:
   - "docs/test/sp-022-playlist-performance-baseline.md"
   - "src/features/player/components/PlaylistPanel.tsx"
   - "src/features/player/components/PlaylistCard.tsx"
+  - "src/features/player/components/PlayerShell.tsx"
+  - "src/features/player/components/PlayerSurface.tsx"
+  - "src/features/player/hooks/useArtworkVisualResource.ts"
   - "src/features/player/hooks/useAudioPlayer.ts"
+  - "src/features/player/model/playlistSongLayouts.ts"
   - "src/features/player/services/audioCommands.ts"
   - "src/features/player/styles/player/playlist-panel.css"
   - "src-tauri/src/audio/cover_pixels.rs"
@@ -26,6 +30,7 @@ source_documents:
   - "docs/changes/bugs/BUG-0016.md"
   - "docs/changes/bugs/BUG-0017.md"
   - "docs/decisions/2026-07-09-document-metadata-standard.md"
+  - "docs/test/opt-0018-round14-15-first-screen-and-playback-memory-2026-12-14.md"
 ---
 
 # 播放列表封面加载现状与性能优化边界
@@ -174,3 +179,10 @@ Windows 的 128/256 px 列表图片使用 t4 变换版本，路径与像素缓�
 2026-12-13 补充。对于超过 64 Mi 像素的源图，仅 128/256 px 列表 JPEG 路径允许尝试受限的缩放 IDCT。原始边长、原始 RGB 字节预算仍受 16384 和 256 MiB 限制。解码前核对两个解码器读到的尺寸，要求顺序编码 RGB、缩放后长边不超过 2048、RGB 输出不超过 6 MiB。任一条件失败均拒绝，禁止回退到整图解码。原图完整解码、SPXR、播放器和大图路径仍执行原像素上限，既有有效缩略图的变换不变。
 
 对于原尺寸已通过校验、无需旋转、非交错的静态 RGBA8 PNG，列表预缩放能按整数块平均时，直接按扫描行累加颜色和透明度，只分配中间图和行缓冲。直接使用 image 已依赖的 png 读取扫描行。取整规则沿用 thumbnail_exact，最终缩放、透明度处理和缓存键不变。其他输入保留原有处理。
+
+## 2026-12-14 首屏预估、主图圆角与播放态背景封面收口
+
+1. **首屏开启预估按视口列数估算**：[PlayerShell.tsx](../../src/features/player/components/PlayerShell.tsx) 初始化首屏占位计数时调用 `estimatePlaylistOpeningTileCount`（[playlistSongLayouts.ts](../../src/features/player/model/playlistSongLayouts.ts)），按视口实际列数估算首屏卡片数（`2560px` 宽 14 列对应 `84` 张，代替原静态 `4×6=24` 张），避免点击进入歌单后先只预提交部分卡片、再等首个样式与布局测量完成后补齐剩余曲目。
+2. **歌单页头主图圆角去容器裁剪**：[playlist-panel.css](../../src/features/player/styles/player/playlist-panel.css) 将 `.playlist-hero-artwork` 容器改为 `overflow: visible`，并通过 `border-radius: inherit` 把圆角裁剪交由子元素 `.playlist-hero-image` 与 `::after` 边框层自行绘制，在保留圆角、阴影与精选样式的同时降低低内存起拖时的容器合成卡顿风险。
+3. **密集视口宽限预算收零**：[useAudioPlayer.ts](../../src/features/player/hooks/useAudioPlayer.ts) 在密集详图视口（`visibleIds.size >= 64`）下将滑出视口封面的 `graceCapBytes` 置 `0`，避免挤占驻留与播放态内存余量。
+4. **歌单打开期间舞台封面限帽与隐藏环境画布卸载**：[PlayerSurface.tsx](../../src/features/player/components/PlayerSurface.tsx) 在 `playlist.isOpen || searchOpen` 期间向 [useArtworkVisualResource.ts](../../src/features/player/hooks/useArtworkVisualResource.ts) 传入 `maxEdgeCap = 256`，使播放栏小图阶段仅按 `256px` 解码与复用，并在布局副作用中立即淘汰非固定且 `decodedEdge > effectiveCoverMaxEdge` 的闲置注册表大图、`shrinkIdle` 归零空闲高分画布池（同步在租约归还时按 `backingCap` 即时收缩）；当 `playlistDetailOpaque` 为真且歌单完全遮挡舞台时卸载隐藏的 `<AmbientArtwork>` 节点（`markArtworkExitComplete` 的 `'ambient'` 与 `'cover'` 均由 `PlayerSurface.tsx` 驱动，不受节点卸载影响）。关闭歌单解除 `maxEdgeCap` 后，若活动或缓存图层解码边长不足，Hook 保留现有低清图层可见不断帧，并在高分辨率图层重解码就绪后无缝替换（验证见 [useArtworkVisualResourceCap.test.mjs](../../src/features/player/hooks/useArtworkVisualResourceCap.test.mjs)）。

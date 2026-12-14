@@ -138,10 +138,10 @@ export const ProgressControl = memo(function ProgressControl({
       const playedPixel = Math.round(travelWidth * ratio)
       if (playedPixel !== lastVisualPixelRef.current) {
         lastVisualPixelRef.current = playedPixel
-        const rangeScale = trackWidth > 0
-          ? Math.min(1, Math.max(0, (playedPixel + thumbWidth / 2) / trackWidth))
-          : 0
+        const playedRangePx = Math.min(trackWidth, Math.max(0, playedPixel + thumbWidth / 2))
+        const rangeScale = trackWidth > 0 ? playedRangePx / trackWidth : 0
         progressRangeRef.current.style.setProperty('--player-range-scale', String(rangeScale))
+        progressRangeRef.current.style.setProperty('--player-range-px', String(playedRangePx))
         progressThumbRef.current.style.setProperty('--player-thumb-x', `${thumbWidth / 2 + playedPixel}px`)
       }
       return true

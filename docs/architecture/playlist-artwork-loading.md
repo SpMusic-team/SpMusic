@@ -6,7 +6,7 @@ status: "active"
 owner_agent: "lead"
 version_scope: "project"
 created: "2026-09-28"
-updated: "2026-12-14"
+updated: "2026-12-15"
 source_documents:
   - "user request: 当前播放列表歌曲封面加载不完整，先思考方案，不更改代码"
   - "user request: 将完整方案写入文档"
@@ -41,6 +41,9 @@ source_documents:
   - "src/features/player/services/playlistCoverScheduler.ts"
   - "src/features/player/services/playlistCoverPathLane.ts"
   - "src/features/player/hooks/usePlaylistMemoryTarget.ts"
+  - "src/features/player/hooks/usePlaylistTileRenderWindow.ts"
+  - "src-tauri/src/webview_gestures.rs"
+  - "docs/test/opt-0018-round32-fast-sweep-throttle-and-virtual-host-2026-12-15.md"
 ---
 
 # 播放列表封面加载现状与性能优化边界
@@ -208,3 +211,8 @@ Windows 的 128/256 px 列表图片使用 t4 变换版本，路径与像素缓�
 11. **路径预加载器同步缓存命中的延迟归还**：[playlistCoverPathLane.ts](../../src/features/player/services/playlistCoverPathLane.ts) 为路径通道维护 `pathLaneResetGeneration` 世代计数；`predecodeCoverImage` 遇到浏览器缓存同步命中（`complete && naturalWidth > 0`）时不再通过 `inactiveDocument` 抛弃重建，而是在清空回调与属性后以 `setTimeout(..., 0)` 宏任务将元素安全归还 `idlePreloaders` 复用池，并用世代校验拦截队列重置后的迟到归还（单测见 [playlistCoverPathLane.test.mjs](../../src/features/player/services/playlistCoverPathLane.test.mjs)）。
 12. **播放态密集视口视觉发布合批与作用域通知**：[useAudioPlayer.ts](../../src/features/player/hooks/useAudioPlayer.ts) 为歌单视觉发布引入 `pendingPlaylistVisualUpdatesRef` / `pendingPlaylistVisualFrameRef`、`clearPendingPlaylistVisualUpdates` 与 `flushPendingPlaylistVisualUpdates`。当必要可见曲目达到 `>= 64` 时，普通行视觉更新按 `requestAnimationFrame`（或累计 `12` 条上限）合并提交，仅 `forcePixels`、`firstId`、`currentId` 与 `< 64` 小视口维持即时发布；条目驱逐或异常回退时按精确 `changedTrackIds` 范围通知，避免全表 `notifyAll()`。
 13. **全模式闲置节点 GC 与冷加载保护**：[webview_memory.rs](../../src-tauri/src/webview_memory.rs) 与 [webview_memory_mode.rs](../../src-tauri/src/webview_memory_mode.rs) 取消 `collect_idle` 仅限普通模式的限制（移除 `normal_mode_active`），使普通模式与低内存模式在窗口聚焦、歌单可见且满足 `Policy::admit_collection` 6 秒节流条件时均可执行固定 `HeapProfiler.collectGarbage`；前端 [usePlaylistMemoryTarget.ts](../../src/features/player/hooks/usePlaylistMemoryTarget.ts) 保留 `clientHeight * 28`、`420 ms` 与 `6500 ms` 阈值不变，仅在触发 `release_idle_playlist_nodes` 前探测是否存在 `.playlist-card[data-cover-state="loading"]` 加载中卡片，若存在则按 `120 ms` 退避延后（最多重试 `8` 次）。
+
+### Round 32 快拖窗口节流与 Windows 缩略图虚拟主机映射（`r32a + r32d`）
+
+14. **快速拇指拖曳 `36 ms` 窗口提交节流**：[usePlaylistTileRenderWindow.ts](../../src/features/player/hooks/usePlaylistTileRenderWindow.ts) 在布局 `level === 2`、已处于紧缩扫描窗口（`compactSweep.current`）且 `grid.dataset.scrollingFast === 'true'` 时，对距离上次视口提交不足 `36 ms` 的滚动复用单次尾随 `pendingSweepTimerRef` 合批提交，保留静止态首跳与慢速跨越的同步 `flushSync` 语义；卸载与非同步刷新时统一清理定时器。
+15. **Windows WebView2 原生只读虚拟主机映射**：在 [lib.rs](../../src-tauri/src/lib.rs) 与 [webview_gestures.rs](../../src-tauri/src/webview_gestures.rs) 主窗口首次导航前（`navigate_main_window`），预先创建并校验 `<cache_dir>/audio/thumbnails` 后，通过 `ICoreWebView2_3::SetVirtualHostNameToFolderMapping` 将该缓存子目录只读映射至 `https://coverthumb.localhost`（`COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND_ALLOW`），并注入冻结的 `window.__SPMUSIC_THUMB_VIRTUAL_HOST__` 元数据（挂载失败仅记警告且零阻塞回退原 `asset://`）。前端 [audioThumbnailPathUrl](../../src/features/player/services/audioCommands.ts) 经 [resolveVirtualHostThumbnailUrl](../../src/features/player/services/audioCommands.ts) 严格校验单段安全文件名（大小写不敏感前缀匹配，拒绝子目录、`.`/`..`、`?`、`#` 与控制字符）并编码映射至虚拟主机，使已落盘 256 px 列表缩略图读取绕开 Tauri `WebResourceRequested` 跨进程回调与 `NetworkService` 代理；不匹配目录、未挂载环境与全部测试仍透明回退 `convertFileSrc`。

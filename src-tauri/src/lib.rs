@@ -1035,6 +1035,19 @@ pub fn run() {
                 "prepared app directories",
             );
             let audio_cache_dir = app_paths.cache_dir.clone();
+            #[cfg(target_os = "windows")]
+            let thumbnails_dir = {
+                let dir = app_paths.cache_dir.join("audio").join("thumbnails");
+                if let Err(error) = std::fs::create_dir_all(&dir) {
+                    tracing::warn!(
+                        operation = "webview.thumbnail_virtual_host.prepare_dir",
+                        dir = %dir.display(),
+                        error = %error,
+                        "failed to prepare thumbnail directory before virtual host mount",
+                    );
+                }
+                dir
+            };
             global_shortcuts::GlobalShortcuts::initialize(app.handle(), &app_paths.config_dir);
             app.manage(LibraryFolderRegistry::new(&app_paths.data_dir));
             app.manage(LibraryPlaylistRegistry::new(&app_paths.data_dir));
@@ -1086,7 +1099,7 @@ pub fn run() {
             // and all command-managed startup state are ready.
             #[cfg(target_os = "windows")]
             if let Some(pending) = pending_navigation {
-                webview_gestures::navigate_main_window(app, pending)?;
+                webview_gestures::navigate_main_window(app, pending, &thumbnails_dir)?;
             }
             Ok(())
         })

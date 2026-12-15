@@ -173,6 +173,7 @@ export function usePlaylistTileRenderWindow(options: Options) {
   const lastSizeRef = useRef<{ panelW: number; panelH: number; gridW: number }>({ panelW: -1, panelH: -1, gridW: -1 })
 
   const pendingScrollFrameRef = useRef<number | null>(null)
+  const pendingSweepTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const settleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const lastViewportCommitAtRef = useRef(0)
   const measureRef = useRef<() => void>(() => {})
@@ -236,11 +237,37 @@ export function usePlaylistTileRenderWindow(options: Options) {
       const covered = committed.first <= visFirst && committed.end >= visEnd
       const completelyUncovered = committed.end <= visFirst || committed.first >= visEnd
       if (!covered) {
+        const now = performance.now()
+        const isFastThumbSweep = level === 2
+          && grid.dataset.scrollingFast === 'true'
+          && compactSweep.current
+          && now - lastViewportCommitAtRef.current < 36
+        if (isFastThumbSweep) {
+          if (pendingSweepTimerRef.current === null) {
+            const delay = Math.max(16, Math.ceil(36 - (now - lastViewportCommitAtRef.current)))
+            pendingSweepTimerRef.current = setTimeout(() => {
+              pendingSweepTimerRef.current = null
+              const curPanel = panelRef.current
+              const curGrid = gridRef.current
+              const curOffsets = latestOffsets.current
+              if (!curPanel || !curGrid || !curOffsets) return
+              const curTop = -gridTop(curPanel, curGrid)
+              const next = computeRowWindow(curOffsets, curTop, curPanel.clientHeight, true, 1)
+              lastViewportCommitAtRef.current = performance.now()
+              setViewport(prev => sameViewport(prev, next) ? prev : next)
+            }, delay)
+          }
+          return
+        }
+        if (pendingSweepTimerRef.current !== null) {
+          clearTimeout(pendingSweepTimerRef.current)
+          pendingSweepTimerRef.current = null
+        }
         if (pendingScrollFrameRef.current !== null) {
           cancelAnimationFrame(pendingScrollFrameRef.current)
           pendingScrollFrameRef.current = null
         }
-        lastViewportCommitAtRef.current = performance.now()
+        lastViewportCommitAtRef.current = now
         // Partial misses must not wait another animation frame. Reserve
         // synchronous React work for jumps that leave the entire band.
         if (completelyUncovered) flushSync(() => { setViewport(nextViewport) })
@@ -284,9 +311,13 @@ export function usePlaylistTileRenderWindow(options: Options) {
       }
       return
     }
+    if (pendingSweepTimerRef.current !== null) {
+      clearTimeout(pendingSweepTimerRef.current)
+      pendingSweepTimerRef.current = null
+    }
     lastViewportCommitAtRef.current = performance.now()
     setViewport(previous => sameViewport(previous, nextViewport) ? previous : nextViewport)
-  }, [panelRef, gridRef, computeRowWindow])
+  }, [panelRef, gridRef, computeRowWindow, level])
   const measure = useCallback(() => {
     const panel = panelRef.current
     const grid = gridRef.current
@@ -365,6 +396,10 @@ export function usePlaylistTileRenderWindow(options: Options) {
       if (settleTimerRef.current !== null) clearTimeout(settleTimerRef.current)
       settleTimerRef.current = setTimeout(() => {
         settleTimerRef.current = null
+        if (pendingSweepTimerRef.current !== null) {
+          clearTimeout(pendingSweepTimerRef.current)
+          pendingSweepTimerRef.current = null
+        }
         if (compactSweep.current) {
           const offsets = latestOffsets.current
           if (!offsets) return
@@ -405,6 +440,10 @@ export function usePlaylistTileRenderWindow(options: Options) {
       if (pendingScrollFrameRef.current !== null) {
         cancelAnimationFrame(pendingScrollFrameRef.current)
         pendingScrollFrameRef.current = null
+      }
+      if (pendingSweepTimerRef.current !== null) {
+        clearTimeout(pendingSweepTimerRef.current)
+        pendingSweepTimerRef.current = null
       }
       if (settleTimerRef.current !== null) {
         clearTimeout(settleTimerRef.current)

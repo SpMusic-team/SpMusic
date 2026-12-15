@@ -680,6 +680,53 @@ export async function loadAudioPlaylistCoverThumbnailPath(
   return parseAudioThumbnailPath(await invoke<unknown>('audio_load_playlist_cover_thumbnail_path', { input }), input.maxEdge)
 }
 
+export type ThumbnailVirtualHostMapping = Readonly<{
+  origin: string
+  dir: string
+}>
+
+function hasControlChar(value: string): boolean {
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index)
+    if (code < 0x20 || code === 0x7f) return true
+  }
+  return false
+}
+
+/**
+ * Resolve a persisted cache thumbnail under the mounted WebView2 virtual host
+ * mapping when running inside the configured Windows cache directory.
+ *
+ * Returns `undefined` for non-matching paths, nested subpaths, traversal
+ * segments, query/fragment delimiters, or non-desktop test environments so the
+ * caller cleanly falls back to Tauri's `convertFileSrc`.
+ */
+export function resolveVirtualHostThumbnailUrl(
+  thumbnailPath: string,
+  mapping?: ThumbnailVirtualHostMapping,
+): string | undefined {
+  if (!mapping || typeof mapping.origin !== 'string' || typeof mapping.dir !== 'string') return undefined
+  const origin = mapping.origin.replace(/\/+$/, '')
+  const normalizedDir = mapping.dir.replace(/\\/g, '/').replace(/\/+$/, '')
+  if (!origin || !normalizedDir) return undefined
+  const normalizedPath = thumbnailPath.replace(/\\/g, '/')
+  if (!normalizedPath.toLowerCase().startsWith(`${normalizedDir.toLowerCase()}/`)) return undefined
+  const fileName = normalizedPath.slice(normalizedDir.length + 1)
+  if (
+    !fileName
+    || fileName === '.'
+    || fileName === '..'
+    || fileName.includes('/')
+    || fileName.includes('\\')
+    || fileName.includes('?')
+    || fileName.includes('#')
+    || hasControlChar(fileName)
+  ) {
+    return undefined
+  }
+  return `${origin}/${encodeURIComponent(fileName)}`
+}
+
 /**
  * Resolve a path-lane reference for an `<img src>`.
  *
@@ -689,7 +736,9 @@ export async function loadAudioPlaylistCoverThumbnailPath(
  * path lane treats as a lane failure and falls back on.
  */
 export function audioThumbnailPathUrl(thumbnail: AudioThumbnailPath): string {
-  return convertFileSrc(thumbnail.path)
+  const mapping = (globalThis as { __SPMUSIC_THUMB_VIRTUAL_HOST__?: ThumbnailVirtualHostMapping })
+    .__SPMUSIC_THUMB_VIRTUAL_HOST__
+  return resolveVirtualHostThumbnailUrl(thumbnail.path, mapping) ?? convertFileSrc(thumbnail.path)
 }
 
 export function isAudioCoverPixelsError(error: unknown): error is AudioCoverPixelsError {

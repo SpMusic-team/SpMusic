@@ -1,12 +1,20 @@
 //! Windows touchpad pinch must be enabled before the first application navigation.
 //! Wry otherwise couples it to browser zoom hotkeys, which remain disabled here.
 
+use std::path::Path;
+
 use tauri::{
     utils::config::{Config, FrontendDist, WebviewUrl, WindowConfig},
     Manager, Url, WebviewWindowBuilder,
 };
-use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Settings5;
+use webview2_com::Microsoft::Web::WebView2::Win32::{
+    ICoreWebView2, ICoreWebView2AddScriptToExecuteOnDocumentCreatedCompletedHandler,
+    ICoreWebView2Settings5, ICoreWebView2_3, COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND_ALLOW,
+};
 use windows_core_061::{Interface, HSTRING};
+
+const THUMBNAIL_VIRTUAL_HOST: &str = "coverthumb.localhost";
+const THUMBNAIL_VIRTUAL_ORIGIN: &str = "https://coverthumb.localhost";
 
 // Collection handlers run on their panels before this bubbling window handler.
 // Keep their events intact while preventing page zoom outside collections too.
@@ -48,16 +56,77 @@ pub fn create_main_window(
     Ok(target)
 }
 
-pub fn navigate_main_window(app: &tauri::App, target: Url) -> tauri::Result<()> {
+pub(crate) fn thumbnail_virtual_host_init_script(thumbnails_dir: &Path) -> Option<String> {
+    let raw = thumbnails_dir.to_string_lossy().replace('\\', "/");
+    let dir = raw.trim_end_matches('/');
+    if dir.is_empty() {
+        return None;
+    }
+    let origin_json = serde_json::to_string(THUMBNAIL_VIRTUAL_ORIGIN).ok()?;
+    let dir_json = serde_json::to_string(dir).ok()?;
+    Some(format!(
+        "window.__SPMUSIC_THUMB_VIRTUAL_HOST__ = Object.freeze({{ origin: {origin_json}, dir: {dir_json} }});"
+    ))
+}
+
+fn mount_thumbnail_virtual_host(core: &ICoreWebView2, thumbnails_dir: &Path) {
+    let Some(init_script) = thumbnail_virtual_host_init_script(thumbnails_dir) else {
+        tracing::warn!(
+            operation = "webview.thumbnail_virtual_host.mount",
+            dir = %thumbnails_dir.display(),
+            "skipped virtual host mount because thumbnail directory path is empty",
+        );
+        return;
+    };
+    let result = (|| -> windows_core_061::Result<()> {
+        let core3: ICoreWebView2_3 = core.cast()?;
+        unsafe {
+            core3.SetVirtualHostNameToFolderMapping(
+                &HSTRING::from(THUMBNAIL_VIRTUAL_HOST),
+                &HSTRING::from(thumbnails_dir.as_os_str()),
+                COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND_ALLOW,
+            )?;
+            core.AddScriptToExecuteOnDocumentCreated(
+                &HSTRING::from(init_script),
+                Option::<&ICoreWebView2AddScriptToExecuteOnDocumentCreatedCompletedHandler>::None,
+            )?;
+        }
+        Ok(())
+    })();
+    match result {
+        Ok(()) => tracing::info!(
+            operation = "webview.thumbnail_virtual_host.mount",
+            host = THUMBNAIL_VIRTUAL_HOST,
+            origin = THUMBNAIL_VIRTUAL_ORIGIN,
+            dir = %thumbnails_dir.display(),
+            "mounted WebView2 virtual host for playlist cover thumbnails",
+        ),
+        Err(error) => tracing::warn!(
+            operation = "webview.thumbnail_virtual_host.mount",
+            host = THUMBNAIL_VIRTUAL_HOST,
+            dir = %thumbnails_dir.display(),
+            error = %error,
+            "failed to mount WebView2 virtual host; falling back to asset protocol",
+        ),
+    }
+}
+
+pub fn navigate_main_window(
+    app: &tauri::App,
+    target: Url,
+    thumbnails_dir: &Path,
+) -> tauri::Result<()> {
     let window = app
         .get_webview_window("main")
         .expect("deferred main WebView was created during setup");
     let handle = app.handle().clone();
+    let thumbnails_dir = thumbnails_dir.to_path_buf();
     window.with_webview(move |platform| {
         // Both calls run on the WebView's COM apartment. Settings only take
         // effect on the next navigation, so never load the app before this.
         let result = (|| -> windows_core_061::Result<()> {
             let core = unsafe { platform.controller().CoreWebView2()? };
+            mount_thumbnail_virtual_host(&core, &thumbnails_dir);
             let settings = unsafe { core.Settings()? };
             let pinch: ICoreWebView2Settings5 = settings.cast()?;
             unsafe {
@@ -231,5 +300,17 @@ mod tests {
                 }
             );
         }
+    }
+
+    #[test]
+    fn virtual_host_init_script_normalizes_slashes_and_escapes_json() {
+        assert_eq!(thumbnail_virtual_host_init_script(Path::new("")), None);
+        assert_eq!(thumbnail_virtual_host_init_script(Path::new("///")), None);
+        let script = thumbnail_virtual_host_init_script(Path::new(
+            r"C:\Users\demo\AppData\Local\SpMusic\cache\audio\thumbnails\",
+        ))
+        .expect("non-empty directory produces init script");
+        assert!(script.contains(r#"origin: "https://coverthumb.localhost""#));
+        assert!(script.contains(r#"dir: "C:/Users/demo/AppData/Local/SpMusic/cache/audio/thumbnails""#));
     }
 }

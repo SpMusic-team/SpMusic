@@ -485,6 +485,17 @@ export function useLibraryArtwork(sources: readonly AudioFolderPlaylist[], detai
     }
     let pendingVisible = 0
     let notificationFrame: number | undefined
+    let notificationTimer: ReturnType<typeof setTimeout> | undefined
+    const cancelScheduledNotification = () => {
+      if (notificationFrame !== undefined) {
+        cancelAnimationFrame(notificationFrame)
+        notificationFrame = undefined
+      }
+      if (notificationTimer !== undefined) {
+        clearTimeout(notificationTimer)
+        notificationTimer = undefined
+      }
+    }
     const updateShellRowsIfNeeded = () => {
       const changed = (key: string) => runtime.shellRows.get(key) !== runtime.cache.get(key)?.row
       const first = runtime.detail?.tracks[0]
@@ -496,6 +507,7 @@ export function useLibraryArtwork(sources: readonly AudioFolderPlaylist[], detai
     const notifyDirtyOrAll = (all: boolean) => {
       pendingVisible = 0
       notificationFrame = undefined
+      notificationTimer = undefined
       if (!runtime.mounted) {
         dirtyPaths.clear()
         return
@@ -531,23 +543,36 @@ export function useLibraryArtwork(sources: readonly AudioFolderPlaylist[], detai
       if (dirtyPath !== undefined) {
         dirtyPaths.add(dirtyPath)
         if (!batchCoalesce) {
-          if (notificationFrame !== undefined) cancelAnimationFrame(notificationFrame)
+          cancelScheduledNotification()
           notifyDirtyOrAll(false)
           return
         }
-        const batchSize = runtime.openingMisses?.size && runtime.detailVisiblePaths.size >= 64
-          ? 40 : MAX_VISIBLE_BATCH
-        const immediateVisibleFlush = runtime.detailVisiblePaths.has(dirtyPath)
-          && ++pendingVisible >= batchSize
-        if (immediateVisibleFlush || openingComplete) {
-          if (notificationFrame !== undefined) cancelAnimationFrame(notificationFrame)
+        const denseGrid = runtime.detailVisiblePaths.size >= 64
+        const batchSize = runtime.openingMisses?.size && denseGrid
+          ? 40 : denseGrid ? 28 : MAX_VISIBLE_BATCH
+        const isVisibleDirty = runtime.detailVisiblePaths.has(dirtyPath)
+        const immediateVisibleFlush = isVisibleDirty && ++pendingVisible >= batchSize
+        let allVisibleReady = false
+        if (denseGrid && isVisibleDirty && !immediateVisibleFlush && !openingComplete) {
+          allVisibleReady = true
+          for (const visiblePath of runtime.detailVisiblePaths) {
+            if (!runtime.cache.has(visiblePath)) {
+              allVisibleReady = false
+              break
+            }
+          }
+        }
+        if (immediateVisibleFlush || openingComplete || allVisibleReady) {
+          cancelScheduledNotification()
           notifyDirtyOrAll(false)
+        } else if (denseGrid) {
+          notificationTimer ??= setTimeout(flushDirtyFrame, 64)
         } else {
           notificationFrame ??= requestAnimationFrame(flushDirtyFrame)
         }
         return
       }
-      if (notificationFrame !== undefined) cancelAnimationFrame(notificationFrame)
+      cancelScheduledNotification()
       notifyDirtyOrAll(true)
     }
     /**
@@ -578,6 +603,7 @@ export function useLibraryArtwork(sources: readonly AudioFolderPlaylist[], detai
         for (const older of pending.older) if (older.coverThumbnail) releasePlaylistCoverUrl(older.coverThumbnail.src)
       }
       runtime.heroPendingReplacements.clear()
+      ;(runtime as { syncReplacementObserver?: () => void }).syncReplacementObserver?.()
       notifyHero(previous.source)
     }
     runtime.clearHero = clearHero
@@ -597,6 +623,7 @@ export function useLibraryArtwork(sources: readonly AudioFolderPlaylist[], detai
         .map((entry) => entry.coverThumbnail?.src).filter((url): url is string => Boolean(url))
       if (images.some((image) => oldSources.includes(image.src))) return
       runtime.heroPendingReplacements.delete(src)
+      ;(runtime as { syncReplacementObserver?: () => void }).syncReplacementObserver?.()
       for (const oldSource of oldSources) releasePlaylistCoverUrl(oldSource)
     }
     let backgroundActive = 0
@@ -818,6 +845,7 @@ export function useLibraryArtwork(sources: readonly AudioFolderPlaylist[], detai
                 runtime.pendingReplacements.set(thumbnail.src, {
                   key, previous, older: older ? [older.previous, ...older.older] : [],
                 })
+                ;(runtime as { syncReplacementObserver?: () => void }).syncReplacementObserver?.()
               } else releasePlaylistCoverUrl(previous.row.coverThumbnail.src)
             }
             thumbnail = undefined
@@ -969,6 +997,7 @@ export function useLibraryArtwork(sources: readonly AudioFolderPlaylist[], detai
             runtime.heroPendingReplacements.set(runtime.hero.visual!.coverThumbnail!.src, {
               previous: previous.visual, older: [],
             })
+            ;(runtime as { syncReplacementObserver?: () => void }).syncReplacementObserver?.()
           }
           notifyHero(source)
         } catch (error) {
@@ -1041,9 +1070,9 @@ export function useLibraryArtwork(sources: readonly AudioFolderPlaylist[], detai
           continue
         }
         // `.playlist-grid` virtual-window commits only mount/unmount track cards and
-        // spacers, which never carry `[data-library-cover-source]`. Skipping them keeps
-        // continuous scrolling from scanning subtrees and triggering `runtime.refresh()`.
-        if (record.target instanceof Element && record.target.classList.contains('playlist-grid')) continue
+        // spacers inside `.playlist-sweep-band`/`.playlist-static-band` rows, which
+        // never carry `[data-library-cover-source]`.
+        if (record.target instanceof Element && record.target.closest('.playlist-grid')) continue
         for (const node of record.addedNodes) {
           if (!(node instanceof Element)) continue
           if (node.classList.contains('playlist-card') || node.classList.contains('playlist-tile-spacer')) continue
@@ -1073,6 +1102,7 @@ export function useLibraryArtwork(sources: readonly AudioFolderPlaylist[], detai
         .map((entry) => entry.row.coverThumbnail?.src).filter((url): url is string => Boolean(url))
       if (images.some((image) => oldSources.includes(image.src))) return
       runtime.pendingReplacements.delete(src)
+      ;(runtime as { syncReplacementObserver?: () => void }).syncReplacementObserver?.()
       for (const oldSource of oldSources) releasePlaylistCoverUrl(oldSource)
     }
     const onImageLoad = (event: Event) => {
@@ -1116,6 +1146,7 @@ export function useLibraryArtwork(sources: readonly AudioFolderPlaylist[], detai
             key: pending.key, previous: pending.older[0]!, older: pending.older.slice(1),
           })
         }
+        ;(runtime as { syncReplacementObserver?: () => void }).syncReplacementObserver?.()
         releasePlaylistCoverUrl(src)
         publish()
         runtime.refresh()
@@ -1197,17 +1228,32 @@ export function useLibraryArtwork(sources: readonly AudioFolderPlaylist[], detai
       publish()
       runtime.refresh()
     }
+    let replacementObserverActive = false
     const replacementObserver = new MutationObserver(() => {
       for (const src of runtime.pendingReplacements.keys()) retireReplacement(src)
       for (const src of runtime.heroPendingReplacements.keys()) retireHeroReplacement(src)
+      syncReplacementObserver()
     })
-    replacementObserver.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['src'] })
+    const syncReplacementObserver = () => {
+      const needed = runtime.mounted
+        && (runtime.pendingReplacements.size > 0 || runtime.heroPendingReplacements.size > 0)
+      if (needed && !replacementObserverActive) {
+        replacementObserver.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['src'] })
+        replacementObserverActive = true
+      } else if (!needed && replacementObserverActive) {
+        replacementObserver.disconnect()
+        replacementObserverActive = false
+      }
+    }
+    ;(runtime as { syncReplacementObserver?: () => void }).syncReplacementObserver = syncReplacementObserver
+    syncReplacementObserver()
     window.addEventListener('spmusic:playlist-cover-image-load', onImageLoad)
     window.addEventListener('spmusic:playlist-cover-image-error', onImageError)
     const unsubscribeWidth = subscribeCoverOwnerWidth(runtime.pump)
     return () => {
       runtime.mounted = false
-      if (notificationFrame !== undefined) cancelAnimationFrame(notificationFrame)
+      cancelScheduledNotification()
+      replacementObserverActive = false
       unsubscribeWidth()
       runtime.controller.abort()
       mutations.disconnect()
@@ -1290,6 +1336,7 @@ export function useLibraryArtwork(sources: readonly AudioFolderPlaylist[], detai
         for (const older of pending.older) if (older.row.coverThumbnail) releasePlaylistCoverUrl(older.row.coverThumbnail.src)
         runtime.pendingReplacements.delete(src)
       }
+      ;(runtime as { syncReplacementObserver?: () => void }).syncReplacementObserver?.()
     }
     if (prepared || runtime.detail?.sourcePath !== detail?.sourcePath) {
       seedOpening(runtime, detail, warmTrackId ? 0 : openingTiles)

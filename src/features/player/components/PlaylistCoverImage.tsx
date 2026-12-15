@@ -45,9 +45,17 @@ export function PlaylistCoverImage({ image, src, className, reveal = false, pres
   const source = image ? image.src : src!
   const imageRef = useRef<HTMLImageElement>(null)
   const presentedInThisElement = useRef(false)
+  const reportedSourceRef = useRef<string | undefined>(undefined)
   const [loaded, setLoaded] = useState(() => image ? isPlaylistCoverDecoded(image) : isPlaylistCoverPresented(source))
-  const [revealOnLoad, setRevealOnLoad] = useState(() => reveal && !isPlaylistCoverPresented(image ?? source))
+  const [revealOnLoad] = useState(() => reveal && !isPlaylistCoverPresented(image ?? source))
   const report = useCallback((element: HTMLImageElement, outcome: 'loaded' | 'failed') => {
+    if (outcome === 'loaded') {
+      const current = element.currentSrc || element.src || source
+      if (reportedSourceRef.current === current) return
+      reportedSourceRef.current = current
+    } else {
+      reportedSourceRef.current = undefined
+    }
     if (presentation) reportCoverPresentation(presentation.token, element, outcome)
     else {
       // Legacy URL-only report for consumers that did not opt into the token
@@ -55,7 +63,7 @@ export function PlaylistCoverImage({ image, src, className, reveal = false, pres
       const url = element.currentSrc || element.src
       if (url) window.dispatchEvent(new CustomEvent(outcome === 'loaded' ? COVER_IMAGE_LOAD_EVENT : COVER_IMAGE_ERROR_EVENT, { detail: url }))
     }
-  }, [presentation])
+  }, [presentation, source])
   const acceptLoadedImage = useCallback((element: HTMLImageElement) => {
     if (!element.complete || element.naturalWidth === 0) return
     const actualSource = element.currentSrc || element.src
@@ -69,14 +77,15 @@ export function PlaylistCoverImage({ image, src, className, reveal = false, pres
       if (!presentedInThisElement.current) {
         const motionDisabled = Boolean(element.closest('.spmusic-app[data-motion="off"], .playlist-grid[data-cover-motion="off"]'))
           || prefersReducedMotion()
-        setRevealOnLoad(!motionDisabled && !isPlaylistCoverPresented(identity))
+        if (motionDisabled || isPlaylistCoverPresented(identity)) element.removeAttribute('data-reveal')
+        else if (revealOnLoad) element.setAttribute('data-reveal', 'new')
       }
       markPlaylistCoverPresented(identity)
       if (!image && originalSucceeded) markPlaylistCoverPresented(source)
     }
     presentedInThisElement.current = true
     setLoaded(true)
-  }, [image, reveal, source])
+  }, [image, reveal, revealOnLoad, source])
 
   // `onLoad` is the primary trigger, but it is not guaranteed to fire before
   // React attaches it: a cached thumbnail (an object URL over the BMP bytes)
@@ -93,6 +102,7 @@ export function PlaylistCoverImage({ image, src, className, reveal = false, pres
   useLayoutEffect(() => {
     const element = imageRef.current
     if (!element) return
+    if (reportedSourceRef.current && reportedSourceRef.current !== source) reportedSourceRef.current = undefined
     if (!element.getAttribute('src') && source) element.setAttribute('src', source)
     acceptLoadedImage(element)
     // A cached resource can already be complete before React attaches `onLoad`, so
@@ -111,9 +121,12 @@ export function PlaylistCoverImage({ image, src, className, reveal = false, pres
 
   useLayoutEffect(() => {
     const element = imageRef.current
-    if (!loaded || !revealOnLoad || !element) return
+    if (!loaded || !revealOnLoad || !element || element.getAttribute('data-reveal') !== 'new') return
     const finishReveal = (event: AnimationEvent) => {
-      if (event.animationName === 'playlist-card-cover-reveal') setRevealOnLoad(false)
+      if (event.animationName !== 'playlist-card-cover-reveal') return
+      element.removeAttribute('data-reveal')
+      element.removeEventListener('animationend', finishReveal)
+      element.removeEventListener('animationcancel', finishReveal)
     }
     element.addEventListener('animationend', finishReveal)
     element.addEventListener('animationcancel', finishReveal)
@@ -144,7 +157,7 @@ export function PlaylistCoverImage({ image, src, className, reveal = false, pres
       data-loaded={loaded ? 'true' : 'false'}
       data-reveal={revealOnLoad ? 'new' : undefined}
       onLoad={(event) => {
-        acceptLoadedImage(event.currentTarget)
+        if (!presentedInThisElement.current) acceptLoadedImage(event.currentTarget)
         report(event.currentTarget, 'loaded')
       }}
       onError={(event) => {

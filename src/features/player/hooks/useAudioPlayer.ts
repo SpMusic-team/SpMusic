@@ -938,6 +938,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
   const persistentVisualsRef = useRef<{ first?: PlaylistTrackVisual; current?: PlaylistTrackVisual }>({})
   const pendingPlaylistVisualUpdatesRef = useRef(new Map<string, PlaylistTrackVisual>())
   const pendingPlaylistVisualFrameRef = useRef<number | null>(null)
+  const pendingPlaylistVisualTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const publishPlaylistVisuals = useCallback((next: Readonly<Record<string, PlaylistTrackVisual>>, changedTrackIds?: readonly string[]) => {
     playlistTrackVisualsRef.current = next
     const subscribedKeysByTrackId = subscribedKeysByTrackIdRef.current
@@ -967,6 +968,10 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
       cancelAnimationFrame(pendingPlaylistVisualFrameRef.current)
       pendingPlaylistVisualFrameRef.current = null
     }
+    if (pendingPlaylistVisualTimerRef.current !== null) {
+      clearTimeout(pendingPlaylistVisualTimerRef.current)
+      pendingPlaylistVisualTimerRef.current = null
+    }
     const pending = pendingPlaylistVisualUpdatesRef.current
     if (pending.size === 0) return
     for (const [trackId, visual] of pending) {
@@ -981,6 +986,10 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
     if (pendingPlaylistVisualFrameRef.current !== null) {
       cancelAnimationFrame(pendingPlaylistVisualFrameRef.current)
       pendingPlaylistVisualFrameRef.current = null
+    }
+    if (pendingPlaylistVisualTimerRef.current !== null) {
+      clearTimeout(pendingPlaylistVisualTimerRef.current)
+      pendingPlaylistVisualTimerRef.current = null
     }
     const pending = pendingPlaylistVisualUpdatesRef.current
     if (pending.size === 0) return
@@ -1065,6 +1074,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
       if (pending.previous.coverThumbnail) releasePlaylistCoverUrl(pending.previous.coverThumbnail.src)
     }
     playlistHeroPendingReplacementRef.current.clear()
+    syncPlaylistReplacementObserverRef.current()
     if (previous?.coverThumbnail) releasePlaylistCoverUrl(previous.coverThumbnail.src)
     if (source) {
       playlistArtworkStore.notify([heroPlaylistArtworkKey(
@@ -1158,6 +1168,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
    * is shared (`retireLoadedReplacement` takes the map).
    */
   const playlistHeroPendingReplacementRef = useRef(new Map<string, CoverReplacementPending>())
+  const syncPlaylistReplacementObserverRef = useRef<() => void>(() => {})
   const artworkPrimeDirectionRef = useRef<Direction>(1)
   const stagedTrackDetailsRef = useRef<{
     requestId: number
@@ -1398,6 +1409,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
       if (pending.previous.coverThumbnail) releasePlaylistCoverUrl(pending.previous.coverThumbnail.src)
     }
     playlistPendingReplacementRef.current.clear()
+    syncPlaylistReplacementObserverRef.current()
     // The hero slot is released exactly like the row table: its URL is owned by
     // this owner, so an unmount must not leave it to the WebView to reclaim.
     for (const pending of playlistHeroPendingReplacementRef.current.values()) {
@@ -1407,6 +1419,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
       }
     }
     playlistHeroPendingReplacementRef.current.clear()
+    syncPlaylistReplacementObserverRef.current()
     playlistHeroSettledRef.current.clear()
     clearPlaylistHero()
     void requestPlaylistCoverWindowGeneration().catch(() => undefined)
@@ -2733,6 +2746,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
       if (pending.previous.coverThumbnail) releasePlaylistCoverUrl(pending.previous.coverThumbnail.src)
     }
     playlistPendingReplacementRef.current.clear()
+    syncPlaylistReplacementObserverRef.current()
     // A scope change is a different detail page: the hero publication described
     // the old scope's first track and must be released before the new demand pass
     // runs, otherwise the panel would keep rendering an image nobody owns.
@@ -2743,6 +2757,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
       }
     }
     playlistHeroPendingReplacementRef.current.clear()
+    syncPlaylistReplacementObserverRef.current()
     playlistHeroSettledRef.current.clear()
     clearPlaylistHero()
     playlistScopeEpochRef.current += 1
@@ -3804,13 +3819,30 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
             // the verdict is never allowed to re-arm it.
             if (job.forcePixels) playlistArtworkRecoveryRef.current?.published(job.trackId)
             const { firstId, currentId } = artworkOwnerIdentityRef.current
+            const denseGrid = playlistVisualRequiredIdsRef.current.size >= 64
+            let allVisibleReady = false
+            if (denseGrid && !job.forcePixels && pendingPlaylistVisualUpdatesRef.current.size < 28) {
+              allVisibleReady = true
+              for (const reqId of playlistVisualRequiredIdsRef.current) {
+                if (
+                  playlistTrackVisualsRef.current[reqId] === undefined
+                  && !pendingPlaylistVisualUpdatesRef.current.has(reqId)
+                  && !playlistVisualFailedRef.current.has(reqId)
+                  && !playlistVisualTransientRef.current.has(reqId)
+                ) {
+                  allVisibleReady = false
+                  break
+                }
+              }
+            }
             const immediateBatch = job.forcePixels
               || job.trackId === firstId
               || job.trackId === currentId
-              || playlistVisualRequiredIdsRef.current.size < 64
-              || pendingPlaylistVisualUpdatesRef.current.size >= 12
+              || !denseGrid
+              || pendingPlaylistVisualUpdatesRef.current.size >= 28
+              || allVisibleReady
             if (immediateBatch) flushPendingPlaylistVisualUpdates()
-            else pendingPlaylistVisualFrameRef.current ??= requestAnimationFrame(flushPendingPlaylistVisualUpdates)
+            else pendingPlaylistVisualTimerRef.current ??= setTimeout(flushPendingPlaylistVisualUpdates, 64)
             published = !hasUnrenderableCover
             if (previousThumbnail && previousVisual && previousEdge && coverThumbnail) {
               const pendingPrevious = playlistPendingReplacementRef.current.get(previousThumbnail.src)
@@ -3823,9 +3855,11 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
                   ? [{ visual: pendingPrevious.previous, edge: pendingPrevious.edge }, ...pendingPrevious.olderVisuals]
                   : [],
               })
+              syncPlaylistReplacementObserverRef.current()
             } else if (previousThumbnail) {
               const pendingPrevious = playlistPendingReplacementRef.current.get(previousThumbnail.src)
               playlistPendingReplacementRef.current.delete(previousThumbnail.src)
+              syncPlaylistReplacementObserverRef.current()
               requestAnimationFrame(() => {
                 releasePlaylistCoverUrl(previousThumbnail.src)
                 if (pendingPrevious?.previous.coverThumbnail) releasePlaylistCoverUrl(pendingPrevious.previous.coverThumbnail.src)
@@ -4034,6 +4068,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
           previous: { coverThumbnail: previous.coverThumbnail },
           olderVisuals: [],
         })
+        syncPlaylistReplacementObserverRef.current()
       }
     })().catch(() => {
       // One failed hero read ends in the row preview, never a broken element and
@@ -4295,6 +4330,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
             if (older.visual.coverThumbnail) releasePlaylistCoverUrl(older.visual.coverThumbnail.src)
           }
           playlistPendingReplacementRef.current.delete(src)
+          syncPlaylistReplacementObserverRef.current()
         }
       }
       if (leftDemand || sourceChanged) {
@@ -4477,6 +4513,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
       if (pendingMap === playlistHeroPendingReplacementRef.current && playlistHeroPendingStartRef.current) {
         pumpPlaylistVisualHydration()
       }
+      syncPlaylistReplacementObserverRef.current()
     }
     const onImageLoad = (event: Event) => {
       const detail = coverImageEventDetail(event)
@@ -4489,6 +4526,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
       retireLoadedReplacement(detail.url, playlistPendingReplacementRef.current)
       retireLoadedReplacement(detail.url, playlistHeroPendingReplacementRef.current)
     }
+    let observerActive = false
     const observer = new MutationObserver(() => {
       for (const src of playlistPendingReplacementRef.current.keys()) {
         retireLoadedReplacement(src, playlistPendingReplacementRef.current)
@@ -4496,8 +4534,21 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
       for (const src of playlistHeroPendingReplacementRef.current.keys()) {
         retireLoadedReplacement(src, playlistHeroPendingReplacementRef.current)
       }
+      syncObserver()
     })
-    observer.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['src'] })
+    const syncObserver = () => {
+      const needed = playlistPendingReplacementRef.current.size > 0
+        || playlistHeroPendingReplacementRef.current.size > 0
+      if (needed && !observerActive) {
+        observer.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['src'] })
+        observerActive = true
+      } else if (!needed && observerActive) {
+        observer.disconnect()
+        observerActive = false
+      }
+    }
+    syncPlaylistReplacementObserverRef.current = syncObserver
+    syncObserver()
     /** Full identity of one track's published playlist artwork. */
     const visualIdentity = (trackId: string) => JSON.stringify(['playlist', trackId,
       normalizeAudioSourcePath(folderPlaylistRef.current?.tracks.find((track) => track.id === trackId)?.sourcePath ?? '')])
@@ -4562,6 +4613,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
           })
         }
         releasePlaylistCoverUrl(src)
+        syncPlaylistReplacementObserverRef.current()
         return
       }
       // A tokenless report cannot be attributed to a publication. Emitting one is
@@ -4624,6 +4676,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
         playlistVisualSourceRef.current.delete(trackId)
         publishPlaylistVisuals(next, [trackId])
         releasePlaylistCoverUrl(src)
+        syncPlaylistReplacementObserverRef.current()
         return
       }
       // Admit the forced read at the edge the failing image was published for.
@@ -4659,6 +4712,8 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
     window.addEventListener('spmusic:playlist-cover-image-load', onImageLoad)
     window.addEventListener('spmusic:playlist-cover-image-error', onImageError)
     return () => {
+      syncPlaylistReplacementObserverRef.current = () => {}
+      observerActive = false
       observer.disconnect()
       window.removeEventListener('spmusic:playlist-cover-image-load', onImageLoad)
       window.removeEventListener('spmusic:playlist-cover-image-error', onImageError)

@@ -327,29 +327,90 @@ fn spans(source: u32, target: u32) -> Vec<Span> {
         .collect()
 }
 
+#[inline]
+fn rounded_channel(value: f32) -> u8 {
+    // The cast saturates out-of-range Lanczos overshoot. Widen before adding
+    // the half unit: in f32 the predecessor of 0.5 would round up to 1.
+    (f64::from(value) + 0.5) as u8
+}
+
 pub(super) fn resize(source: &RgbImage, width: u32, height: u32) -> RgbImage {
+    #[cfg(target_arch = "x86_64")]
+    if std::is_x86_feature_detected!("avx2") {
+        // SAFETY: the runtime check covers the CPU and OS vector state.
+        return unsafe { resize_avx2(source, width, height) };
+    }
+    resize_rgb(source, width, height)
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+fn resize_avx2(source: &RgbImage, width: u32, height: u32) -> RgbImage {
+    use std::arch::x86_64::*;
+
+    resize_rows(source, width, height, |samples, weights| {
+        // One lane per channel. Discard the fourth lane and keep the same
+        // tap order and separate multiply/add as the scalar Lanczos path.
+        let mut rgb = _mm_setzero_ps();
+        for (i, &weight) in weights.iter().enumerate() {
+            // SAFETY: resize_rows passes exactly 3 * weights.len() + 1
+            // floats. The last unaligned load ends at the padding lane.
+            let sample = unsafe { _mm_loadu_ps(samples.as_ptr().add(i * 3)) };
+            rgb = _mm_add_ps(rgb, _mm_mul_ps(sample, _mm_set1_ps(weight)));
+        }
+        // Match rounded_channel, including overshoot. Widen before adding
+        // 0.5 and saturate the signed results when packing to bytes.
+        let wide = _mm256_cvtps_pd(rgb);
+        let rounded = _mm256_cvttpd_epi32(_mm256_add_pd(wide, _mm256_set1_pd(0.5)));
+        let words = _mm_packs_epi32(rounded, rounded);
+        let bytes = _mm_cvtsi128_si32(_mm_packus_epi16(words, words)).to_le_bytes();
+        [bytes[0], bytes[1], bytes[2]]
+    })
+}
+
+fn resize_rgb(source: &RgbImage, width: u32, height: u32) -> RgbImage {
+    resize_rows(source, width, height, |samples, weights| {
+        let mut rgb = [0.0f32; 3];
+        for (sample, &weight) in samples.chunks_exact(3).zip(weights) {
+            for channel in 0..3 {
+                rgb[channel] += sample[channel] * weight;
+            }
+        }
+        rgb.map(rounded_channel)
+    })
+}
+
+// Compile the same ordered sums for both targets. AVX2 can widen a row of
+// RGB bytes in parallel without reassociating the taps of any one channel.
+#[inline(always)]
+fn resize_rows(
+    source: &RgbImage,
+    width: u32,
+    height: u32,
+    horizontal: impl Fn(&[f32], &[f32]) -> [u8; 3],
+) -> RgbImage {
     let columns = spans(source.width(), width);
+    // Square covers have identical sample positions and weights on both axes.
+    let distinct_rows = (source.width() != source.height() || width != height)
+        .then(|| spans(source.height(), height));
+    let vertical_spans = distinct_rows.as_ref().unwrap_or(&columns);
     let stride = source.width() as usize * 3;
     // Accumulate contiguous source rows, then consume each float row immediately.
-    let mut row = vec![0.0f32; stride];
+    // Pad the final RGB triplet for a four-lane load at the right edge.
+    let mut row = vec![0.0f32; stride + 1];
     let mut output = RgbImage::new(width, height);
-    for (dest, vertical) in output.rows_mut().zip(spans(source.height(), height)) {
+    for (dest, vertical) in output.rows_mut().zip(vertical_spans) {
         row.fill(0.0);
         let rows = source.as_raw()[vertical.start * stride..].chunks_exact(stride);
-        for (pixels, weight) in rows.zip(vertical.weights) {
+        for (pixels, &weight) in rows.zip(&vertical.weights) {
             for (value, &byte) in row.iter_mut().zip(pixels) {
                 *value += f32::from(byte) * weight;
             }
         }
         for (pixel, span) in dest.zip(&columns) {
-            let mut rgb = [0.0f32; 3];
-            let samples = row[span.start * 3..].chunks_exact(3);
-            for (sample, &weight) in samples.zip(&span.weights) {
-                for channel in 0..3 {
-                    rgb[channel] += sample[channel] * weight;
-                }
-            }
-            pixel.0 = rgb.map(|value| value.round() as u8);
+            let start = span.start * 3;
+            let samples = &row[start..start + span.weights.len() * 3 + 1];
+            pixel.0 = horizontal(samples, &span.weights);
         }
     }
     output
@@ -447,12 +508,57 @@ fn streaming_png_handles_odd_dimensions_without_cropping() {
 }
 
 #[test]
+fn channel_rounding_matches_saturating_reference_at_all_byte_boundaries() {
+    for byte in 0..=255 {
+        let half = byte as f32 + 0.5;
+        for bits in half.to_bits() - 1..=half.to_bits() + 1 {
+            let value = f32::from_bits(bits);
+            assert_eq!(rounded_channel(value), value.round() as u8, "{value}");
+        }
+    }
+    for value in [
+        -100.5,
+        -0.5,
+        320.5,
+        f32::NAN,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+    ] {
+        assert_eq!(rounded_channel(value), value.round() as u8);
+    }
+}
+
+#[test]
+fn playlist_rgb_handles_edge_taps_and_saturated_channels() {
+    for (w, h, tw, th) in [
+        (1, 7, 1, 1),
+        (9, 1, 1, 1),
+        (2, 3, 1, 2),
+        (9, 11, 7, 8),
+        (127, 65, 101, 51),
+        (513, 385, 256, 192),
+    ] {
+        let source = RgbImage::from_fn(w, h, |x, y| {
+            let edge = if x < w / 2 { 0 } else { 255 };
+            let stripe = if y % 3 == 0 { 255 } else { 0 };
+            image::Rgb([edge, stripe, 255 - edge])
+        });
+        let expected = resize_rgb(&source, tw, th);
+        assert_eq!(resize(&source, tw, th).as_raw(), expected.as_raw());
+    }
+}
+
+#[test]
 fn playlist_rgb_matches_reference_bytes() {
     for (w, h, tw, th) in [
         (1, 511, 1, 128),
         (511, 1, 128, 1),
         (47, 43, 46, 42),
+        (75, 75, 47, 43),
+        (75, 71, 43, 43),
         (517, 733, 181, 256),
+        (750, 750, 256, 256),
+        (1023, 681, 256, 170),
         (1024, 1024, 256, 256),
     ] {
         let source = RgbImage::from_fn(w, h, |x, y| {
@@ -460,6 +566,7 @@ fn playlist_rgb_matches_reference_bytes() {
             image::Rgb([hash as u8, (hash >> 12) as u8, (hash >> 24) as u8])
         });
         let reference = image::imageops::resize(&source, tw, th, image::imageops::Lanczos3);
-        assert!(resize(&source, tw, th) == reference, "{w}x{h}");
+        assert!(resize_rgb(&source, tw, th) == reference, "portable {w}x{h}");
+        assert!(resize(&source, tw, th) == reference, "dispatched {w}x{h}");
     }
 }

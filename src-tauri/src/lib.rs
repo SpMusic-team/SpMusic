@@ -843,6 +843,22 @@ async fn audio_load_track_thumbnail_path(
 }
 
 #[tauri::command]
+async fn audio_load_track_thumbnail_path_pair(
+    state: State<'_, AppPaths>,
+    inputs: [AudioLoadTrackThumbnailInput; 2],
+) -> Result<[Result<Option<PlaylistThumbnailPath>, CoverPixelsError>; 2], String> {
+    let [first, second] = inputs;
+    if first.max_edge != 256 || second.max_edge != 256
+        || first.client_id != second.client_id || first.window_generation != second.window_generation
+    {
+        return Err("Expected two tile requests from one playlist window".into());
+    }
+    let task = tauri::async_runtime::spawn(load_track_thumbnail_path(state.cache_dir.clone(), first));
+    let other = load_track_thumbnail_path(state.cache_dir.clone(), second).await;
+    Ok([task.await.map_err(|e| e.to_string())?, other])
+}
+
+#[tauri::command]
 async fn audio_load_folder_thumbnail_path(
     state: State<'_, AppPaths>,
     input: AudioLoadFolderThumbnailInput,
@@ -1017,6 +1033,7 @@ pub fn run() {
             audio_load_track_thumbnail,
             audio_load_folder_thumbnail,
             audio_load_track_thumbnail_path,
+            audio_load_track_thumbnail_path_pair,
             audio_load_folder_thumbnail_path,
             audio_load_playlist_cover_thumbnail_path,
         ])

@@ -1953,6 +1953,13 @@ pub(super) fn load_track_thumbnail_path_blocking(
     )? {
         TrackCoverProbe::Bytes(bytes) => {
             let hash = blake3::hash(&bytes);
+            // The index describes the source, not the existence of any one
+            // derivative. Readers always validate the requested edge on disk.
+            let index_source = || {
+                if is_current() && source_fingerprint(source_path).ok() == Some(fingerprint) {
+                    let _ = write_track_index(app_cache_dir, source_path, fingerprint, Some(hash));
+                }
+            };
             let published = match prepare_thumbnail_path(
                 app_cache_dir,
                 &bytes,
@@ -1960,16 +1967,16 @@ pub(super) fn load_track_thumbnail_path_blocking(
                 max_edge,
                 current,
             )? {
-                ThumbnailPathPreparation::Ready(published) => published,
+                ThumbnailPathPreparation::Ready(published) => {
+                    index_source();
+                    published
+                }
                 ThumbnailPathPreparation::ReadyToPublish(job) => {
                     drop(bytes);
                     slot.release();
-                    job.publish()?
+                    job.publish_with(index_source)?
                 }
             };
-            if is_current() && source_fingerprint(source_path).ok() == Some(fingerprint) {
-                let _ = write_track_index(app_cache_dir, source_path, fingerprint, Some(hash));
-            }
             Ok(Some(published))
         }
         TrackCoverProbe::Absent => Ok(None),
@@ -2401,6 +2408,7 @@ fn publish_playlist_thumbnail_path(
     filename: String,
     jpeg: &[u8],
     max_edge: u32,
+    after_enqueue: impl FnOnce(),
 ) -> Result<PlaylistThumbnailPath, CoverPixelsError> {
     // Validate the EDGE here as well as at the coordinator. This function is reachable
     // with a caller-supplied filename, so relying on the coordinator alone let an
@@ -2426,6 +2434,7 @@ fn publish_playlist_thumbnail_path(
     let target = cache_dir.join(&filename);
     let writer = THUMBNAIL_WRITER.get_or_init(ThumbnailWriter::new);
     writer.try_enqueue(cache_dir.clone(), filename.clone(), jpeg);
+    after_enqueue();
     writer.wait_path_idle(&target, THUMBNAIL_PATH_PUBLISH_TIMEOUT);
     read_playlist_thumbnail_path_cache(&cache_dir, &filename, max_edge).ok_or_else(|| {
         tracing::debug!(
@@ -2467,7 +2476,20 @@ impl ThumbnailPublishJob {
     /// Callers must have dropped their decode permit before this point: every
     /// branch here is disk-bound, and the permit's whole purpose is to bound CPU.
     pub(super) fn publish(self) -> Result<PlaylistThumbnailPath, CoverPixelsError> {
-        publish_playlist_thumbnail_path(self.cache_dir, self.filename, &self.jpeg, self.max_edge)
+        self.publish_with(|| {})
+    }
+
+    fn publish_with(
+        self,
+        after_enqueue: impl FnOnce(),
+    ) -> Result<PlaylistThumbnailPath, CoverPixelsError> {
+        publish_playlist_thumbnail_path(
+            self.cache_dir,
+            self.filename,
+            &self.jpeg,
+            self.max_edge,
+            after_enqueue,
+        )
     }
 }
 
@@ -5291,6 +5313,29 @@ mod tests {
     }
 
     #[test]
+    fn indexed_source_with_failed_publication_rebuilds_missing_thumbnail() {
+        let directory = TestDirectory::new();
+        let track = track_thumbnail_fixture(&directory, true);
+        let source = track.to_str().unwrap();
+        let client = "retry-indexed-thumbnail";
+        let generation = current_generation(client);
+        let load = || call_track_path_entry(directory.path(), client, generation, 256, &track);
+        let blocked = directory.path().join("audio").join(THUMBNAIL_DIRECTORY);
+        fs::create_dir_all(blocked.parent().unwrap()).unwrap();
+        fs::write(&blocked, b"not a directory").unwrap();
+        assert!(matches!(load(), Err(e) if matches!(e.code, CoverPixelsErrorCode::WorkerFailed)));
+        let fingerprint = source_fingerprint(source).unwrap();
+        assert!(matches!(
+            read_track_index(directory.path(), source, fingerprint),
+            Some(Some(_))
+        ));
+        fs::remove_file(blocked).unwrap();
+        let result = load().unwrap().unwrap();
+        assert_eq!((result.width, result.height), (256, 256));
+        assert!(Path::new(&result.path).is_file());
+    }
+
+    #[test]
     fn cold_track_thumbnail_publishes_only_the_derivative_until_original_is_requested() {
         let directory = TestDirectory::new();
         let track = track_thumbnail_fixture(&directory, false);
@@ -6876,6 +6921,7 @@ mod tests {
             filename.clone(),
             &oversized,
             edge,
+            || panic!("over-cap input must not publish a source index"),
         );
         let error = refused.expect_err("an over-cap payload must be refused");
         assert!(

@@ -662,9 +662,54 @@ function parseAudioThumbnailPath(response: unknown, maxEdge: number): AudioThumb
   return { path: candidate.path, width, height, byteLength }
 }
 
+type TileRequest = {
+  input: AudioLoadTrackThumbnailPathInput
+  resolve: (value: AudioThumbnailPath | null) => void
+  reject: (reason: unknown) => void
+}
+let waitingTile: TileRequest | undefined
+
+async function loadTilePair(a: TileRequest, b: TileRequest) {
+  const results = await invoke<unknown>('audio_load_track_thumbnail_path_pair', { inputs: [a.input, b.input] })
+  if (!Array.isArray(results) || results.length !== 2) throw new Error('Invalid tile pair')
+  for (const [index, job] of [a, b].entries()) {
+    const result: unknown = results[index]
+    try {
+      if (!result || typeof result !== 'object') throw new Error('Invalid tile result')
+      if ('Err' in result) throw result.Err
+      if (!('Ok' in result) || result.Ok === undefined) throw new Error('Missing tile result')
+      job.resolve(parseAudioThumbnailPath(result.Ok, 256))
+    } catch (error) {
+      job.reject(error)
+    }
+  }
+}
+
 export async function loadAudioTrackThumbnailPath(
   input: AudioLoadTrackThumbnailPathInput,
+  viewport = false,
 ): Promise<AudioThumbnailPath | null> {
+  if (viewport && input.maxEdge === 256) {
+    return new Promise((resolve, reject) => {
+      const job = { input, resolve, reject }
+      const first = waitingTile
+      if (first && first.input.clientId === input.clientId && first.input.windowGeneration === input.windowGeneration) {
+        waitingTile = undefined
+        void loadTilePair(first, job).catch(error => { first.reject(error); reject(error) })
+        return
+      }
+      if (first) {
+        void loadAudioTrackThumbnailPath(input).then(resolve, reject)
+        return
+      }
+      waitingTile = job
+      setTimeout(() => {
+        if (waitingTile !== job) return
+        waitingTile = undefined
+        void loadAudioTrackThumbnailPath(input).then(resolve, reject)
+      }, 0)
+    })
+  }
   return parseAudioThumbnailPath(await invoke<unknown>('audio_load_track_thumbnail_path', { input }), input.maxEdge)
 }
 

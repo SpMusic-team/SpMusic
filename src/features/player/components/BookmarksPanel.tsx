@@ -14,6 +14,7 @@ import { useCollectionManagementChrome } from '../hooks/useCollectionManagementC
 import { useLibraryDockBinding } from '../hooks/useLibraryDockBinding'
 import { useAllSongsCoverPresentation, useAllSongsWindow, type AllSongsCoverItem, type AllSongsCoverStore } from '../hooks/useAllSongsWindow'
 import { useAllSongsRenderWindow } from '../hooks/useAllSongsRenderWindow'
+import { useIdlePlaylistCollection } from '../hooks/usePlaylistMemoryTarget'
 import { useCollectionLayout } from '../hooks/useCollectionLayout'
 import { PLAYLIST_SONG_LAYOUTS, ALL_SONGS_LAYOUT_STORAGE_KEY } from '../model/playlistSongLayouts'
 import { isAllSongsSingleLineLayout } from '../model/allSongsListOptions'
@@ -112,7 +113,8 @@ export function BookmarksPanel({ playlist, allSongsCoverStore, librarySidebarOpe
   const loading = library.allSongsMetadataStatus === 'loading'
   const rows = useMemo(() => projectBookmarks(library.allSongs ?? [], library.bookmarks ?? []), [library.allSongs, library.bookmarks])
   const visible = useMemo(() => rows.filter(({ bookmark, item }) => `${item?.track.title ?? bookmark.sourcePath} ${item?.track.artist ?? ''} ${item?.track.album ?? ''}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())), [rows, query])
-  const songWindow = useAllSongsRenderWindow(visible.length, layout, panelRef, gridRef, spaceRef, loading)
+  const songWindow = useAllSongsRenderWindow(visible.length, layout, panelRef, gridRef, spaceRef, loading, { measureKey: String(titleOnly) })
+  useIdlePlaylistCollection(panelRef, present && songWindow.enabled)
   const songWindowReady = !songWindow.enabled || songWindow.measured
   useLayoutEffect(() => {
     if (songWindowReady) flushTransition()

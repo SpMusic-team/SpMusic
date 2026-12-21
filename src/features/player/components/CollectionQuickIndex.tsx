@@ -2,20 +2,60 @@ import { useEffect, useMemo, useRef, useState, type RefObject, type PointerEvent
 import { quickIndexKey } from '../model/quickIndex'
 
 const KEYS = ['top', '0', ...'ABCDEFGHIJKLMNOPQRSTUVWXYZ', '#']
+const QUICK_INDEX_SETTLE_MS = 120
 const TopIcon = () => <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m2 7 6-6 6 6M2 14l6-6 6 6" /></svg>
 
 export function CollectionQuickIndex({ panelRef, names, label = '文件夹', itemSelector = '[data-folder-path]', onJump }: { panelRef: RefObject<HTMLElement | null>; names: readonly string[]; label?: string; itemSelector?: string; onJump?: (key: string, index: number | undefined) => void }) {
   const [active, setActive] = useState<string | null>(null)
   const [preview, setPreview] = useState<{ key: string; top: number; visible: boolean } | null>(null)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const scrubSettleTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const pointerId = useRef<number | null>(null)
   const pointerKey = useRef<string | null>(null)
+  const scrubSessionRef = useRef(false)
+  const scrubbingRef = useRef(false)
   const targets = useMemo(() => {
     const result = new Map<string, number>()
     names.forEach((name, index) => { const key = quickIndexKey(name); if (!result.has(key)) result.set(key, index) })
     return result
   }, [names])
-  useEffect(() => () => { if (timer.current) clearTimeout(timer.current) }, [])
+  function clearScrubSettle() {
+    if (scrubSettleTimer.current !== null) {
+      clearTimeout(scrubSettleTimer.current)
+      scrubSettleTimer.current = null
+    }
+  }
+  function setScrubState(sessionActive: boolean, moving: boolean) {
+    if (scrubSessionRef.current === sessionActive && scrubbingRef.current === moving) return
+    scrubSessionRef.current = sessionActive
+    scrubbingRef.current = moving
+    const panel = panelRef.current
+    if (!panel) return
+    if (moving) panel.dataset.quickIndexScrubbing = 'true'
+    else delete panel.dataset.quickIndexScrubbing
+    panel.dispatchEvent(new CustomEvent('spmusic:quick-index-scrub', { detail: { active: sessionActive, moving } }))
+  }
+  function markScrubMove() {
+    setScrubState(true, true)
+    clearScrubSettle()
+    scrubSettleTimer.current = setTimeout(() => {
+      scrubSettleTimer.current = null
+      setScrubState(true, false)
+    }, QUICK_INDEX_SETTLE_MS)
+  }
+  useEffect(() => {
+    const panel = panelRef.current
+    return () => {
+      if (timer.current) clearTimeout(timer.current)
+      clearScrubSettle()
+      if (!scrubSessionRef.current && !scrubbingRef.current) return
+      scrubSessionRef.current = false
+      scrubbingRef.current = false
+      if (!panel) return
+      delete panel.dataset.quickIndexScrubbing
+      panel.dispatchEvent(new CustomEvent('spmusic:quick-index-scrub', { detail: { active: false, moving: false } }))
+    }
+  }, [panelRef])
 
   function jump(key: string) {
     setActive(key)
@@ -43,13 +83,15 @@ export function CollectionQuickIndex({ panelRef, names, label = '文件夹', ite
     const bounds = event.currentTarget.getBoundingClientRect()
     const key = KEYS[Math.min(KEYS.length - 1, Math.max(0, Math.floor((event.clientY - bounds.top) / bounds.height * KEYS.length)))]
     show(key, event.clientY, event.currentTarget)
-    if (pointerKey.current !== key) { pointerKey.current = key; jump(key) }
+    if (pointerKey.current !== key) { pointerKey.current = key; markScrubMove(); jump(key) }
   }
   function end(event: PointerEvent<HTMLElement>) {
     if (pointerId.current !== event.pointerId) return
+    clearScrubSettle()
     pointerId.current = null
     pointerKey.current = null
     if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId)
+    setScrubState(false, false)
     hide()
   }
   function keyboard(key: string, event: MouseEvent<HTMLButtonElement>) {

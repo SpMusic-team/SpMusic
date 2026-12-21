@@ -2794,6 +2794,13 @@ export function PlayerSurface({
     const outgoing = intent ? artworkSlots.find((layer) => layer?.phase === 'exiting'
       && layer.transitionIntent?.requestId === intent.requestId) : null
     if (!outgoing || !incoming || !intent) return
+    // The dock animates its own selection. Once its new cover has painted,
+    // retire the previous layer even though the player stage has no geometry.
+    // Otherwise opening the player later replays this pair as a song change.
+    if (playlist.isOpen && !trackCardSessionRef.current) {
+      completeTrackCardExit(outgoing.id)
+      return
+    }
     if (!trackCardGeometryReady) return
     const sessionKey = `selection:${intent.requestId}`
     if (retiredTrackCardSessionRef.current?.key === sessionKey
@@ -2901,6 +2908,7 @@ export function PlayerSurface({
     appearanceMotion.trackCardCommitDurationSeconds,
     artworkSlots,
     completeTrackCardExit,
+    playlist.isOpen,
     publishTrackCardSession,
     runTrackCardSettle,
     stopTrackCardAnimation,

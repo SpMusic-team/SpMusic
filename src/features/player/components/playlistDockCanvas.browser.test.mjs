@@ -122,8 +122,37 @@ try {
       return { state: track?.dataset.coverState, rgb: rgba ? [...rgba].slice(0, 3) : null, alpha: rgba?.[3] ?? 0 }
     })
     assert.deepEqual(rapid, { state: 'ready', rgb: [20, 180, 40], alpha: 255 }, 'rapid subsequent selection paints only the final track pixels')
-    await page.evaluate(() => window.viewModel.playlist.onOpenChange(false))
-    await page.locator('.player-stage .cover-image').first().waitFor()
+    // Hold the larger decode until the dock-to-player projection has mounted.
+    // Distinct pixels make a skipped upgrade fail as well as a second entry.
+    await page.evaluate(() => {
+      const invoke = window.backendInvoke
+      window.backendInvoke = async (command, args) => {
+        const bytes = await invoke(command, args)
+        if (command === 'audio_load_cover_pixels' && args.input.maxEdge > 256
+          && args.input.filePath.endsWith('/1.png')) {
+          window.backendInvoke = invoke
+          await new Promise(resolve => { window.finishUpgrade = resolve })
+          for (let i = 40; i < bytes.length; i += 4) bytes.set([40, 80, 220, 255], i)
+        }
+        return bytes
+      }
+      window.viewModel.playlist.onOpenChange(false)
+    })
+    const activeCover = '.player-stage .track-card-plane[data-track-card-phase="active"] .cover-image'
+    await page.locator(activeCover).waitFor()
+    await page.waitForFunction(() => Boolean(window.finishUpgrade))
+    const initialCover = await page.locator(activeCover).elementHandle()
+    assert.equal(await page.locator('.player-stage .track-card-plane[data-track-card-phase="exiting"]').count(),
+      0, 'a dock selection must not replay as a player song change')
+    await page.evaluate(() => window.finishUpgrade())
+    await page.waitForFunction(selector => {
+      const canvas = document.querySelector(selector)
+      if (!canvas?.width || !canvas.height) return false
+      return canvas.getContext('2d').getImageData(canvas.width >> 1, canvas.height >> 1, 1, 1)
+        .data.join(',') === '40,80,220,255'
+    }, activeCover)
+    assert(await initialCover.evaluate((canvas, selector) => canvas === document.querySelector(selector), activeCover),
+      'upgrading the current song must preserve its projected cover canvas')
     const ambientMain = await page.evaluate(async () => {
       const samples = []
       const read = selector => [...document.querySelectorAll(selector)].map(canvas => {

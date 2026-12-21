@@ -196,6 +196,8 @@ export type AttemptOptions = {
   openingTile?: 'navigation' | 'viewport'
   /** Called after a valid path has released its native slot and is ready for WebView decoding. */
   onPredecodeStart?: () => void
+  /** Only the pending Image request belongs to this handle, never a shared native job. */
+  predecodeOwner?: { cancelPredecode?: () => void }
   /** Revision-scoped key for in-session reuse of a previously verified 256px thumbnail URL. */
   verifiedCacheKey?: string
   priority: PlaylistCoverPriority
@@ -279,6 +281,8 @@ type PredecodeResult = { status: 'decoded' } | { status: 'aborted' } | { status:
  * the pending fetch is dropped rather than merely ignored.
  */
 const idlePreloaders: HTMLImageElement[] = []
+const PRELOADER_CAPACITY = 24
+let pendingPreloaderReturns = 0
 const MAX_VERIFIED_TRACK_PATHS = 4096
 const verifiedTrackPaths = new Map<string, PlaylistCoverImage>()
 let inactiveDocument: Document | undefined
@@ -298,70 +302,89 @@ export function invalidateVerifiedTrackThumbnailPath(cacheKey?: string): void {
   if (cacheKey) verifiedTrackPaths.delete(cacheKey)
 }
 
+// A library window shares one signal across thousands of thumbnails. Keep
+// only pending work in its set, without creating a DOM listener per request.
+const pendingBySignal = new WeakMap<AbortSignal, Set<() => void>>()
+
+function pendingPredecodes(signal: AbortSignal) {
+  const existing = pendingBySignal.get(signal)
+  if (existing) return existing
+  const pending = new Set<() => void>()
+  pendingBySignal.set(signal, pending)
+  signal.addEventListener('abort', () => {
+    pendingBySignal.delete(signal)
+    // Each cancellation removes itself. Deleting the current Set entry
+    // during iteration leaves the remaining entries available.
+    for (const cancel of pending) cancel()
+  }, { once: true })
+  return pending
+}
+
+function releasePreloader(element: HTMLImageElement, generation: number, outcome: 'loaded' | 'cached' | 'discard') {
+  // Reserve before queuing the return. A synchronous viewport burst can
+  // otherwise exceed capacity before the first timer fires.
+  const keep = outcome !== 'discard' && generation === pathLaneResetGeneration
+    && idlePreloaders.length + pendingPreloaderReturns < PRELOADER_CAPACITY
+  if (!keep && element.ownerDocument?.defaultView) {
+    // Blink can retain never-mounted images through viewport listeners.
+    inactiveDocument ??= element.ownerDocument.implementation.createHTMLDocument()
+    inactiveDocument.adoptNode(element)
+  }
+  element.removeAttribute('src')
+  if (!keep) return
+  if (outcome === 'loaded') {
+    idlePreloaders.push(element)
+    return
+  }
+  // A synchronous hit can still have a queued load event. Leave its
+  // handlers unset for one macrotask before lending it to another job.
+  pendingPreloaderReturns++
+  setTimeout(() => {
+    if (generation !== pathLaneResetGeneration) return
+    pendingPreloaderReturns--
+    idlePreloaders.push(element)
+  }, 0)
+}
+
 function predecodeCoverImage(image: PlaylistCoverImage, options: AttemptOptions): Promise<PredecodeResult> {
+  if (options.signal?.aborted) return Promise.resolve({ status: 'aborted' })
   const generation = pathLaneResetGeneration
   const element = idlePreloaders.pop() ?? new Image()
   element.alt = ''
   element.decoding = 'async'
+  // Image load/error events are queued tasks. Check the actual resource in
+  // this turn before allocating timeout and cancellation state for a miss.
+  element.src = image.src
+  if (element.complete && element.naturalWidth > 0) {
+    releasePreloader(element, generation, 'cached')
+    return Promise.resolve({ status: 'decoded' })
+  }
+
   return new Promise<PredecodeResult>((resolve) => {
+    const pending = options.signal && pendingPredecodes(options.signal)
     let settled = false
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const finish = (result: PredecodeResult, loaded = false, syncComplete = false) => {
+    const finish = (result: PredecodeResult) => {
       if (settled) return
       settled = true
-      if (timer !== undefined) {
-        clearTimeout(timer)
-        timer = undefined
-      }
+      clearTimeout(timer)
       element.onload = null
       element.onerror = null
-      options.signal?.removeEventListener('abort', onAbort)
-      // Decoded-readiness is *not* recorded here on purpose: it is recorded by the
-      // caller only once the attempt is known to be publishable. Marking it here
-      // would let a decode that finishes after the row went stale mark an object
-      // that will never be published.
-      // Release the temporary element in every case, including success: the image
-      // that will reach the DOM is a separate element and must load the URL
-      // through its own decode. Dropping the `src` also cancels a decode that is
-      // still in flight, so an abandoned attempt cannot keep a protocol request
-      // alive in the background.
-      // Only a delivered load event completes the element's lifecycle.
-      // For synchronous cache hits (`complete && naturalWidth > 0`), defer
-      // pooling by one macrotask so any queued browser load task drains while
-      // `onload` is null instead of leaking fresh `<img>` nodes to `inactiveDocument`.
-      const reusable = loaded && result.status === 'decoded' && idlePreloaders.length < 24
-      const deferReuse = !reusable && syncComplete && result.status === 'decoded' && idlePreloaders.length < 24
-      if (!reusable && !deferReuse && element.ownerDocument?.defaultView) {
-        // Blink can retain discarded, never-mounted images through the active
-        // document's viewport listeners even after src is cleared. Detach
-        // them from that document before clearing the final request.
-        inactiveDocument ??= element.ownerDocument.implementation.createHTMLDocument()
-        inactiveDocument.adoptNode(element)
-      }
-      element.removeAttribute('src')
-      if (reusable) idlePreloaders.push(element)
-      else if (deferReuse) {
-        setTimeout(() => {
-          if (generation === pathLaneResetGeneration && idlePreloaders.length < 24) {
-            idlePreloaders.push(element)
-          }
-        }, 0)
-      }
+      if (options.predecodeOwner?.cancelPredecode === onAbort) options.predecodeOwner.cancelPredecode = undefined
+      pending?.delete(onAbort)
+      releasePreloader(element, generation, result.status === 'decoded' ? 'loaded' : 'discard')
+      // The caller still checks currentness before publishing readiness.
       resolve(result)
     }
     const onAbort = () => finish({ status: 'aborted' })
+    const timer = setTimeout(() => finish({ status: 'failed', reason: 'timeout' }), PREDECODE_TIMEOUT_MS)
     element.onload = () => {
       finish(element.complete && element.naturalWidth > 0
         ? { status: 'decoded' }
-        : { status: 'failed', reason: 'decode' }, true)
+        : { status: 'failed', reason: 'decode' })
     }
     element.onerror = () => finish({ status: 'failed', reason: 'decode' })
-    options.signal?.addEventListener('abort', onAbort, { once: true })
-    timer = setTimeout(() => finish({ status: 'failed', reason: 'timeout' }), PREDECODE_TIMEOUT_MS)
-    element.src = image.src
-    // A fully cached URL can report completion synchronously; the load event is
-    // then redundant, and `element.onload` would never fire again.
-    if (element.complete && element.naturalWidth > 0) finish({ status: 'decoded' }, false, true)
+    pending?.add(onAbort)
+    if (options.predecodeOwner) options.predecodeOwner.cancelPredecode = onAbort
   })
 }
 
@@ -453,7 +476,7 @@ export function scheduleTrackThumbnailPath(
   return scheduleLaneJob(
     'path', 'track',
     { clientId: input.clientId, windowGeneration: input.windowGeneration, source: [input.sourcePath], maxEdge: input.maxEdge },
-    () => loadAudioTrackThumbnailPath(input),
+    () => loadAudioTrackThumbnailPath(input, options.openingTile === 'viewport'),
     options,
   )
 }
@@ -555,6 +578,7 @@ function enterPixelLaneOnFailure(run: () => Promise<PreparedPathOutcome>): Promi
 /** Test seam: restore the initial session state. */
 export function resetPathLaneForTest(): void {
   pathLaneResetGeneration += 1
+  pendingPreloaderReturns = 0
   idlePreloaders.length = 0
   verifiedTrackPaths.clear()
   consecutiveFailures = 0

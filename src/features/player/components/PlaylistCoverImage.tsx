@@ -153,7 +153,10 @@ export function PlaylistCoverImage({ image, src, className, reveal = false, pres
       height={image?.height}
       alt=""
       aria-hidden="true"
-      decoding="async"
+      // On WebView2, forcing another asynchronous decode on already
+      // prepared tiles retains native allocations after each viewport.
+      // Leave scheduling to the browser for these thumbnails only.
+      decoding={image ? 'auto' : 'async'}
       data-loaded={loaded ? 'true' : 'false'}
       data-reveal={revealOnLoad ? 'new' : undefined}
       onLoad={(event) => {

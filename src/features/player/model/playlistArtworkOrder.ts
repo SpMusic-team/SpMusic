@@ -8,6 +8,34 @@ export type PlaylistArtworkOrderEntry = {
   side: -1 | 0 | 1
 }
 
+// A measured grid already knows the contiguous range for each row. DOM
+// fallback measurements can instead refer to individual, noncontiguous IDs.
+export type PlaylistArtworkOrderInput = PlaylistArtworkOrderEntry & (
+  { endIndex: number } | { trackId: string }
+)
+
+export function playlistArtworkTrackIds(
+  entries: readonly PlaylistArtworkOrderInput[],
+  tracks: readonly { id: string }[],
+  direction: PlaylistArtworkDirection,
+  metadataOnly: boolean,
+) {
+  const visibleTrackIds: string[] = []
+  const prefetchTrackIds: string[] = []
+  for (const entry of orderPlaylistArtworkRows(entries, direction)) {
+    const ids = metadataOnly || entry.inViewport ? visibleTrackIds : prefetchTrackIds
+    if ('trackId' in entry) {
+      ids.push(entry.trackId)
+      continue
+    }
+    for (let index = entry.domIndex; index < entry.endIndex; index++) {
+      const track = tracks[index]
+      if (track) ids.push(track.id)
+    }
+  }
+  return { visibleTrackIds, prefetchTrackIds }
+}
+
 /**
  * Direction is the last nonzero scrollTop delta. The reference presents rows
  * bottom-first after a decrease, top-first after an increase. This is row

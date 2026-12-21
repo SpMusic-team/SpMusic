@@ -35,6 +35,7 @@ import { useCollectionHeroMotion, useCollectionHeroVisibility } from '../hooks/u
 import { useCollectionLayout } from '../hooks/useCollectionLayout'
 import { useAlbumRenderWindow } from '../hooks/useAlbumRenderWindow'
 import { useAllSongsRenderWindow } from '../hooks/useAllSongsRenderWindow'
+import { useIdlePlaylistCollection } from '../hooks/usePlaylistMemoryTarget'
 import { useCollectionCoverPresentation, useAllSongsCoverPresentation, useAllSongsCoverLease, useAllSongsWindow, type AllSongsCoverStore, type AllSongsCoverItem, type TrackCandidatesCoverItem } from '../hooks/useAllSongsWindow'
 import { COVER_IMAGE_ERROR_EVENT, COVER_IMAGE_LOAD_EVENT, coverAbsoluteUrl, type CoverPresentationOutcome } from '../model/playlistCoverReadiness'
 import { albumEntries, type AlbumEntry } from '../model/albumLibrary'
@@ -358,6 +359,7 @@ function AlbumScene({ albums: rootEntries, categoryId = 'album', playlist, allSo
     controllerEnabled: present && (!dock || dock.activeRouteKey === `category:${categoryId}`), actionsPassed,
     rowSelector: '.album-song-slot' })
   const songWindow = useAllSongsRenderWindow(visibleSongs.length, layout, panelRef, songsRef, spaceRef, loading)
+  useIdlePlaylistCollection(panelRef, present && (albumWindow.enabled || songWindow.enabled))
   const layoutWindowsReady = detail ? (!songWindow.enabled || songWindow.measured) : (!albumWindow.enabled || albumWindow.measured)
   useLayoutEffect(() => {
     if (layoutWindowsReady) flushTransition()
@@ -423,7 +425,14 @@ function AlbumScene({ albums: rootEntries, categoryId = 'album', playlist, allSo
       else if (artistLocation.view === 'album' && !album) changeArtistLocation?.({ artistKey: artistLocation.artistKey, view: 'albums' })
     } else if (location && !album) changeLocation?.(null)
   }, [present, location, loading, library.isFolderRestorePending, library.isFolderRescanPending, library.isImportPending, album, changeLocation, artistMode, artistLocation, currentArtist, changeArtistLocation, yearMode, yearLocation, currentYear, changeYearLocation, genreMode, genreLocation, currentGenre, changeGenreLocation])
-  useLayoutEffect(() => { if (panelRef.current) panelRef.current.scrollTop = positions.current.get(route) ?? 0 }, [route, positions])
+  // Restoring against an estimated spacer can clamp a deep return to an
+  // earlier row. Restore once per scene, after the real extent is committed.
+  const restoredRoute = useRef<string | null>(null)
+  useLayoutEffect(() => {
+    if (!panelRef.current || loading || !layoutWindowsReady || restoredRoute.current === route) return
+    restoredRoute.current = route
+    panelRef.current.scrollTop = positions.current.get(route) ?? 0
+  }, [route, positions, loading, layoutWindowsReady])
   useCollectionHeroVisibility({ panelRef, artworkRef: hasHero ? artworkRef : managementChrome.toolbarRef,
     actionsRef: hasHero ? actionsRef : managementChrome.toolbarRef, compactActionsRef: compactRef, present,
     heroOffscreen, onHeroOffscreen: setHeroOffscreen, onActionsPassed: setActionsPassed,

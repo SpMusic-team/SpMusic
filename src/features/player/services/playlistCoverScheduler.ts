@@ -189,7 +189,11 @@ function pump() {
   pending.sort((left, right) => left.priority - right.priority || left.sequence - right.sequence)
   while (pending.length) {
     const next = pending[0]!
-    if (activeCount >= openingPathLimit(maxConcurrent, next.priority === 1 ? next.openingTile : undefined)) break
+    // Visible collection rows use priority 0, playlist detail uses 1.
+    // Only explicitly tagged track paths can use the extra viewport slots.
+    const phase = next.priority === 1 || (next.priority === 0 && next.openingTile === 'viewport')
+      ? next.openingTile : undefined
+    if (activeCount >= openingPathLimit(maxConcurrent, phase)) break
     const job = pending.shift()!
     if (!currentConsumers(job).length) {
       if (jobs.get(job.key) === job) jobs.delete(job.key)

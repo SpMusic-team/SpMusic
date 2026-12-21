@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { getEventListeners } from 'node:events'
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { test } from 'node:test'
@@ -267,6 +268,39 @@ test('an already-aborted signal drops the attempt before any work', async () => 
   assert.equal(h.images.length, 0)
 })
 
+test('a shared window signal cancels only its live preloads, even after element reuse', async () => {
+  const h = await harness()
+  const first = new AbortController()
+  const second = new AbortController()
+  const start = (controller, predecodeOwner) => h.module.runPreparedPathAttempt(
+    h.call(h.reference), h.options({ signal: controller.signal, predecodeOwner }),
+  )
+  const owner = {}
+  const completed = start(first)
+  const individual = start(first, owner)
+  const pending = [start(first), start(first)]
+  await h.flush()
+  assert.equal(getEventListeners(first.signal, 'abort').length, 1)
+  const reused = h.images[0]
+  reused.decode()
+  assert.equal((await completed).status, 'ready')
+  const replacement = start(second)
+  await h.flush()
+  assert.equal(h.images.length, 4)
+  owner.cancelPredecode()
+  assert.equal((await individual).status, 'dropped')
+  assert.equal(owner.cancelPredecode, undefined)
+  first.abort()
+  assert.deepEqual((await Promise.all(pending)).map(outcome => outcome.status), ['dropped', 'dropped'])
+  assert.equal(getEventListeners(first.signal, 'abort').length, 0)
+  assert(h.images.slice(1).every(image => !image.src && !image.onload && !image.onerror))
+  assert(reused.src)
+  reused.decode()
+  assert.equal((await replacement).status, 'ready')
+  second.abort()
+  assert.equal(h.module.pathLaneAvailable(), true)
+})
+
 test('an abort during predecode drops the attempt and clears the temporary src', async () => {
   const h = await harness()
   const controller = new AbortController()
@@ -293,6 +327,31 @@ test('an abort during predecode drops the attempt and clears the temporary src',
   image.decode()
   await h.flush()
   assert.deepEqual(h.decoded, [], 'a late decode of an aborted attempt never marks the image decoded')
+})
+
+test('withdrawal releases a pending image immediately and a reverse jump can decode again', async () => {
+  const h = await harness()
+  const predecodeOwner = {}
+  const attempt = () => h.module.runPreparedPathAttempt(h.call(h.reference), h.options({ predecodeOwner }))
+  const first = attempt()
+  await h.flush()
+  const stale = h.pendingImage
+  const cancel = predecodeOwner.cancelPredecode
+  cancel()
+  assert.equal(stale.src, '')
+  assert.equal(predecodeOwner.cancelPredecode, undefined)
+  const second = attempt()
+  await h.flush()
+  const current = h.pendingImage
+  stale.decode()
+  cancel()
+  assert.equal(typeof predecodeOwner.cancelPredecode, 'function')
+  current.decode()
+  assert.equal((await first).status, 'dropped')
+  assert.equal((await second).status, 'ready')
+  assert.equal(predecodeOwner.cancelPredecode, undefined)
+  assert.equal(h.decoded.length, 1)
+  assert(h.module.pathLaneAvailable())
 })
 
 test('a row that becomes stale during predecode is dropped instead of published', async () => {
@@ -821,6 +880,35 @@ test('verifiedCacheKey reuses cached 256px URL without re-invoking native comman
   const fifth = await fifthPromise
   assert.equal(fifth.status, 'ready')
   assert.equal(h.requests.length, 5)
+})
+
+test('a burst of synchronous hits detaches every preloader that cannot return to the pool', async () => {
+  const h = await harness()
+  const discarded = new Set()
+  let listeners = 0
+  const signal = new AbortController().signal
+  signal.addEventListener = () => { listeners++ }
+  const inactive = { adoptNode(node) { discarded.add(node); node.ownerDocument = inactive } }
+  globalThis.__pathLaneTest.FakeImage = class extends globalThis.__pathLaneTest.FakeImage {
+    constructor() {
+      super()
+      this.ownerDocument = { defaultView: {}, implementation: { createHTMLDocument: () => inactive } }
+    }
+    set onload(handler) { if (handler) listeners++ }
+    set onerror(handler) { if (handler) listeners++ }
+    set src(value) {
+      this.complete = Boolean(value)
+      this.naturalWidth = value ? 64 : 0
+    }
+  }
+  const results = await Promise.all(Array.from({ length: 100 }, () =>
+    h.module.runPreparedPathAttempt(h.call(h.reference), { ...h.options(), signal })))
+  assert(results.every(result => result.status === 'ready'))
+  assert.equal(listeners, 0, 'synchronous hits need neither load/error handlers nor abort listeners')
+  await new Promise(resolve => setTimeout(resolve, 10))
+  assert.equal(h.images.length, 100)
+  assert.equal(discarded.size, 76)
+  assert([...discarded].every(image => !image.onload && !image.onerror && !image.complete))
 })
 
 test('synchronously complete predecodes return image elements to the pool after a macrotask without stale onload interference', async () => {

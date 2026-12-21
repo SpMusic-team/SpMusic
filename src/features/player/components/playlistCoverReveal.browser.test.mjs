@@ -19,11 +19,12 @@ import {AppearanceProvider} from '/src/features/appearance/components/Appearance
 import {useAppearance} from '/src/features/appearance/hooks/useAppearance.ts';
 import {PlaylistCard} from '/src/features/player/components/PlaylistCard.tsx';
 import {PLAYLIST_SONG_LAYOUTS} from '/src/features/player/model/playlistSongLayouts.ts';
-import {decodePlaylistCover,isPlaylistCoverDecoded,isPlaylistCoverPresented} from '/src/features/player/model/playlistCoverReadiness.ts';
+import {createCoverPresentation,decodePlaylistCover,isPlaylistCoverDecoded,isPlaylistCoverPresented,markPlaylistCoverDecoded,markPlaylistCoverPresented} from '/src/features/player/model/playlistCoverReadiness.ts';
 import '/src/index.css';import '/src/features/player/styles/player.css';
 const noop=()=>{};window.images={};window.parentRenders=0;window.coverErrors=[];
 window.prepare=async name=>{const blob=new Blob(['<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128"><rect width="128" height="128" fill="'+(name.includes('second')?'#31aeba':'#b83c75')+'"/></svg>'],{type:'image/svg+xml'});const image={src:URL.createObjectURL(blob),width:128,height:128,encodedBytes:blob.size};await decodePlaylistCover(image);window.images[name]=image;return {decoded:isPlaylistCoverDecoded(image),presented:isPlaylistCoverPresented(image)}};
 window.prepareFailure=name=>{window.images[name]={src:URL.createObjectURL(new Blob(['invalid image'],{type:'image/png'})),width:128,height:128,encodedBytes:13}};
+window.markWarm=name=>{markPlaylistCoverDecoded(window.images[name]);markPlaylistCoverPresented(window.images[name])};
 function Fixture(){
  const theme=useAppearance();const [state,setState]=React.useState({show:false,kind:'thumbnail',name:null,key:0,offscreen:false,fallback:null});window.parentRenders++;
  window.showCover=(kind,name,options={})=>setState(previous=>({...previous,show:true,kind,name,...options}));
@@ -31,12 +32,14 @@ function Fixture(){
  window.setMotion=level=>theme.previewAppearance({...theme.appearance,motion:{...theme.appearance.motion,level}});
  window.motionDisabled=theme.motion.disabled;
  const image=state.name?window.images[state.name]:undefined;
- const track={id:'test-song',title:'Song',artist:'Artist',album:'Album',coverTone:'lagoon',hasLocalArtwork:true,
+ const id=state.songId??'test-song';
+ const coverPresentation=React.useMemo(()=>state.dense&&image?createCoverPresentation({key:id,identity:id,sessionGeneration:1,publishGeneration:state.generation,src:image.src,image}):undefined,[id,image,state.dense,state.generation]);
+ const track={id,coverPresentation,title:'Song',artist:'Artist',album:'Album',coverTone:'lagoon',hasLocalArtwork:true,
    ...(state.kind==='thumbnail'?{coverThumbnail:image}:{}),...(state.fallback?{coverImageFallback:window.images[state.fallback].src}:{})};
  return React.createElement('section',{id:'reveal-scroll',style:{width:500,height:300,overflow:'auto',position:'relative',margin:80}},
    state.offscreen&&React.createElement('div',{style:{height:700}}),
    React.createElement('div',{className:'playlist-grid','data-layout-level':'2','data-layout-flow':'tile','data-layout-columns':'4','data-cover-motion':theme.motion.disabled?'off':undefined,
-     style:{...PLAYLIST_SONG_LAYOUTS[2].style,display:'grid',gridTemplateColumns:'160px',gap:12}},state.show&&React.createElement(PlaylistCard,{key:state.key,track,
+     style:{...PLAYLIST_SONG_LAYOUTS[2].style,display:'grid',gridTemplateColumns:'160px',gap:12}},state.show&&React.createElement(PlaylistCard,{key:state.key,track,denseTile:state.dense,
        ...(state.kind==='url'?{coverUrl:image.src}:{}),current:false,unavailable:false,canActivate:true,selectMode:false,selected:false,artworkVisible:true,showExtendedMetadata:false,contentVisible:true,contentRepresentative:true,contentShape:3,coverFailed:false,
        onCoverFailed:(...args)=>window.coverErrors.push(args),onActivate:noop,onToggleSelect:noop})))
 }
@@ -53,7 +56,13 @@ async function open(reducedMotion='no-preference'){
   await page.route('**/__reveal_test',route=>route.fulfill({contentType:'text/html',body:html}))
   await page.goto(origin+'/__reveal_test')
   await page.waitForFunction(()=>typeof window.showCover==='function')
-  await page.evaluate(()=>document.fonts.ready)
+  // Let the empty fixture finish its first paint and font layout before
+  // measuring a cold image. Browser startup can otherwise span the entire fade.
+  await page.evaluate(async()=>{
+    await document.fonts.ready
+    await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))
+    await new Promise(resolve=>requestIdleCallback(resolve,{timeout:500}))
+  })
   return {page,errors}
 }
 async function assertRevealListenersReleased(page) {
@@ -120,6 +129,8 @@ try{
       assert.deepEqual(await page.evaluate(name=>window.prepare(name),kind+'-first'),{decoded:true,presented:false})
       const first=await sample(page,{type:'show',kind,name:kind+'-first'})
       revealed(first,kind+' cold first presentation')
+      assert.equal(await page.locator('.playlist-card-cover-image').evaluate(image=>image.decoding),
+        kind==='thumbnail'?'auto':'async',kind+' decode scheduling')
       await assertRevealListenersReleased(page)
       immediatelyVisible(await sample(page,{type:'remount',kind,name:kind+'-first',key:1},260),kind+' warm remount')
       await page.evaluate(name=>window.prepare(name),kind+'-second')
@@ -135,6 +146,58 @@ try{
       assert.deepEqual(errors,[])
       passed++;console.log('PASS',kind,'predecode reveal, warm remount, upgrade, offscreen and cleanup',JSON.stringify({samples:first.length,firstOpacity:first[0].opacity,finalOpacity:first.at(-1).opacity}))
     }finally{await page.close()}
+  }
+  if (!only || only === 'dense') {
+    const {page,errors}=await open()
+    try {
+      await page.evaluate(async()=>{
+        document.querySelector('.playlist-grid').dataset.contentWindow='bounded'
+        await window.prepare('dense')
+      })
+      const frames=await sample(page,{type:'show',kind:'thumbnail',name:'dense'})
+      stableGeometry(frames)
+      assert(frames.some(frame=>frame.complete&&frame.opacity>.02&&frame.opacity<.98),'dense thumbnail fades through an intermediate opacity')
+      assert(frames.at(-1).opacity>.999&&frames.at(-1).complete)
+      assert.equal(await page.locator('.playlist-card-cover-image').getAttribute('data-reveal'),null)
+      await assertRevealListenersReleased(page)
+      immediatelyVisible(await sample(page,{type:'remount',kind:'thumbnail',name:'dense',key:1},260),'dense warm remount')
+      assert.deepEqual(errors,[])
+      passed++;console.log('PASS dense cover fade, cleanup and warm remount')
+    }finally{await page.close()}
+  }
+  if (!only || only === 'reuse') {
+    const { page, errors } = await open()
+    try {
+      await page.evaluate(async () => {
+        document.querySelector('.playlist-grid').dataset.contentWindow='bounded'
+        window.reports=[]
+        for (const outcome of ['load','error']) window.addEventListener('spmusic:playlist-cover-image-'+outcome, e=>{
+          window.reports.push([outcome,e.detail.token?.publishGeneration,e.detail.url])
+        })
+        await window.prepare('first')
+        await window.prepare('second')
+        window.markWarm('first')
+        window.markWarm('second')
+      })
+      const show=(name,generation)=>sample(page,{type:'show',kind:'thumbnail',name,options:{dense:true,songId:name,generation}},260)
+      immediatelyVisible(await show('first',1),'warm slot')
+      const slot=await page.locator('.playlist-card').elementHandle()
+      immediatelyVisible(await show('second',2),'reassigned slot')
+      assert(await slot.evaluate(el=>el.isConnected && el.querySelector('img').currentSrc===window.images.second.src))
+      const second=await page.locator('.playlist-card-cover-image').elementHandle()
+      await page.evaluate(()=>{window.prepareFailure('bad');window.markWarm('bad')})
+      await show('bad',3)
+      await page.waitForFunction(()=>window.reports.some(([outcome,generation,url])=>outcome==='error'&&generation===3&&url===window.images.bad.src))
+      assert(await second.evaluate(el=>!el.isConnected && !el.hasAttribute('src')))
+      immediatelyVisible(await show('first',4),'recovered slot')
+      assert(await page.evaluate(()=>window.reports.at(-1)[1]===4 && window.reports.at(-1)[2]===window.images.first.src))
+      assert(await page.evaluate(()=>window.reports.every(([outcome,generation,url])=>{
+        const name=[null,'first','second','bad','first'][generation]
+        return outcome===(name==='bad'?'error':'load') && url===window.images[name].src
+      })), 'each report still names the published resource after reassignment')
+      assert.deepEqual(errors,[])
+      passed++;console.log('PASS dense slot reuse, failed resource and recovery')
+    } finally { await page.close() }
   }
   if (!only || only === 'cancel') {
     const { page, errors } = await open()

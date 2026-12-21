@@ -193,3 +193,34 @@ test('a malformed response shape is rejected', async () => {
     await assert.rejects(h.track(trackInput(512)))
   }
 })
+
+test('dense viewport pairs isolate failures and preserve order', async () => {
+  const path = pathResponse(256, 256, 10000)
+  const error = { code: 'STALE_REQUEST' }
+  const h = await harness([{ Err: error }, { Ok: path }])
+  const a = trackInput(256)
+  const b = { ...a, sourcePath: 'D:/Music/b.flac' }
+  assert.deepEqual(await Promise.allSettled([h.track(a, true), h.track(b, true)]), [
+    { status: 'rejected', reason: error },
+    { status: 'fulfilled', value: path },
+  ])
+  assert.deepEqual(h.calls, [{ command: 'audio_load_track_thumbnail_path_pair', args: { inputs: [a, b] } }])
+})
+
+test('dense viewport cannot combine generations or strand an unmatched tile', async () => {
+  const h = await harness(null)
+  const a = trackInput(256)
+  const b = { ...a, windowGeneration: 2 }
+  assert.deepEqual(await Promise.all([h.track(a, true), h.track(b, true)]), [null, null])
+  assert.equal(h.calls.length, 2)
+  assert.ok(h.calls.every(call => call.command === 'audio_load_track_thumbnail_path'))
+})
+
+test('invalid pair and invalid per-tile payloads reject without losing a sibling result', async () => {
+  for (const response of [[{ Ok: null }], [{ Ok: pathResponse(257, 256, 4000) }, { Ok: null }]]) {
+    const h = await harness(response)
+    const jobs = await Promise.allSettled([h.track(trackInput(256), true), h.track(trackInput(256), true)])
+    assert.equal(jobs[0].status, 'rejected')
+    assert.equal(jobs[1].status, response.length === 1 ? 'rejected' : 'fulfilled')
+  }
+})

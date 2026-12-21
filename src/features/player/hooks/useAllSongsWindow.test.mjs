@@ -97,6 +97,7 @@ async function harness(count = 100, prepareItems = (items) => items) {
     cancelAnimationFrame: id => frames.delete(id),
     beginAudioPlaylistCoverWindow: async () => { if (beginFailure) throw new Error('window unavailable'); return 1 },
     coverOwnerAdmissionWidth: () => admissionWidth,
+    openingPathLimit: (width, phase) => phase === 'viewport' && width >= 4 ? Math.max(12, width) : width,
     subscribeCoverOwnerWidth: listener => {
       widthListeners.add(listener)
       return () => widthListeners.delete(listener)
@@ -199,6 +200,24 @@ test('an ordinary song card reads the published cover from the same identity as 
     assert.equal(h.readUrl(item), entry.coverUrl)
     assert.equal(h.readPresentation({ ...item, trackId: 'another-track' }), undefined)
   } finally { h.dispose() }
+})
+
+test('dense song and composer grids use viewport paths only for visible tracks after a permit report', async () => {
+  for (const collection of [false, true]) {
+    const h = await harness(100, items => collection
+      ? items.map(item => ({ key: item.key, kind: 'track-candidates', available: true, candidates: [item] }))
+      : items)
+    try {
+      h.panel.getBoundingClientRect = () => ({ top: 0, bottom: 2560, height: 2560 })
+      await h.reportWidth(4)
+      await h.demand(h.items.map((_, i) => i))
+      assert.equal(h.pathCalls.length, 12)
+      assert(h.pathCalls.every(({ options }) => options.openingTile === 'viewport'))
+      await h.drain()
+      assert.equal(h.pathCalls.filter(({ options }) => options.openingTile).length, 64)
+      assert(h.pixelCalls.every(({ options }) => !options.openingTile))
+    } finally { h.dispose() }
+  }
 })
 
 test('a late native width report fills the visible window while overscan stays bounded', async () => {

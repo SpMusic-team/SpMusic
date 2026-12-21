@@ -21,7 +21,7 @@ import {
 import type { PlaylistCoverImage } from '@/features/player/model/playerUiViewModel'
 import type { AllSongsItem } from '@/features/player/model/playerUiViewModel'
 import { beginAudioPlaylistCoverWindow, type AudioThumbnailPathMaxEdge } from '@/features/player/services/audioCommands'
-import { coverOwnerAdmissionWidth, scheduleFolderThumbnail, scheduleTrackThumbnail, subscribeCoverOwnerWidth } from '@/features/player/services/playlistCoverScheduler'
+import { coverOwnerAdmissionWidth, openingPathLimit, scheduleFolderThumbnail, scheduleTrackThumbnail, subscribeCoverOwnerWidth } from '@/features/player/services/playlistCoverScheduler'
 import {
   attemptFolderThumbnailPath,
   attemptTrackThumbnailPath,
@@ -104,7 +104,20 @@ const trackCandidatesIdentityCache = {
   withoutRevision: new WeakMap<readonly TrackCoverItem[], string>(),
 }
 
+// The pump compares the same immutable descriptors for every available slot.
+// Keep their serialized identity only as long as the descriptor itself lives.
+const identities = new WeakMap<AllSongsCoverItem | WindowRow, string>()
 function coverIdentity(item: AllSongsCoverItem | WindowRow, revision = true): string {
+  if (!revision) return serializeIdentity(item, false)
+  let value = identities.get(item)
+  if (value === undefined) {
+    value = serializeIdentity(item, true)
+    identities.set(item, value)
+  }
+  return value
+}
+
+function serializeIdentity(item: AllSongsCoverItem | WindowRow, revision: boolean): string {
   // The hero's tier participates in the identity for HERO items only. A hero upgrade or an
   // exit downgrade is therefore an identity change, which reuses the existing
   // "identity changed → re-fetch" path instead of needing a new mechanism (plan §7.4 (c)).
@@ -239,6 +252,9 @@ export function createAllSongsCoverStore(): AllSongsCoverStore {
     }
   }
   const retire = (key: string, url: string) => {
+    // An asset URL has no explicit release. In particular, do not scan every
+    // image in the document for every path leaving a dense viewport.
+    if (!url.startsWith('blob:')) return
     const urls = retired.get(key) ?? new Set<string>()
     urls.add(url)
     retired.set(key, urls)
@@ -359,10 +375,21 @@ function useCoverSnapshot(store: AllSongsCoverStore, key: string, identity: stri
   return useSyncExternalStore(subscribe, getSnapshot, () => undefined)
 }
 
+function isPanelFastScrolling(panel: HTMLElement | null | undefined, list: HTMLElement | null | undefined): boolean {
+  if (panel?.dataset?.quickIndexScrubbing === 'true') return true
+  if (list?.dataset?.scrollingFast === 'true') return true
+  if (Number(panel?.dataset?.collectionFastCount) > 0) return true
+  return false
+}
+
 export function useAllSongsWindow(items: readonly AllSongsCoverItem[], panelRef: RefObject<HTMLElement | null>, listRef: RefObject<HTMLElement | null>, enabled: boolean, metadataLoading: boolean, store: AllSongsCoverStore, warmCount = 8, renderedItems: readonly AllSongsCoverItem[] = items) {
   const runtimeRef = useRef<WindowRuntime | null>(null)
   const itemsByKeyRef = useRef<ReadonlyMap<string, AllSongsCoverItem>>(new Map())
   const metadataLoadingRef = useRef(false)
+  const domRefsRef = useRef({ panelRef, listRef })
+  useEffect(() => {
+    domRefsRef.current = { panelRef, listRef }
+  }, [panelRef, listRef])
   // Order identity only decides whether the scroll direction state is still valid.
   // Build it by concatenation: the previous nested `JSON.stringify` allocated one
   // JSON string per row on every list update.
@@ -732,14 +759,20 @@ export function useAllSongsWindow(items: readonly AllSongsCoverItem[], panelRef:
       trimCache()
       // Re-entering demand opens a new retry epoch; staying in demand does not.
       reconcileRecovery()
+      // Pause new cover dispatches while actively dragging the thumb or scrubbing
+      // the quick index so intermediate letters do not saturate decode slots.
+      if (isPanelFastScrolling(domRefsRef.current.panelRef.current, domRefsRef.current.listRef.current)) return
       // Cover work is independent of the whole-library summary/duration pass.
       // Keep a small first-screen demand alive while that pass hides the list.
       const width = coverOwnerAdmissionWidth()
-      while (runtime.coverActive < width) {
-        const allowBackground = canRunBackground(width)
+      const dense = width >= 4 && runtime.visible.size >= 64
+      const limit = dense ? openingPathLimit(width, 'viewport') : width
+      while (runtime.coverActive < limit) {
+        const extra = runtime.coverActive >= width
+        const allowBackground = !extra && canRunBackground(width)
         // Forced pixel recovery has its own admission table and runs ahead of
         // normal work, through the same concurrency slot.
-        const recovery = takeRecoveryJob(allowBackground)
+        const recovery = extra ? undefined : takeRecoveryJob(allowBackground)
         if (recovery) { runRecovery(recovery.record, recovery.item, recovery.startIndex, recovery.priority); continue }
         let item: AllSongsCoverItem | undefined
         for (const key of runtime.desired) {
@@ -759,6 +792,11 @@ export function useAllSongsWindow(items: readonly AllSongsCoverItem[], panelRef:
           if (priority === 0) break
         }
         if (!item) break
+        // Only 256px track paths can overlap extra reads. Folder scans, hero
+        // upgrades, recovery and pixel transfers keep the base scheduler cap.
+        const viewportPath = dense && runtime.visible.has(item.key) && heroPathEdge(item) === 256
+          && ('kind' in item ? item.kind === 'track-candidates' : !isStreamSource(item))
+        if (extra && !viewportPath) break
         const previousSearch = runtime.collectionSearch.get(item.key)
         runtime.collectionSearch.delete(item.key)
         const controller = new AbortController()
@@ -799,6 +837,7 @@ export function useAllSongsWindow(items: readonly AllSongsCoverItem[], panelRef:
             const pathEdge = heroPathEdge(item)
             const attemptOptions: AttemptOptions = {
               priority: coverPriority(item.key),
+              openingTile: viewportPath ? 'viewport' : undefined,
               signal: controller.signal,
               isCurrent: itemIsCurrent,
               optionalHeroRead: pathEdge > 256,
@@ -1221,12 +1260,17 @@ export function useAllSongsWindow(items: readonly AllSongsCoverItem[], panelRef:
       const delta = top - state.top
       if (delta !== 0) state.direction = delta < 0 ? -1 : 1
       state.top = top
+      if (isPanelFastScrolling(panel, list)) return
       scheduleReorder()
     }
     let observer: IntersectionObserver | undefined
     let observerMargin = -1
     const onIntersection: IntersectionObserverCallback = (entries, activeObserver) => {
       if (!observing || !runtime.mounted || activeObserver !== observer) return
+      if (frame !== null) {
+        cancelAnimationFrame(frame)
+        frame = null
+      }
       const changed = new Set<string>()
       for (const entry of entries) {
         const element = entry.target as HTMLElement
@@ -1242,23 +1286,36 @@ export function useAllSongsWindow(items: readonly AllSongsCoverItem[], panelRef:
         if (intersectionsByKey.get(key)?.size) runtime.desired.add(key)
         else runtime.desired.delete(key)
       }
+      if (isPanelFastScrolling(panel, list)) return
       reorder()
     }
     const refreshObserver = () => {
       // Cover demand must reach the same six-row window as the DOM.
-      // Recompute on layout/size changes; a fixed pixel margin leaves large
-      // tiles mounted but cold until they are already entering the viewport.
+      // Sample one representative element per distinct container/grid to avoid
+      // forcing layout across every mounted card during rapid window updates.
       let rowStride = 0
       const gaps = new Map<Element, number>()
+      const sampledGrids = new Set<Element>()
+      const sampledDirectParents = new Set<Element>()
       for (const element of nodes.keys()) {
-        let parent = element.parentElement
+        const directParent = element.parentElement
+        const grandParent = directParent?.parentElement
+        if ((directParent && sampledGrids.has(directParent)) || (grandParent && sampledGrids.has(grandParent))) continue
+        if (directParent && sampledDirectParents.has(directParent)) continue
+        if (directParent) sampledDirectParents.add(directParent)
+        let parent = directParent
         let gap = 0
         while (parent && panel.contains(parent)) {
-          if (gaps.has(parent)) { gap = gaps.get(parent)!; break }
+          if (gaps.has(parent)) {
+            gap = gaps.get(parent)!
+            sampledGrids.add(parent)
+            break
+          }
           const style = getComputedStyle(parent)
           if (style.display === 'grid') {
             gap = Number.parseFloat(style.rowGap) || 0
             gaps.set(parent, gap)
+            sampledGrids.add(parent)
             break
           }
           parent = parent.parentElement
@@ -1300,12 +1357,27 @@ export function useAllSongsWindow(items: readonly AllSongsCoverItem[], panelRef:
         nodesByKey.set(key, occurrences)
         observer?.observe(element)
       })
+      if (observer && isPanelFastScrolling(panel, list)) return
       refreshObserver()
       scheduleReorder()
+    }
+    const onFastScrollState = () => {
+      if (!observing || !runtime.mounted) return
+      if (isPanelFastScrolling(panel, list)) {
+        if (frame !== null) {
+          cancelAnimationFrame(frame)
+          frame = null
+        }
+        return
+      }
+      refreshObserver()
+      reorder()
     }
     observeRenderedRef.current = observeRendered
     observeRendered([...itemsByKeyRef.current.values()].filter(item => renderedKeysRef.current.has(item.key)))
     panel.addEventListener('scroll', onScroll, { passive: true })
+    panel.addEventListener('spmusic:collection-fast-scroll', onFastScrollState)
+    panel.addEventListener('spmusic:quick-index-scrub', onFastScrollState)
     const resize = new ResizeObserver(() => { refreshObserver(); scheduleReorder() })
     resize.observe(panel)
     resize.observe(list)
@@ -1315,6 +1387,8 @@ export function useAllSongsWindow(items: readonly AllSongsCoverItem[], panelRef:
       observer?.disconnect()
       resize.disconnect()
       panel.removeEventListener('scroll', onScroll)
+      panel.removeEventListener('spmusic:collection-fast-scroll', onFastScrollState)
+      panel.removeEventListener('spmusic:quick-index-scrub', onFastScrollState)
       if (frame !== null) cancelAnimationFrame(frame)
     }
   }, [itemOrderKey, panelRef, listRef, enabled, metadataLoading])

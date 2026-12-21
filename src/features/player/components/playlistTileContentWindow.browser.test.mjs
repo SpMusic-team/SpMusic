@@ -36,7 +36,8 @@ return React.createElement(Surface, ratings ? {...props,viewModel:{...props.view
 const html = (await (await fetch(origin)).text()).replace(/src="\/src\/[^\"]+"/, 'src="/__tile_window_fixture.js"')
 const browser = await chromium.launch({ headless: true, channel: 'msedge' })
 const motion = process.env.SPMUSIC_TILE_TEST_MOTION === 'no-preference' ? 'no-preference' : 'reduce'
-const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: motion })
+const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: motion })
+const page = await context.newPage()
 page.setDefaultTimeout(15000)
 const tracks = 1821
 const errors = []
@@ -175,12 +176,86 @@ try {
   assert.equal(first.mode, 'bounded')
   assert(first.count < tracks / 2, 'initial viewport mounts a bounded number of actual card roots')
 
+  if (level === 2) {
+    // Focus lands between mouse down and up. A remount here silently loses
+    // the native click, even if the replacement has the same song ID.
+    const id = 'a-' + first.columns
+    const button = page.locator(`.playlist-card[data-playlist-track-id="${id}"]`)
+    const pressed = await button.elementHandle()
+    const rowTops = () => page.locator('.playlist-grid').evaluate((grid, columns) =>
+      [0, columns, columns * 2].map(index =>
+        grid.querySelector(`[data-playlist-track-id="a-${index}"]`).getBoundingClientRect().top), first.columns)
+    const before = await rowTops()
+    const rect = await button.boundingBox()
+    // Disable Playwright's always-focused page emulation so the first press
+    // must survive activation of a visible but unfocused document.
+    const session = await context.newCDPSession(page)
+    await session.send('Emulation.setFocusEmulationEnabled', { enabled: false })
+    const other = await context.newPage()
+    await other.bringToFront()
+    await page.waitForFunction(() => !document.hasFocus())
+    await page.mouse.move(rect.x + 40, rect.y + 20)
+    await page.mouse.down()
+    await page.bringToFront()
+    await page.evaluate(() => new Promise(requestAnimationFrame))
+    assert(await pressed.evaluate(node => node.isConnected && document.activeElement === node))
+    await page.mouse.up()
+    await page.waitForFunction(id => document.querySelector('.playlist-card[data-current]')?.dataset.playlistTrackId === id, id)
+    assert.deepEqual(await rowTops(), before)
+    await page.mouse.click(rect.x + 40, rect.y - (first.stride - first.cardHeight) / 2)
+    await page.evaluate(() => new Promise(requestAnimationFrame))
+    assert(await pressed.evaluate(node => node.isConnected && document.activeElement !== node))
+    assert.deepEqual(await rowTops(), before)
+    await pressed.dispose()
+    await other.close()
+    await session.detach()
+  }
+
   const deep = await jump(1550, first)
   assertWindow(deep.firstFrame, 1550, first)
   assertWindow(deep.settled, 1550, first)
   assert(Math.abs(deep.settled.top - deep.firstFrame.top) <= 1, 'updating mounted rows does not move the scroll position')
 
-  await jump(330, first)
+  if (level === 2) {
+    // Mid-list jumps should retain every button, even when a partially
+    // visible row enters or leaves the viewport.
+    // A single programmatic jump has no second scroll event while the
+    // fast-scroll flag is set. Drive a continuous movement to enter sweep.
+    const sweep = await page.locator('.playlist-grid').evaluate(async grid => {
+      const panel = grid.closest('.playlist-panel')
+      let sampled = 0
+      for (let step = 0; step < 6; step++) {
+        panel.scrollTop -= 2000
+        await new Promise(requestAnimationFrame)
+        const rows = [...grid.querySelectorAll('.playlist-sweep-row')]
+        if (rows.length < 2) continue
+        sampled++
+        // Check actual positions across the wrap, including overscan rows.
+        rows.sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top)
+        const ids = rows.map(row => Number(row.firstElementChild.dataset.playlistTrackId.slice(2)))
+        if (ids.some((id, i) => i && id !== ids[i - 1] + rows[i - 1].childElementCount)) {
+          throw Error('non-contiguous sweep rows: ' + ids.join(','))
+        }
+      }
+      return sampled
+    })
+    assert(sweep > 0, 'sampled the recycled rows during movement')
+    await jump(800, first)
+    await page.waitForFunction(() => !document.querySelector('.playlist-sweep-band'))
+    const buttons = await page.evaluateHandle(() => [...document.querySelectorAll('.playlist-static-row > button')])
+    try {
+      const forward = await jump(1250, first)
+      assertWindow(forward.settled, 1250, first)
+      const { total, retained } = await buttons.evaluate(nodes => ({
+        total: nodes.length, retained: nodes.filter(node => node.isConnected).length,
+      }))
+      assert(total > first.columns && retained === total, `retained ${retained}/${total} buttons`)
+    } finally {
+      await buttons.dispose()
+    }
+  }
+  const backward = await jump(330, first)
+  assertWindow(backward.settled, 330, first)
   await page.waitForFunction(() => !document.querySelector('.playlist-sweep-band'))
   const edge = await page.locator('.playlist-grid').evaluate(grid => {
     const cards = [...grid.querySelectorAll('button[data-playlist-track-id]')]

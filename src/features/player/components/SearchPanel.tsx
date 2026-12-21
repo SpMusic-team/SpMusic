@@ -11,6 +11,7 @@ import { reportCoverPresentation } from '../model/playlistCoverReadiness'
 import { useCollectionLayout } from '../hooks/useCollectionLayout'
 import { useAllSongsRenderWindow } from '../hooks/useAllSongsRenderWindow'
 import { useAlbumRenderWindow } from '../hooks/useAlbumRenderWindow'
+import { useIdlePlaylistCollection } from '../hooks/usePlaylistMemoryTarget'
 import { LibraryDockContext, useLibraryDockBinding } from '../hooks/useLibraryDockBinding'
 import { useCollectionHeroVisibility } from '../hooks/useCollectionHeroMotion'
 import { usePlaylistControllerMotion } from '../hooks/usePlaylistControllerMotion'
@@ -243,6 +244,7 @@ export function SearchPanel({ viewModel, store, controllerMode = 'movable' }: { 
   const appearanceMotion = useAppearanceMotion()
   const dock = useContext(LibraryDockContext)
   const panelRef = useRef<HTMLElement>(null)
+  useIdlePlaylistCollection(panelRef, Boolean(search.isOpen))
   const gridRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const searchBoxRef = useRef<HTMLDivElement>(null)

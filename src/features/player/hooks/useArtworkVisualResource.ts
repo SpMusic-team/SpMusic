@@ -1193,6 +1193,28 @@ export function useArtworkVisualResource(
 
   const enqueueOrInstall = useCallback((nextLayer: ArtworkVisualLayer) => {
     let currentLayers = layersRef.current
+    // Opening the player upgrades the dock's 256px resource. Installing a
+    // second incoming layer would move the shared layout id to a new frame
+    // mid-projection. Keep the active slot and its paint/transition state.
+    const active = currentLayers.find(layer => layer.phase === 'active' && layer.identity === nextLayer.identity)
+    if (active?.resource.view && !queuedLayerRef.current && !currentLayers.some(layer => layer.phase === 'incoming')) {
+      if (!nextLayer.resource.view) {
+        releaseLayerOwner(nextLayer)
+        return
+      }
+      const previousEdge = artworkDecodedEdges.get(active.resource)
+      const nextEdge = artworkDecodedEdges.get(nextLayer.resource)
+      if (previousEdge !== undefined && nextEdge !== undefined && nextEdge > previousEdge) {
+        replaceLayers(currentLayers.map(layer => layer === active ? {
+          ...active,
+          resource: nextLayer.resource,
+          releaseLayerLease: nextLayer.releaseLayerLease,
+          fallbackSource: nextLayer.fallbackSource,
+        } : layer))
+        active.releaseLayerLease()
+        return
+      }
+    }
     const hasAvailableSlot = ([0, 1, 2] as const).some(
       (slot) => !clearingSlotsRef.current.has(slot) && !currentLayers.some((layer) => layer.slot === slot),
     )

@@ -6,7 +6,7 @@ status: "active"
 owner_agent: "lead"
 version_scope: "project"
 created: "2026-09-28"
-updated: "2026-12-15"
+updated: "2026-12-21"
 source_documents:
   - "user request: 当前播放列表歌曲封面加载不完整，先思考方案，不更改代码"
   - "user request: 将完整方案写入文档"
@@ -141,6 +141,14 @@ flowchart LR
 
 仅在分段计时和 A/B 证实传输/BMP 是主因时实施，先由 Architecture Agent 定义版本化 TS/Rust 协议，再由 Rust/Tauri 与 Frontend Agent 分段落地。新格式须显式声明 MIME/像素布局、尺寸、字节长度、方向与颜色处理，保留源路径校验、档位、输出上限和列表会话失效检查；解码失败有可机器判断的错误或回退路径。不能让一端先单独改变 `SPXR v1` 的语义。比较端到端图片显示时间、CPU、峰值内存与高 DPR 清晰度后，才可替换现行路径；播放器大图通道保持独立。
 
+## 媒体库长列表的滚动窗口
+
+歌曲列表和分类卡片通过 [useCollectionRenderWindow](../../src/features/player/hooks/useCollectionRenderWindow.ts) 共用滚动计算。所有歌曲、队列、书签、流、最近记录、评分列表、分类详情、文件夹和搜索结果沿用各自的布局与排序。专辑、艺术家、专辑艺术家、作曲家、年份和流派总览按实际列数计算行区间。一个面板内有多个列表时，各自按与视口的交集取行。
+
+- 普通滚动保留上下各六行。非滚轮快速跨越五行以上时，长列表同步挂载可见行与两侧各一行。静止 240 ms 或收到滚轮、键盘输入时恢复原预备范围。渲染仍以歌曲或分类标识为键，避免焦点变化替换按钮。返回分类或文件夹时等待真实行距和列数提交，再恢复保存的滚动位置。
+- [useAllSongsWindow](../../src/features/player/hooks/useAllSongsWindow.ts) 对至少 64 个可见封面且宿主已报告至少四个许可的窗口，复用播放列表的 256 px 曲目路径成对请求。候选曲目按原顺序查找。目录读取、主图、预取和像素回退仍受原并发上限约束。本地文件路径离开窗口时无需扫描文档，临时 blob 仍需核对显示和租约。
+- 播放列表管理、侧栏和添加到播放列表弹窗沿用 [useLibraryArtwork](../../src/features/player/hooks/useLibraryArtwork.ts) 的可见性观察，复用预览路径集合。这些入口没有切换到歌曲网格的虚拟滚动。
+
 ## 历史回归与验证责任
 
 [BUG-0016](../changes/bugs/BUG-0016.md) 的无界图像工作、Canvas/像素传输和 WebView2 回收高水位要求继续维持有限并发、输入上限及长时间往返内存验证。[BUG-0017](../changes/bugs/BUG-0017.md) 的播放器转场会话要求列表优化不清空当前播放图、不重放旧图层，也不提前撤销仍在显示的 URL。升级失败后必须保留完整回退链，包括连续失败与迟到事件。
@@ -149,15 +157,41 @@ Test Agent 独立提供阶段 0 及获批方案的同条件复测；PM Agent 决
 
 ## Windows 低内存启动
 
+两种模式下，[Windows 主程序构建脚本](../../src-tauri/build.rs) 都在应用清单中保留 Common Controls 6 并请求 `SegmentHeap`。支持该设置的 Windows 版本可通过分段堆管理主程序的短期分配，减少冷加载后留下的私有提交。该设置属于 SpMusic 可执行文件，不改变 WebView2 子进程的分配器和用户的模式偏好。分进程测量见[第 51 轮报告](../test/opt-0018-round51-gpu-residency-2026-12-20.md)。
+
 Windows 默认启用 WebView2 低内存模式。启动时，后端读取应用配置目录里的 `webview-normal-memory` 标记文件。有文件时采用普通模式，无文件时采用低内存模式。设置关闭低内存时创建标记，打开时删除标记。标记读写失败会报告错误，启动时读取失败会记录警告并按低内存模式启动。
 
 `get_webview_memory_mode` 和 `set_webview_memory_mode` 返回已保存的偏好、本次运行的模式，以及宿主是否强制启用低内存。非 Windows 上读取返回空值，设置项仅在 Windows 桌面应用显示。设置写入成功后，下次完整启动 WebView2 时生效。旧快捷方式的 `--low-memory` 参数已无须使用，和普通入口一样遵循已保存的偏好。
 
 低内存模式在创建 WebView2 前追加 `--enable-low-end-device-mode`。应用保留宿主已有参数，宿主显式设置该参数时由宿主决定。实际缓存与工作集仍由 WebView2 管理。
 
-普通模式保留常规设备配置，创建 WebView2 前追加 `--js-flags=--optimize-for-size`，以降低连续滚动时的渲染进程峰值。该设置影响整个 WebView，可能增加帧间隔。宿主已有 `--js-flags` 或强制低端设备模式时不追加。此项依赖运行时版本，升级后需复测。
+普通模式保留常规设备配置。第 62 轮起，Windows 两种模式在宿主未指定 `--js-flags` 时均请求 `--js-flags="--optimize-for-size --heap-growing-percent=10 --max-semi-space-size=1"`。该设置调整 V8 的堆增长策略和新生代半空间大小，影响整个 WebView，可能增加回收频率和帧间隔。宿主已指定 V8 参数时保留原值。该策略不设置内存硬上限，运行时升级后需复测两种模式和播放页。见[第 62 轮长测](../test/opt-0018-round62-young-2026-12-21.md)。
+
+Windows 两种模式均沿用宿主的图形合成设置。第 34 轮强制全窗口软件合成会导致播放页持续卡顿，第 35 轮已撤回。性能回归应同时覆盖歌单滚动及进入播放页后的持续渲染。
+
+第 35 轮 Windows 默认请求双线程软件栅格化与零拷贝传输（`--disable-gpu-rasterization --enable-zero-copy --num-raster-threads=2`），保留 GPU 合成。启动时检测到宿主禁用 GPU、禁用 GPU 合成、禁用软件栅格器或指定 GPU 栅格化、栅格线程数、零拷贝选项时，整组跳过。参数影响整个 WebView，可能增加 CPU 和拖动帧间隔。运行时版本、驱动变化后要复测，不能把这些参数当作内存硬限制。
+
+第 44 轮在 Windows 的两种内存模式中均请求使用 PartitionAlloc 较小的线程缓存和空闲块保留范围。宿主已传入 `--enable-features` 或 `--disable-features` 时保留其设置。另请求跳过可选的 DX12 信息采集进程，保留主 GPU 进程和合成。宿主已有 GPU 禁用或专门的采集配置时不追加该请求。两项策略仅在 WebView 启动前配置，不修改封面尺寸、缓存文件或系统工作集。见[第 44 轮诊断](../test/opt-0018-round44-residency-2026-12-19.md)。运行时可能忽略内部开关，更新 WebView2 后需复核实际缓存和进程树。
+
+密集列表的占位背景始终可用。进入加载状态后，卡片先等待 250 ms，再给仍未完成的卡片创建脉冲动画，并从原有 350 ms 加错峰的延迟中扣除已等待时间。切换状态或卸载时取消定时器并清理临时样式。关闭动画与减少动态效果继续优先。
+
+第 45 轮将 `PlaylistCoverImage` 接收图像资源对象时（包括卡片、侧栏与歌单头图）的 DOM 解码提示设为 `auto`。路径预加载器继续异步验证资源，展示时由浏览器调度解码，直接传入 URL 的封面仍用 `async`。这保留了原有占位、加载动画、首次清晰淡入、回访和错误回退逻辑。[本机 WebView2 的分配对照](../test/opt-0018-round45-image-allocations-2026-12-19.md)显示，强制异步显示不同缩略图时有一条原生分配栈持续增长。更新运行时后需复测该栈、144 字节分配档与播放列表帧间隔。
+
+播放页使用封面氛围背景时，列表和搜索关闭后通过低优先级选择器设置 `translateZ(0)` 和 `will-change: transform`，提示 WebView 单独合成背景画布，减少切换曲目大图时文档层重复栅格化。保留父层滤镜、现有画布像素和动画。具体分层由运行时决定，验证时同时检查切换长帧、稳定播放和列表性能。密集列表面板不设置滚动分层提示，该提示在低内存反向拖动中出现端点超差且增加 GPU 内存。见[第 37 轮](../test/opt-0018-round37-player-raster-2026-12-19.md)和[第 41 轮实测](../test/opt-0018-round41-layers-2026-12-19.md)。
 
 ## 密集歌单拖动时的封面显示
+
+第 48 轮起，虚拟网格有行测量数据时，PlaylistPanel 用每行的起始下标与不含末端的结束下标表示封面需求。playlistArtworkTrackIds 按原有可见性、方向与预取距离排序，再从同一份曲目快照按行内顺序展开 ID。DOM 测量回退保留单卡 ID，纯文本模式仍将所有排序后的 ID 用于元数据请求。行排序仅影响请求优先级，不改 DOM 行键或动效。见[第 48 轮测试](../test/opt-0018-round48-row-order-2026-12-20.md)。
+
+第 36 轮的等高紧缩网格按视口可容纳的行数、部分可见行和两侧缓冲计算循环行键。合并的连续区间更长时以实际长度为下限，避免键冲突。只复用中间行和按钮，清晰图片仍按曲目身份挂载。停稳后恢复 DOM 阅读顺序。
+
+第 49 轮起，窗口和面板共用实际行偏移计算的等高结果。在无焦点占用的等高紧缩窗口中，如果中间区域比循环槽容量少一行，且下一行仍在末尾固定行之前，则额外挂载下一行的真实按钮。这样部分可见行进出视口时，空槽无需反复销毁和创建一整行子树。可见区、预取需求和键盘定位仍使用原来的几何范围。见[第 49 轮测试](../test/opt-0018-round49-compact-slots-2026-12-20.md)。
+
+紧缩滚动窗口完全离开已挂载区时，只有此前已提交相同容量的紧缩窗口，才允许按连续快拖合并。尺寸重测会更新时间戳，但普通窗口不能替代第一次跨屏挂载。[第 38 轮](../test/opt-0018-round38-reverse-2026-12-19.md)按方向统一绕过合并时端点超差增多，已撤回。[第 39 轮](../test/opt-0018-round39-window-2026-12-19.md)保留首帧修正，同一紧缩布局内不额外强制换向同步提交。
+
+路径预加载器的 24 个复用位置包括空闲元素和等待下一宏任务归还的元素。同步命中在清除地址前预留位置，未取得位置的元素先解除监听并移交无窗口文档再清除地址。此规则防止同批命中在归还时溢出，池重置后旧定时器不能写入新池。详见[第 36 轮实测](../test/opt-0018-round36-row-reuse-2026-12-18.md)。
+
+第 35 轮仅对使用虚拟窗口的 2 级网格缩短正式封面淡入，时长为主题快速动画的 37.5%。原生滚动条未派发 pointerup 时，连续 36 ms 无滚动就恢复可见区请求，其他布局仍为 64 ms。快拖停止后，非顶部且至少 64 首可见的详情页将可选预取延至 500 ms，其他情况沿用 250 ms。可见项与错误恢复不等待预取。
 
 卡片沿用原来的占位、加载脉冲和正式封面淡入。快拖期间只调度正式缩略图，不单独读取内嵌图片生成低清预览。复用行和按钮时，图片组件按曲目身份重新挂载，避免把上一首的图片、淡入进度或加载完成状态沿用到下一首。遵循已有的首屏和减少动态效果设置。第四、五轮实验中的预览命令与包含预览的覆盖率已停用。
 
@@ -167,11 +201,23 @@ Windows 默认启用 WebView2 低内存模式。启动时，后端读取应用�
 
 密集网格独立测量行高，开头先挂载可见卡片、近邻和焦点行。快拖停稳后，布局 2 的卡片挂载缓冲缩到每侧一行，封面预取也覆盖两侧各一行。再次滚动恢复常规预取。滚轮和键盘可恢复常规挂载范围。等高中间行在移动和停稳两种状态间复用，停稳后恢复曲目顺序。选中、焦点和首尾固定行独立处理。测试方法见[连续首访复测](../test/opt-0018-repeat-first-visit-round11-2026-12-13.md)。
 
-路径预加载器只复用已经收到成功加载事件且清除图片地址和监听器的临时元素，最多保留 12 个。同步完成、超时、取消或失败的请求不会把可能仍带有待处理事件的元素交给下一首。可见图片和预加载器不共用元素。
+可见图片和预加载器不共用元素。临时元素的复用上限和同步命中归还规则见上方第 36 轮说明。超时、取消和失败的请求不归还复用池。
+
+第 50 轮起，路径预加载器按 AbortSignal 共享取消监听。使用弱键映射保存每个信号正在等待的任务，成功、失败、超时或单独取消后移除该任务。窗口关闭时只取消仍在等待的任务，已经归还并被其他窗口复用的图片不受影响。没有传入信号的任务继续通过原有的单项取消入口处理。调度器保持独立的取消语义。见[第 50 轮测试](../test/opt-0018-round50-warm-images-2026-12-20.md)。
+
+第 56 轮起，密集落点的相邻 256 px 请求可使用 audio_load_track_thumbnail_path_pair。输入为固定两项的 inputs，必须属于同一个 clientId 和 windowGeneration。每项独立经过原生请求上限、窗口有效性和解码预算检查，按输入顺序分别返回 Ok（缩略图或空值）或 Err。单项未配对时下一次定时器走原命令。常规单项、大图和播放封面不要求配对。详见[双项请求实验](../test/opt-0018-round56-pair-2026-12-21.md)。
+
+曲目路径未命中且编码完成后，先释放解码许可，将 JPEG 交给原单写者，同时在当前阻塞线程复核源指纹并写入源索引。该索引只记录源文件与封面内容的关系。即使索引已写入，仍须等待对应尺寸的衍生文件完成发布及校验才可返回，后续命中索引但衍生文件缺失时回源。详见[索引写入对照](../test/opt-0018-round57-index-overlap-2026-12-21.md)与[组合复测](../test/opt-0018-round61-combined-2026-12-21.md)。
+
+第 54 轮起，预加载器设置地址后立即检查 complete 和 naturalWidth。同步命中时跳过加载与错误监听、请求超时定时器和取消订阅，仍按第 36 轮规则延迟归还元素。异步请求继续使用共享取消监听。见[第 54 轮测试](../test/opt-0018-round54-sync-hit-2026-12-21.md)。
+
+播放歌单的曲目路径在临时图片尚未加载完成时，向对应任务登记取消函数。新需求不再包含该曲目时，立即清理临时图片并让同一曲目可以再次入队。卸载和重置时同样清理。原生命令、仍在需求内的预取和已展示的图片不受影响。此路径只释放尚未完成的请求，不回收 WebView 的已解码缓存。见[第 43 轮测试](../test/opt-0018-round43-predecode-2026-12-19.md)。
 
 离开顶部后，若浏览歌单可见路径或播放歌单可见曲目达到 64，预取等待当前可见请求结束，逐个读取附近封面。浏览详情停稳后，已知原生宽度至少为 4 时，可见曲目的 256 px 路径请求可以沿用首屏实测窗口的 12 个排队位置。快拖、像素回退和背景任务不使用这个扩展。替换单张图片时，新增与同时淘汰的路径一起通知订阅者。
 
 布局 2 的密集网格单步移动达到六行时立即采用快拖需求。停顿超过 96 ms 后的首步若达到一行但未进入快拖，最多等待 28 ms 判断是否继续移动，松手可提前结束等待。快拖中每侧保留一行屏外卡片，松手后独立的封面需求也覆盖每侧一行，滚轮和键盘恢复正常预取。
+
+布局 2 在行高可测时，普通滚动沿用渲染窗口的前后各六行预取范围。播放队列对已发布且可直接复用的行图按编码字节加解码字节计入 96 MiB 预算。仅在详情可见且非快拖时应用，要求来源和尺寸一致，无过期标记、活动读取或等待确认的替换。新读取、重试和不满足复用条件的行图仍预留最坏像素回退成本。独立的在途预算及 180 个可选项上限不变。
 
 原生解码在可用逻辑处理器数达到 12 时允许 6 个并发任务，其余机器保持原先的 1 至 4 个。后台预热最多使用 3 个。列表阻塞线程对源图按解码字节估算共享 12 MiB 配额，达到 8 MiB 的单张图片占用全部配额，单图仍受原有尺寸与分配上限约束。完整帧预缩小到阈值以下后归还差额。已有任务等待空间时，后续小图不能绕过它。播放器完整图、磁盘命中绕过帧配额。配额不包括编码器临时缓冲、输入文件或 WebView2 内存。
 
@@ -180,6 +226,8 @@ Windows 默认启用 WebView2 低内存模式。启动时，后端读取应用�
 Windows 的 128/256 px 列表图片使用 t4 变换版本，路径与像素缓存同步更新。其他档位及非 Windows 构建沿用 t3。原始封面不变，旧缩略图按现有容量预算淘汰。新增使用现有 windows 依赖的系统成像组件 WIC，仅在原生阻塞线程内处理已校验的内存字节，不新增命令、路径权限或外部服务。
 
 对尺寸适中的顺序编码 RGB JPEG，向系统 JPEG 解码器请求缩小后的中间图。核对源尺寸、实际缩放比例、像素格式和分配上限，按中间图申请并发预算。方向校正后仍以 Lanczos3 生成正式封面。中间图不对前端发布。无法使用该路径时释放临时资源，重新按原图大小申请预算并执行原有受限解码流程。播放器大图、超大源图和渐进 JPEG 沿用原路径。
+
+列表 RGB8 的逐行 Lanczos3 计算在 x86_64 上先检测 AVX2 支持。纵向滤波和权重生成共用实现，横向滤波在 AVX2 路径并行累加三个颜色通道，行末保留一个浮点数供最后一次向量读取，第四通道不写回。其他处理器走通用路径。两条路径使用相同权重和累加顺序，舍入前均先加宽到双精度，最终饱和到字节。维护时与参考像素逐字节比较，见[第 40 轮实测](../test/opt-0018-round40-rgb-2026-12-19.md)和[第 46 轮对照](../test/opt-0018-round46-rgb-filter-2026-12-20.md)。
 
 ### 普通模式长会话回收
 
@@ -198,7 +246,7 @@ Windows 的 128/256 px 列表图片使用 t4 变换版本，路径与像素缓�
 1. **首屏开启预估按视口列数估算**：[PlayerShell.tsx](../../src/features/player/components/PlayerShell.tsx) 初始化首屏占位计数时调用 `estimatePlaylistOpeningTileCount`（[playlistSongLayouts.ts](../../src/features/player/model/playlistSongLayouts.ts)），按视口实际列数估算首屏卡片数（`2560px` 宽 14 列对应 `84` 张，代替原静态 `4×6=24` 张），避免点击进入歌单后先只预提交部分卡片、再等首个样式与布局测量完成后补齐剩余曲目。
 2. **歌单页头主图圆角去容器裁剪**：[playlist-panel.css](../../src/features/player/styles/player/playlist-panel.css) 将 `.playlist-hero-artwork` 容器改为 `overflow: visible`，并通过 `border-radius: inherit` 把圆角裁剪交由子元素 `.playlist-hero-image` 与 `::after` 边框层自行绘制，在保留圆角、阴影与精选样式的同时降低低内存起拖时的容器合成卡顿风险。
 3. **密集视口宽限预算收零**：[useAudioPlayer.ts](../../src/features/player/hooks/useAudioPlayer.ts) 在密集详图视口（`visibleIds.size >= 64`）下将滑出视口封面的 `graceCapBytes` 置 `0`，避免挤占驻留与播放态内存余量。
-4. **歌单打开期间舞台封面限帽与隐藏环境画布卸载**：[PlayerSurface.tsx](../../src/features/player/components/PlayerSurface.tsx) 在 `playlist.isOpen || searchOpen` 期间向 [useArtworkVisualResource.ts](../../src/features/player/hooks/useArtworkVisualResource.ts) 传入 `maxEdgeCap = 256`，使播放栏小图阶段仅按 `256px` 解码与复用，并在布局副作用中立即淘汰非固定且 `decodedEdge > effectiveCoverMaxEdge` 的闲置注册表大图、`shrinkIdle` 归零空闲高分画布池（同步在租约归还时按 `backingCap` 即时收缩）；当 `playlistDetailOpaque` 为真且歌单完全遮挡舞台时卸载隐藏的 `<AmbientArtwork>` 节点（`markArtworkExitComplete` 的 `'ambient'` 与 `'cover'` 均由 `PlayerSurface.tsx` 驱动，不受节点卸载影响）。关闭歌单解除 `maxEdgeCap` 后，若活动或缓存图层解码边长不足，Hook 保留现有低清图层可见不断帧，并在高分辨率图层重解码就绪后无缝替换（验证见 [useArtworkVisualResourceCap.test.mjs](../../src/features/player/hooks/useArtworkVisualResourceCap.test.mjs)）。
+4. **歌单打开期间舞台封面限帽与隐藏环境画布卸载**：[PlayerSurface.tsx](../../src/features/player/components/PlayerSurface.tsx) 在 `playlist.isOpen || searchOpen` 期间向 [useArtworkVisualResource.ts](../../src/features/player/hooks/useArtworkVisualResource.ts) 传入 `maxEdgeCap = 256`，使播放栏小图阶段仅按 `256px` 解码与复用，并在布局副作用中立即淘汰非固定且 `decodedEdge > effectiveCoverMaxEdge` 的闲置注册表大图、`shrinkIdle` 归零空闲高分画布池（同步在租约归还时按 `backingCap` 即时收缩）；当 `playlistDetailOpaque` 为真且歌单完全遮挡舞台时卸载隐藏的 `<AmbientArtwork>` 节点（`markArtworkExitComplete` 的 `'ambient'` 与 `'cover'` 均由 `PlayerSurface.tsx` 驱动，不受节点卸载影响）。底栏完成切歌后，若没有播放页卡片会话接管，立即完成旧图层退出，避免进入播放页时重播切歌。解除 `maxEdgeCap` 后，同一活动封面升级解码尺寸时保留原图层编号、槽位与共享画布，较大资源就绪后交接租约。升级失败保留已有画面。歌曲或封面身份变化仍走正常入场流程（验证见 [useArtworkVisualResourceCap.test.mjs](../../src/features/player/hooks/useArtworkVisualResourceCap.test.mjs)）。
 5. **播放态非队列展开时按需释放只读库回退封面**：从浏览态点歌开播切入 `useAudioPlayer` 接管后，普通列表卡片通过 [PlaylistCard.tsx](../../src/features/player/components/PlaylistCard.tsx) 的 `fallbackArtworkSource.store.retain` 按可见窗口实时租借与释放回退缩略图，而 `useAudioPlayer` 不再把普通行缩略图写入 `player.playlistTrackVisuals` 顶层状态。因此在 [PlayerShell.tsx](../../src/features/player/components/PlayerShell.tsx) 仅当 `player.queueOpen` 为真时对全量列表计算 `readOnlyArtworkFallbackPaths`；队列未展开时仅保留首曲与当前曲目（`index === 0 || row.id === player.track?.id`）的行级回退钉住，避免 `useLibraryArtwork` 把开屏期间已生成的整屏回退封面长期钉死在 `runtime.pinned` 中。
 6. **大图 PNG 流式块均值预降采样扩展（4 MiB 与奇数尺寸）**：在 [playlist_resize.rs](../../src-tauri/src/audio/cover_pixels/playlist_resize.rs) 与 [cover_pixels.rs](../../src-tauri/src/audio/cover_pixels.rs) 将流式扫描行预降采样扩展至 `decoded_bytes >= 4 MiB` 的静态 8 位 `RGBA8` 与 `RGB8` PNG；面向 `<= 256 px` 列表缩略图目标放宽至保留至少 2 倍目标尺寸的 2:1 整数块缩图，并通过 `div_ceil` 边界均值同时覆盖偶数及奇数分辨率（如 `2000×2000`、`1500×1500` 与 `1425×1425`），全程仅分配行累积缓冲与中间图，保持原 `12 MiB` 源帧配额独占直至最终缩放完成。
 7. **播放态高密度落点并发对齐**：[useAudioPlayer.ts](../../src/features/player/hooks/useAudioPlayer.ts) 在歌单详情可见、未处于快拖且必要可见曲目 `>= 64`、原生解码宽度 `>= 4` 时，将 `pumpPlaylistVisualHydration` 并发与优先级-1 256 px 路径请求的 `openingTile` 与 [useLibraryArtwork.ts](../../src/features/player/hooks/useLibraryArtwork.ts) 对齐到 `openingPathLimit(width, 'viewport')`（12 并发），后台预取仍受限在 1–2 个并发以内。

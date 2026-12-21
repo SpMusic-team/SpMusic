@@ -12,7 +12,7 @@ export type TileWindowScrollLayout = Readonly<{
 }>
 
 type Geometry = { columns: number; gap: number; coverWidth: number; heights: readonly number[] }
-type Viewport = { first: number; end: number; visFirst: number; visEnd: number }
+type Viewport = { first: number; end: number; visFirst: number; visEnd: number; compactSlots?: number }
 type TrackWindow = { first: number; end: number }
 type Options = {
   enabled: boolean
@@ -77,7 +77,8 @@ function sameNumbers(left: readonly number[], right: readonly number[]) {
 }
 
 function sameViewport(left: Viewport, right: Viewport) {
-  return left.first === right.first && left.end === right.end && left.visFirst === right.visFirst && left.visEnd === right.visEnd
+  return left.first === right.first && left.end === right.end && left.visFirst === right.visFirst
+    && left.visEnd === right.visEnd && left.compactSlots === right.compactSlots
 }
 
 function rowOffsets(shapes: string, geometry: Geometry) {
@@ -164,6 +165,11 @@ export function usePlaylistTileRenderWindow(options: Options) {
     return fixedCardHeight ? '0'.repeat(tracks.length) : tracks.map(tileHeightSample).join('')
   }, [enabled, fixedCardHeight, tracks])
   const offsets = useMemo(() => geometry?.columns ? rowOffsets(shapes, geometry) : undefined, [geometry, shapes])
+  const uniformHeight = useMemo(() => {
+    if (!isCurrentMeasurement || level !== 2 || !offsets || !geometry) return
+    const step = offsets[1]
+    if (step > geometry.gap && offsets.every((offset, row) => offset === row * step)) return step - geometry.gap
+  }, [isCurrentMeasurement, level, offsets, geometry])
   const getTrackIndex = useMemo(() => createTrackIndexLookup(enabled ? tracks : undefined), [enabled, tracks])
   const focusedIndex = focusedId === undefined ? -1 : getTrackIndex(focusedId) ?? -1
   const latestOffsets = useRef(offsets)
@@ -218,7 +224,11 @@ export function usePlaylistTileRenderWindow(options: Options) {
     const margin = level === 2 && compactSweep.current ? COMPACT_SWEEP_MARGIN_ROWS : SWEEP_MARGIN_ROWS
     const first = Math.max(0, visFirst - margin)
     const end = Math.min(totalRows, visEnd + margin)
-    return { visFirst, visEnd, first, end }
+    // One partial row plus both margins bounds a uniform grid even between
+    // row boundaries. Keep this modulus stable at the top and bottom too.
+    const compactSlots = level === 2 && compactSweep.current && rowStride > 0
+      ? Math.ceil(height / rowStride) + 1 + 2 * margin : undefined
+    return { visFirst, visEnd, first, end, compactSlots }
   }, [level])
 
   const refresh = useCallback((synchronous = false, viewports = 1) => {
@@ -241,6 +251,10 @@ export function usePlaylistTileRenderWindow(options: Options) {
         const isFastThumbSweep = level === 2
           && grid.dataset.scrollingFast === 'true'
           && compactSweep.current
+          // A normal measurement also updates the timestamp, but cannot
+          // stand in for the first disjoint band of a compact sweep.
+          && (!completelyUncovered || (committed.compactSlots !== undefined
+            && committed.compactSlots === nextViewport.compactSlots))
           && now - lastViewportCommitAtRef.current < 36
         if (isFastThumbSweep) {
           if (pendingSweepTimerRef.current === null) {
@@ -411,7 +425,6 @@ export function usePlaylistTileRenderWindow(options: Options) {
     }
     const onFocusIn = (event: FocusEvent) => {
       const target = event.target instanceof HTMLElement ? event.target : null
-      if (target?.closest('.playlist-sweep-band, .playlist-static-band')) pendingFocus.current = target.dataset.playlistTrackId
       setFocusedId(target?.dataset.playlistTrackId)
     }
     const onFocusOut = (event: FocusEvent) => {
@@ -467,8 +480,15 @@ export function usePlaylistTileRenderWindow(options: Options) {
     const mounted = opening && level === 2 && viewport.visFirst === 0
       ? { ...viewport, end: Math.min(viewport.end, viewport.visEnd + 1) }
       : viewport
-    return buildWindows(mounted, geometry.columns, tracks.length, [firstFocusable, lastFocusable, focusedIndex])
-  }, [geometry, measurement, opening, level, enabled, viewport, tracks.length, firstFocusable, lastFocusable, focusedIndex])
+    // A partially visible row can alternate the band between N and N-1
+    // rows. With modulo keys the vacant slot then moves on every jump,
+    // remounting a whole row of buttons. Fill it with the next real row
+    // without expanding the visibility or artwork demand calculations.
+    const fillSlot = uniformHeight && mounted.compactSlots === mounted.end - mounted.first + 1
+      && mounted.first > 0 && mounted.end + 1 < Math.ceil(tracks.length / geometry.columns)
+    return buildWindows(fillSlot ? { ...mounted, end: mounted.end + 1 } : mounted,
+      geometry.columns, tracks.length, [firstFocusable, lastFocusable, focusedIndex])
+  }, [geometry, measurement, opening, level, enabled, uniformHeight, viewport, tracks.length, firstFocusable, lastFocusable, focusedIndex])
 
   const spacerHeight = useCallback((first: number, end: number) => offsets && geometry
     ? offsets[Math.ceil(end / geometry.columns)] - offsets[Math.floor(first / geometry.columns)] - geometry.gap
@@ -487,8 +507,14 @@ export function usePlaylistTileRenderWindow(options: Options) {
   }
 
   useLayoutEffect(() => {
-    const id = pendingFocus.current
+    // A far scroll may reuse the focused button for another track. The
+    // original song's row is pinned in windows. Follow it without scrolling.
+    const active = document.activeElement
+    const id = pendingFocus.current ?? focusedId
     if (id === undefined) return
+    if (!pendingFocus.current && active !== document.body &&
+      (!(active instanceof HTMLElement) || !gridRef.current?.contains(active) ||
+        active.dataset.playlistTrackId === id)) return
     const card = gridRef.current?.querySelector<HTMLButtonElement>(`[data-playlist-track-id="${CSS.escape(id)}"]`)
     if (!card) return
     pendingFocus.current = undefined
@@ -538,7 +564,7 @@ export function usePlaylistTileRenderWindow(options: Options) {
   const bounded = Boolean(offsets && isCurrentMeasurement)
 
   return {
-    windows, viewport, focusedIndex, spacerHeight, getTrackIndex, moveToIndex, focusIndex, refresh,
+    windows, viewport, uniformHeight, spacerHeight, getTrackIndex, moveToIndex, focusIndex, refresh,
     scrollLayout, getVisibleTrackBands, visibleTrackRange,
     bounded, measuring: enabled && !isCurrentMeasurement,
   }

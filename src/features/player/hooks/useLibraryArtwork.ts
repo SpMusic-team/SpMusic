@@ -628,6 +628,9 @@ export function useLibraryArtwork(sources: readonly AudioFolderPlaylist[], detai
     }
     let backgroundActive = 0
     let visiblePathsReturned = 0
+    // Management cards, sidebar entries and add-to-playlist rows stay in
+    // the same preview set across many individual thumbnail completions.
+    const previewPaths = new Set<string>()
     runtime.pump = () => {
       if (!runtime.mounted || !runtime.visible) return
       const width = coverOwnerAdmissionWidth()
@@ -639,7 +642,6 @@ export function useLibraryArtwork(sources: readonly AudioFolderPlaylist[], detai
         : landing ? 'viewport' : undefined)
       const ownerLimit = pathLimit + (!runtime.scrollingFast ? Math.min(2, visiblePathsReturned) : 0)
       if (runtime.active >= ownerLimit) return
-      const previewPaths = new Set(runtime.previews.values())
       const priorityFor = (key: string) => previewPaths.has(key) ? 0 : runtime.detailVisiblePaths.has(key) ? 1 : 2
       const findNext = (allowBackground: boolean) => {
         for (const candidate of runtime.desired) {
@@ -1022,7 +1024,9 @@ export function useLibraryArtwork(sources: readonly AudioFolderPlaylist[], detai
       for (const key of runtime.detailPaths.keys()) {
         if (runtime.detailVisiblePaths.has(key)) required.set(key, 256)
       }
+      previewPaths.clear()
       for (const key of runtime.previews.values()) {
+        previewPaths.add(key)
         if (runtime.descriptors.get(key)?.available && !required.has(key)) required.set(key, 256)
       }
       // Size admission and eviction against the same readiness window. Dense

@@ -127,7 +127,23 @@ try {
           return rect.bottom > clip.top + delta && rect.top < clip.bottom + delta
         })
         return target.length > 0 && target.every(card => [...card.querySelectorAll('img')].some(image => image.complete && image.naturalWidth > 0))
-      }, direction)
+      }, direction).catch(async error => {
+        const rows = await page.evaluate(() => {
+          const grid = document.querySelector('.playlist-grid')
+          const clip = grid.closest('.playlist-panel').getBoundingClientRect()
+          const rows = new Map()
+          for (const card of grid.querySelectorAll('button[data-playlist-track-id]')) {
+            const top = Math.round(card.getBoundingClientRect().top - clip.top)
+            const row = rows.get(top) ?? { top, first: card.dataset.playlistTrackId, ready: 0, total: 0 }
+            row.total++
+            if (card.querySelector('img')?.naturalWidth) row.ready++
+            rows.set(top, row)
+          }
+          return [...rows.values()]
+        })
+        console.error(JSON.stringify({ owner, direction, rows }))
+        throw error
+      })
       const result = await page.evaluate(async direction => {
         const grid = document.querySelector('.playlist-grid')
         const panel = grid.closest('.playlist-panel')

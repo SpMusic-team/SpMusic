@@ -48,6 +48,7 @@ try {
   }, [dep('react.js'), dep('react-dom_client.js')])
   const cover = page.locator('.playlist-card-cover')
   await page.waitForFunction(() => window.animations.includes('cover-placeholder-pulse'))
+  assert.equal(await page.locator('.playlist-card').getAttribute('data-pulse-pending'), null)
   assert.equal(await cover.evaluate(node => getComputedStyle(node).backgroundImage), 'none')
   assert.equal(await cover.locator('img').count(), 0)
   await page.evaluate(() => {
@@ -66,6 +67,9 @@ try {
   assert.equal(await cover.locator('img').count(), 0)
   assert.equal(await cover.evaluate(node => getComputedStyle(node).backgroundImage), 'none')
   await page.emulateMedia({ reducedMotion: 'reduce' })
+  // Wait past the deferred setup so the lead-in alone cannot satisfy
+  // the reduced-motion assertion.
+  await page.waitForFunction(() => !document.querySelector('.playlist-card')?.hasAttribute('data-pulse-pending'))
   await page.waitForFunction(() => getComputedStyle(document.querySelector('.playlist-card-cover')).animationName === 'none')
 } finally {
   await browser.close()

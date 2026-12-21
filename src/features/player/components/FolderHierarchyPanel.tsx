@@ -33,6 +33,7 @@ import { getShuffleModePresentation } from './playbackModePresentation'
 import { useCollectionLayout } from '../hooks/useCollectionLayout'
 import { useAllSongsRenderWindow } from '../hooks/useAllSongsRenderWindow'
 import { useAlbumRenderWindow } from '../hooks/useAlbumRenderWindow'
+import { useIdlePlaylistCollection } from '../hooks/usePlaylistMemoryTarget'
 import { folderCoverRevisions, useAllSongsCoverPresentation, useCollectionCoverPresentation, useAllSongsCoverLease, useAllSongsWindow, type AllSongsCoverStore, type AllSongsCoverItem, type TrackCandidatesCoverItem } from '../hooks/useAllSongsWindow'
 import { reportCoverPresentation } from '../model/playlistCoverReadiness'
 import { flatFolderEntries, folderNavigationKey, folderEntries, folderRootSongs, folderName, folderPath, insideFolder, parentFolder, type FolderHierarchyEntry } from '../model/folderHierarchy'
@@ -248,6 +249,7 @@ function FolderHierarchyScene({ categoryId = 'folders', playlist, allSongsCoverS
     if (node) { pendingDirFocus.current = null; node.focus({ preventScroll: true }) }
   }, [renderedDirectories])
   const songWindow = useAllSongsRenderWindow(visibleSongs.length, layout, panelRef, songsRef, spaceRef, metadataLoading)
+  useIdlePlaylistCollection(panelRef, present && (dirWindow.enabled || songWindow.enabled))
   const layoutWindowsReady = (!dirWindow.enabled || dirWindow.measured) && (!songWindow.enabled || songWindow.measured)
   useLayoutEffect(() => {
     if (layoutWindowsReady) flushTransition()
@@ -285,10 +287,13 @@ function FolderHierarchyScene({ categoryId = 'folders', playlist, allSongsCoverS
   const coverItems = useMemo(() => [...(heroCover ? [heroCover] : []), ...folderCovers, ...visibleSongs], [heroCover, folderCovers, visibleSongs])
   const renderedCoverItems = useMemo(() => [...(heroCover ? [heroCover] : []), ...(layout.showArtwork ? [...renderedFolderCovers, ...renderedSongs] : [])], [heroCover, renderedFolderCovers, renderedSongs, layout.showArtwork])
   useAllSongsWindow(coverItems, panelRef, panelRef, present, Boolean(location) && metadataLoading, store, layout.showArtwork ? 8 : 0, renderedCoverItems)
+  const restoredLocation = useRef<string | null>(null)
   useLayoutEffect(() => {
     const panel = panelRef.current
-    if (panel) panel.scrollTop = scrollPositions.current.get(locationKey) ?? 0
-  }, [locationKey, scrollPositions])
+    if (!panel || !layoutWindowsReady || restoredLocation.current === locationKey) return
+    restoredLocation.current = locationKey
+    panel.scrollTop = scrollPositions.current.get(locationKey) ?? 0
+  }, [locationKey, scrollPositions, layoutWindowsReady])
   useLayoutEffect(() => { if (showSearch) searchRef.current?.focus() }, [showSearch])
   useCollectionHeroVisibility({ panelRef, artworkRef: location ? heroArtworkRef : managementChrome.toolbarRef,
     actionsRef: location ? heroActionsRef : managementChrome.toolbarRef,

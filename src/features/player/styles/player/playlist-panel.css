@@ -459,6 +459,12 @@
   animation: playlist-card-cover-reveal var(--app-motion-fast, 160ms) var(--app-motion-easing, ease) backwards;
 }
 
+/* A dense landing can reveal a hundred independently decoded tiles. Keep
+   the placeholder animation, but shorten the overlap of the final fades. */
+.playlist-grid[data-content-window="bounded"][data-layout-level="2"] .playlist-card-cover-image[data-loaded="true"][data-reveal="new"] {
+  animation-duration: calc(var(--app-motion-fast, 160ms) * .375);
+}
+
 @keyframes playlist-card-cover-reveal {
   from { opacity: 0; }
   to { opacity: 1; }
@@ -505,7 +511,7 @@
   50% { background-color: var(--cover-placeholder-pulse); }
 }
 
-.playlist-card[data-cover-state="loading"] .playlist-card-cover {
+.playlist-card[data-cover-state="loading"]:where(:not([data-pulse-pending])) .playlist-card-cover {
   /* A local hit resolves within a few frames: the delay keeps it from
      flashing a pulse that never completes. Cards share the phase offset set
      as --cover-placeholder-stagger by the card itself. The iteration count is
@@ -514,7 +520,7 @@
      path) would otherwise pulse forever. After ~31s the tile settles on the
      flat surface until the artwork state actually changes. */
   animation: cover-placeholder-pulse 2.6s ease-in-out 12;
-  animation-delay: calc(350ms + var(--cover-placeholder-stagger, 0ms));
+  animation-delay: calc(350ms + var(--cover-placeholder-stagger, 0ms) - var(--cover-pulse-elapsed, 0ms));
 }
 
 .playlist-grid[data-cover-motion="off"] .playlist-card[data-cover-state="loading"] .playlist-card-cover {

@@ -28,6 +28,7 @@ import { PlaylistActionButtons } from '@/features/player/components/PlaylistActi
 import { getShuffleModePresentation, showPlaybackModeToast } from '@/features/player/components/playbackModePresentation'
 import { appCopy } from '@/features/player/model/playerCopy'
 import { useAllSongsRenderWindow } from '@/features/player/hooks/useAllSongsRenderWindow'
+import { useIdlePlaylistCollection } from '@/features/player/hooks/usePlaylistMemoryTarget'
 import { useAllSongsTileNavigation } from '@/features/player/hooks/useAllSongsTileNavigation'
 import { usePlaylistSongReorder } from '@/features/player/hooks/usePlaylistSongReorder'
 import { mergeFilteredSongOrder } from '@/features/player/model/manualSongOrderStorage'
@@ -352,7 +353,8 @@ export function PlaylistLibraryPanel({ ratingMode = 'thumbs', ratingsByTrackId, 
     const byKey = new Map(visibleSongs.map(item => [item.key, item]))
     return reorderPreviewKeys.flatMap(key => { const item = byKey.get(key); return item ? [item] : [] })
   }, [visibleSongs, reorderPreviewKeys])
-  const songsWindow = useAllSongsRenderWindow(displayedSongs.length, songsLayout, panelRef, songsListRef, songsSpaceRef, songsLoading)
+  const songsWindow = useAllSongsRenderWindow(displayedSongs.length, songsLayout, panelRef, songsListRef, songsSpaceRef, songsLoading, { measureKey: `${categoryId}:${songTitlesOnly}` })
+  useIdlePlaylistCollection(panelRef, isPresent && isSongs && songsWindow.enabled)
   const songsWindowReady = !isSongs || !songsWindow.enabled || songsWindow.measured
   useLayoutEffect(() => {
     if (songsWindowReady) flushSongsTransition()

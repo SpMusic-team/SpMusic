@@ -66,6 +66,25 @@ type PlaylistCardCoverState = 'ready' | 'loading' | 'empty' | 'idle' | 'error'
 
 const COVER_STAGGER_STEP_MS = 120
 const COVER_STAGGER_PHASES = 7
+
+// The pulse has a 350 ms lead-in. Avoid creating a CSS animation for
+// thumbnails that finish during that lead-in. Count elapsed time towards
+// the original delay, including when a long frame delays the timer.
+function prepareCoverPulse(button: HTMLButtonElement | null) {
+  if (!button) return
+  const start = performance.now()
+  button.dataset.pulsePending = 'true'
+  const timer = window.setTimeout(() => {
+    button.style.setProperty('--cover-pulse-elapsed', `${performance.now() - start}ms`)
+    delete button.dataset.pulsePending
+  }, 250)
+  return () => {
+    window.clearTimeout(timer)
+    delete button.dataset.pulsePending
+    button.style.removeProperty('--cover-pulse-elapsed')
+  }
+}
+
 const cardStyles = Array.from({ length: 32 }, (_, shape) => Array.from({ length: COVER_STAGGER_PHASES }, (_, phase) => ({
   '--cover-placeholder-stagger': `${phase * COVER_STAGGER_STEP_MS}ms`,
   '--playlist-card-slot-min-height': `var(--playlist-content-height-${shape}, 0px)`,
@@ -194,6 +213,7 @@ export const PlaylistCard = memo(function PlaylistCard({
 
   return (
     <button
+      ref={denseTile && coverState === 'loading' ? prepareCoverPulse : undefined}
       type="button"
       className="playlist-card"
       data-source-kind={track.stream ? 'stream' : undefined}

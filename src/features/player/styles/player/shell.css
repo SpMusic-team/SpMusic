@@ -32,6 +32,14 @@
 
 .ambient-cover-image { width: 100%; height: 100%; display: block; }
 
+/* Keep the filtered canvas out of the document's software raster tiles
+   while the player opens and the full-size artwork replaces the dock art.
+   Leave playlist rendering and custom canvas transforms alone. */
+:where(body[data-player-background="cover-ambient"] .player-shell:not([data-library-open]) .ambient-cover-image) {
+  transform: translateZ(0);
+  will-change: transform;
+}
+
 .artwork-readiness-probe {
   position: fixed;
   top: 0;

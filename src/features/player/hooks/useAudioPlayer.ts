@@ -209,6 +209,7 @@ type PreparedTrackCardPreview = TrackCardPreviewToken & {
 }
 
 type PlaylistVisualHydrationJob = {
+  cancelPredecode?: () => void
   clientId: string
   generation: number
   backendGeneration: number
@@ -1381,6 +1382,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
     playlistScopeEpochRef.current += 1
     playlistVisualGenerationRef.current += 1
     playlistVisualDesiredIdsRef.current = new Set()
+    for (const job of playlistVisualHydrationActiveJobsRef.current.values()) job.cancelPredecode?.()
     visiblePlaylistTrackIdsRef.current = []
     playlistArtworkDemandRef.current = undefined
     keepPersistentPlaylistArtworkRef.current = false
@@ -2763,6 +2765,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
     playlistScopeEpochRef.current += 1
     playlistVisualGenerationRef.current += 1
     playlistVisualDesiredIdsRef.current = new Set()
+    for (const job of playlistVisualHydrationActiveJobsRef.current.values()) job.cancelPredecode?.()
     visiblePlaylistTrackIdsRef.current = []
     playlistArtworkDemandRef.current = undefined
     keepPersistentPlaylistArtworkRef.current = false
@@ -3572,8 +3575,12 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
           // idle between its covers leaves the next rows cold during a drag.
           // Only optional warming of the whole playback source needs idle.
           const detailPrefetch = libraryVisibleRef.current && showPlaylistArtworkRef.current
+          const demand = playlistArtworkDemandRef.current
+          const densePrefetch = detailPrefetch && demand && !demand.atScrollStart && demand.visibleIds.length >= 64
           if (detailPrefetch) {
-            const waitMs = 250 - (performance.now() - playlistFastScrollSettledAtRef.current)
+            // Keep speculative reads off the critical path when another
+            // dense thumb drag follows immediately after the last reveal.
+            const waitMs = (densePrefetch ? 500 : 250) - (performance.now() - playlistFastScrollSettledAtRef.current)
             if (waitMs > 0) {
               if (playlistOptionalDelayTimerRef.current === null) {
                 playlistOptionalDelayTimerRef.current = setTimeout(() => {
@@ -3586,8 +3593,6 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
           }
           // Dense windows can already own over a hundred decoded covers.
           // Keep optional source decodes out of the last visible wave.
-          const demand = playlistArtworkDemandRef.current
-          const densePrefetch = detailPrefetch && demand && !demand.atScrollStart && demand.visibleIds.length >= 64
           if (playlistVisualHydrationActiveRef.current >= (densePrefetch ? 1 : 2)) break
           if (!detailPrefetch && (!backgroundArtworkAllowedRef.current || playlistVisualHydrationActiveRef.current > 0)) return
           if (!detailPrefetch && !playlistOptionalIdleReadyRef.current) {
@@ -3665,6 +3670,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
                 priority,
                 openingTile: priority === 1 && denseLanding && !job.forcePixels ? 'viewport' : undefined,
                 verifiedCacheKey,
+                predecodeOwner: job,
                 isCurrent,
                 onPredecodeStart: () => {
                   if (priority > 1 || pathReturned) return
@@ -4189,12 +4195,22 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
     // The detail panel's bounded nearby window is scroll readiness demand.
     // Reserve it alongside visible rows before retaining old grace leases;
     // otherwise dense layouts reveal cold covers on an ordinary wheel step.
+    // A retained image that the dispatch loop will skip has no pending
+    // pixel fallback. Charging it as a fresh BMP can starve the reverse
+    // buffer after two five-row steps. Keep the full reserve for new reads.
+    const reusableRow = (id: string, edge: number, src: string) => detailArtworkWindow && !scrollingFast
+      && playlistVisualEdgeRef.current.get(id) === edge
+      && !playlistVisualStaleIdsRef.current.has(id)
+      && !playlistVisualHydrationActiveJobsRef.current.has(id)
+      && !playlistPendingReplacementRef.current.has(src)
+      && playlistVisualSourceRef.current.get(id) === normalizeAudioSourcePath(descriptorsById.get(id)?.sourcePath ?? '')
     const requiredBytesForRows = artworkDesiredIds.reduce((total, id) => {
       if (!visibleIds.has(id) && !heldIds.has(id) && id !== firstTrackId && id !== dockTrackId) return total
       const targetEdge = targetEdgeFor(id)
       const current = playlistTrackVisualsRef.current[id]?.coverThumbnail
       const currentEdge = playlistVisualEdgeRef.current.get(id) ?? 0
       const currentBytes = current ? playlistImageBytes(current) : 0
+      if (current && reusableRow(id, targetEdge, current.src)) return total + currentBytes
       // A replacement temporarily owns both images until every consumer has
       // loaded the new URL. Charge that overlap before optional prefetch.
       return total + Math.max(playlistArtworkBytes(targetEdge), currentBytes)
@@ -4265,7 +4281,9 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
       if (admittedOptional >= optionalLimit) return false
       const current = playlistTrackVisualsRef.current[id]?.coverThumbnail
       const reservedBytes = reservedWarmIds.has(id) && current ? playlistImageBytes(current) : 0
-      const bytes = Math.max(playlistArtworkBytes(targetEdgeFor(id)), current ? playlistImageBytes(current) : 0)
+      const edge = targetEdgeFor(id)
+      const currentBytes = current ? playlistImageBytes(current) : 0
+      const bytes = current && reusableRow(id, edge, current.src) ? currentBytes : Math.max(playlistArtworkBytes(edge), currentBytes)
       if (committedBytes + reservedWarmBytes + bytes - reservedBytes + playlistArtworkInflightBudget() > PLAYLIST_ARTWORK_RESIDENT_BUDGET) return false
       reservedWarmBytes -= reservedBytes
       committedBytes += bytes
@@ -4301,6 +4319,14 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
     const generation = playlistVisualGenerationRef.current
     playlistDesiredEdgeRef.current = new Map(budgetedIds.map((id) => [id, targetEdgeFor(id)]))
     playlistVisualDesiredIdsRef.current = desiredIds
+    // A late isCurrent check prevents publication but leaves the superseded
+    // request decoding. Stop only detached preloaders outside the new demand.
+    // Free the identity for immediate reversal; finally still owns the counters.
+    for (const [id, job] of playlistVisualHydrationActiveJobsRef.current) {
+      if (!job.cancelPredecode || desiredIds.has(id)) continue
+      playlistVisualHydrationActiveJobsRef.current.delete(id)
+      job.cancelPredecode()
+    }
     playlistVisualHydrationQueueRef.current = []
     const retained = Object.fromEntries(
       Object.entries(currentVisuals).filter(([trackId]) => residentIds.has(trackId)

@@ -1,9 +1,31 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { orderPlaylistArtworkRows } from './playlistArtworkOrder.ts'
+import { orderPlaylistArtworkRows, playlistArtworkTrackIds, type PlaylistArtworkOrderInput } from './playlistArtworkOrder.ts'
 
 type Entry = { id: string; rowTop: number; domIndex: number; inViewport: boolean; viewportDistance: number; side: -1 | 0 | 1 }
 const visible = (id: string, rowTop: number, domIndex: number): Entry => ({ id, rowTop, domIndex, inViewport: true, viewportDistance: 0, side: 0 })
+
+test('measured rows match per-card admission for both directions, partial rows and metadata', () => {
+  for (const columns of [1, 7, 14]) {
+    const tracks = Array.from({ length: 9 * columns + 1 }, (_, i) => ({ id: String(i) }))
+    const rows: PlaylistArtworkOrderInput[] = []
+    const cards: PlaylistArtworkOrderInput[] = []
+    for (let start = 0; start < tracks.length; start += columns) {
+      const row = start / columns
+      const side = row < 2 ? -1 : row > 7 ? 1 : 0
+      const props = { rowTop: row * 160, inViewport: side === 0, side, viewportDistance: Math.max(2 - row, row - 7, 0) } as const
+      const endIndex = Math.min(start + columns, tracks.length)
+      rows.push({ ...props, domIndex: start, endIndex })
+      for (let i = start; i < endIndex; i++) cards.push({ ...props, domIndex: i, trackId: tracks[i].id })
+    }
+    for (const direction of [-1, 0, 1] as const) {
+      for (const metadataOnly of [true, false]) {
+        assert.deepEqual(playlistArtworkTrackIds(rows, tracks, direction, metadataOnly),
+          playlistArtworkTrackIds(cards, [], direction, metadataOnly))
+      }
+    }
+  }
+})
 
 test('initial direction preserves visible DOM order before nearby prefetch', () => {
   const entries: Entry[] = [

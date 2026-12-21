@@ -30,7 +30,7 @@ import { LibraryChromeTransitionContext } from '@/features/player/hooks/useLibra
 import { readLibraryLayoutRect } from '@/features/player/model/libraryNavigationGeometry'
 import type { PlaylistControllerMode } from '@/features/player/model/playlistControllerMode'
 import { appCopy } from '@/features/player/model/playerCopy'
-import { orderPlaylistArtworkRows, type PlaylistArtworkDirection, type PlaylistArtworkOrderEntry } from '@/features/player/model/playlistArtworkOrder'
+import { playlistArtworkTrackIds, type PlaylistArtworkDirection, type PlaylistArtworkOrderInput } from '@/features/player/model/playlistArtworkOrder'
 import type { ShuffleMode } from '@/features/player/model/playbackModes'
 import { formatPlaylistDurationLabel, type PlaylistDurationStatus } from '@/features/player/model/playlistDuration'
 import type { PlayerPlaybackViewModel, PlayerTimelineViewModel, PlayerPlaylistViewModel, PlaylistLibraryViewModel, PlaylistArtworkDemand, PlaylistTrackItemViewModel } from '@/features/player/model/playerUiViewModel'
@@ -922,15 +922,16 @@ export function PlaylistPanel({
         && publishedArtworkRef.current.owner === artworkOwnerId && tileWindowBoundedRef.current
         && publishedArtworkRef.current.scrollDirection === direction && performance.now() - lastSweepPublish < 96) return
       if (scrollingFast) lastSweepPublish = performance.now()
-      const entries: (PlaylistArtworkOrderEntry & { trackId: string })[] = []
+      const entries: PlaylistArtworkOrderInput[] = []
       let fastCoverCssPixels = 0
       const tracksSnapshot = displayedTracksRef.current
       const scrollLayout = scrollLayoutRef.current
       if (tileWindowBoundedRef.current && transformingCards.size === 0 && scrollLayout && getVisibleTrackBandsRef.current) {
-        // After a sweep, warm both directions without decoding a full extra
-        // screen on each side. The next movement restores wheel readiness.
-        const readyMargin = layout.level === 2 && settledSweepTop === panel.scrollTop
-          ? COMPACT_SWEEP_MARGIN_ROWS * scrollLayout.rowStride
+        // Match the dense DOM buffer. Prefetch is direction-first, so an
+        // extra screen ahead can exhaust the 180 optional slots and evict
+        // part of the next five-row reverse step (14 columns at 1440p).
+        const readyMargin = layout.level === 2
+          ? (settledSweepTop === panel.scrollTop ? COMPACT_SWEEP_MARGIN_ROWS : PLAYLIST_READY_ROWS) * scrollLayout.rowStride
           : playlistReadyMargin(panel.clientHeight, scrollLayout.rowStride)
         const bands = getVisibleTrackBandsRef.current(readyMargin)
         if (bands) {
@@ -946,11 +947,9 @@ export function PlaylistPanel({
             const viewportDistance = inViewport ? 0 : side < 0 ? top - rowBottom : rowStartTop - bottom
             const firstIdx = row * columns
             const lastIdx = Math.min(tracksSnapshot.length, firstIdx + columns)
-            for (let idx = firstIdx; idx < lastIdx; idx += 1) {
-              const track = tracksSnapshot[idx]
-              if (!track) continue
-              entries.push({ trackId: track.id, domIndex: idx, inViewport, viewportDistance, rowTop: rowStartTop, side })
-            }
+            if (firstIdx < lastIdx) entries.push({
+              domIndex: firstIdx, endIndex: lastIdx, inViewport, viewportDistance, rowTop: rowStartTop, side,
+            })
           }
         }
       }
@@ -986,12 +985,14 @@ export function PlaylistPanel({
           entries.push({ trackId, domIndex, inViewport, viewportDistance, rowTop: card.offsetTop, side })
         }
       }
-      const orderedEntries = orderPlaylistArtworkRows(entries, direction)
+      const { visibleTrackIds, prefetchTrackIds } = playlistArtworkTrackIds(
+        entries, tracksSnapshot, direction, !layout.showArtwork,
+      )
       if (!layout.showArtwork) {
         // Returning to artwork must republish even if geometry/IDs are equal to
         // the last cover layout; the player may have expired its warm leases.
         publishedArtworkRef.current = null
-        const orderedIds = orderedEntries.map((entry) => entry.trackId)
+        const orderedIds = visibleTrackIds
         // The owner participates: a click hands the panel to a different artwork owner
         // without changing a single id, and that new owner must still receive the hero
         // tier or its hero lane never starts.
@@ -1018,12 +1019,6 @@ export function PlaylistPanel({
       // prefetch observer alone cannot report motion inside its root margin.
       const heldIds = new Set(artworkHoldIdsRef.current)
       for (const id of reorderHeldIdsRef.current) heldIds.add(id)
-      const visibleTrackIds: string[] = []
-      const prefetchTrackIds: string[] = []
-      for (const entry of orderedEntries) {
-        if (entry.inViewport) visibleTrackIds.push(entry.trackId)
-        else prefetchTrackIds.push(entry.trackId)
-      }
       const nextWindow = new Set(visibleTrackIds)
       for (const id of heldIds) nextWindow.add(id)
       for (const id of prefetchTrackIds) nextWindow.add(id)
@@ -1148,10 +1143,12 @@ export function PlaylistPanel({
       }
       if (scrollingFast) {
         if (fastScrollTimer !== null) clearTimeout(fastScrollTimer)
+        // Native scrollbar releases can bypass the DOM pointerup handler.
+        // Resume visible demand after one dense sweep interval without movement.
         fastScrollTimer = setTimeout(() => {
           fastScrollTimer = null
           clearFastScroll(true)
-        }, 64)
+        }, layout.level === 2 && tileWindowBoundedRef.current ? 36 : 64)
       }
       // An isolated wheel step is already covered by the ready band. Give
       // a following thumb event a chance to narrow demand before starting
@@ -1320,13 +1317,7 @@ export function PlaylistPanel({
     image.hidden = true
   }, [firstTrack?.coverImageFallback])
   const showExtendedMetadata = layout.flow !== 'tile'
-  const { windows, spacerHeight } = tileWindow
-  const uniformHeight = useMemo(() => {
-    if (!tileWindowBounded || layout.level !== 2 || !scrollLayout) return
-    const { offsets, rowGap } = scrollLayout
-    const step = offsets[1]
-    if (step > rowGap && offsets.every((offset, row) => offset === row * step)) return step - rowGap
-  }, [tileWindowBounded, layout.level, scrollLayout])
+  const { windows, spacerHeight, uniformHeight } = tileWindow
   // Present the initial batch together with the panel entry, without queuing a
   // separate opacity animation for every decoded tile in the densest grid.
   const immediateTileCovers = atArtworkStart && tileWindow.bounded && layout.level === 2
@@ -1365,15 +1356,14 @@ export function PlaylistPanel({
   }, [artworkSource, fallbackArtworkSource, currentTrackId, unavailable, onTrackSelect, selectMode, selectedIds,
     tileWindow.bounded, layout.level, artworkWindowIds, showExtendedMetadata, handleActivate, handleToggleSelect, handleEnterSelectMode,
     failedCoverSources, handleCoverFailed])
-  const { viewport, focusedIndex } = tileWindow
+  const { viewport } = tileWindow
   const cards = useMemo(() => {
     // Keep a uniform middle band connected across releases and re-grabs.
-    // Pinned rows, selection, and keyboard focus keep the original song keys.
+    // Changing parents on focus would detach the pressed button between
+    // mousedown and mouseup, suppressing the browser's native click.
     const columns = scrollLayout?.columns ?? 0
-    const rowCount = viewport.end - viewport.first
-    const slots = uniformHeight && !selectMode && focusedIndex < 0 && columns > 0
-      ? Math.max(32, rowCount, sweepRows) * columns : 0
-    const lastPinned = slots ? (Math.ceil(displayedTracks.length / columns) - 1) * columns : 0
+    const recycleRows = uniformHeight && !selectMode && columns > 0
+    const lastPinned = recycleRows ? (Math.ceil(displayedTracks.length / columns) - 1) * columns : 0
     const children = []
     let previousEnd = 0
     const addSpacer = (end: number) => {
@@ -1386,12 +1376,15 @@ export function PlaylistPanel({
       // boundary row. Otherwise the first drag remounts every card at once.
       const firstRow = Math.max(window.first, columns)
       const lastRow = Math.min(window.end, lastPinned)
-      if (slots && firstRow < lastRow && window.first <= viewport.visFirst * columns
+      if (recycleRows && firstRow < lastRow && window.first <= viewport.visFirst * columns
         && window.end > viewport.visFirst * columns) {
         for (let i = window.first; i < firstRow; i++) children.push(renderCard(displayedTracks[i], i))
         // Keep row nodes connected when direction changes. The visual and
         // reading order follow the source index, independently of slot order.
         const rows: React.ReactNode[] = []
+        // Reuse outgoing buttons even for jumps larger than the mounted band.
+        // Include any extra adjacent pinned rows merged into this window.
+        const slots = Math.max(lastRow - firstRow, (viewport.compactSlots ?? 32) * columns)
         for (let first = firstRow; first < lastRow; first += columns) {
           const row = []
           for (let i = first; i < first + columns; i++) row.push(renderCard(displayedTracks[i], i, i - first))
@@ -1409,7 +1402,7 @@ export function PlaylistPanel({
     }
     if (previousEnd < displayedTracks.length) addSpacer(displayedTracks.length)
     return children
-  }, [displayedTracks, renderCard, spacerHeight, windows, scrollLayout, uniformHeight, focusedIndex, viewport, sweepRows, selectMode])
+  }, [displayedTracks, renderCard, spacerHeight, windows, scrollLayout, uniformHeight, viewport, sweepRows, selectMode])
 
   const currentCollectionItem = useMemo(
     () => library?.currentScope ? library.items.find(item => item.scope === library.currentScope) : undefined,

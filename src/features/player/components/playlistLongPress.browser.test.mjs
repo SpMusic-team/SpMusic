@@ -20,6 +20,9 @@ const shared = readFileSync(new URL('./allSongs.browser.test.mjs', import.meta.u
 const literal = shared.match(/const fixture = (`[\s\S]*?`)\r?\nconst html/)
 assert(literal, 'reuse deterministic native fixture without running the other suite')
 const shellFixture = runInNewContext(literal[1], { dependency })
+  // Folder scans discard paths outside the selected root. Keep the shared
+  // song under a real fixture root so the gesture reaches its button.
+  .replaceAll('/audio/common/shared.flac', '/audio/a/shared.flac')
   .replace("if(command==='library_get_folders')return {folders:window.savedLibraryFolders??[]};", "if(command==='library_get_folders')return {revision:0,roots:(new URLSearchParams(location.search).get('sources')??'many').split(',').map(choice=>({path:'/audio/'+choice,selected:true,directoryRules:[]}))};")
   .replace("ReactDOM.createRoot(document.getElementById('root')).render(", "const root=ReactDOM.createRoot(document.getElementById('root'));window.unmountFixture=()=>root.unmount();root.render(")
 const service = (await (await fetch(origin + '/src/features/player/services/audioCommands.ts')).text())
@@ -166,7 +169,7 @@ try {
     })
   }
   await check('all songs: long press selects source-path key rather than track ID', 'songs', async context => {
-    const target = context.grid.locator('[data-song-key="/audio/common/shared.flac"]')
+    const target = context.grid.locator('[data-song-key="/audio/a/shared.flac"]')
     const point = await at(target); await context.page.mouse.move(point.x, point.y); await context.page.mouse.down(); await advance(context, 400)
     assert.equal(await target.getAttribute('aria-pressed'), 'true')
     assert.equal(await context.grid.locator('[aria-pressed="true"]').count(), 1)

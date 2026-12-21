@@ -56,23 +56,79 @@ mod windows {
         }
     }
 
-    const SIZE_SWITCH: &str = "--js-flags=--optimize-for-size";
+    const SIZE_SWITCH: &str = r#"--js-flags="--optimize-for-size --heap-growing-percent=10 --max-semi-space-size=1""#;
+    const TILE_SWITCHES: &str =
+        "--disable-gpu-rasterization --enable-zero-copy --num-raster-threads=2";
+
+    // Rasterize tiles separately from compositing. Disabling compositing itself
+    // causes persistent stalls when the full player and ambient artwork return.
+    fn tile_switches(args: &str) -> Option<&'static str> {
+        let host_configured = args.split_ascii_whitespace().any(|token| {
+            matches!(
+                token.trim_matches('"').split('=').next(),
+                Some(
+                    "--disable-gpu"
+                        | "--disable-gpu-compositing"
+                        | "--disable-software-rasterizer"
+                        | "--enable-gpu-rasterization"
+                        | "--disable-gpu-rasterization"
+                        | "--force-gpu-rasterization"
+                        | "--num-raster-threads"
+                        | "--enable-zero-copy"
+                        | "--disable-zero-copy"
+                )
+            )
+        });
+        (!host_configured).then_some(TILE_SWITCHES)
+    }
+
+    const SKIP_DX12_PROBE: &str = "--disable-gpu-process-for-dx12-info-collection";
+    const COMPACT_ALLOCATOR: &str =
+        "--disable-features=PartitionAllocLargeThreadCacheSize,PartitionAllocLargeEmptySlotSpanRing";
+
+    // Repeated viewport replacements leave large free spans and per-thread
+    // caches in the renderer. Use the smaller allocator defaults. Never
+    // replace feature lists supplied by an embedding host.
+    fn allocator_switch(args: &str) -> Option<&'static str> {
+        let configured = args.split_ascii_whitespace().any(|arg| {
+            matches!(
+                arg.trim_matches('"').split('=').next(),
+                Some("--enable-features" | "--disable-features")
+            )
+        });
+        (!configured).then_some(COMPACT_ALLOCATOR)
+    }
+
+    // Chromium can start a second GPU process for capability reporting after
+    // two minutes. The player uses the compositor but never requests that report.
+    fn gpu_probe_switch(args: &str) -> Option<&'static str> {
+        let configured = args.split_ascii_whitespace().any(|arg| {
+            matches!(
+                arg.trim_matches('"').split('=').next(),
+                Some(
+                    SKIP_DX12_PROBE
+                        | "--no-delay-for-dx12-vulkan-info-collection"
+                        | "--disable-gpu"
+                )
+            )
+        });
+        (!configured).then_some(SKIP_DX12_PROBE)
+    }
+
+    // Limit heap growth between collections during bursts of tile replacement.
+    // This sets a growth factor, not a hard cap. Keep host V8 flags intact.
+    fn size_switch(args: &str) -> Option<&'static str> {
+        let supplied = args
+            .split_ascii_whitespace()
+            .any(|arg| arg.trim_matches('"').split('=').next() == Some("--js-flags"));
+        (!supplied).then_some(SIZE_SWITCH)
+    }
 
     fn startup_switch(args: &str, low_memory: bool) -> (Option<&'static str>, bool) {
-        let tokens = args
+        let forced = args
             .split_ascii_whitespace()
-            .map(|arg| arg.trim_matches('"'));
-        if tokens.clone().any(|arg| arg == LOW_MEMORY_SWITCH) {
-            return (None, true);
-        }
-        if low_memory {
-            return (Some(LOW_MEMORY_SWITCH), false);
-        }
-        // Keep normal WebView device capabilities and respect host V8 tuning.
-        let supplied = tokens
-            .clone()
-            .any(|arg| arg == "--js-flags" || arg.starts_with("--js-flags="));
-        ((!supplied).then_some(SIZE_SWITCH), false)
+            .any(|arg| arg.trim_matches('"') == LOW_MEMORY_SWITCH);
+        ((low_memory && !forced).then_some(LOW_MEMORY_SWITCH), forced)
     }
 
     pub(crate) fn configure_startup() {
@@ -87,12 +143,22 @@ mod windows {
                     true
                 });
             let mut args = std::env::var_os(BROWSER_ARGUMENTS).unwrap_or_default();
-            let (extra, forced_by_host) = startup_switch(&args.to_string_lossy(), low_memory);
-            if let Some(extra) = extra {
+            let host = args.to_string_lossy();
+            let (extra, forced_by_host) = startup_switch(&host, low_memory);
+            let switches = [
+                extra,
+                size_switch(&host),
+                tile_switches(&host),
+                gpu_probe_switch(&host),
+                allocator_switch(&host),
+            ];
+            for extra in switches.into_iter().flatten() {
                 if !args.is_empty() {
                     args.push(" ");
                 }
                 args.push(extra);
+            }
+            if switches.iter().any(Option::is_some) {
                 std::env::set_var(BROWSER_ARGUMENTS, args);
             }
             StartupMode {
@@ -124,13 +190,80 @@ mod windows {
         use super::*;
 
         #[test]
+        fn tile_policy_preserves_compositing_and_host_settings() {
+            for args in ["", LOW_MEMORY_SWITCH, SIZE_SWITCH] {
+                let tiles = tile_switches(args).unwrap();
+                assert!(!tiles.contains("--disable-gpu-compositing"));
+                assert_eq!(tile_switches(tiles), None);
+            }
+            for arg in [
+                "--disable-zero-copy",
+                "--num-raster-threads=4",
+                "--enable-gpu-rasterization",
+                "--disable-gpu",
+                "--disable-gpu-compositing",
+                "--force-gpu-rasterization",
+            ] {
+                assert_eq!(tile_switches(&format!("--other \"{arg}\"")), None);
+            }
+        }
+
+        #[test]
+        fn allocator_policy_keeps_existing_feature_lists_intact() {
+            for args in [
+                "",
+                TILE_SWITCHES,
+                LOW_MEMORY_SWITCH,
+                "--remote-debugging-port=9891",
+            ] {
+                assert_eq!(allocator_switch(args), Some(COMPACT_ALLOCATOR));
+            }
+            for args in [
+                COMPACT_ALLOCATOR,
+                "--enable-features=PartitionAllocLargeThreadCacheSize",
+                "--disable-features=OtherFeature",
+                "--enable-features OtherFeature",
+                "--other \"--disable-features=OtherFeature\"",
+            ] {
+                assert_eq!(allocator_switch(args), None);
+            }
+        }
+
+        #[test]
+        fn skip_only_the_optional_gpu_probe_unless_host_configured_it() {
+            for args in ["", TILE_SWITCHES, SIZE_SWITCH, LOW_MEMORY_SWITCH] {
+                assert_eq!(gpu_probe_switch(args), Some(SKIP_DX12_PROBE));
+            }
+            for arg in [
+                SKIP_DX12_PROBE,
+                "--disable-gpu",
+                "--no-delay-for-dx12-vulkan-info-collection",
+            ] {
+                assert_eq!(gpu_probe_switch(&format!("--other \"{arg}\"")), None);
+            }
+        }
+
+        #[test]
         fn startup_preserves_device_mode_and_host_flags() {
             assert_eq!(startup_switch("", true), (Some(LOW_MEMORY_SWITCH), false));
-            assert_eq!(startup_switch("--other", false), (Some(SIZE_SWITCH), false));
+            assert_eq!(startup_switch("--other", false), (None, false));
             assert_eq!(startup_switch(LOW_MEMORY_SWITCH, false), (None, true));
             assert_eq!(startup_switch(LOW_MEMORY_SWITCH, true), (None, true));
             assert_eq!(startup_switch("--js-flags=existing", false), (None, false));
-            assert_eq!(startup_switch(SIZE_SWITCH, false), (None, false));
+            assert_eq!(
+                startup_switch(SIZE_SWITCH, true),
+                (Some(LOW_MEMORY_SWITCH), false)
+            );
+            assert_eq!(size_switch(LOW_MEMORY_SWITCH), Some(SIZE_SWITCH));
+            assert_eq!(size_switch(""), Some(SIZE_SWITCH));
+            for host in [
+                SIZE_SWITCH,
+                "--js-flags=existing",
+                "--js-flags value",
+                "--other \"--js-flags=existing\"",
+            ] {
+                assert_eq!(size_switch(host), None);
+            }
         }
 
         #[test]

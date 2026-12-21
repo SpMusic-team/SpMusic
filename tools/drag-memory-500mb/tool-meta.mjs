@@ -4,6 +4,13 @@ import { join, relative } from 'node:path'
 
 export const TOOL_VERSION = 'round2-v2'
 
+export function burstTargets(lap, shift = false) {
+  const targets = [7, 56, 14, 63, 21, 70, 28, 77, 35, 84, 42, 91, 49, 98]
+  if (!shift) return targets
+  if (!Number.isInteger(lap) || lap < 0 || lap >= 20) throw RangeError('Shifted lap must be in 0..19')
+  return targets.map(base => base - lap / 3)
+}
+
 export function sha256Buffer(buf) {
   return createHash('sha256').update(buf).digest('hex')
 }

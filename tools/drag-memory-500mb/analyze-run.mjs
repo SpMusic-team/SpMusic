@@ -64,6 +64,62 @@ function summarizeFrames(intervals, refreshHz) {
   }
 }
 
+// Keep invalid grabs out of latency results. An unchanged, already painted
+// screen can otherwise appear to be a successful single-digit-ms landing.
+export function summarizeR6(drive, valid, peakBytes, intervals, refreshHz) {
+  if (!valid || !['R6', 'R6-browse'].includes(drive.trajectory)) return null
+  const grabs = drive.gestures.filter(g => g.phase === 'burst')
+  const first = grabs.slice(0, 14)
+  const elapsed = first.map(g => g.covers?.elapsed)
+  if (first.length !== 14 || elapsed.some(ms => !Number.isFinite(ms) || ms < 0)) return null
+  const starts = grabs.map(g => [g.tGrab, Math.min(g.tGrab + 100, g.tRelease)])
+  const validStart = ([start, end]) => Number.isFinite(start) && end > start
+  const frames = windows => summarizeFrames(intervals.filter(f => overlapsAny(f.start, f.end, windows)), refreshHz)
+  return {
+    firstLapMedianMs: median(elapsed),
+    firstLapMaxMs: Math.max(...elapsed),
+    firstLapWithin500ms: elapsed.filter(ms => ms <= 500).length,
+    firstLapUnderOneSecond: elapsed.filter(ms => ms < 1000).length,
+    peakWithin300MB: peakBytes <= 300 * MB,
+    firstGrab100ms: frames(starts.slice(0, 1).filter(validStart)),
+    allGrabs100ms: frames(starts.filter(validStart)),
+  }
+}
+
+// Use non-overlapping lap windows. Exclude the idle tail from these
+// diagnostics, but keep it in the full-run peak used for acceptance.
+function burstLapMemory(gestures, ticks, byTickRoles) {
+  const grabs = gestures.filter(g => g.phase === 'burst')
+  const laps = []
+  for (let i = 0; i < grabs.length; i += 14) {
+    const last = grabs[i + 13]
+    if (!last) break
+    const start = parseUtc(grabs[i].grabUtc)
+    const end = grabs[i + 14] ? parseUtc(grabs[i + 14].grabUtc)
+      : parseUtc(last.releaseUtc) + last.covers?.elapsed
+    const samples = ticks.filter(t => t.utcMs >= start && t.utcMs < end)
+    if (!samples.length) continue
+    const peak = samples.reduce((a, b) => a.groupPwsBytes >= b.groupPwsBytes ? a : b)
+    const roles = samples.map(t => byTickRoles.get(t.tickIndex))
+    const roleMedian = (role, metric) => {
+      const bytes = roles.map(r => r?.[metric][role])
+      return bytes.every(n => Number.isFinite(n) && n > 0) ? median(bytes) : null
+    }
+    laps.push({
+      lap: grabs[i].lap, samples: samples.length, groupPeakBytes: peak.groupPwsBytes,
+      // Attribute the group high-water mark to concurrent samples. Independent
+      // process maxima can occur at different points in the same lap.
+      peakTickIndex: peak.tickIndex,
+      peakRolesBytes: byTickRoles.get(peak.tickIndex)?.pws ?? null,
+      rendererPwsMedianBytes: roleMedian('renderer', 'pws'),
+      rendererPrivateMedianBytes: roleMedian('renderer', 'pb'),
+      gpuPwsMedianBytes: roleMedian('gpu', 'pws'),
+      gpuPrivateMedianBytes: roleMedian('gpu', 'pb'),
+    })
+  }
+  return laps
+}
+
 function summarizeMovingCovers(samples) {
   if (!samples?.length) return null
   const sum = key => samples.reduce((n, sample) => n + sample[key], 0)
@@ -106,6 +162,8 @@ export function analyzeRunDir(runDir, options = {}) {
   })
 
   const byTickRoles = new Map()
+  const appName = launch.exe?.split(/[\\/]/).at(-1)?.replace(/\.exe$/i, '').toLowerCase()
+  const foreignPids = new Set()
   let criticalZeroValueCount = 0
   let helperZeroValueCount = 0
   let totalRoleRows = 0
@@ -116,6 +174,8 @@ export function analyzeRunDir(runDir, options = {}) {
     totalRoleRows += 1
     const pid = parts[2]
     const role = parts[4]
+    const expected = role === 'app' ? appName : 'msedgewebview2'
+    if (expected && parts[3].replace(/\.exe$/i, '').toLowerCase() !== expected) foreignPids.add(pid)
     const pwsN = Number(parts[5])
     const pbN = Number(parts[7])
     const t = Number(parts[10])
@@ -174,6 +234,7 @@ export function analyzeRunDir(runDir, options = {}) {
     ? ticks.filter((t) => t.utcMs >= preDragStartUtc && t.utcMs <= preDragEndUtc)
     : []
   const preDragMedianBytes = preDragTicks.length ? median(preDragTicks.map((t) => t.groupPwsBytes)) : null
+  const preDragLast = preDragTicks.at(-1)
 
   const postAtSec = (sec) => {
     if (!Number.isFinite(lastReleaseUtc)) return null
@@ -333,6 +394,7 @@ export function analyzeRunDir(runDir, options = {}) {
   const groupZeroTickCount = ticks.filter((t) => !Number.isFinite(t.groupPwsBytes) || t.groupPwsBytes <= 0).length
   const zeroValueCount = criticalZeroValueCount + groupZeroTickCount
   const samplerOk = Boolean(
+    foreignPids.size === 0 &&
     ticks.length > 0 &&
     totalRoleRows > 0 &&
     allPostPressTicks.length > 0 &&
@@ -342,6 +404,7 @@ export function analyzeRunDir(runDir, options = {}) {
     groupZeroTickCount === 0,
   )
   if (!samplerOk) {
+    if (foreignPids.size) invalidReasons.push(`foreign_process_count: ${foreignPids.size}`)
     invalidReasons.push(`sampler_invalid: ticks=${ticks.length}, postPressTicks=${allPostPressTicks.length}, maxIntervalMs=${maxActiveIntervalMs}, criticalZeros=${criticalZeroValueCount}, groupZeros=${groupZeroTickCount}, helperZeros=${helperZeroValueCount}`)
   }
 
@@ -474,6 +537,15 @@ export function analyzeRunDir(runDir, options = {}) {
     const burst = drive.trajectory !== 'R1'
     endpointsOk = formalMoves.length > 0 && badMoves.length === 0 &&
       (!burst || (formalMoves.length === drive.laps * 14 && formalMoves.every(g => g.phase === 'burst')))
+    if (drive.shiftTargets) {
+      for (const field of ['targetTop', 'scrollTop']) {
+        const positions = new Set(formalMoves.map(g => g[field]).filter(Number.isFinite))
+        if (positions.size !== formalMoves.length) {
+          endpointsOk = false
+          invalidReasons.push(`shifted_${field}_distinct: ${positions.size}/${formalMoves.length}`)
+        }
+      }
+    }
     if (drive.trajectory.startsWith('R6')) {
       const incomplete = formalMoves.filter(g => !g.covers?.ready || !g.covers.total || g.covers.missing ||
         g.covers.shown + g.covers.empty !== g.covers.total)
@@ -551,6 +623,8 @@ export function analyzeRunDir(runDir, options = {}) {
       : null
   )
 
+  const r6 = summarizeR6(drive, overallValid, peakTick.groupPwsBytes, frameIntervals, refreshHz)
+  if (r6) r6.lapMemory = burstLapMemory(gestures, ticks, byTickRoles)
   const summary = {
     runDir: dir,
     runIdentityKey: computedIdentityKey,
@@ -605,6 +679,8 @@ export function analyzeRunDir(runDir, options = {}) {
       coldStartMB: coldStartTick ? Number((coldStartTick.groupPwsBytes / MB).toFixed(2)) : null,
       playlistOpenedMB: openedTick ? Number((openedTick.groupPwsBytes / MB).toFixed(2)) : null,
       preDragMedianMB: preDragMedianBytes != null ? Number((preDragMedianBytes / MB).toFixed(2)) : null,
+      preDragLastTickIndex: preDragLast?.tickIndex ?? null,
+      preDragLastRolesBytes: byTickRoles.get(preDragLast?.tickIndex)?.pws ?? null,
       activeDeltaMB: preDragMedianBytes != null ? Number(((peakTick.groupPwsBytes - preDragMedianBytes) / MB).toFixed(2)) : null,
       postRelease2s: postAtSec(2),
       postRelease15s: postAtSec(15),
@@ -625,6 +701,7 @@ export function analyzeRunDir(runDir, options = {}) {
       worst10Frames,
     },
     r2Calibration: drive.r2Calibration || null,
+    r6,
     movingCovers: summarizeMovingCovers(drive.movingCovers),
     r2Endpoints,
     r1LapSummary,

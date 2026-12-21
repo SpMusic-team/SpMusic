@@ -18,11 +18,21 @@ param(
   [int]$RepeatIndex = 1,
   [string]$RunIdentityKey = '',
   [switch]$ChromeTrace,
+  [switch]$ShiftTargets,
+  [switch]$SampleCpu,
   [switch]$MemoryInfra,
   [switch]$LeaveList,
+  [switch]$PlayerFramesOnly,
   [switch]$KeepIsoRoot
 )
 $ErrorActionPreference = 'Stop'
+if ($ShiftTargets -and ($Trajectory -notin 'R6','R6-browse' -or $Laps -lt 1 -or $Laps -gt 20 -or $PlayerFramesOnly)) {
+  throw 'ShiftTargets requires 1..20 R6 or R6-browse laps'
+}
+if ($ShiftTargets) { $ToolVersion += '-shift' }
+if ($SampleCpu) { $ToolVersion += '-cpu' }
+if ($MemoryInfra) { $ToolVersion += '-memory-infra' }
+if ($PlayerFramesOnly -and $Trajectory -ne 'R6') { throw 'PlayerFramesOnly requires R6 playback' }
 . (Join-Path $PSScriptRoot 'process-guard.ps1')
 
 $OutDir = [System.IO.Path]::GetFullPath($OutDir)
@@ -61,6 +71,7 @@ try {
     '-DurationSeconds', '900',
     '-StopFile', $stopFile
   )
+  if ($SampleCpu) { $samplerArgs += '-SampleCpu' }
   if ($seedPidList.Count -gt 0) {
     $samplerArgs += '-SeedPids'
     $samplerArgs += ($seedPidList -join ',')
@@ -89,8 +100,10 @@ try {
     '--run-identity-key', $RunIdentityKey
   )
   if ($ChromeTrace) { $driveArgs += '--chrome-trace' }
+  if ($ShiftTargets) { $driveArgs += '--shift-targets' }
   if ($MemoryInfra) { $driveArgs += '--memory-infra' }
   if ($LeaveList) { $driveArgs += '--leave-list' }
+  if ($PlayerFramesOnly) { $driveArgs += '--player-frames-only' }
 
   & node @driveArgs
   $driveExit = $LASTEXITCODE
@@ -102,7 +115,8 @@ try {
     if (-not $samplerProc.HasExited) { try { $samplerProc.Kill() } catch { } }
   }
   if ($launch) {
-    $spawned = [datetime]::Parse($launch.spawnedAtUtc).ToUniversalTime()
+    # ConvertFrom-Json can already return a UTC DateTime in PowerShell 7.
+    $spawned = ([datetime]$launch.spawnedAtUtc).ToUniversalTime()
     $disp = Stop-OwnedProcess -ProcessId $launch.rootPid -ExpectedPathPrefix (Split-Path -Parent $launch.exe) -ExpectedStartUtc $spawned
     Write-Host "      stopped owned pid=$($launch.rootPid): $disp"
     if (-not $KeepIsoRoot -and $launch.isoRoot -and (Test-Path -LiteralPath $launch.isoRoot)) {
@@ -112,6 +126,7 @@ try {
   }
 }
 
+if ($PlayerFramesOnly) { exit $driveExit }
 Write-Host "[4/4] Analyzing run ..."
 & node (Join-Path $PSScriptRoot 'analyze-run.mjs') --dir $OutDir
 $analyzeExit = $LASTEXITCODE

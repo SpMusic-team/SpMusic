@@ -1,12 +1,79 @@
 import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { analyzeRunDir } from './analyze-run.mjs'
-import { computeRunIdentityKey, TOOL_VERSION } from './tool-meta.mjs'
+import { analyzeRunDir, summarizeR6 } from './analyze-run.mjs'
+import { burstTargets, computeRunIdentityKey, TOOL_VERSION } from './tool-meta.mjs'
+
+test('shifted R6 keeps the first lap and visits 280 distinct positions', () => {
+  const fixed = [7, 56, 14, 63, 21, 70, 28, 77, 35, 84, 42, 91, 49, 98]
+  assert.deepEqual(burstTargets(19), fixed)
+  assert.deepEqual(burstTargets(0, true), fixed)
+  assert.deepEqual(burstTargets(3, true), fixed.map(position => position - 1))
+  const positions = Array.from({ length: 20 }, (_, lap) => burstTargets(lap, true)).flat()
+  assert.equal(new Set(positions).size, 280)
+  assert(positions.every(position => position > 0 && position < 100))
+  assert.throws(() => burstTargets(20, true), RangeError)
+})
 
 const tempRoots = []
+test('CPU peaks separate opening and drag, and reject incomplete process groups', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'drag-cpu-'))
+  tempRoots.push(dir)
+  const ticks = Array.from({ length: 25 }, (_, i) => i * 250)
+  const rows = ticks.flatMap((ms, i) => [
+    [ms, ms, 11, 'spmusic_bench', 'app', Math.min(ms, 2000), i],
+    [ms, ms, 12, 'msedgewebview2', 'renderer', Math.max(0, ms - 4000) * 2, i],
+  ])
+  const csv = data => ['monoMs,utcMs,pid,name,role,cpuMs,tickIndex', ...data].join('\n')
+  writeFileSync(join(dir, 'memory.csv'), csv(rows))
+  writeFileSync(join(dir, 'drive.json'), JSON.stringify({
+    clockSyncStart: { hostUtcMs: 0, pageMs: 0 }, firstScreen: { tPageStart: 1500 },
+    gestures: [{ tPageStart: 3500, lap: 0 }, { tPageStart: 4250, tPageEnd: 5500, lap: 1 }],
+  }))
+  const run = data => {
+    writeFileSync(join(dir, 'cpu.csv'), csv(data))
+    return spawnSync(process.execPath, [fileURLToPath(new URL('./summarize-cpu.mjs', import.meta.url)), dir], { encoding: 'utf8' })
+  }
+  const result = run(rows)
+  assert.equal(result.status, 0, result.stderr)
+  const { clickFirstSecond, all, later, revisitOnly, threads } = JSON.parse(result.stdout)
+  assert.equal(clickFirstSecond.tot, +(100 / threads).toFixed(2))
+  assert.equal(all.tot, +(200 / threads).toFixed(2))
+  assert.equal(later.renderer, all.tot)
+  assert.equal(revisitOnly.renderer, all.tot)
+  assert(revisitOnly.utcMs >= 5250)
+  const crossing = rows.map(row => row[2] === 11
+    ? [...row.slice(0, 5), Math.min(row[1], 4250) * 4, row[6]] : row)
+  const peaks = JSON.parse(run(crossing).stdout)
+  assert(peaks.later.tot > peaks.revisitOnly.tot)
+  assert.equal(peaks.revisitOnly.app, 0)
+  assert.equal(JSON.parse(run(rows.slice(8)).stdout).clickFirstSecond, null)
+  assert.match(run(rows.filter(row => row[1] !== 4500 || row[2] !== 12)).stderr, /PID mismatch/)
+})
+
+test('R6 separates first lap, grab stalls and unrounded group memory from invalid samples', () => {
+  const drive = { trajectory: 'R6', gestures: Array.from({ length: 28 }, (_, i) => ({
+    phase: 'burst', tGrab: 100 + 500 * i, tRelease: 400 + 500 * i,
+    covers: { elapsed: i === 13 ? 1000 : i < 2 ? 500 + i : i < 14 ? 600 : 80 },
+  })) }
+  const frames = [{ start: 95, end: 151, dt: 56 }, { start: 220, end: 300, dt: 80 }, { start: 620, end: 650, dt: 30 }]
+  const result = summarizeR6(drive, true, 300000001, frames, 320)
+  assert.equal(result.firstLapMedianMs, 600)
+  assert.equal(result.firstLapMaxMs, 1000)
+  assert.equal(result.firstLapUnderOneSecond, 13)
+  assert.equal(result.firstLapWithin500ms, 1)
+  assert.equal(result.firstGrab100ms.maxMs, 56)
+  assert.equal(result.allGrabs100ms.count, 2)
+  assert.equal(result.peakWithin300MB, false)
+  assert.equal(summarizeR6(drive, true, 300000000, frames, 320).peakWithin300MB, true)
+  assert.equal(summarizeR6(drive, false, 1, frames, 320), null)
+  delete drive.gestures[0].covers.elapsed
+  assert.equal(summarizeR6(drive, true, 1, frames, 320), null)
+})
 after(() => {
   for (const r of tempRoots) rmSync(r, { recursive: true, force: true })
 })
@@ -67,7 +134,8 @@ function makeFixture(overrides = {}) {
       const [roleName, basePws, basePb] = roles[r]
       const pwsVal = (overrides.zeroRoleTick === tickIdx && r === 0) || (overrides.extraHelperZeroTick === tickIdx && roleName === 'utility') ? 0 : basePws
       const pbVal = basePb ?? (basePws + 5000)
-      memRows.push([curUtc - t0Utc, curUtc, 1000 + r, 'proc.exe', roleName, pwsVal, pwsVal + 1000, pbVal, dt, 3, tickIdx].join(','))
+      const processName = roleName === 'app' ? 'spmusic_bench' : overrides.childName ?? 'msedgewebview2'
+      memRows.push([curUtc - t0Utc, curUtc, 1000 + r, processName, roleName, pwsVal, pwsVal + 1000, pbVal, dt, 3, tickIdx].join(','))
     }
     tickIdx += 1
   }
@@ -280,6 +348,39 @@ test('previews improve motion coverage without being counted as full covers', ()
   assert.equal(results.blankSamples, 1)
   assert.equal(results.emptySamples, 2)
   assert.equal(results.missing, 2)
+})
+
+test('unrelated Chromium children invalidate the group even with matching roles', () => {
+  const { valid } = analyzeRunDir(makeFixture({ childName: 'other-app' }), { writeSummary: false })
+  assert.equal(valid.samplerOk, false)
+  assert(valid.invalidReasons.some(reason => reason.startsWith('foreign_process_count:')))
+})
+
+test('R6 lap memory sums renderer PIDs per tick and excludes idle samples', () => {
+  const utc = ms => new Date(Date.parse('2026-12-11T06:00:00.000Z') + ms).toISOString()
+  const gestures = Array.from({ length: 28 }, (_, i) => {
+    const start = 15000 + i * 450
+    return {
+      phase: 'burst', lap: Math.floor(i / 14), errorRows: 0, tPageStart: start, tPageEnd: start + 150,
+      grabUtc: utc(start), releaseUtc: utc(start + 150), tGrab: start, tRelease: start + 150,
+      covers: { total: 1, shown: 1, empty: 0, missing: 0, ready: true, elapsed: 200 },
+    }
+  })
+  const dir = makeFixture({
+    trajectory: 'R6', drivePatch: { gestures, laps: 2 },
+    roles: [['app', 100], ['browser', 100], ['renderer', 200, 300], ['renderer', 100, 150], ['gpu', 50, 80]],
+  })
+  const { r6, memoryMB } = analyzeRunDir(dir, { writeSummary: false })
+  assert.equal(memoryMB.preDragLastRolesBytes.renderer, 300)
+  assert.equal(memoryMB.preDragLastRolesBytes.gpu, 50)
+  assert.ok(memoryMB.preDragLastTickIndex < r6.lapMemory[0].peakTickIndex)
+  assert.equal(r6.lapMemory[0].peakRolesBytes.renderer, 300)
+  assert.equal(r6.lapMemory[0].peakRolesBytes.gpu, 50)
+  assert.deepEqual(r6.lapMemory.map(l => [l.lap, l.samples]), [[0, 126], [1, 124]])
+  assert.equal(r6.lapMemory[0].rendererPwsMedianBytes, 300)
+  assert.equal(r6.lapMemory[0].rendererPrivateMedianBytes, 450)
+  assert.equal(r6.lapMemory[1].gpuPrivateMedianBytes, 80)
+  assert.equal(r6.lapMemory[1].groupPeakBytes, 550)
 })
 
 test('R6 requires every landing to finish and distinguishes browsing from playback', () => {

@@ -6,6 +6,7 @@ import assert from 'node:assert/strict'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
+import { burstTargets } from './tool-meta.mjs'
 
 const args = process.argv.slice(2)
 const arg = (name, fallback) => {
@@ -25,6 +26,7 @@ const toolVersion = arg('tool-version', 'round2-v2')
 const repeatIndex = Number(arg('repeat-index', 1))
 const runIdentityKey = arg('run-identity-key', null)
 const traceChrome = args.includes('--chrome-trace')
+const shiftTargets = args.includes('--shift-targets')
 const memoryInfra = args.includes('--memory-infra') && !traceChrome
 const skipPrewarmCheck = args.includes('--skip-leave-list') ? false : args.includes('--leave-list')
 
@@ -110,6 +112,7 @@ const runRecord = {
   preDragMs,
   postIdleMs,
   laps: r1Laps,
+  shiftTargets,
   warmup: r1Warmup,
   startedAtUtc: new Date().toISOString(),
   startedPerfMs: null,
@@ -135,7 +138,7 @@ const runRecord = {
   errors: [],
 }
 
-try {
+scenario: try {
   // 1. Verify WebView2 memory mode via Tauri IPC
   const modeInfo = await cdp.evaluate(`window.__TAURI_INTERNALS__.invoke('get_webview_memory_mode')`)
   runRecord.webviewMemoryMode = modeInfo
@@ -184,7 +187,7 @@ try {
       if (target) {
         if (${process.env.SPMUSIC_FIRST_SCREEN === '1'}) {
           const start = performance.now()
-          const stats = window.__firstScreen = { samples: [], frames: [] }
+          const stats = window.__firstScreen = { tPageStart: start, samples: [], frames: [] }
           const frame = () => {
             if (stats.done) return
             stats.frames.push(Math.round(performance.now() - start))
@@ -347,17 +350,94 @@ try {
     assert.equal(stateConfirm.currentTrackId, stateBefore.currentTrackId, 'track changed unexpectedly during startup check')
     assert(stateConfirm.positionMs > stateBefore.positionMs, `playback position did not advance: ${stateBefore.positionMs} -> ${stateConfirm.positionMs}`)
     runRecord.playbackBefore = { t0: stateBefore, t1: stateConfirm }
+    // Separate run: entering the player changes both the rendered surface and
+    // process memory, so these samples must never count towards an R6 result.
+    if (args.includes('--player-frames-only')) {
+      const traceEvents = []
+      let traceDone
+      if (traceChrome) {
+        cdp.on('Tracing.dataCollected', p => traceEvents.push(...p.value))
+        traceDone = new Promise(resolve => cdp.on('Tracing.tracingComplete', resolve))
+        await cdp.send('Tracing.start', {
+          categories: 'devtools.timeline,blink.user_timing,v8.gc',
+          transferMode: 'ReportEvents',
+        })
+      }
+      const frames = await cdp.evaluate(`new Promise(resolve => {
+        const start = performance.now()
+        let previous = start
+        const samples = []
+        document.querySelector('.playlist-playback-track-button').click()
+        function tick() {
+          const now = performance.now()
+          samples.push({ start: previous - start, ms: now - previous })
+          previous = now
+          if (now - start < 7000) requestAnimationFrame(tick)
+          else resolve({ samples, closed: !document.querySelector('.playlist-panel') })
+        }
+        requestAnimationFrame(tick)
+      })`)
+      if (traceChrome) {
+        await cdp.send('Tracing.end')
+        await Promise.race([traceDone, delay(15000, null, { ref: false }).then(() => { throw Error('Player trace timeout') })])
+        writeFileSync(join(outDir, 'chrome-trace.json'), JSON.stringify({ traceEvents }))
+      }
+      assert(frames.closed, 'Playlist did not close')
+      const after = await cdp.evaluate(`window.__TAURI_INTERNALS__.invoke('audio_get_state')`)
+      assert.equal(after.phase, 'playing')
+      assert.equal(after.currentTrackId, stateConfirm.currentTrackId)
+      assert(after.positionMs > stateConfirm.positionMs)
+      const stats = samples => {
+        const sorted = samples.map(s => s.ms).sort((a, b) => a - b)
+        return { count: sorted.length, p95: sorted[Math.ceil(sorted.length * .95) - 1],
+          max: sorted.at(-1), over50: sorted.filter(ms => ms > 50).length }
+      }
+      const transition = stats(frames.samples.filter(s => s.start < 1200))
+      const player = stats(frames.samples.filter(s => s.start >= 1200))
+      writeFileSync(join(outDir, 'player-frames.json'), JSON.stringify({ transition, player, ...frames }))
+      console.log('PLAYER_FRAMES', JSON.stringify({ transition, player }))
+      assert(player.count > 0 && player.p95 < 50, 'Severe sustained player stalls')
+      break scenario
+    }
   }
 
   const jsHeap = async () => cdp.evaluate(`performance.memory ? { usedMB: Number((performance.memory.usedJSHeapSize/1e6).toFixed(2)), totalMB: Number((performance.memory.totalJSHeapSize/1e6).toFixed(2)) } : null`)
 
   const memInfraChunks = []
-  let memInfraCompletePromise = null
   if (memoryInfra) {
     runRecord.memoryDumps = []
     await cdp.send('Performance.enable')
+    await cdp.evaluate(`(() => {
+      const churn = window.__playlistChurn = { buttons: 0, images: 0, disconnectedButtons: 0, pendingImagesDetached: 0 }
+      // Only in an isolated MemoryInfra run. The preloader transfers abandoned
+      // images to an inactive document before clearing src. Exclude completed
+      // pool overflow, which follows the same path without cancelling a load.
+      const adopt = Document.prototype.adoptNode
+      Document.prototype.adoptNode = function (node) {
+        if (!this.defaultView && node instanceof HTMLImageElement && !node.isConnected
+          && !node.complete && node.hasAttribute('src')) churn.pendingImagesDetached++
+        return adopt.call(this, node)
+      }
+      const observer = new MutationObserver(records => {
+        for (const record of records) for (const node of record.removedNodes) {
+          if (!(node instanceof Element)) continue
+          const buttons = Number(node.matches('.playlist-card')) + node.querySelectorAll('.playlist-card').length
+          churn.buttons += buttons
+          if (!node.isConnected) churn.disconnectedButtons += buttons
+          churn.images += Number(node.matches('.playlist-card-cover-image')) + node.querySelectorAll('.playlist-card-cover-image').length
+        }
+      })
+      observer.observe(document.querySelector('.playlist-grid'), { subtree: true, childList: true })
+    })()`)
     cdp.on('Tracing.dataCollected', (p) => { if (p?.value) memInfraChunks.push(...p.value) })
-    memInfraCompletePromise = new Promise((res) => {
+  }
+
+  async function captureMemoryDump(label) {
+    if (!memoryInfra) return
+    // Drain each dump separately. A single session can exhaust Chromium's
+    // trace buffer before lap 18 even when requestMemoryDump returns success.
+    const traceStart = memInfraChunks.length
+    const complete = new Promise((res) => {
       cdp.on('Tracing.tracingComplete', () => res(true))
     })
     await cdp.send('Tracing.start', {
@@ -368,14 +448,11 @@ try {
         memoryDumpConfig: { triggers: [] },
       },
     })
-  }
-
-  async function captureMemoryDump(label) {
-    if (!memoryInfra) return
-    const [{ metrics }, dom, heap] = await Promise.all([
+    const [{ metrics }, dom, heap, removed] = await Promise.all([
       cdp.send('Performance.getMetrics'),
       cdp.evaluate(`window.__drag500Probe.getDomImageSummary()`),
       jsHeap(),
+      cdp.evaluate('window.__playlistChurn'),
     ])
     const pickMetrics = {}
     for (const m of metrics || []) {
@@ -389,12 +466,25 @@ try {
     } catch {
       dumpRes = await cdp.send('Tracing.requestMemoryDump', { deterministic: false, levelOfDetail: 'light' })
     }
+    const utc = new Date().toISOString()
+    await cdp.send('Tracing.end')
+    let timer
+    try {
+      await Promise.race([complete, new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('Incomplete memory trace: ' + label)), 15000)
+      })])
+    } finally {
+      clearTimeout(timer)
+    }
     runRecord.memoryDumps.push({
       label,
+      traceStart,
+      traceEnd: memInfraChunks.length,
       dumpGuid: dumpRes?.dumpGuid || null,
       success: dumpRes?.success ?? null,
-      utc: new Date().toISOString(),
+      utc,
       perfMetrics: pickMetrics,
+      removed,
       dom,
       jsHeap: heap,
     })
@@ -570,8 +660,8 @@ try {
   const waitForCovers = trajectory === 'R6' || trajectory === 'R6-browse'
   if (trajectory === 'R5' || browsingOnly || waitForCovers) {
     // Fourteen distant landings. The next grab includes 40 ms of hover.
-    const targets = [7, 56, 14, 63, 21, 70, 28, 77, 35, 84, 42, 91, 49, 98]
     for (let lap = 0; lap < r1Laps; lap++) {
+      const targets = burstTargets(lap, shiftTargets)
       for (const target of targets) {
         const move = await moveToFraction(target / 100, 12, 12, true, `burst-${lap}-${target}`, { phase: 'burst', lap })
         if (waitForCovers) {
@@ -590,6 +680,9 @@ try {
               break
             }
             await delay(40)
+          }
+          if (memoryInfra && target === targets.at(-1) && [1, 2, 3, 4, 12, 18, 20].includes(lap + 1)) {
+            await captureMemoryDump('lap-' + (lap + 1))
           }
           continue
         }
@@ -1018,13 +1111,36 @@ try {
   }
 
   if (memoryInfra) {
-    await cdp.send('Tracing.end')
-    await Promise.race([memInfraCompletePromise, sleep(15000)])
-    await sleep(300)
     const memInfraPath = join(outDir, 'memory-infra.json')
     writeFileSync(memInfraPath, JSON.stringify({ traceEvents: memInfraChunks }))
     runRecord.memoryInfraFile = memInfraPath
     runRecord.marks.memoryInfraEventsCount = memInfraChunks.length
+    // queryObjects can trigger GC. Only inspect survivors after all timing
+    // checkpoints, never in a light run. Return counts, not DOM references.
+    const objectGroup = 'post-drag-nodes'
+    try {
+      const { result } = await cdp.send('Runtime.evaluate', { expression: 'Node.prototype', objectGroup })
+      const { objects } = await cdp.send('Runtime.queryObjects', { prototypeObjectId: result.objectId, objectGroup })
+      const counts = await cdp.send('Runtime.callFunctionOn', {
+        objectId: objects.objectId, returnByValue: true,
+        functionDeclaration: `function () {
+          const detached = {}
+          for (const node of this) {
+            // Prototype objects can inherit Node without a native wrapper.
+            try { if (node.isConnected) continue } catch { continue }
+            const key = node.nodeName + (node instanceof HTMLImageElement
+              ? (node.ownerDocument === document ? ':main' : ':other') + (node.hasAttribute('src') ? ':src' : ':empty')
+                + (node.classList.contains('playlist-card-cover-image') ? ':card' : ':unclassified') : '')
+            detached[key] = (detached[key] || 0) + 1
+          }
+          return detached
+        }`,
+      })
+      if (counts.exceptionDetails) throw Error(counts.exceptionDetails.text)
+      runRecord.detachedNodes = counts.result.value
+    } finally {
+      await cdp.send('Runtime.releaseObjectGroup', { objectGroup })
+    }
   }
 
   runRecord.clockSyncEnd = await syncClock()

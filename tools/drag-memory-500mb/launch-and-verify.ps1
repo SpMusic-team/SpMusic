@@ -119,12 +119,14 @@ foreach ($p in $allProcs) { $byId[[int]$p.ProcessId] = $p }
 $wvChildren = @()
 foreach ($p in $allProcs) {
   if ($p.Name -ne 'msedgewebview2.exe') { continue }
+  if ($p.CreationDate -lt $byId[$rootPid].CreationDate) { continue }
   $cur = $p
   $owned = $false
   for ($d = 0; $d -lt 16; $d++) {
     $ppid = [int]$cur.ParentId
     if ($ppid -eq $rootPid) { $owned = $true; break }
     if ($ppid -eq [int]$cur.ProcessId -or -not $byId.ContainsKey($ppid)) { break }
+    if ($byId[$ppid].CreationDate -gt $cur.CreationDate) { break }
     $cur = $byId[$ppid]
   }
   if (-not $owned -and $p.CommandLine -and $p.CommandLine.IndexOf($webviewDir, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {

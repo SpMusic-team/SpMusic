@@ -9,6 +9,7 @@ param(
   [ValidateRange(10, 60000)][int]$IntervalMs = 50,
   [ValidateRange(1, 86400)][int]$DurationSeconds = 600,
   [string]$StopFile,
+  [switch]$SampleCpu,
   [string]$SeedPids = ''
 )
 $ErrorActionPreference = 'Stop'
@@ -55,7 +56,21 @@ public static class Drag500Memory
     [DllImport("psapi.dll", SetLastError = true)]
     private static extern bool GetProcessMemoryInfo(SafeProcessHandle process, ref MemoryCounters counters, uint size);
 
-    public static ProcessEntry[] Snapshot()
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool GetProcessTimes(SafeProcessHandle process, out long creation, out long exit, out long kernel, out long user);
+
+    public static double CpuMs(int id)
+    {
+        long creation, exit, kernel, user;
+        using (var process = OpenProcess(0x1000, false, id))
+        {
+            if (process.IsInvalid || !GetProcessTimes(process, out creation, out exit, out kernel, out user))
+                throw new Win32Exception();
+            return (kernel + user) / 10000.0;
+        }
+    }
+
+    public static ProcessEntry[] Snapshot(int rootPid)
     {
         const uint SnapshotProcesses = 0x00000002;
         const int NoMoreFiles = 18;
@@ -65,7 +80,12 @@ public static class Drag500Memory
             if (snapshot.IsInvalid) throw new Win32Exception();
             var entry = new ProcessEntry { Size = (uint)Marshal.SizeOf(typeof(ProcessEntry)) };
             if (!Process32First(snapshot, ref entry)) throw new Win32Exception();
-            do { entries.Add(entry); } while (Process32Next(snapshot, ref entry));
+            // Filter before marshalling into PowerShell. The old loop boxed
+            // every unrelated desktop process on every 50 ms tick.
+            do {
+                if (entry.Id == rootPid || string.Equals(entry.Name, "msedgewebview2.exe", StringComparison.OrdinalIgnoreCase))
+                    entries.Add(entry);
+            } while (Process32Next(snapshot, ref entry));
             var error = Marshal.GetLastWin32Error();
             if (error != NoMoreFiles) throw new Win32Exception(error);
         }
@@ -105,8 +125,14 @@ $tickWriter.AutoFlush = $true
 $clock = [System.Diagnostics.Stopwatch]::StartNew()
 $tickIndex = 0
 $lastTickMs = 0.0
+$cpuWriter = $null
+$nextCpuMs = 0
 $header = 'monoMs,utcMs,pid,name,role,private_working_set,working_set,private_bytes,intervalMs,tickCostMs,tickIndex'
 try {
+  if ($SampleCpu) {
+    $cpuWriter = [System.IO.StreamWriter]::new((Join-Path (Split-Path -Parent $OutCsv) 'cpu.csv'), $false)
+    $cpuWriter.WriteLine('monoMs,utcMs,pid,name,role,cpuMs,tickIndex')
+  }
   $writer.WriteLine($header)
   $tickWriter.WriteLine('tickIndex,monoMs,utcMs,intervalMs,tickCostMs,processCount,groupPrivateWorkingSetBytes,groupPrivateBytes')
   while ($clock.Elapsed.TotalSeconds -lt $DurationSeconds) {
@@ -114,14 +140,18 @@ try {
     if ($root.HasExited) { break }
     $tickStartedMs = $clock.Elapsed.TotalMilliseconds
     $processes = @{}
-    foreach ($entry in [Drag500Memory]::Snapshot()) { $processes[[int]$entry.Id] = $entry }
+    # A Windows parent PID can outlive its process and be reused by the
+    # bench. Only follow links through this app and its WebView2 processes.
+    foreach ($entry in [Drag500Memory]::Snapshot($RootPid)) {
+      $processes[[int]$entry.Id] = $entry
+    }
     if (-not $processes.ContainsKey($RootPid)) { break }
 
     $seedSet = @{ $RootPid = $true }
     if ($SeedPids) {
       foreach ($sp in ($SeedPids -split ',')) {
         $n = 0
-        if ([int]::TryParse($sp.Trim(), [ref]$n) -and $n -gt 0) { $seedSet[$n] = $true }
+        if ([int]::TryParse($sp.Trim(), [ref]$n) -and $processes.ContainsKey($n)) { $seedSet[$n] = $true }
       }
     }
     $owned = @()
@@ -143,7 +173,11 @@ try {
     $unknown = @($owned | Where-Object { $_.Id -ne $RootPid -and -not $roleMap.ContainsKey([int]$_.Id) })
     if ($unknown.Count -gt 0) {
       $filter = ($unknown | ForEach-Object { 'ProcessId = {0}' -f $_.Id }) -join ' OR '
-      foreach ($proc in Get-CimInstance Win32_Process -Filter $filter -Property 'ProcessId', 'CommandLine' -ErrorAction SilentlyContinue) {
+      foreach ($proc in Get-CimInstance Win32_Process -Filter $filter -Property 'ProcessId', 'CommandLine', 'CreationDate' -ErrorAction SilentlyContinue) {
+        if ($proc.CreationDate -and $proc.CreationDate.ToUniversalTime() -lt $rootStartUtc) {
+          $roleMap[[int]$proc.ProcessId] = 'predates-root'
+          continue
+        }
         if ($null -eq $proc.CommandLine) { continue }
         $roleMap[[int]$proc.ProcessId] = switch -Regex ($proc.CommandLine) {
           '--type=gpu-process' { 'gpu'; break }
@@ -163,6 +197,7 @@ try {
     $tickRows = @()
     foreach ($entry in $owned) {
       $id = [int]$entry.Id
+      if ($roleMap[$id] -eq 'predates-root') { continue }
       $role = if ($id -eq $RootPid) { 'app' } else { if ($roleMap.ContainsKey($id)) { $roleMap[$id] } else { 'unknown' } }
       [uint64]$pws = 0; [uint64]$ws = 0; [uint64]$pb = 0
       if (-not [Drag500Memory]::TryMemory($id, [ref]$probe)) { continue }
@@ -175,6 +210,13 @@ try {
         id = $id; name = [IO.Path]::GetFileNameWithoutExtension($entry.Name); role = $role
         pws = $pws; ws = $ws; pb = $pb
       }
+    }
+    if ($cpuWriter -and $monoMs -ge $nextCpuMs) {
+      foreach ($r in $tickRows) {
+        $cpu = [Drag500Memory]::CpuMs($r.id).ToString('F3', [Globalization.CultureInfo]::InvariantCulture)
+        $cpuWriter.WriteLine(('{0},{1},{2},{3},{4},{5},{6}' -f $monoMs, $utcMs, $r.id, $r.name, $r.role, $cpu, $tickIndex))
+      }
+      $nextCpuMs += 250
     }
     $tickCostMs = [int][math]::Round($clock.Elapsed.TotalMilliseconds - $tickStartedMs)
     $lines = foreach ($r in $tickRows) {
@@ -189,6 +231,7 @@ try {
   }
 }
 finally {
+  if ($cpuWriter) { $cpuWriter.Dispose() }
   $writer.Dispose(); $tickWriter.Dispose(); $root.Dispose()
   [pscustomobject]@{
     outCsv = $OutCsv; ticksCsv = $tickCsv; ticks = $tickIndex

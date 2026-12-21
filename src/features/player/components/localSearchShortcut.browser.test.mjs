@@ -25,22 +25,32 @@ const tracks=[
   {id:'alpha',title:'Alpha Moon',artist:'Artist One',album:'First Album'},
   {id:'beta',title:'Beta Sun',artist:'Singer Two',album:'Second Album'},
   {id:'gamma',title:'Gamma Star',artist:'Artist Three',album:'Third Album'},
-  ...(new URLSearchParams(location.search).has('manyTracks') ? Array.from({length:80},(_,index)=>({id:'scroll-'+index,title:'Scroll Track '+index,artist:'Scroll Artist',album:'Scroll Album'})) : []),
+  ...(new URLSearchParams(location.search).has('manyTracks') ? Array.from({length:120},(_,index)=>({id:'scroll-'+index,title:'Scroll Track '+index,artist:'Scroll Artist',album:'Scroll Album'})) : []),
 ].map(t=>({...t,durationSeconds:180,fileExtension:'flac',coverTone:'lagoon',hasLocalArtwork:false}));
 window.playlistRequests=[];
 window.suspendCapture=value=>setGlobalShortcutsSuspended(value);
 function Fixture(){
   const [open,setOpen]=React.useState(false);
   const [searchOpen,setSearchOpen]=React.useState(false);
+  const [audioBusy,setAudioBusy]=React.useState(false);
+  const [currentTrackId,setCurrentTrackId]=React.useState(new URLSearchParams(location.search).has('farCurrent')?'scroll-79':undefined);
+  const playTimerRef=React.useRef(null);
+  React.useEffect(()=>()=>{if(playTimerRef.current!==null)window.clearTimeout(playTimerRef.current)},[]);
   const request=React.useCallback(value=>{window.playlistRequests.push(value);setOpen(value)},[]);
   window.setPlaylistOpen=setOpen;
   const viewModel={
-    search:{isOpen:searchOpen,onOpenChange:setSearchOpen},
-    playback:{track:null,contentState:'empty',isPlaying:false,shuffleMode:'none',repeatMode:'list-loop',isAudioBusy:false,isTransportBusy:false,statusText:'',onOpenAudio:noop,onPrevious:noop,onNext:noop,onPlayToggle:async r=>({requestId:r.requestId,completed:true}),onShuffleCycle:noop,onRepeatCycle:noop},
+    search:{isOpen:searchOpen,onOpenChange:setSearchOpen,onPlaySong:(scope,trackId,entries)=>{
+      window.playedSearchSongs.push({scope,trackId,count:entries?.length??0});
+      setCurrentTrackId(trackId);
+      setAudioBusy(true);
+      if(playTimerRef.current!==null)window.clearTimeout(playTimerRef.current);
+      playTimerRef.current=window.setTimeout(()=>{playTimerRef.current=null;setAudioBusy(false)},60);
+    }},
+    playback:{track:null,contentState:'empty',isPlaying:false,shuffleMode:'none',repeatMode:'list-loop',isAudioBusy:audioBusy,isTransportBusy:false,statusText:'',onOpenAudio:noop,onPrevious:noop,onNext:noop,onPlayToggle:async r=>({requestId:r.requestId,completed:true}),onShuffleCycle:noop,onRepeatCycle:noop},
     timeline:{positionSeconds:0,durationSeconds:0,interaction:'following',onPreviewStart:noop,onPreview:noop,onCommit:noop,onCancelPreview:noop},
     volume:{valuePercent:50,isBusy:false,isDisabled:false,onChange:noop},
     queue:{tracks,isOpen:false,onToggle:noop},
-    playlist:{library:{isOpen:false,route:{view:'tracks'},items:[],allSongs:tracks.map(t=>({key:t.id,scope:'fixture',trackId:t.id,sourcePath:t.id,available:true,track:t})),onOpen:noop,onSelect:noop,onPlay:noop},isOpen:open,onOpenChange:request,tracks,currentTrackId:new URLSearchParams(location.search).has('farCurrent')?'scroll-79':undefined,shuffleMode:'none',onShuffleCycle:noop,onOpenAudio:noop,onTrackSelect:noop},
+    playlist:{library:{isOpen:false,route:{view:'tracks'},items:[],allSongs:tracks.map(t=>({key:t.id,scope:'fixture',trackId:t.id,sourcePath:t.id,available:true,track:t})),onOpen:noop,onSelect:noop,onPlay:noop},isOpen:open,onOpenChange:request,tracks,currentTrackId,shuffleMode:'none',onShuffleCycle:noop,onOpenAudio:noop,onTrackSelect:noop,isOpenAudioDisabled:audioBusy},
     feedback:{onToggle:noop},
   };
   return React.createElement(PlayerSurface,{viewModel});
@@ -77,6 +87,7 @@ async function open(manyTracks=false) {
   await page.addInitScript(() => {
     localStorage.setItem('spmusic.playlist.layout-level.v1','7')
     window.commands=[]
+    window.playedSearchSongs=[]
     window.shortcutSettings={bindings:{previous:'Ctrl+Alt+ArrowLeft',next:'Ctrl+Alt+ArrowRight',volumeUp:'Ctrl+Alt+ArrowUp',volumeDown:'Ctrl+Alt+ArrowDown',togglePlayback:'Ctrl+KeyP'},issues:[],suspended:false}
     window.keyListeners=[]
     const add=EventTarget.prototype.addEventListener, remove=EventTarget.prototype.removeEventListener
@@ -132,9 +143,154 @@ try{
     await page.keyboard.press('Control+f')
     await assertFocused(page)
     assert.equal(await input(page).inputValue(),'Beta')
+    assert.deepEqual(await input(page).evaluate(node=>({start:node.selectionStart,end:node.selectionEnd})),{start:0,end:4},'reopened search selects preserved query')
+    await page.keyboard.type('Alpha')
+    assert.equal(await input(page).inputValue(),'Alpha','typing replaces selected query')
+    await page.waitForFunction(()=>document.querySelector('.search-songs .playlist-card')?.getAttribute('data-playlist-track-id')==='alpha')
+    await page.keyboard.press('Control+f')
+    await page.locator('.search-page').waitFor({state:'hidden'})
+    await page.keyboard.press('Control+f')
+    await assertFocused(page)
+    assert.deepEqual(await input(page).evaluate(node=>({value:node.value,start:node.selectionStart,end:node.selectionEnd})),{value:'Alpha',start:0,end:5})
+    await page.keyboard.press('Backspace')
+    assert.equal(await input(page).inputValue(),'','Backspace clears selected query in one keystroke')
+    await input(page).fill('Gamma')
+    await page.waitForFunction(()=>document.querySelector('.search-songs .playlist-card')?.getAttribute('data-playlist-track-id')==='gamma')
+    await page.keyboard.press('Control+f')
+    await page.locator('.search-page').waitFor({state:'hidden'})
+    await page.keyboard.press('Control+f')
+    await assertFocused(page)
+    assert.deepEqual(await input(page).evaluate(node=>({value:node.value,start:node.selectionStart,end:node.selectionEnd})),{value:'Gamma',start:0,end:5})
+    await page.keyboard.press('Delete')
+    assert.equal(await input(page).inputValue(),'','Delete clears selected query in one keystroke')
     await page.locator('.playlist-playback-dock').getByRole('button',{name:'搜索',exact:true}).click()
     await page.locator('.search-page').waitFor({state:'hidden'})
   })
+  await check('Ctrl+F restores and selects last search query across reload and respects clearing',async page=>{
+    const waitReady=async()=>{
+      await page.locator('.player-shell').waitFor()
+      await page.waitForFunction(()=>window.keyListeners.some(entry=>entry.active&&entry.source.includes('searchRequestSequenceRef')))
+    }
+    await page.keyboard.press('Control+f')
+    await assertFocused(page)
+    await input(page).fill('Beta')
+    await page.waitForFunction(()=>document.querySelector('.search-songs .playlist-card')?.getAttribute('data-playlist-track-id')==='beta')
+    await page.reload()
+    await waitReady()
+    await page.keyboard.press('Control+f')
+    await assertFocused(page)
+    assert.deepEqual(await input(page).evaluate(node=>({value:node.value,start:node.selectionStart,end:node.selectionEnd})),{value:'Beta',start:0,end:4},'reloaded app preserves and selects last search query')
+    await page.waitForFunction(()=>document.querySelector('.search-songs .playlist-card')?.getAttribute('data-playlist-track-id')==='beta')
+    await page.keyboard.type('Alpha')
+    assert.equal(await input(page).inputValue(),'Alpha')
+    await page.waitForFunction(()=>document.querySelector('.search-songs .playlist-card')?.getAttribute('data-playlist-track-id')==='alpha')
+    await page.reload()
+    await waitReady()
+    await page.keyboard.press('Control+f')
+    await assertFocused(page)
+    assert.deepEqual(await input(page).evaluate(node=>({value:node.value,start:node.selectionStart,end:node.selectionEnd})),{value:'Alpha',start:0,end:5})
+    await page.keyboard.press('Backspace')
+    assert.equal(await input(page).inputValue(),'')
+    await page.reload()
+    await waitReady()
+    await page.keyboard.press('Control+f')
+    await assertFocused(page)
+    assert.equal(await input(page).inputValue(),'','cleared search query stays empty across reload')
+  })
+  await check('ArrowDown/ArrowUp navigate between search bar and results, accelerate on hold, and Enter plays selected song',async page=>{
+    await page.keyboard.press('Control+f')
+    await assertFocused(page)
+    await input(page).fill('Scroll')
+    await page.waitForFunction(()=>document.querySelectorAll('.search-songs [data-song-key]').length>10)
+    await page.keyboard.press('ArrowDown')
+    await page.waitForFunction(()=>document.activeElement?.getAttribute('data-playlist-track-id')==='scroll-0')
+    await page.keyboard.press('ArrowUp')
+    await assertFocused(page)
+    assert.deepEqual(await input(page).evaluate(node=>({value:node.value,start:node.selectionStart,end:node.selectionEnd})),{value:'Scroll',start:0,end:6},'ArrowUp from first song returns to search input with query selected')
+    await page.keyboard.press('ArrowDown')
+    await page.waitForFunction(()=>document.activeElement?.getAttribute('data-playlist-track-id')==='scroll-0')
+    const readScrollIndex=async()=>{
+      await page.waitForFunction(()=>document.activeElement?.hasAttribute('data-playlist-track-id'))
+      return page.evaluate(()=>{
+        const id=document.activeElement?.getAttribute('data-playlist-track-id')||''
+        const match=id.match(/^scroll-(\d+)$/)
+        return match?Number(match[1]):null
+      })
+    }
+    await page.keyboard.down('ArrowDown')
+    await page.waitForTimeout(450)
+    const earlyIdx=await readScrollIndex()
+    await page.waitForTimeout(550)
+    const midIdx=await readScrollIndex()
+    await page.waitForTimeout(550)
+    const lateIdx=await readScrollIndex()
+    await page.keyboard.up('ArrowDown')
+    await page.waitForFunction(()=>document.activeElement?.hasAttribute('data-playlist-track-id'))
+    const settledIdx=await readScrollIndex()
+    assert(earlyIdx!==null&&midIdx!==null&&lateIdx!==null&&settledIdx!==null,'sampled indices are valid: '+JSON.stringify({earlyIdx,midIdx,lateIdx,settledIdx}))
+    const earlyDelta=earlyIdx-0
+    const midDelta=midIdx-earlyIdx
+    const lateDelta=lateIdx-midIdx
+    assert(earlyIdx>=1,'hold begins advancing smoothly: earlyIdx='+earlyIdx)
+    assert(midIdx>earlyIdx&&lateIdx>midIdx,'hold continues advancing monotonically: '+JSON.stringify({earlyIdx,midIdx,lateIdx}))
+    assert(lateDelta>earlyDelta,'hold acceleration ramps up smoothly over time: '+JSON.stringify({earlyDelta,midDelta,lateDelta}))
+    await page.waitForTimeout(150)
+    assert.equal(await readScrollIndex(),settledIdx,'releasing ArrowDown stops navigation immediately without coasting')
+    const jumped=await page.evaluate(()=>{
+      const el=document.activeElement
+      const rect=el.getBoundingClientRect()
+      const panelRect=document.querySelector('.search-page').getBoundingClientRect()
+      const dock=document.querySelector('.playlist-playback-dock:not([data-dock-superseded])')
+      const dockTop=dock?dock.getBoundingClientRect().top:panelRect.bottom
+      return {id:el.getAttribute('data-playlist-track-id'),top:rect.top,bottom:rect.bottom,panelTop:panelRect.top,dockTop}
+    })
+    assert(jumped.top>=jumped.panelTop&&jumped.bottom<=jumped.dockTop,'accelerated focus target sits inside safe visible viewport above dock: '+JSON.stringify(jumped))
+    await page.keyboard.down('ArrowUp')
+    await page.waitForFunction(()=>document.activeElement===document.querySelector('.search-page input')||document.activeElement?.getAttribute('data-playlist-track-id')==='scroll-0')
+    await page.keyboard.up('ArrowUp')
+    if(await page.evaluate(()=>document.activeElement?.getAttribute('data-playlist-track-id')==='scroll-0')){
+      await page.keyboard.press('ArrowUp')
+    }
+    await assertFocused(page)
+    await page.keyboard.press('ArrowDown')
+    await page.waitForFunction(()=>document.activeElement?.getAttribute('data-playlist-track-id')==='scroll-0')
+    await page.keyboard.press('ArrowDown')
+    await page.waitForFunction(()=>document.activeElement?.getAttribute('data-playlist-track-id')==='scroll-1')
+    await page.keyboard.press('Enter')
+    await page.waitForFunction(()=>window.playedSearchSongs.length===1)
+    assert.deepEqual(await page.evaluate(()=>window.playedSearchSongs),[{scope:'fixture',trackId:'scroll-1',count:120}])
+    assert.equal(await page.evaluate(()=>document.activeElement!==document.body&&Boolean(document.querySelector('.search-page')?.contains(document.activeElement))),true,'focus stays inside search page during audio loading lock')
+    await page.waitForFunction(()=>{
+      const el=document.activeElement
+      return el?.getAttribute('data-playlist-track-id')==='scroll-1'&&!el.hasAttribute('disabled')
+    })
+    assert.equal(await page.locator('[data-search-focus-hold="true"]').count(),0,'focus-hold mark clears once button regains focus')
+    await page.evaluate(()=>{
+      document.activeElement?.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',code:'Enter',repeat:true,bubbles:true,cancelable:true}))
+    })
+    assert.equal(await page.evaluate(()=>window.playedSearchSongs.length),1,'repeated Enter does not double-play')
+    await page.keyboard.press('ArrowDown')
+    await page.waitForFunction(()=>document.activeElement?.getAttribute('data-playlist-track-id')==='scroll-2')
+    await page.keyboard.press('Enter')
+    await page.waitForFunction(()=>window.playedSearchSongs.length===2)
+    await page.waitForFunction(()=>{
+      const el=document.activeElement
+      return el?.getAttribute('data-playlist-track-id')==='scroll-2'&&!el.hasAttribute('disabled')
+    })
+    assert.equal(await page.evaluate(()=>window.playedSearchSongs[1].trackId),'scroll-2')
+    await page.keyboard.press('ArrowDown')
+    await page.waitForFunction(()=>document.activeElement?.getAttribute('data-playlist-track-id')==='scroll-3')
+    await page.keyboard.press('Enter')
+    await page.waitForFunction(()=>window.playedSearchSongs.length===3)
+    await page.keyboard.press('ArrowDown')
+    await page.waitForFunction(()=>{
+      const el=document.activeElement
+      return el?.getAttribute('data-playlist-track-id')==='scroll-4'&&!el.hasAttribute('disabled')
+    })
+    await page.keyboard.press('Enter')
+    await page.waitForFunction(()=>window.playedSearchSongs.length===4)
+    assert.deepEqual(await page.evaluate(()=>window.playedSearchSongs.map(item=>item.trackId)),['scroll-1','scroll-2','scroll-3','scroll-4'])
+  },true)
   await check('unrelated combinations and repeat events do not open search; source list survives a round trip',async page=>{
     for(const event of [{ctrlKey:false},{altKey:true},{shiftKey:true},{metaKey:true},{repeat:true},{isComposing:true},{key:'g',code:'KeyG'}]) assert.equal(await dispatch(page,event),false)
     assert.equal(await page.locator('.search-page').isVisible(),false)

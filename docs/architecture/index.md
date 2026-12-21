@@ -6,7 +6,7 @@ status: "active"
 owner_agent: "lead"
 version_scope: "project"
 created: "2026-11-20"
-updated: "2026-11-27"
+updated: "2026-12-21"
 source_documents:
   - "docs/README.md"
 ---
@@ -16,6 +16,8 @@ source_documents:
 这里记录模块边界、数据契约和跨层约定；新增能力及不兼容契约变化先在这里记录。
 
 ## 当前有效
+
+- [聚合搜索的焦点与本地记录](./search-panel.md) · `ARCH-SEARCH-PANEL` · active
 
 - [专辑分类的数据、导航与复用契约](./album-library.md) · `ARCH-ALBUM-LIBRARY` · active
 - [架构目标：所有业务能力插件化与完整宿主](./all-business-plugin-system.md) · `ARCH-ALL-BUSINESS-PLUGIN-SYSTEM` · active

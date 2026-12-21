@@ -14,11 +14,16 @@
 .search-page-input button svg { width: 28px; height: 28px; }
 .search-page-filters { display: flex; align-items: center; gap: 10px; overflow-x: auto; padding: 4px 5px; scrollbar-width: thin; }
 .search-page-filters button { height: 44px; flex: 0 0 auto; padding: 4px 14px; border: 2px solid var(--player-blue); border-radius: var(--app-radius-pill); background: transparent; color: var(--player-blue); font-weight: 400; font-size: calc(22px * var(--app-font-scale)); }
-.search-page-filters button[aria-pressed='true'] { background: var(--player-blue-soft); border-color: var(--player-blue-soft); color: var(--player-blue-ink); }
+.search-page-filters button[aria-pressed='true'] { background: var(--player-blue); border-color: var(--player-blue); color: var(--player-dock); }
+.search-page-filters button[aria-pressed='true']:hover { background: color-mix(in srgb, var(--player-blue) 88%, var(--player-dock)); border-color: color-mix(in srgb, var(--player-blue) 88%, var(--player-dock)); color: var(--player-dock); }
 .search-page-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-inline: 5px; }
 .search-page-actions .playlist-management-actions { flex-wrap: wrap; }
+.search-page-actions .playlist-management-actions button[data-playback-action]:disabled:not([data-playback-command-lock]),
+.playlist-controller-actions[aria-label='搜索结果操作'] .playlist-hero-shuffle-button:disabled:not([data-playback-command-lock]),
+.playlist-controller-actions[aria-label='搜索结果操作'] .playlist-hero-play-button:disabled:not([data-playback-command-lock]) { opacity: 0.5; }
 .search-page-actions .playlist-management-actions svg { width: 28px; height: 28px; }
-.search-page-actions .playlist-management-more { width: 52px; height: 52px; padding: 12px; color: var(--player-blue); }
+.search-page-actions .playlist-management-more { width: 64px; height: 64px; padding: 0; border: 1px solid var(--player-blue); border-radius: var(--app-radius-pill); background: transparent; color: var(--player-blue); }
+.search-page-actions .playlist-management-more img { width: 48px; height: 48px; }
 .search-section-heading { display: flex; align-items: center; gap: 16px; padding: 24px 5px 12px; color: var(--player-muted); }
 .search-section-heading h2 { flex: 0 0 auto; margin: 0; font-weight: 400; font-size: calc(22px * var(--app-font-scale)); line-height: 28px; }
 .search-section-heading [data-slot='separator'] { flex: 1; background: var(--player-muted); }
@@ -30,12 +35,34 @@
 .search-songs > div { min-width: 0; }
 .search-collections[data-layout-level='9'], .search-songs[data-layout-level='9'] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .search-page-status { padding-inline: 5px; color: var(--player-muted); }
+.search-history-list { list-style: none; margin: 12px 0 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.search-history-item { display: flex; align-items: center; min-height: 52px; border-radius: var(--app-radius-md); transition: background-color 120ms ease; }
+.search-history-item:hover { background: color-mix(in srgb, var(--player-ink) 6%, transparent); }
+.search-history-query { flex: 1 1 auto; min-width: 0; min-height: 52px; padding: 8px 8px 8px 5px; border: 0; border-radius: var(--app-radius-md); background: transparent; color: var(--player-ink); text-align: left; cursor: pointer; display: flex; align-items: center; font-family: inherit; font-weight: 400; font-size: calc(22px * var(--app-font-scale)); line-height: 1.35; }
+.search-history-text { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; }
+.search-history-remove { flex: 0 0 auto; width: 44px; height: 44px; margin-right: 15px; color: var(--player-muted); border-radius: var(--app-radius-pill); }
+.search-history-remove:hover { color: var(--player-ink); }
+.search-history-remove svg { width: 22px; height: 22px; }
+.search-history-footer { display: flex; justify-content: center; padding: 16px 0 8px; }
+.search-history-clear { border: 0; border-radius: var(--app-radius-pill); padding: 10px 20px; background: transparent; color: var(--player-blue); font-family: inherit; font-weight: 400; font-size: calc(18px * var(--app-font-scale)); line-height: 1.4; cursor: pointer; transition: background-color 120ms ease; }
+.search-history-clear:hover { background: color-mix(in srgb, var(--player-blue) 10%, transparent); }
 .search-page button:focus-visible { outline: 2px solid var(--player-blue); outline-offset: -2px; }
+.search-page .playlist-card:focus-visible,
+.search-page [data-search-focus-hold='true'] > .playlist-card,
+.search-page .search-collection-row:focus-visible,
+.search-page .search-history-query:focus-visible { outline: 2px solid var(--player-blue); outline-offset: -2px; background: color-mix(in srgb, var(--player-blue) 12%, var(--player-surface-variant)); }
 @media (width <= 540px) {
   .search-page { padding-inline: 16px; }
   .search-page-input { gap: 10px; padding-inline: 16px; }
   .search-page-filters button { height: 36px; font-size: calc(18px * var(--app-font-scale)); padding-inline: 11px; }
   .search-page-filters { gap: 8px; }
+  .search-page-actions .playlist-management-more { width: 56px; height: 56px; }
+  .search-page-actions .playlist-management-more img { width: 42px; height: 42px; }
   .search-section-heading h2 { font-size: calc(18px * var(--app-font-scale)); }
+  .search-history-item, .search-history-query { min-height: 46px; }
+  .search-history-query { font-size: calc(18px * var(--app-font-scale)); }
+  .search-history-remove { width: 40px; height: 40px; margin-right: 13px; }
+  .search-history-remove svg { width: 20px; height: 20px; }
+  .search-history-clear { font-size: calc(16px * var(--app-font-scale)); }
   .search-collections[data-layout-level='9'], .search-songs[data-layout-level='9'] { grid-template-columns: minmax(0, 1fr); }
 }

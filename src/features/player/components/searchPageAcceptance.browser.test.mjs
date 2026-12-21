@@ -92,7 +92,7 @@ await page.route('**/src/features/player/components/PlayerSurface.tsx*', route =
 await page.route('**/__search_acceptance_real_surface.js', route => route.fulfill({ contentType: 'text/javascript', body: realSurface }))
 await page.route('**/__search_acceptance_fixture.js', route => route.fulfill({ contentType: 'text/javascript', body: fixture }))
 await page.route('**/__search_acceptance_test?*', route => route.fulfill({ contentType: 'text/html', body: html }))
-await page.addInitScript(() => { window.WebSocket=class extends EventTarget {readyState=0;send(){}close(){}}; localStorage.setItem('spmusic.player.startup-page.v1', 'media-library'); localStorage.setItem('spmusic.playlist.layout-level.v1','1'); localStorage.removeItem('spmusic.player.session.v1') })
+await page.addInitScript(() => { window.WebSocket=class extends EventTarget {readyState=0;send(){}close(){}}; localStorage.setItem('spmusic.player.startup-page.v1', 'media-library'); localStorage.setItem('spmusic.playlist.layout-level.v1','1'); localStorage.removeItem('spmusic.player.session.v1'); if (!sessionStorage.getItem('spmusic.test.history-reset')) { sessionStorage.setItem('spmusic.test.history-reset', '1'); localStorage.removeItem('spmusic.search.history.v1') } })
 await page.addInitScript(mode=>localStorage.setItem('spmusic.player.playlist-controller-mode.v1',mode),process.env.SPMUSIC_TEST_CONTROLLER_MODE||'fixed')
 if(process.env.SPMUSIC_SEARCH_TYPOGRAPHY_ONLY) await page.addInitScript(()=>{for(const key of ['spmusic.albums.layout-level.v1','spmusic.artist-root.layout-level.v1','spmusic.flat-folders.layout-level.v1'])localStorage.setItem(key,'4')})
 const evidence = process.env.SPMUSIC_TEST_SCREENSHOTS
@@ -154,6 +154,7 @@ try {
     })
     const progress=()=>search().evaluate(node=>({top:node.scrollTop,max:node.scrollHeight-node.clientHeight,marker:Number(node.style.getPropertyValue('--more-scroll-progress')),gutter:node.offsetWidth-node.clientWidth}))
     await openSearch()
+    await input().fill('Song')
     await category('songs').waitFor()
     const searchStyle=await scrollbarStyle(search())
     assert.equal(searchStyle.width,'2.5px','platform-wide native bar replaced by shared thin track')
@@ -201,11 +202,12 @@ try {
     await page.waitForFunction(()=>document.querySelector('.search-page').scrollTop===0)
     assert.equal((await progress()).marker,0)
     await input().fill('no-such-query-739')
-    await search().getByText('没有找到匹配结果',{exact:true}).waitFor()
+    await page.waitForFunction(() => document.querySelectorAll('.search-page [data-search-category]').length === 0)
+    assert.equal((await search().locator('.search-page-results').innerText()).trim(), '', 'no-result view leaves results area blank')
     assert((await progress()).max<=0,'short no-result content has no overflow rail')
     assert.equal((await progress()).gutter,0,'short content hides native thumb/gutter')
     assert.equal((await progress()).marker,0,'short content resets progress')
-    await input().fill('')
+    await input().fill('Song')
     await category('songs').waitFor()
     await page.setViewportSize({width:640,height:720})
     await page.mouse.move(400,350)
@@ -271,7 +273,8 @@ try {
   } else if(process.env.SPMUSIC_SEARCH_FIX_ONLY) {
     const mode=process.env.SPMUSIC_TEST_CONTROLLER_MODE||'fixed'
     await openSearch()
-    await category('songs').waitFor()
+    assert.equal(await search().locator('[data-search-category]').count(),0,'empty input shows history/empty state instead of library results')
+    assert.equal(await search().locator('.search-page-results').innerText(),'')
     assert.equal(await search().locator('.search-page-input button').count(),0,'empty input has no redundant X')
     await input().fill('Singer A')
     assert.equal(await search().locator('.search-page-input button').count(),1,'one explicit clear X')
@@ -281,10 +284,12 @@ try {
     await screenshot('search-input-single-x')
     await search().getByRole('button',{name:'清空搜索',exact:true}).click()
     assert.equal(await input().inputValue(),'')
+    await search().getByRole('list',{name:'搜索历史',exact:true}).waitFor()
     assert.equal(await search().isVisible(),true,'clear never leaves search')
     assert.equal(await input().evaluate(node=>node===document.activeElement),true)
     await closeSearch()
     await openSearch()
+    await input().fill('Song')
     await category('songs').waitFor()
     const controls=()=>page.locator('.playlist-controller-actions[aria-label="搜索结果操作"]')
     await page.waitForFunction(()=>document.querySelector('.playlist-controller-actions[aria-label="搜索结果操作"]')?.dataset.actionsVisible==='false')
@@ -332,8 +337,93 @@ try {
   }
   await openSearch()
   assert.equal(await input().inputValue(),'')
+  assert.equal(await input().getAttribute('autocomplete'),'off','native search autofill popup disabled')
+  assert.equal(await input().getAttribute('spellcheck'),'false','native search spellcheck disabled')
+  const filterColors = await search().evaluate(node => {
+    const pageBg = getComputedStyle(node).backgroundColor
+    const probe = document.createElement('span')
+    probe.style.color = 'var(--player-blue)'
+    node.append(probe)
+    const accent = getComputedStyle(probe).color
+    probe.remove()
+    const selectedFilter = node.querySelector('.search-page-filters button[aria-pressed="true"]')
+    const style = getComputedStyle(selectedFilter)
+    return { pageBg, accent, bg: style.backgroundColor, color: style.color }
+  })
+  assert.equal(filterColors.bg, filterColors.accent, 'selected filter pill uses solid accent background')
+  assert.equal(filterColors.color, filterColors.pageBg, 'selected filter pill text color matches page background')
+  assert.equal(await search().locator('[data-search-category]').count(),0,'empty query renders no category results')
+  assert.equal(await search().getByRole('list',{name:'搜索历史',exact:true}).count(),0,'empty history renders no list')
+  assert.equal((await search().locator('.search-page-results').innerText()).trim(),'','empty history shows blank area without placeholder message')
+  assert.equal(await search().getByRole('button',{name:'随机播放搜索结果',exact:true}).isDisabled(),true,'empty query disables shuffle')
+  assert.equal(await search().getByRole('button',{name:'播放搜索结果',exact:true}).isDisabled(),true,'empty query disables play')
+  assert.equal(await search().getByRole('button',{name:'选择',exact:true}).isDisabled(),true,'empty query disables select')
+  const readToolbarOpacities = () => search().evaluate(node => {
+    const read = label => getComputedStyle(node.querySelector(`button[aria-label="${label}"]`)).opacity
+    const select = [...node.querySelectorAll('.search-page-actions button')].find(button => button.textContent?.trim() === '选择')
+    return {
+      shuffle: read('随机播放搜索结果'),
+      play: read('播放搜索结果'),
+      select: getComputedStyle(select).opacity,
+      more: read('搜索视图选项'),
+    }
+  })
+  assert.deepEqual(await readToolbarOpacities(), { shuffle: '0.5', play: '0.5', select: '0.5', more: '1' }, 'empty history dims shuffle, play, and select equally while keeping more bright')
+
   await input().fill('Singer A')
   await category('artist').waitFor()
+  await page.keyboard.press('Enter')
+  await search().getByRole('button',{name:'清空搜索',exact:true}).click()
+  await input().fill('Jazz')
+  await category('genre').waitFor()
+  await search().getByRole('button',{name:'清空搜索',exact:true}).click()
+  const historyList = search().getByRole('list',{name:'搜索历史',exact:true})
+  await historyList.waitFor()
+  assert.deepEqual(await historyList.locator('.search-history-text').allInnerTexts(),['Jazz','Singer A'],'most recent query appears first')
+  assert.equal(await historyList.locator('.search-history-text').first().evaluate(node=>getComputedStyle(node).fontWeight),'400','search history text is regular weight (not bold)')
+  const alignment = await search().evaluate(node=>{
+    const more=node.querySelector('.search-page-actions .playlist-management-more').getBoundingClientRect()
+    const remove=node.querySelector('.search-history-remove').getBoundingClientRect()
+    return { moreCenterX: more.left + more.width / 2, removeCenterX: remove.left + remove.width / 2 }
+  })
+  assert(Math.abs(alignment.moreCenterX - alignment.removeCenterX) < 1, 'history remove X vertically aligns with more button center: ' + JSON.stringify(alignment))
+  const clearFooter = search().getByRole('button',{name:'清除搜索记录',exact:true})
+  await clearFooter.waitFor()
+  assert.equal(await clearFooter.evaluate(node=>getComputedStyle(node).fontWeight),'400','clear history button uses regular weight')
+  await screenshot('search-history-empty-query')
+
+  await historyList.getByRole('button',{name:'Singer A',exact:true}).click()
+  assert.equal(await input().inputValue(),'Singer A','clicking history row fills search input')
+  await category('artist').waitFor()
+  await search().getByRole('button',{name:'清空搜索',exact:true}).click()
+  assert.deepEqual(await historyList.locator('.search-history-text').allInnerTexts(),['Singer A','Jazz'],'re-selected history entry moves to top')
+
+  await historyList.getByRole('button',{name:'删除搜索历史 Jazz',exact:true}).click()
+  assert.deepEqual(await historyList.locator('.search-history-text').allInnerTexts(),['Singer A'],'row delete removes only targeted entry')
+  await page.reload()
+  await page.waitForFunction(()=>window.vm?.playlist.library.allSongs.length===188&&!window.vm.playlist.library.isImportPending)
+  await openSearch()
+  await historyList.waitFor()
+  assert.deepEqual(await historyList.locator('.search-history-text').allInnerTexts(),['Singer A'],'search history survives reload')
+
+  await clearFooter.click()
+  await historyList.waitFor({state:'hidden'})
+  assert.equal(await clearFooter.count(),0,'clear button disappears once history is empty')
+  assert.equal((await search().locator('.search-page-results').innerText()).trim(),'','cleared history leaves results area blank')
+  assert.deepEqual(await readToolbarOpacities(), { shuffle: '0.5', play: '0.5', select: '0.5', more: '1' }, 'cleared history keeps shuffle, play, and select dimmed')
+  await screenshot('search-history-cleared')
+
+  await input().fill('Singer A')
+  await category('artist').waitFor()
+  await page.waitForFunction(() => {
+    const node = document.querySelector('.search-page')
+    if (!node) return false
+    const shuffle = node.querySelector('button[aria-label="随机播放搜索结果"]')
+    const play = node.querySelector('button[aria-label="播放搜索结果"]')
+    const select = [...node.querySelectorAll('.search-page-actions button')].find(button => button.textContent?.trim() === '选择')
+    return [shuffle, play, select].every(button => button && getComputedStyle(button).opacity === '1')
+  })
+  assert.deepEqual(await readToolbarOpacities(), { shuffle: '1', play: '1', select: '1', more: '1' }, 'active search results restore full opacity on toolbar actions')
   assert.match(await category('artist').innerText(),/Singer A/,'metadata available from cold overview entry')
   assert.match(await category('songs').innerText(),/Song a/)
   assert.doesNotMatch(await category('songs').innerText(),/hidden/i,'excluded roots do not leak into search')
@@ -353,9 +443,12 @@ try {
   await page.keyboard.press('Escape')
   await page.getByRole('menu').waitFor({state:'hidden'})
   await search().getByRole('button',{name:'全选搜索分类',exact:true}).click()
-  await search().getByText('请选择搜索分类',{exact:true}).waitFor()
+  await page.waitForFunction(() => document.querySelectorAll('.search-page [data-search-category]').length === 0)
+  assert.equal((await search().locator('.search-page-results').innerText()).trim(), '', 'deselected categories leave results area blank')
+  assert.equal(await search().getByRole('button',{name:'播放搜索结果',exact:true}).isDisabled(),true)
   await search().getByRole('button',{name:'筛选流',exact:true}).click()
-  await search().getByText('当前没有可搜索的流。',{exact:true}).waitFor()
+  await page.waitForFunction(() => document.querySelectorAll('.search-page [data-search-category]').length === 0)
+  assert.equal((await search().locator('.search-page-results').innerText()).trim(), '', 'empty stream category leaves results area blank')
   assert.equal(await search().getByRole('button',{name:'播放搜索结果',exact:true}).isDisabled(),true)
   await search().getByRole('button',{name:'筛选流',exact:true}).click()
   await search().getByRole('button',{name:'筛选艺术家',exact:true}).click()
@@ -408,7 +501,17 @@ try {
     }
   }
   await input().fill('no-such-query-739')
-  await search().getByText(/未找到|没有找到|无匹配|暂无搜索/).first().waitFor()
+  await page.waitForFunction(() => document.querySelectorAll('.search-page [data-search-category]').length === 0)
+  assert.equal((await search().locator('.search-page-results').innerText()).trim(), '', 'no matching results leave results area blank')
+  await page.waitForFunction(() => {
+    const node = document.querySelector('.search-page')
+    if (!node) return false
+    const shuffle = node.querySelector('button[aria-label="随机播放搜索结果"]')
+    const play = node.querySelector('button[aria-label="播放搜索结果"]')
+    const select = [...node.querySelectorAll('.search-page-actions button')].find(button => button.textContent?.trim() === '选择')
+    return [shuffle, play, select].every(button => button && getComputedStyle(button).opacity === '0.5')
+  })
+  assert.deepEqual(await readToolbarOpacities(), { shuffle: '0.5', play: '0.5', select: '0.5', more: '1' }, 'no search match dims shuffle, play, and select equally')
   await input().fill('Jazz')
   await category('genre').waitFor()
   assert.match(await category('genre').innerText(),/Jazz/,'genre comes from summary metadata')
@@ -470,6 +573,7 @@ try {
   await page.goto(origin + '/__search_acceptance_test?summaryGate=1')
   await page.waitForFunction(()=>window.vm?.playlist.library.allSongs.length===188)
   await openSearch()
+  await input().fill('Song')
   await search().getByText('正在读取音乐标签…',{exact:true}).waitFor()
   assert.equal(await search().locator('[data-search-category]').count(),0,'pending rows do not appear as unknown matches')
   await closeSearch()

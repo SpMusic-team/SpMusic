@@ -17,7 +17,7 @@ import { WebviewMemorySettingsField } from './WebviewMemorySettingsField'
 import { appCopy } from '@/features/player/model/playerCopy'
 import type { RatingMode } from '../model/trackRating'
 import type { PlaylistControllerMode } from '@/features/player/model/playlistControllerMode'
-import { persistStartupPage, readStartupPage, type StartupPage } from '@/features/player/model/startupPageStorage'
+import { isStartupPage, persistStartupPage, readStartupPage, type StartupPage } from '@/features/player/model/startupPageStorage'
 import { GlobalShortcutSettings } from '@/features/shortcuts/components/GlobalShortcutSettings'
 
 const ThemeManager = lazy(() => import('@/features/appearance/components/ThemeManager').then((module) => ({
@@ -73,8 +73,10 @@ export function SettingsDialog({
   const [themeManagerOpen, setThemeManagerOpen] = useState(false)
   const [startupPage, setStartupPage] = useState<StartupPage>(readStartupPage)
   const startupPageItems = [
-    { value: 'player', label: settingsCopy.startupPage.player },
+    { value: 'all-songs', label: settingsCopy.startupPage.allSongs },
+    { value: 'playlists', label: settingsCopy.startupPage.playlists },
     { value: 'media-library', label: settingsCopy.startupPage.mediaLibrary },
+    { value: 'player', label: settingsCopy.startupPage.player },
   ]
   const changeOpen = (open: boolean) => {
     if (dialogState === undefined) setLocalOpen(open)
@@ -148,7 +150,7 @@ export function SettingsDialog({
               items={startupPageItems}
               value={startupPage}
               onValueChange={(value) => {
-                if (value !== 'player' && value !== 'media-library') return
+                if (!isStartupPage(value)) return
                 setStartupPage(value)
                 persistStartupPage(value)
               }}

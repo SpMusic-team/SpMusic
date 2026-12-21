@@ -51,10 +51,22 @@ async function open(seed = null, readFailure = false) {
       return write.call(this, name, value)
     }
     window.startupTestFirstView = null
-    const observer = new MutationObserver(() => {
+    const detectView = () => {
       const shell = document.querySelector('.player-shell')
-      if (!shell) return
-      window.startupTestFirstView = shell.hasAttribute('data-library-overview') ? 'media-library' : 'player'
+      if (!shell) return null
+      if (shell.hasAttribute('data-library-overview')) return 'media-library'
+      if (shell.hasAttribute('data-library-open')) {
+        const category = shell.querySelector('[data-library-category]')?.getAttribute('data-library-category')
+        if (category === 'songs') return 'all-songs'
+        if (category === 'playlists') return 'playlists'
+        return category || 'library'
+      }
+      return 'player'
+    }
+    const observer = new MutationObserver(() => {
+      const detected = detectView()
+      if (!detected) return
+      window.startupTestFirstView = detected
       observer.disconnect()
     })
     observer.observe(document, { childList: true, subtree: true })
@@ -68,10 +80,23 @@ const stored = page => page.evaluate(key => localStorage.getItem(key), key)
 async function assertView(page, view) {
   await page.waitForFunction(view => {
     const shell = document.querySelector('.player-shell')
-    return shell && shell.hasAttribute('data-library-overview') === (view === 'media-library')
+    if (!shell) return false
+    if (view === 'media-library') return shell.hasAttribute('data-library-overview')
+    if (view === 'all-songs') return shell.hasAttribute('data-library-open') && !shell.hasAttribute('data-library-overview') && shell.querySelector('[data-library-category="songs"]') !== null
+    if (view === 'playlists') return shell.hasAttribute('data-library-open') && !shell.hasAttribute('data-library-overview') && shell.querySelector('[data-library-category="playlists"]') !== null
+    return !shell.hasAttribute('data-library-open') && !shell.hasAttribute('data-library-overview')
   }, view)
-  if (view === 'media-library') await page.getByRole('region', { name: '媒体库总览', includeHidden: true }).waitFor()
-  else await page.locator('.empty-cover-state').waitFor({ state: 'visible' })
+  if (view === 'media-library') {
+    await page.getByRole('region', { name: '媒体库总览', includeHidden: true }).waitFor()
+  } else if (view === 'all-songs') {
+    await page.locator('.playlist-management-heading h2').filter({ hasText: /^所有歌曲$/ }).waitFor()
+    assert.equal(await page.locator('.playlist-library-category[data-category-id="songs"]').getAttribute('aria-current'), 'page')
+  } else if (view === 'playlists') {
+    await page.locator('.playlist-management-heading h2').filter({ hasText: /^播放列表$/ }).waitFor()
+    assert.equal(await page.locator('.playlist-library-category[data-category-id="playlists"]').getAttribute('aria-current'), 'page')
+  } else {
+    await page.locator('.empty-cover-state').waitFor({ state: 'visible' })
+  }
 }
 async function settings(page) {
   await page.getByRole('button', { name: '设置', exact: true }).click()
@@ -89,51 +114,81 @@ async function closeSettings(page) {
 }
 
 try {
-  for (const seed of [null, '', 'invalid', 'overview', '"media-library"', 'PLAYER']) {
+  for (const seed of [null, '', 'invalid', 'songs', 'overview', '"media-library"', '"all-songs"', 'PLAYER']) {
     const { page, errors } = await open(seed)
-    await assertView(page, 'player')
-    assert.equal(await page.evaluate(() => window.startupTestFirstView), 'player', 'first committed view defaults to player')
+    await assertView(page, 'all-songs')
+    assert.equal(await page.evaluate(() => window.startupTestFirstView), 'all-songs', 'first committed view defaults to all-songs')
     const control = await settings(page)
-    assert.equal((await control.innerText()).trim(), '播放界面')
+    assert.equal((await control.innerText()).trim(), '所有歌曲')
     assert.deepEqual(await page.evaluate(() => window.startupTestWrites), [], 'opening app/settings does not rewrite an absent or invalid preference')
     assert.deepEqual(errors, [])
     await page.close()
   }
-  report.push('missing and five invalid values: first render and settings default to player; no implicit storage writes')
+  report.push('missing and seven invalid values: first render and settings default to all-songs with sidebar selected; no implicit storage writes')
 
   const { page, errors } = await open()
   let control = await settings(page)
   assert.equal(await control.getAttribute('aria-describedby'), 'startup-page-description')
   assert.equal(await page.locator('#startup-page-description').innerText(), '下次打开应用时生效。')
-  await choose(page, '媒体库')
-  assert.equal(await stored(page), 'media-library')
-  await assertView(page, 'player')
+  await control.click()
+  assert.deepEqual(
+    (await page.getByRole('option').allInnerTexts()).map(text => text.trim()),
+    ['所有歌曲', '播放列表', '媒体库', '播放界面'],
+  )
+  await page.getByRole('option', { name: '播放列表', exact: true }).click()
+  assert.equal(await stored(page), 'playlists')
+  await assertView(page, 'all-songs')
   await closeSettings(page)
   control = await settings(page)
-  assert.equal((await control.innerText()).trim(), '媒体库', 'closing/reopening settings retains selection')
+  assert.equal((await control.innerText()).trim(), '播放列表', 'closing/reopening settings retains selection')
+  await closeSettings(page)
+  await page.reload()
+  await assertView(page, 'playlists')
+  assert.equal(await page.evaluate(() => window.startupTestFirstView), 'playlists', 'saved playlists choice is honored on first render')
+  control = await settings(page)
+  assert.equal((await control.innerText()).trim(), '播放列表')
+
+  await choose(page, '媒体库')
+  assert.equal(await stored(page), 'media-library')
+  await assertView(page, 'playlists')
   await closeSettings(page)
   await page.reload()
   await assertView(page, 'media-library')
   assert.equal(await page.evaluate(() => window.startupTestFirstView), 'media-library', 'saved library choice is honored on first render')
   control = await settings(page)
   assert.equal((await control.innerText()).trim(), '媒体库')
-  // Verify the labeled control supports keyboard selection as well as clicks.
-  await control.focus()
-  await page.keyboard.press('ArrowUp')
-  await page.getByRole('option', { name: '播放界面', exact: true }).waitFor()
-  await page.keyboard.press('Home')
-  await page.keyboard.press('Enter')
+
+  await choose(page, '播放界面')
   assert.equal(await stored(page), 'player')
   await assertView(page, 'media-library')
   await closeSettings(page)
   await page.reload()
   await assertView(page, 'player')
-  assert.equal(await page.evaluate(() => window.startupTestFirstView), 'player')
+  assert.equal(await page.evaluate(() => window.startupTestFirstView), 'player', 'saved player choice is honored on first render')
+  control = await settings(page)
+  assert.equal((await control.innerText()).trim(), '播放界面')
+
+  // Verify the labeled control supports keyboard selection as well as clicks.
+  await control.focus()
+  await page.keyboard.press('ArrowUp')
+  await page.getByRole('option', { name: '所有歌曲', exact: true }).waitFor()
+  await page.keyboard.press('Home')
+  await page.keyboard.press('Enter')
+  assert.equal(await stored(page), 'all-songs')
+  await assertView(page, 'player')
+  await closeSettings(page)
+  await page.reload()
+  await assertView(page, 'all-songs')
+  assert.equal(await page.evaluate(() => window.startupTestFirstView), 'all-songs')
   assert.deepEqual(errors, [])
   await page.close()
-  report.push('both choices persist across reload; changing preference preserves the current page; settings reopen and keyboard access pass')
+  report.push('all four choices persist across reload; changing preference preserves the current page; option order, settings reopen, and keyboard access pass')
 
-  const navigation = await open('media-library')
+  const navigation = await open('all-songs')
+  await assertView(navigation.page, 'all-songs')
+  await navigation.page.locator('.playlist-library-category[data-category-id="playlists"]').click()
+  await assertView(navigation.page, 'playlists')
+  await navigation.page.getByRole('button', { name: '返回媒体库', exact: true }).click()
   await assertView(navigation.page, 'media-library')
   await navigation.page.getByRole('button', { name: '更多媒体库操作' }).click()
   await navigation.page.getByRole('menuitem', { name: '打开播放界面', exact: true }).click()
@@ -143,24 +198,20 @@ try {
   // in playerReturnNavigation.browser.test.mjs with a real active queue.
   await navigation.page.getByRole('button', { name: '播放列表', exact: true }).first().click()
   await assertView(navigation.page, 'media-library')
-  await navigation.page.locator('.media-library-category[data-category-id="playlists"]').click()
-  await navigation.page.locator('.playlist-management-heading h2').filter({ hasText: /^播放列表$/ }).waitFor()
-  await navigation.page.getByRole('button', { name: '返回媒体库', exact: true }).click()
-  await assertView(navigation.page, 'media-library')
-  assert.equal(await stored(navigation.page), 'media-library')
+  assert.equal(await stored(navigation.page), 'all-songs')
   assert.deepEqual(await navigation.page.evaluate(() => window.startupTestWrites), [], 'ordinary navigation does not save startup preference')
   await navigation.page.reload()
-  await assertView(navigation.page, 'media-library')
+  await assertView(navigation.page, 'all-songs')
   assert.deepEqual(navigation.errors, [])
   await navigation.page.close()
-  report.push('media library → player → overview restores the last page; explicit playlist category navigation does not overwrite startup preference')
+  report.push('all-songs → playlists → overview → player → overview does not overwrite startup preference')
 
-  const blockedRead = await open('media-library', true)
-  await assertView(blockedRead.page, 'player')
-  assert.equal((await (await settings(blockedRead.page)).innerText()).trim(), '播放界面')
+  const blockedRead = await open('player', true)
+  await assertView(blockedRead.page, 'all-songs')
+  assert.equal((await (await settings(blockedRead.page)).innerText()).trim(), '所有歌曲')
   assert.deepEqual(blockedRead.errors, [])
   await blockedRead.page.close()
-  report.push('SecurityError reading the startup preference safely falls back to player')
+  report.push('SecurityError reading the startup preference safely falls back to all-songs')
 
   const blockedWrite = await open('player')
   await settings(blockedWrite.page)

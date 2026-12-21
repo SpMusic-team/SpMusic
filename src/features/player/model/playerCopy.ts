@@ -60,8 +60,10 @@ export const appCopy = {
     startupPage: {
       title: '启动页面',
       description: '下次打开应用时生效。',
-      player: '播放界面',
+      allSongs: '所有歌曲',
+      playlists: '播放列表',
       mediaLibrary: '媒体库',
+      player: '播放界面',
     },
     librarySelection: {
       title: '歌曲文件夹',

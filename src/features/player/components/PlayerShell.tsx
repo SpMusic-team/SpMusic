@@ -107,11 +107,14 @@ export function PlayerShell() {
   const foldersPinnedInSidebar = pinnedCategoryIds.includes('folders')
   const toggleFoldersPin = useCallback(() => toggleCategoryPin('folders'), [toggleCategoryPin])
   useEffect(() => { writePinnedCategoryIds(pinnedCategoryIds) }, [pinnedCategoryIds])
-  const [isPlaylistOpen, setIsPlaylistOpen] = useState(() => readStartupPage() === 'media-library')
+  const [isPlaylistOpen, setIsPlaylistOpen] = useState(() => readStartupPage() !== 'player')
   // Restore only the saved playback source as the player's first return page.
   // Later navigation keeps its own destination throughout this session.
   const [libraryRoute, setLibraryRoute] = useState<MediaLibraryRoute>(() => {
-    if (readStartupPage() === 'media-library') return { view: 'overview' }
+    const startupPage = readStartupPage()
+    if (startupPage === 'media-library') return { view: 'overview' }
+    if (startupPage === 'all-songs') return { view: 'category', categoryId: 'songs' }
+    if (startupPage === 'playlists') return { view: 'category', categoryId: 'playlists' }
     const saved = readPlaybackSession()
     const kind = playbackQueueOrigin(saved?.playlist.customPlaylist)?.kind
     return kind === 'queue' || kind === 'streams' || kind === 'lowest-rated' || kind === 'highest-rated' || kind === 'most-played' || kind === 'all-songs' || kind === 'recent-played' || kind === 'recent-added' || kind === 'long-tracks'
@@ -156,7 +159,10 @@ export function PlayerShell() {
   useGlobalShortcuts(player)
   const [isDevAudioToolsOpen, setIsDevAudioToolsOpen] = useState(false)
   const [selectedBrowsedScope, setBrowsedScope] = useState<string | null>(null)
-  const [playlistEntryPosition, setPlaylistEntryPosition] = useState<NonNullable<PlayerUiViewModel['playlist']['entryPosition']>>({ requestId: 0, target: 'current-track' })
+  const [playlistEntryPosition, setPlaylistEntryPosition] = useState<NonNullable<PlayerUiViewModel['playlist']['entryPosition']>>(() => ({
+    requestId: 0,
+    target: readStartupPage() === 'all-songs' ? 'top' : 'current-track',
+  }))
   const librarySources = useMemo(() => [...player.libraryFolderPlaylists, ...player.sessionPlaylists, ...(player.streamPlaylist ? [player.streamPlaylist] : [])], [player.libraryFolderPlaylists, player.sessionPlaylists, player.streamPlaylist])
   const directoryModifiedAtMs = useMemo(() => {
     const dates = new Map<string, number>()

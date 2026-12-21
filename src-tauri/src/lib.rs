@@ -928,6 +928,7 @@ fn release_idle_playlist_nodes(
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     init_tracing();
+    configure_linux_environment();
     tracing::info!(
         operation = "app.start",
         package_name = env!("CARGO_PKG_NAME"),
@@ -1129,6 +1130,26 @@ pub fn run() {
             }
         });
 }
+
+#[cfg(target_os = "linux")]
+fn configure_linux_environment() {
+    // With NVIDIA's proprietary driver on Ubuntu 26.04, WebKitGTK 2.52 accumulates
+    // sync_file fences in WebKitWebProcess and segfaults in libnvidia-eglcore while the
+    // SkiaGPUWorker thread exits. Force the shared-memory renderer transport for
+    // WebKitGTK on NVIDIA while preserving any explicit user override.
+    if std::path::Path::new("/proc/driver/nvidia/version").exists()
+        && std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none()
+    {
+        std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+        tracing::info!(
+            operation = "app.linux.webkit_dmabuf",
+            "disabling WebKitGTK DMA-BUF renderer for NVIDIA driver"
+        );
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn configure_linux_environment() {}
 
 fn init_tracing() {
     static INIT: Once = Once::new();

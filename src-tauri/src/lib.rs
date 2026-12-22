@@ -1136,19 +1136,44 @@ pub fn run() {
 }
 
 #[cfg(target_os = "linux")]
+fn should_enable_webkit_skia_cpu_rendering(
+    nvidia_driver_present: bool,
+    has_skia_cpu_override: bool,
+) -> bool {
+    nvidia_driver_present && !has_skia_cpu_override
+}
+
+#[cfg(target_os = "linux")]
 fn configure_linux_environment() {
-    // With NVIDIA's proprietary driver on Ubuntu 26.04, WebKitGTK 2.52 accumulates
-    // sync_file fences in WebKitWebProcess and segfaults in libnvidia-eglcore while the
-    // SkiaGPUWorker thread exits. Force the shared-memory renderer transport for
-    // WebKitGTK on NVIDIA while preserving any explicit user override.
-    if std::path::Path::new("/proc/driver/nvidia/version").exists()
-        && std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none()
-    {
-        std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+    // With NVIDIA's proprietary driver on Ubuntu 26.04, WebKitGTK 2.52's SkiaGPUWorker
+    // threads rapidly leak sync_file FDs (~2000/min) and crash in libnvidia-eglcore.
+    // Disabling DMA-BUF outright (WEBKIT_DISABLE_DMABUF_RENDERER=1) drops compositing
+    // to shared memory and causes severe UI stutter during playlist scrolling and track
+    // switches. Enabling Skia CPU tile painting keeps GPU DMA-BUF compositing smooth
+    // while removing SkiaGPUWorker threads and drastically curbing sync_file growth.
+    // Explicit user overrides (WEBKIT_SKIA_ENABLE_CPU_RENDERING / WEBKIT_DISABLE_DMABUF_RENDERER)
+    // are always preserved.
+    let nvidia_driver_present = std::path::Path::new("/proc/driver/nvidia/version").exists();
+    let has_skia_cpu_override = std::env::var_os("WEBKIT_SKIA_ENABLE_CPU_RENDERING").is_some();
+    if should_enable_webkit_skia_cpu_rendering(nvidia_driver_present, has_skia_cpu_override) {
+        std::env::set_var("WEBKIT_SKIA_ENABLE_CPU_RENDERING", "1");
         tracing::info!(
-            operation = "app.linux.webkit_dmabuf",
-            "disabling WebKitGTK DMA-BUF renderer for NVIDIA driver"
+            operation = "app.linux.webkit_skia_cpu",
+            "enabling WebKitGTK Skia CPU tile rendering for NVIDIA driver while keeping DMA-BUF compositing"
         );
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod linux_env_tests {
+    use super::should_enable_webkit_skia_cpu_rendering;
+
+    #[test]
+    fn enables_skia_cpu_rendering_only_on_nvidia_without_override() {
+        assert!(should_enable_webkit_skia_cpu_rendering(true, false));
+        assert!(!should_enable_webkit_skia_cpu_rendering(true, true));
+        assert!(!should_enable_webkit_skia_cpu_rendering(false, false));
+        assert!(!should_enable_webkit_skia_cpu_rendering(false, true));
     }
 }
 

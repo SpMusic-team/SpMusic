@@ -37,6 +37,7 @@ import type { AudioFolderTrackRef } from '@/features/player/services/audioComman
 import type { Track } from '@/features/player/model/playerTypes'
 import { readOnlyArtworkFallbackPaths, withReadOnlyArtworkFallback, type ReadOnlyArtworkRow } from '@/features/player/model/playlistArtworkFallback'
 import { useGlobalShortcuts } from '@/features/shortcuts/hooks/useGlobalShortcuts'
+import { useSystemTrayActions } from '../hooks/useSystemTrayActions'
 import type { AllSongsItem, DevAudioToolsViewModel, PlayerUiViewModel, PlaylistArtworkDemand, PlaylistTrackItemViewModel, PlaylistAddRequest, PlaylistAddSnapshot } from '@/features/player/model/playerUiViewModel'
 import { playlistArtworkKey } from '@/features/player/model/playlistArtworkStore'
 import { readStartupPage } from '@/features/player/model/startupPageStorage'
@@ -157,6 +158,7 @@ export function PlayerShell() {
     })
   }
   useGlobalShortcuts(player)
+  useSystemTrayActions(player)
   const [isDevAudioToolsOpen, setIsDevAudioToolsOpen] = useState(false)
   const [selectedBrowsedScope, setBrowsedScope] = useState<string | null>(null)
   const [playlistEntryPosition, setPlaylistEntryPosition] = useState<NonNullable<PlayerUiViewModel['playlist']['entryPosition']>>(() => ({

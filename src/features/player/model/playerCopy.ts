@@ -65,6 +65,15 @@ export const appCopy = {
       mediaLibrary: '媒体库',
       player: '播放界面',
     },
+    closeBehavior: {
+      title: '关闭窗口时',
+      description: '关闭主窗口时的默认行为，托盘常驻期间音乐会继续在后台播放。',
+      minimizeToTray: '最小化到系统托盘',
+      exit: '直接退出应用',
+      trayUnavailable: '当前桌面环境未检测到可用系统托盘，关闭窗口将直接退出应用。',
+      loadError: '读取关闭窗口设置失败。',
+      saveError: '保存关闭窗口设置失败。',
+    },
     librarySelection: {
       title: '歌曲文件夹',
       description: '已选文件夹会在下次启动时重新扫描。清空选择不会删除本地歌曲，也不会停止当前播放。',

@@ -11,6 +11,7 @@ mod library_playlist_resolution;
 mod library_playlists;
 mod library_streams;
 mod player_drag_diagnostics;
+mod system_tray;
 #[cfg(target_os = "windows")]
 mod webview_gestures;
 mod webview_memory;
@@ -63,7 +64,9 @@ fn window_show_when_ready(
     startup.show_when_ready(&window).map_err(|error| {
         tracing::error!(operation = "window.startup.reveal", error = %error);
         error
-    })
+    })?;
+    system_tray::sync_window_visibility(window.app_handle(), true);
+    Ok(())
 }
 
 #[tauri::command]
@@ -942,7 +945,12 @@ pub fn run() {
     let mut context = tauri::generate_context!();
     #[cfg(target_os = "windows")]
     let main_window_config = webview_gestures::defer_main_window(context.config_mut());
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(desktop)]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+        system_tray::show_main_window(app);
+    }));
+    builder
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(global_shortcuts::handle_event)
@@ -965,15 +973,8 @@ pub fn run() {
                             tracker.observe(&webview);
                         }
                     }
-                    tauri::WindowEvent::CloseRequested { .. } => {
-                        let app_handle = window.app_handle();
-                        if let (Some(paths), Some(tracker), Some(webview)) = (
-                            app_handle.try_state::<AppPaths>(),
-                            app_handle.try_state::<window_state::WindowStateTracker>(),
-                            app_handle.get_webview_window("main"),
-                        ) {
-                            tracker.save(&webview, &paths.config_dir);
-                        }
+                    tauri::WindowEvent::CloseRequested { api, .. } => {
+                        system_tray::handle_close_requested(window, api);
                     }
                     _ => {}
                 }
@@ -981,6 +982,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             window_show_when_ready,
+            system_tray::window_close_behavior_get,
+            system_tray::window_close_behavior_set,
             webview_memory_mode::get_webview_memory_mode,
             webview_memory_mode::set_webview_memory_mode,
             player_drag_diagnostics::player_drag_diagnostics_export,
@@ -1067,6 +1070,7 @@ pub fn run() {
                 dir
             };
             global_shortcuts::GlobalShortcuts::initialize(app.handle(), &app_paths.config_dir);
+            system_tray::initialize(app, &app_paths.config_dir);
             app.manage(LibraryFolderRegistry::new(&app_paths.data_dir));
             app.manage(LibraryPlaylistRegistry::new(&app_paths.data_dir));
             app.manage(library_streams::LibraryStreamRegistry::new(

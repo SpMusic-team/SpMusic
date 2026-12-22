@@ -26,7 +26,7 @@ sp022-playlist-decode-n2 = []
 serde_json = "1.0"
 serde = { version = "1.0", features = ["derive"] }
 log = "0.4"
-tauri = { version = "=2.11.5", features = ["protocol-asset"] }
+tauri = { version = "=2.11.5", features = ["protocol-asset", "tray-icon", "image-png"] }
 tauri-plugin-log = "2"
 tauri-plugin-global-shortcut = "=2.3.2"
 rodio = { version = "0.19.0", default-features = false, features = [
@@ -84,6 +84,9 @@ windows = { version = "0.54.0", features = [
   "Win32_UI_Shell_PropertiesSystem",
 ] }
 rustfft = "6.4.1"
+
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+tauri-plugin-single-instance = "=2.4.1"
 
 [target.'cfg(not(target_os = "windows"))'.dependencies]
 trash = "=5.2.9"

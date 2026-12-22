@@ -1075,6 +1075,10 @@ fn emit_state_changed(app_handle: &AppHandle, state: AudioPlaybackState) {
         track_id = state.current_track_id.as_deref(),
         "emitting audio state changed",
     );
+    crate::system_tray::sync_playback_state(
+        app_handle,
+        state.phase == super::types::AudioPlaybackPhase::Playing,
+    );
     if let Err(error) = app_handle.emit(AUDIO_STATE_CHANGED_EVENT, state) {
         tracing::warn!(
             operation = "audio.controller.emit_state",

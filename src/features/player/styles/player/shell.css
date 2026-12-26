@@ -127,8 +127,10 @@ body[data-player-background="cover-ambient"] .ambient-cover[data-has-image="true
   grid-template-areas: inherit;
   column-gap: inherit;
   row-gap: inherit;
+  /* Keep flat transform-style here and on .track-card-plane: perspective still
+     projects each direct card plane in 3D, while preserve-3d causes WebKitGTK
+     to BSP-split intersecting full-stage outgoing/incoming planes and clip them. */
   perspective: var(--player-track-card-perspective);
-  transform-style: preserve-3d;
   pointer-events: none;
 }
 
@@ -142,7 +144,6 @@ body[data-player-background="cover-ambient"] .ambient-cover[data-has-image="true
   column-gap: inherit;
   row-gap: inherit;
   transform-origin: center;
-  transform-style: preserve-3d;
   backface-visibility: hidden;
   will-change: transform;
 }

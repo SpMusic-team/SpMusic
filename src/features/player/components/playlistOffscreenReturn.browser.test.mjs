@@ -318,7 +318,7 @@ async function checkCategorySignalIsolation(page){
  await settled(page,'.playlist-management')
  await page.getByRole('button',{name:'打开播放列表 Playlist offscreen',exact:true}).click()
  await settled(page,'.playlist-panel');await scrollHero(page)
- await page.evaluate(()=>document.querySelector('.playlist-playback-nav button[aria-label="打开播放界面"]').click())
+ await page.evaluate(()=>document.querySelector('.playlist-playback-track[data-swipe-plane="current"] .playlist-playback-track-button').click())
  await page.waitForFunction(()=>!document.querySelector('.playlist-panel')&&Boolean(document.querySelector('.player-stage')))
  await enter('playlists')
  return {categorySwitch:'offscreen signal cleared',offscreenPlayerThenCategory:'ordinary category entry'}
@@ -553,7 +553,7 @@ try {
  report.push(await checkPartialHero())
  const player=await open(1280,900,'shell','no-preference')
  await prepare(player.page);await scrollHero(player.page)
- const playerSamples=await captureReturn(player.page,'offscreen-player','.playlist-playback-nav button[aria-label="打开播放界面"]')
+ const playerSamples=await captureReturn(player.page,'offscreen-player','.playlist-playback-track[data-swipe-plane="current"] .playlist-playback-track-button')
  assert(playerSamples.filter(s=>s.p).every(s=>Math.abs(s.p.width-playerSamples[0].p.width)<1),'ordinary player return never uses management shrink')
  assert.equal(await player.page.locator('.playlist-management').count(),0)
  assert.equal(await player.page.locator('.playlist-panel').count(),0)

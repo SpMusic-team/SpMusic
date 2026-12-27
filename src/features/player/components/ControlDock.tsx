@@ -18,6 +18,7 @@ import {
   showPlaybackModeToast,
   type PlaybackModePresentation,
 } from './playbackModePresentation'
+import { ListMusic } from 'lucide-react'
 import { VolumeControl } from './VolumeControl'
 
 export type VisualizationMode = 'off' | 'fade' | 'fullscreen'
@@ -27,6 +28,7 @@ type ControlDockProps = Pick<PlayerUiViewModel, 'playback' | 'timeline' | 'volum
   playbackTransitionPending: boolean
   playbackVisualReady: boolean
   onPlayToggle: () => void
+  settingsMenu?: ReactNode
   visualizationMode: VisualizationMode
   onVisualizationModeChange: (mode: VisualizationMode) => void
 }
@@ -479,6 +481,7 @@ export function ControlDock({
   timeline,
   volume,
   queue,
+  settingsMenu,
   visualIsPlaying,
   playbackTransitionPending,
   playbackVisualReady,
@@ -638,7 +641,7 @@ export function ControlDock({
           <IconButton className="control-optional" icon={repeatPresentation.icon} label={repeatPresentation.label} selected={repeatPresentation.pressed} disabled={disabled} onClick={handleRepeatCycle} />
         </div>
         <div className="control-auxiliary control-auxiliary-end">
-          <IconButton
+          {settingsMenu ? <IconButton className="control-optional" icon={ListMusic} label={appCopy.controls.queue} selected={queue.isOpen} onClick={queue.onToggle} /> : <IconButton
             animated
             className="control-optional"
             icon={systemIcons.captions}
@@ -646,14 +649,14 @@ export function ControlDock({
             selected={false}
             disabled
             onClick={() => undefined}
-          />
+          />}
           <VolumeControl
             volume={volume.valuePercent}
             busy={volume.isBusy}
             disabled={volumeControlDisabled}
             onVolumeChange={volume.onChange}
           />
-          <IconButton className="control-optional" icon={systemIcons.queue} label={appCopy.controls.queue} selected={queue.isOpen} onClick={queue.onToggle} />
+          {settingsMenu ?? <IconButton className="control-optional" icon={systemIcons.queue} label={appCopy.controls.queue} selected={queue.isOpen} onClick={queue.onToggle} />}
         </div>
       </div>
     </motion.footer>

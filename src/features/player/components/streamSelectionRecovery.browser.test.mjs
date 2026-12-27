@@ -168,7 +168,7 @@ try {
 
   // Once a queue exists, the main controller's next button can also replace
   // an unresolved live-source selection instead of leaving transport stuck.
-  await page.getByRole('button',{name:'打开播放界面',exact:true}).click()
+  await page.getByRole('button',{name:/^打开播放界面/}).click()
   const nextButton=page.locator('.control-dock .next-button')
   await nextButton.waitFor({state:'visible'})
   assert.equal(await nextButton.isDisabled(),false)

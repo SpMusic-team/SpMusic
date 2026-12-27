@@ -27,7 +27,7 @@ const fontOptions: Array<{ label: string; value: AppearanceTypography['fontFamil
 ]
 const tierOptions: Array<{ label: string; value: AppearanceThemeMetadata['tier'] }> = [
   { label: '普通', value: 'standard' },
-  { label: '高级', value: 'advanced' },
+  { label: '自定义 CSS', value: 'advanced' },
   { label: '实验', value: 'experimental' },
 ]
 const surfaceOptions: Array<{ label: string; value: AppearanceComponents['surface'] }> = [
@@ -95,12 +95,12 @@ export function GeneralThemeTab({
           <AccordionItem value="theme-metadata">
             <AccordionTrigger>主题信息</AccordionTrigger>
             <AccordionContent>
-              <p className="text-muted-foreground">名称、作者和能力等级会完整写入导出文件。</p>
+              <p className="text-muted-foreground">名称、作者和主题模式会完整写入导出文件。</p>
             <FieldGroup>
               <Field><FieldLabel htmlFor="theme-name">名称</FieldLabel><Input id="theme-name" value={draft.name} maxLength={80} onChange={(event) => updateDraft((next) => { next.name = event.target.value })} /></Field>
               <Field><FieldLabel htmlFor="theme-author">作者</FieldLabel><Input id="theme-author" value={draft.metadata.author} maxLength={80} onChange={(event) => updateDraft((next) => { next.metadata.author = event.target.value })} /></Field>
               <Field><FieldLabel htmlFor="theme-description">说明</FieldLabel><Textarea id="theme-description" value={draft.metadata.description} maxLength={500} onChange={(event) => updateDraft((next) => { next.metadata.description = event.target.value })} /></Field>
-              <OptionField id="theme-tier" label="能力等级" value={draft.metadata.tier} options={tierOptions} onChange={(value) => onTierChange(value as AppearanceThemeMetadata['tier'])} />
+              <OptionField id="theme-tier" label="主题模式" value={draft.metadata.tier} options={tierOptions} onChange={(value) => onTierChange(value as AppearanceThemeMetadata['tier'])} />
             </FieldGroup>
             </AccordionContent>
           </AccordionItem>

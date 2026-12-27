@@ -95,7 +95,7 @@
 .more-track-title, .more-track-byline { width: 100%; min-width: 0; overflow: hidden; color: var(--player-blue-ink); font-weight: 500; white-space: nowrap; }
 .more-track-title { font-size: calc(28 * var(--more-unit)); line-height: calc(36 * var(--more-unit)); }
 .more-track-byline { font-size: calc(24 * var(--more-unit)); line-height: calc(32 * var(--more-unit)); }
-.more-track-meta { width: 100%; display: flex; align-items: center; gap: calc(12 * var(--more-unit)); color: var(--player-inverse-primary); font-size: calc(22 * var(--more-unit)); font-variant-numeric: tabular-nums; }
+.more-track-meta { width: 100%; display: flex; align-items: center; gap: calc(12 * var(--more-unit)); color: var(--app-text); font-size: calc(22 * var(--more-unit)); font-variant-numeric: tabular-nums; }
 .more-track-meta > span { min-width: 0; display: flex; align-items: center; gap: calc(4 * var(--more-unit)); white-space: nowrap; }
 .more-track-meta > span svg { width: calc(24 * var(--more-unit)); height: calc(24 * var(--more-unit)); }
 .more-feedback-actions { display: flex; gap: calc(9 * var(--more-unit)); }

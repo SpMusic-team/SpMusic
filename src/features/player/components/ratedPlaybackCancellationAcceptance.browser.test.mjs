@@ -1,3 +1,4 @@
+import {setRatingMode} from './settingsTestHelpers.mjs'
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { readFileSync, mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
@@ -71,7 +72,7 @@ const nativeBackend=window.backendInvoke;window.backendInvoke=async(command,args
   assert.equal(await page.evaluate(()=>window.vm.playback.track.id),'a');results.push('ordinary playback cancellation does not auto-switch')
   await setup('highest-rated',{a:5,b:5},'a');await rate('b',0);assert.equal(await page.evaluate(()=>window.vm.playback.track.id),'a');results.push('noncurrent cancellation does not auto-switch')
   await setup('highest-rated',{a:5,b:3,duet:2},'a')
-  await page.getByRole('button',{name:'设置',exact:true}).filter({visible:true}).click();await page.locator('#player-rating-mode').click();await page.getByRole('option',{name:'五星评分',exact:true}).click();await page.keyboard.press('Escape')
+  await setRatingMode(page,'五星评分')
   const stars=page.locator('.track-card-plane[data-track-card-phase="active"] .cover-feedback .star-rating').last()
   await stars.locator('[data-rating-score="1"]').focus();await page.keyboard.press('Delete');await track('b');assert.deepEqual(await queue(),['b','duet']);results.push('five-star keyboard zero advances in star rating order')
   await setup('highest-rated',{a:5,b:5},'a');await rate('a',1);assert.equal(await page.evaluate(()=>window.vm.playback.track.id),'a');results.push('nonzero rating change does not auto-switch even if membership changes')

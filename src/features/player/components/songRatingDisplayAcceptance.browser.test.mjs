@@ -1,3 +1,4 @@
+import {setRatingMode} from './settingsTestHelpers.mjs'
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { readFileSync, mkdtempSync, mkdirSync } from 'node:fs'
@@ -35,7 +36,7 @@ const toastHost=document.createElement('div');document.body.append(toastHost);Re
  const category=async id=>{await page.evaluate(id=>window.vm.playlist.library.onSelectCategory(id),id);await page.waitForFunction(id=>window.vm.playlist.library.route.categoryId===id,id)}
  const card=id=>page.locator(`.playlist-card[data-playlist-track-id="${id}"]:visible`).first()
  const expectBadge=async(id,n)=>{const row=card(id);await row.waitFor();assert.equal(await row.locator('.playlist-card-rating:visible').getAttribute('data-rating'),String(n));return row}
- const mode=async label=>{await page.getByRole('button',{name:'设置',exact:true}).filter({visible:true}).click();await page.locator('#player-rating-mode').click();await page.getByRole('option',{name:label,exact:true}).click();await page.keyboard.press('Escape')}
+ const mode=async label=>{await setRatingMode(page,label)}
  const covered=[]
  try{
   await page.goto(origin+'/__highest_test');await page.waitForFunction(()=>window.vm?.playlist.library.allSongs.length===8&&!window.vm.playlist.library.isImportPending)

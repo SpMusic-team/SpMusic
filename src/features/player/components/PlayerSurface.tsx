@@ -1,6 +1,8 @@
+import { useRecentSettings } from './useRecentSettings'
 import { SongRatingContext } from '../hooks/useSongRating'
 import { BookmarksPanel } from './BookmarksPanel'
 import type { PlayerMoreActions } from '@/features/player/model/playerUiViewModel'
+import { PlayerSettings, PlayerSettingsMenu } from './PlayerSettings'
 import { SearchPanel } from './SearchPanel'
 import { PlayerDragDiagnosticsPanel } from './PlayerDragDiagnosticsPanel'
 import { isPlayerDragDiagnosticsRecording, playerDragDiagnosticId, playerDragDiagnosticInteractionFacts, recordPlayerDragDiagnostic, registerPlayerDragDiagnosticSnapshot } from '@/features/player/diagnostics/playerDragDiagnostics'
@@ -40,7 +42,8 @@ import { TrackMeta } from '@/features/player/components/TrackMeta'
 import { readRatingMode, persistRatingMode, feedbackFromRating, type RatingMode } from '../model/trackRating'
 import type { TrackRating } from '../model/playerTypes'
 import { WindowBar, type WindowLayoutState } from '@/features/player/components/WindowBar'
-import type { SettingsDialogState } from '@/features/player/components/SettingsDialog'
+import type { DesktopSettings } from './DesktopPreference'
+import { persistStartupPage, readStartupPage } from '../model/startupPageStorage'
 import { ArtworkCanvas } from '@/features/player/components/ArtworkCanvas'
 import { appCopy } from '@/features/player/model/playerCopy'
 import { readPlaylistControllerMode, persistPlaylistControllerMode, type PlaylistControllerMode } from '@/features/player/model/playlistControllerMode'
@@ -107,12 +110,7 @@ export type PlayerSurfaceProps = {
   startupReady?: boolean
   startupError?: boolean
   devAudioTools?: PlayerSurfaceDevAudioTools
-  librarySettings?: {
-    selectedFolderCount: number
-    status: 'loading' | 'ready' | 'clearing' | 'error'
-    errors: Readonly<Record<string, string>>
-    onClear: () => Promise<void>
-  }
+  librarySettings?: DesktopSettings['librarySettings']
 }
 
 type PlaylistWindowReport = NonNullable<ComponentProps<typeof PlaylistPanel>['onVisibleTrackIdsChange']>
@@ -929,14 +927,33 @@ export function PlayerSurface({
   devAudioTools,
   librarySettings,
 }: PlayerSurfaceProps) {
-  const [settingsDialog, setSettingsDialog] = useState<SettingsDialogState>({ open: false, section: 'general' })
-  const handleSettingsOpenChange = useCallback((open: boolean) => {
-    // Keep the entry target available while the dialog restores focus on exit.
-    setSettingsDialog((previous) => open ? { open, section: 'general' } : { ...previous, open })
+  const [settingsEntry, setSettingsEntry] = useState<{label:string,target?:string,trigger?:HTMLElement|null,direct?:boolean} | null>(null)
+  const settingsPage = settingsEntry?.label
+  const settingsSearch = useRef<() => void>(null)
+  const [startupPage,setStartupPage] = useState(readStartupPage)
+  const openLibrarySettings = useCallback((trigger: HTMLElement | null = null) => {
+    setSettingsEntry({label:'音乐文件夹',trigger,direct:true})
   }, [])
-  const openLibrarySettings = useCallback((returnFocus: HTMLElement | null = null) => {
-    setSettingsDialog({ open: true, section: 'library', returnFocus })
-  }, [])
+  const previousSettings = useRef(settingsEntry)
+  const closeSettings = useCallback(() => setSettingsEntry(null), [])
+  useLayoutEffect(() => {
+    const previous = previousSettings.current
+    previousSettings.current = settingsEntry
+    if (!previous || settingsEntry) return
+    const frame = requestAnimationFrame(() => {
+      const trigger = previous.trigger
+      if (trigger?.isConnected && !trigger.closest('[inert]') && trigger.getClientRects().length) {
+        trigger.focus({preventScroll:true})
+        return
+      }
+      const selector = previous.direct ? '.playlist-hero-more-button' : '.settings-trigger'
+      const fallback = Array.from(document.querySelectorAll<HTMLButtonElement>('.player-shell ' + selector))
+        .find(button => !button.closest('[inert]') && button.getClientRects().length)
+        ?? document.querySelector<HTMLButtonElement>('.window-settings-trigger')
+      fallback?.focus({preventScroll:true})
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [settingsEntry])
   const [allSongsCoverStore] = useState(createAllSongsCoverStore)
   useEffect(() => () => disposeAllSongsCoverStore(allSongsCoverStore), [allSongsCoverStore])
   const { playback, timeline, volume, queue, playlist, feedback } = viewModel
@@ -1446,11 +1463,12 @@ export function PlayerSurface({
         || !event.ctrlKey || event.altKey || event.shiftKey || event.metaKey
         || event.key.toLowerCase() !== 'f') return
       if (isShortcutCaptureSuspended()) return
-      const modalOpen = document.querySelector('[data-slot="dialog-content"][data-open], [data-slot="alert-dialog-content"][data-open]')
+      const modalOpen = document.querySelector('[role=dialog][data-open], [role=alertdialog][data-open], .appearance-sheet, .settings-popup, [role=menu]')
       const insideModal = event.target instanceof Element && event.target.closest('[role="dialog"], [role="alertdialog"]')
       if (modalOpen || insideModal) return
       event.preventDefault()
-      if (searchChange) toggleGlobalSearch()
+      if (settingsPage) settingsSearch.current?.()
+      else if (searchChange) toggleGlobalSearch()
       else {
         if (!playlistOpen) requestPlaylistOpenChange(true)
         setSearchRequestId(++searchRequestSequenceRef.current)
@@ -1458,7 +1476,7 @@ export function PlayerSurface({
     }
     window.addEventListener('keydown', handleSearchKeyDown)
     return () => window.removeEventListener('keydown', handleSearchKeyDown)
-  }, [requestPlaylistOpenChange, playlistOpen, searchChange, toggleGlobalSearch])
+  }, [requestPlaylistOpenChange, playlistOpen, searchChange, toggleGlobalSearch, settingsPage])
 
   useEffect(() => {
     if (!playlistOpen) {
@@ -1472,11 +1490,15 @@ export function PlayerSurface({
   const reduceMotion = useReducedMotion()
   const trackCardReducedMotion = Boolean(reduceMotion || appearanceMotion.disabled)
   const [nativeWindowState, setNativeWindowState] = useState<WindowLayoutState>({ maximized: false, fullscreen: false })
+  const [settingsHistory, setSettingsHistory] = useState<string[]>([])
+  const {shortcuts,limit,record} = useRecentSettings()
+  const settingsMenu = { shortcuts, onOpen: (label:string,target?:string) => setSettingsEntry({label,target}) }
   const sidebarRequested = compactPlaylist && compactSidebarOpen
-  const librarySidebarOpen = !searchOpen && playlist.isOpen && sidebarRequested
-  const searchSidebarOpen = searchOpen && sidebarRequested
+  const librarySidebarOpen = !settingsPage && !searchOpen && playlist.isOpen && sidebarRequested
+  const searchSidebarOpen = (!!settingsPage || searchOpen) && sidebarRequested
   const navigateFromSearchSidebar = (navigate?: () => void) => {
     setCompactSidebarOpen(false)
+    setSettingsEntry(null)
     searchChange?.(false)
     navigate?.()
   }
@@ -3406,27 +3428,22 @@ export function PlayerSurface({
             nativeWindowState={nativeWindowState}
             windowBar={(
               <WindowBar
-                settingsDialog={settingsDialog}
-                onSettingsOpenChange={handleSettingsOpenChange}
-                ratingMode={ratingMode}
-                onRatingModeChange={handleRatingModeChange}
-                controllerMode={controllerMode}
-                onControllerModeChange={handleControllerModeChange}
+                settingsOpen={!!settingsPage}
+                onSettingsClick={trigger=>{
+                  if (settingsPage) return closeSettings()
+                  setSettingsEntry({label:'设置',trigger})
+                }}
                 onWindowStateChange={setNativeWindowState}
-                debugToolsEnabled={devAudioTools !== undefined}
-                debugToolsOpen={devAudioTools?.isOpen ?? false}
-                onDebugToolsOpenChange={devAudioTools?.onOpenChange}
-                librarySettings={librarySettings}
-                playlistOpen={playlist.isOpen || searchOpen}
-                libraryOverview={!searchOpen && playlist.library?.route?.view === 'overview'}
-                compactPlaylist={compactPlaylist && (searchOpen || playlist.library?.route?.view !== 'overview')}
-                librarySidebarOpen={searchOpen ? searchSidebarOpen : librarySidebarOpen}
+                playlistOpen={!!settingsPage || playlist.isOpen || searchOpen}
+                libraryOverview={!settingsPage && !searchOpen && playlist.library?.route?.view === 'overview'}
+                compactPlaylist={compactPlaylist && (!!settingsPage || searchOpen || playlist.library?.route?.view !== 'overview')}
+                librarySidebarOpen={settingsPage || searchOpen ? searchSidebarOpen : librarySidebarOpen}
                 onOpenLibrarySidebar={() => setCompactSidebarOpen(true)}
                 onTogglePlaylist={() => { if (searchOpen) searchChange?.(false); else requestPlaylistOpenChange(!playlist.isOpen) }}
               />
             )}
           >
-            <div className="search-return-page" hidden={searchOpen} inert={searchOpen || undefined}>
+            <div className="search-return-page" hidden={searchOpen} aria-hidden={!!settingsPage || undefined} inert={!!settingsPage || searchOpen || undefined}>
             <AnimatePresence initial={false}>
               {!playlist.isOpen ? <motion.section
             key="player-detail"
@@ -3597,6 +3614,9 @@ export function PlayerSurface({
                 timeline={timeline}
                 volume={volume}
                 queue={queue}
+                settingsMenu={<PlayerSettingsMenu {...settingsMenu} player searchOpen={false}
+                  onHome={playlist.library?.onOpenOverview ?? (() => requestPlaylistOpenChange(true))}
+                  onSearch={searchChange ? toggleGlobalSearch : undefined} />}
                 visualIsPlaying={visualPlaybackState === 'playing'}
                 playbackTransitionPending={playbackTransitionPending}
                 playbackVisualReady={currentArtworkReady}
@@ -3610,8 +3630,10 @@ export function PlayerSurface({
             </div>
           </ResponsivePlayerLayout>
 
+          <div className="search-return-page" aria-hidden={!!settingsPage || undefined} inert={!!settingsPage || undefined}>
           <AnimatePresence initial={false}>
             {playlist.isOpen || searchOpen ? <PlaylistPlaybackDock key="library-session-dock"
+              settingsMenu={settingsMenu}
               controllerRef={libraryDockRef}
               controllerOffsetY={dockBinding?.controllerOffsetY}
               controllerHidden={dockBinding?.controllerHidden}
@@ -3635,7 +3657,7 @@ export function PlayerSurface({
                 : playlist.library?.onOpenOverview}
             /> : null}
           </AnimatePresence>
-          <div className="search-return-page" hidden={searchOpen} inert={searchOpen || undefined}>
+          <div className="search-return-page" hidden={searchOpen} aria-hidden={!!settingsPage || undefined} inert={!!settingsPage || searchOpen || undefined}>
           <AnimatePresence initial={false}>
             {/* AnimatePresence retains this backdrop until every exiting library page
                 has unmounted. Give the backdrop its own exit so it cannot cover
@@ -3723,6 +3745,21 @@ export function PlayerSurface({
 
           </div>
           {viewModel.search ? <SearchPanel viewModel={viewModel} store={allSongsCoverStore} controllerMode={controllerMode} /> : null}
+          </div>
+          {settingsPage && <PlayerSettings searchRef={settingsSearch} desktop={{
+            record, recentLimit:limit,
+            onSelectFolders:playlist.library?.onSelectFolders, onImportPlaylist:playlist.library?.onImportPlaylist,
+            ratingMode, onRatingModeChange:handleRatingModeChange,
+            controllerMode, onControllerModeChange:handleControllerModeChange,
+            librarySettings, debugToolsEnabled:devAudioTools !== undefined,
+            debugToolsOpen:devAudioTools?.isOpen, onDebugToolsOpenChange:devAudioTools?.onOpenChange,
+            startupPage,onStartupPageChange:next=>{setStartupPage(next);persistStartupPage(next)},
+          }} initial={settingsPage} history={settingsHistory} onHistory={setSettingsHistory}
+            direct={settingsEntry?.direct}
+            initialTarget={settingsEntry?.target} onClose={closeSettings}
+            sidebar={compactPlaylist ? null : <PlaylistLibrarySidebar library={searchSidebarLibrary} playlistName={playlist.playlistName ?? ''}
+              trackCount={playlist.tracks.length} totalClock={null} coverTrack={playlist.playbackDockTrack}
+              onCurrentPlaylist={() => navigateFromSearchSidebar(sidebarLibrary?.onOpen)} />} />}
           <Dialog open={searchSidebarOpen} onOpenChange={setCompactSidebarOpen}>
             <DialogContent id="playlist-library-overlay" showCloseButton={false} className="playlist-library-dialog" overlayClassName="playlist-library-backdrop"
               style={{ translate: '0 0', animationDuration: appearanceMotion.disabled ? '0s' : 'var(--app-motion-prototype-smart)' }}

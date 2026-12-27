@@ -1,3 +1,4 @@
+import {setRatingMode} from './settingsTestHelpers.mjs'
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { readFileSync, mkdtempSync, mkdirSync } from 'node:fs'
@@ -38,7 +39,7 @@ const toastHost=document.createElement('div');document.body.append(toastHost);Re
  const ready=()=>page.waitForFunction(()=>window.vm?.playlist.library.allSongs.length===8&&!window.vm.playlist.library.isImportPending)
  const rate=async(id,n)=>{await page.evaluate(({id,n})=>window.vm.feedback.onRatingChange(id,n),{id,n});await page.waitForFunction(({id,n})=>(window.vm.feedback.ratingsByTrackId[id]??0)===n,{id,n})}
  const scores=()=>page.evaluate(()=>window.vm.feedback.ratingsByTrackId)
- const mode=async label=>{await page.getByRole('button',{name:'设置',exact:true}).filter({visible:true}).click();await page.locator('#player-rating-mode').click();await page.getByRole('option',{name:label,exact:true}).click();await page.keyboard.press('Escape')}
+ const mode=async label=>{await setRatingMode(page,label)}
  const reload=async()=>{await page.reload();await ready()}
  try {
   await page.goto(origin+'/__highest_test');await ready()

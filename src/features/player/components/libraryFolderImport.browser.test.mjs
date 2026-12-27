@@ -1,3 +1,4 @@
+import {openSettingsPage,closeSettingsPage} from './settingsTestHelpers.mjs'
 // Run against Vite with SPMUSIC_PLAYWRIGHT set to an existing Playwright package.
 // Independently exercises folder/library and user-playlist separation through real UI.
 // The real shell, hook, settings, and command parser run against a controlled
@@ -206,12 +207,13 @@ try {
   assert.match(await page.locator('.playlist-grid:not(.all-songs-list)').innerText(),/shared/)
   await page.locator('.playlist-grid:not(.all-songs-list) .playlist-card').click()
   await page.waitForFunction(() => window.viewModel.playback.track?.id==='shared' && !window.viewModel.playback.isSelectionPending)
-  await page.getByRole('button',{name:'设置',exact:true}).click()
+  await openSettingsPage(page,'媒体库')
   await page.getByRole('button',{name:'清空歌曲选择',exact:true}).click()
+  await page.getByRole('button',{name:'清空',exact:true}).click()
   await page.waitForFunction(() => window.viewModel.playlist.library.allSongs.length===0)
   assert.equal((await library()).lists.length,3, 'clearing folder selection preserves imported and custom lists')
   assert.equal((await library()).track,'shared', 'clearing folder selection preserves current playback')
-  await page.keyboard.press('Escape')
+  await closeSettingsPage(page)
   await songPage()
   await selectFolders(['/audio/a'])
   await page.evaluate(() => {window.scanGate=true;window.folderSelection=['/audio/b']})
@@ -221,8 +223,9 @@ try {
   await page.waitForFunction(() => window.pendingScans.length===1)
   await page.evaluate(() => window.viewModel.playlist.library.onSelectFolders())
   assert.equal(await page.evaluate(() => window.calls.filter(call=>call.command==='library_select_folders').length),pickerCount+1, 'repeated import while pending launches only one picker')
-  await page.getByRole('button',{name:'设置',exact:true}).click()
+  await openSettingsPage(page,'媒体库')
   await page.getByRole('button',{name:'清空歌曲选择',exact:true}).click()
+  await page.getByRole('button',{name:'清空',exact:true}).click()
   await page.waitForFunction(() => window.viewModel.playlist.library.allSongs.length===0)
   await page.evaluate(() => {window.scanGate=false;window.pendingScans.splice(0).forEach(resolve=>resolve())})
   await settled()

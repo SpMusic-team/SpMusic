@@ -221,21 +221,22 @@ export function PlaylistDeleteDialog({ open, container, target, mode: deleteMode
   onCancel: () => void; onModeChange: (mode: 'list' | 'files') => void; onConfirm: () => void
 }) {
   const Popup = container ? DialogPrimitive.Popup : StandalonePopup
+  const cancelRef = useRef<HTMLButtonElement>(null)
   return <Dialog open={open} onOpenChange={next => { if (!next && !deleteBusy) onCancel() }}>
       <OptionalPortal container={container}>
-      <Popup className="playlist-selection-delete-dialog" data-slot="dialog-content" hidden={!open}>
+      <Popup initialFocus={cancelRef} className="playlist-selection-delete-dialog" data-slot="dialog-content" hidden={!open}>
         <DialogTitle className="playlist-selection-delete-title">{deleteMode === 'files' ? target === 'playlists' ? '确定删除播放列表文件？' : '确定删除歌曲文件？' : '确定删除多个条目？'}</DialogTitle>
         <DialogDescription className="playlist-selection-delete-description">{target === 'playlists'
           ? deleteMode === 'files' ? '选中的播放列表将会删除，其文件将移至回收站。歌曲将会保留' : '选中的播放列表将会删除，歌曲和播放列表文件将会保留'
           : deleteMode === 'files'
           ? '歌曲文件将移至回收站，并从所有列表中移除'
-          : deleteCanRemoveFromList ? canDeleteFiles ? '列表条目将被删除，歌曲文件将保留' : '只移除流列表中的地址，其他播放列表中的引用将保留' : '文件夹扫描视图不支持仅移除列表条目，可选择删除文件'}</DialogDescription>
+          : deleteCanRemoveFromList ? canDeleteFiles ? '列表条目将被删除，歌曲文件将保留' : '只移除流列表中的地址，其他播放列表中的引用将保留' : '当前选择不支持删除'}</DialogDescription>
         {deleteError ? <p className="playlist-selection-error" role="alert">{deleteError}</p> : null}
         <div className="playlist-selection-delete-actions">
-          <Button variant="ghost" disabled={deleteBusy || !canDeleteFiles} onClick={() => { onModeChange(deleteMode === 'list' ? 'files' : 'list') }}>{deleteMode === 'list' ? '删除文件' : '仅移除条目'}</Button>
+          {deleteCanRemoveFromList && <Button variant="ghost" disabled={deleteBusy || !canDeleteFiles} onClick={() => { onModeChange(deleteMode === 'list' ? 'files' : 'list') }}>{deleteMode === 'list' ? '删除文件' : '仅移除条目'}</Button>}
           <div>
-            <Button variant="ghost" disabled={deleteBusy} onClick={() => { onCancel() }}>取消</Button>
-            <Button variant="outline" className="playlist-selection-delete-confirm" disabled={deleteBusy || deleteMode === 'list' && !deleteCanRemoveFromList} onClick={() => { onConfirm() }}>{deleteBusy ? '删除中…' : '删除'}</Button>
+            <Button ref={cancelRef} variant="ghost" disabled={deleteBusy} onClick={() => { onCancel() }}>取消</Button>
+            <Button variant="outline" className="playlist-selection-delete-confirm" disabled={deleteBusy || (deleteMode === 'list' ? !deleteCanRemoveFromList : !canDeleteFiles)} onClick={() => { onConfirm() }}>{deleteBusy ? '删除中…' : '删除'}</Button>
           </div>
         </div>
       </Popup>

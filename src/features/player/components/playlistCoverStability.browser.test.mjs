@@ -285,11 +285,11 @@ try {
         console.log('PASS ordinary player return shared geometry and cleanup')
       }
       await page.evaluate(() => window.viewModel.playlist.library.onOpen())
-      await page.locator('.playlist-playback-dock:not([aria-hidden="true"]) .playlist-playback-nav button[aria-label="打开播放界面"]').click({ force: true })
+      await page.locator('.playlist-playback-dock:not([aria-hidden="true"]) .playlist-playback-track[data-swipe-plane="current"] .playlist-playback-track-button').click({ force: true })
       await page.locator('.player-stage').waitFor()
       await page.locator('.window-bar button[aria-label="播放列表"]').click({ force: true })
       await page.locator('.playlist-panel:not([inert])').waitFor()
-      await page.locator('.playlist-playback-dock:not([aria-hidden="true"]) .playlist-playback-nav button[aria-label="打开播放界面"]').waitFor()
+      await page.locator('.playlist-playback-dock:not([aria-hidden="true"]) .playlist-playback-track[data-swipe-plane="current"] .playlist-playback-track-button').waitFor()
       const playerReturn = await page.evaluate(async () => {
         const frames = []; const started = performance.now()
         const sample = () => frames.push([...document.querySelectorAll('.playlist-playback-dock')].map(dock => {
@@ -297,7 +297,7 @@ try {
           return { cover: rect('.playlist-playback-cover'), copy: rect('.playlist-playback-copy'), background: rect('.controller-shared-background'), superseded: dock.hasAttribute('data-dock-superseded') }
         }))
         sample()
-        document.querySelector('.playlist-playback-dock:not([aria-hidden="true"]) .playlist-playback-nav button[aria-label="打开播放界面"]').click()
+        document.querySelector('.playlist-playback-dock:not([aria-hidden="true"]) .playlist-playback-track[data-swipe-plane="current"] .playlist-playback-track-button').click()
         while (performance.now() - started < 850) { await new Promise(requestAnimationFrame); sample() }
         return frames
       })

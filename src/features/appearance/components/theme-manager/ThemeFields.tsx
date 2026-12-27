@@ -3,6 +3,7 @@ import { Field, FieldDescription, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Slider } from '@/components/ui/slider'
+import { navigateDialogSlider } from '@/lib/dialogSliderNavigation'
 import { hexColorPattern } from '../../model/themeDraft'
 
 type Option = { label: string; value: string }
@@ -127,6 +128,7 @@ export function SliderField({
       <FieldLabel htmlFor={`${id}-value`}>{label}</FieldLabel>
       <div className="flex items-center gap-3">
         <Slider
+          onKeyDownCapture={navigateDialogSlider}
           id={id}
           disabled={disabled}
           getAriaLabel={() => label}

@@ -52,7 +52,7 @@ const fixture = `
 import React from '${dependency('react.js')}';
 import ReactDOM from '${dependency('react-dom_client.js')}';
 import {GlobalShortcutSettings} from '/src/features/shortcuts/components/GlobalShortcutSettings.tsx';
-import {SettingsDialog} from '/src/features/player/components/SettingsDialog.tsx';
+import '/src/features/player/styles/player/settings-desktop.css';
 import {useGlobalShortcuts} from '/src/features/shortcuts/hooks/useGlobalShortcuts.ts';
 import {AppearanceProvider} from '/src/features/appearance/components/AppearanceProvider.tsx';
 import {TooltipProvider} from '/src/components/ui/tooltip.tsx';
@@ -71,7 +71,9 @@ function Fixture() {
     togglePlayback:()=>window.actions.push({type:'toggle'}),
     changeVolume:value=>{window.actions.push({type:'volume',value});setPlayer(p=>({...p,volume:value}));},
   });
-  return React.createElement('main',null,shown&&React.createElement(window.useSettingsDialog?SettingsDialog:GlobalShortcutSettings));
+  return React.createElement('main',{className:'player-settings'},
+    React.createElement('h2',null,'全局快捷键'),
+    shown&&React.createElement('div',{className:'settings-appearance'},React.createElement(GlobalShortcutSettings)));
 }
 const root=ReactDOM.createRoot(document.getElementById('root'));
 window.unmountFixture=()=>root.unmount();
@@ -81,34 +83,32 @@ console.log('BROWSER_START', origin)
 const browser = await chromium.launch({ headless: true, channel: 'msedge' })
 console.log('BROWSER_READY', browser.version())
 let passed = 0
-async function open(desktop = true, dialog = false) {
+async function open(desktop = true) {
   const page = await browser.newPage({ viewport: { width: 1000, height: 850 } })
   const errors = []
   page.on('pageerror', error => { errors.push(error.message); console.log('PAGEERROR', error.message) })
-  await page.addInitScript(({ defaults, desktop, dialog }) => {
-    window.useSettingsDialog = dialog
+  await page.addInitScript(({ defaults, desktop }) => {
     window.desktopAvailable = desktop
     window.effective = JSON.parse(localStorage.getItem('__shortcuts_test') || 'null') || { bindings: defaults, issues: [], suspended: false }
     window.commands = []; window.actions = []; window.listeners = new Map(); window.listenerSequence = 0; window.cleanupCount = 0
     window.emitShortcut = action => {
       for (const { callback } of window.listeners.values()) callback({ payload: { action } })
     }
-  }, { defaults, desktop, dialog: dialog || process.env.SPMUSIC_SETTINGS_DIALOG === '1' })
+  }, { defaults, desktop })
   await page.route('**/@tauri-apps_api_core.js*', route => route.fulfill({ contentType: 'text/javascript', body: core }))
   await page.route('**/@tauri-apps_api_event.js*', route => route.fulfill({ contentType: 'text/javascript', body: events }))
   await page.route('**/__shortcut_fixture.js', route => route.fulfill({ contentType: 'text/javascript', body: fixture }))
   const html = (await (await fetch(origin)).text()).replace(/src="\/src\/[^\"]+"/, 'src="/__shortcut_fixture.js"')
   await page.route('**/__shortcut_test', route => route.fulfill({ contentType: 'text/html', body: html }))
   await page.goto(origin + '/__shortcut_test')
-  if (dialog || process.env.SPMUSIC_SETTINGS_DIALOG === '1') await page.getByRole('button',{name:'设置',exact:true}).click()
   await page.getByText('全局快捷键', { exact: true }).waitFor()
   if (desktop) await page.waitForFunction(() => window.listeners.size === 1 && !document.querySelector('#shortcut-previous').disabled)
   return { page, errors }
 }
-async function check(name, run, desktop = true, dialog = false) {
+async function check(name, run, desktop = true) {
   if (process.env.SPMUSIC_TEST_FILTER && !name.includes(process.env.SPMUSIC_TEST_FILTER)) return
   console.log('CHECK', name)
-  const { page, errors } = await open(desktop, dialog)
+  const { page, errors } = await open(desktop)
   try {
     await run(page)
     assert.deepEqual(errors, [], 'no unhandled browser errors')
@@ -287,7 +287,7 @@ try {
     assert.equal(await page.locator('#shortcut-next').isDisabled(), true)
     assert.equal(await page.evaluate(() => window.listeners.size), 0)
   }, false)
-  await check('actual settings dialog keeps all rows and duplicate errors visible after capture', async page => {
+  await check('shortcut page keeps all rows and duplicate errors visible after capture', async page => {
     await record(page, 'next', 'Control+Alt+ArrowLeft')
     await page.getByText(/快捷键重复/).first().waitFor()
     assert.equal(await save(page).isDisabled(), true)
@@ -298,7 +298,7 @@ try {
     }))
     assert.equal(geometry.rows.length, 5)
     assert.ok(geometry.groupHeight > 0 && geometry.rows.every(height => height > 0) && geometry.errors.every(height => height > 0))
-    console.log('DIALOG_GEOMETRY', JSON.stringify(geometry))
-  }, true, true)
+    console.log('PAGE_GEOMETRY', JSON.stringify(geometry))
+  }, true)
   console.log(`BROWSER_RESULT ${passed} passed (${browser.version()}); IPC mocked, native OS behavior tested separately`)
 } finally { await browser.close() }

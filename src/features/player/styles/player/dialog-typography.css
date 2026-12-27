@@ -1,0 +1,153 @@
+/* Define roles on each portal so a settings theme can differ from the player.
+   Use the active palette even for nested dialogs and menus. */
+:is([data-slot="dialog-content"], [data-slot="alert-dialog-content"], .settings-popup,
+    [data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"], [data-slot="select-content"]) {
+  --dialog-title: 400 calc(32px * var(--app-font-scale)) / 1.25 var(--app-font-family);
+  --dialog-item: 400 calc(24px * var(--app-font-scale)) / calc(32px * var(--app-font-scale)) var(--app-font-family);
+  --dialog-body: 400 calc(22px * var(--app-font-scale)) / calc(32px * var(--app-font-scale)) var(--app-font-family);
+  --dialog-detail: 400 calc(18px * var(--app-font-scale)) / calc(26px * var(--app-font-scale)) var(--app-font-family);
+  --dialog-action: 500 calc(22px * var(--app-font-scale)) / calc(28px * var(--app-font-scale)) var(--app-font-family);
+  --dialog-hover: color-mix(in srgb, var(--player-blue) 10%, var(--player-dock));
+  font-family: var(--app-font-family);
+}
+:is([data-slot="dialog-content"], [data-slot="alert-dialog-content"]) {
+  background-color: var(--player-dock);
+  color: var(--player-ink);
+  --player-surface-variant: var(--dialog-hover);
+}
+:is([data-slot="dialog-content"], [data-slot="alert-dialog-content"])
+:is([data-slot="dialog-title"], [data-slot="alert-dialog-title"], .playlist-hero-more-info h2):not(.sr-only) {
+  font: var(--dialog-title);
+  color: var(--player-blue);
+  overflow-wrap: anywhere;
+}
+:is([data-slot="dialog-content"], [data-slot="alert-dialog-content"])
+:is([data-slot="dialog-description"], [data-slot="alert-dialog-description"], .all-songs-options-group legend,
+    .all-songs-options-duration-value, .settings-changes, .media-scroll p):not(.sr-only),
+.appearance-sheet[data-slot] > p:not(.sr-only) {
+  font: var(--dialog-body);
+  color: var(--app-text);
+  letter-spacing: normal;
+  overflow-wrap: anywhere;
+}
+[data-slot="dialog-content"] :is(.folder-detail-menu-parent, .folder-detail-menu-metadata, .folder-selection-parent, .folder-selection-status-line, .playlist-add-empty,
+    .all-songs-options-note, .all-songs-options-view-hint, .media-scroll small, .settings-backup small,
+    .playlist-hero-more-info p, [data-slot="field-description"]):not(.sr-only),
+.theme-manager-dialog [role=status], .playlist-selection-help-actions h3 {
+  font: var(--dialog-detail);
+  color: var(--app-text);
+  letter-spacing: normal;
+}
+[data-slot="dialog-content"] :is(.folder-selection-name, .playlist-add-name, .playlist-add-option-copy,
+    .all-songs-options-choice, .appearance-sheet-list button, .media-scroll button[role="checkbox"],
+    .media-scroll button[role="radio"], .stream-address-input, .playlist-add-create-field input),
+.appearance-sheet[data-slot] input:not([type=color]) {
+  font: var(--dialog-item);
+  color: var(--player-ink);
+}
+[data-slot="dialog-content"] .media-scroll button[role="checkbox"],
+[data-slot="dialog-content"] :is(.media-scroll button[role], .appearance-sheet-list button)::before,
+[data-slot="dialog-content"] :is(.all-songs-options-radio, .all-songs-options-checkbox, .playlist-add-option-copy [data-slot=icon]) {
+  color: var(--player-blue);
+}
+[data-slot="dialog-content"] :is(.all-songs-options-footer, .playlist-selection-delete-actions,
+    .playlist-add-footer, .playlist-add-create-actions, .stream-address-actions, .playlist-selection-help-actions) button,
+[data-slot="dialog-content"] :is(.stream-address-button, .folder-root-menu-action, .playlist-hero-more-action,
+    .media-action, .audio-import, .more-action, .folder-selection-remove, .folder-selection-expand),
+.appearance-sheet[data-slot] > footer button,
+.settings-popup .settings-popup-body > button {
+  color: var(--player-blue);
+  font: var(--dialog-action);
+}
+[data-slot="dialog-content"] .folder-selection-action[data-slot=button] {
+  color: var(--player-blue);
+  font: var(--dialog-item);
+  font-weight: 500;
+}
+[data-slot="dialog-content"] :is(.stream-address-input, .playlist-add-create-field input)::placeholder {
+  color: var(--app-text);
+}
+[data-slot="dialog-content"] :is(.folder-selection-checkbox, .playlist-add-option, .playlist-add-tools, .all-songs-options-header, .audio-info-chain button) {
+  color: var(--player-blue);
+}
+[data-slot="dialog-content"] .more-track-title { color: var(--player-ink); font-size: calc(32 * var(--more-unit)); line-height: 1.25; font-weight: 400; }
+[data-slot="dialog-content"] .more-track-byline { color: var(--app-text); font-size: calc(22 * var(--more-unit)); line-height: 1.454545; font-weight: 400; }
+[data-slot="dialog-content"] .more-track-meta { color: var(--app-text); font-size: calc(18 * var(--more-unit)); line-height: 1.444444; font-weight: 400; }
+.settings-popup .settings-popup-body > h2 { color: var(--player-blue); }
+.settings-popup .settings-tags button { background: var(--player-blue); color: var(--player-dock); font: var(--dialog-action); padding-block: 9px; }
+.settings-popup .settings-tags button:focus-visible { outline-color: var(--player-dock); }
+
+.playlist-selection-help-actions [data-slot=button] {
+  height: auto;
+  white-space: normal;
+  padding-block: 8px;
+  background-color: transparent;
+}
+.playlist-selection-help-actions [data-slot=button]:hover { background-color: var(--dialog-hover); }
+
+/* Generic forms, confirmations and notices have no dedicated panel layout. */
+:is([data-slot=alert-dialog-content], [data-slot=dialog-content]:not(:where(.theme-manager-dialog,
+    .playlist-library-dialog, .appearance-sheet, .folder-selection-dialog, .playlist-add-dialog,
+    .playlist-selection-delete-dialog, .all-songs-options-dialog, .more-actions-menu,
+    .folder-root-menu, .playlist-hero-more-menu, .stream-address-dialog))) {
+  width: min(566px, 100vw - 32px);
+  max-width: calc(100vw - 32px);
+  max-height: calc(100dvh - 32px);
+  overflow: auto;
+  font: var(--dialog-body);
+}
+[data-slot=dialog-content] [data-slot=dialog-header]:not(.theme-manager-dialog *) { padding-right: 28px; }
+[data-slot=dialog-content] :is([data-slot=field-label], [data-slot=field-legend]):not(.sr-only,.theme-manager-dialog *) {
+  color: var(--player-ink);
+  font: var(--dialog-item);
+}
+[data-slot=dialog-content] .all-songs-options-group [data-slot=field-legend] {
+  color: var(--app-text);
+  font: var(--dialog-body);
+}
+[data-slot=dialog-content] :is([data-slot=input],[data-slot=select-trigger]):not(.theme-manager-dialog *, .stream-address-input, .playlist-add-create-field input) {
+  height: auto;
+  min-height: 44px;
+  color: var(--player-ink);
+  font: var(--dialog-item);
+}
+:is([data-slot=dialog-footer], [data-slot=alert-dialog-footer]) {
+  flex-wrap: wrap;
+  background: var(--player-dock);
+}
+:is([data-slot=dialog-footer], [data-slot=alert-dialog-footer]) :is(button,[data-slot=button]) {
+  color: var(--player-blue);
+  background: transparent;
+  font: var(--dialog-action);
+  height: auto;
+  padding: 10px 20px;
+  white-space: normal;
+}
+:is([data-slot=dialog-footer], [data-slot=alert-dialog-footer]) button:last-child { border: 1px solid currentColor; }
+:is([data-slot=dialog-footer], [data-slot=alert-dialog-footer]) button:enabled:hover { background: var(--dialog-hover); }
+:is([data-slot=dropdown-menu-content], [data-slot=dropdown-menu-sub-content], [data-slot=select-content]) {
+  background: var(--player-dock);
+  color: var(--player-ink);
+  max-width: calc(100vw - 16px);
+}
+:is([data-slot=dropdown-menu-content], [data-slot=dropdown-menu-sub-content], [data-slot=select-content])
+:is([role=menuitem],[role=menuitemradio],[role=menuitemcheckbox],[role=option]) {
+  font: var(--dialog-action);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+:is([data-slot=dropdown-menu-content], [data-slot=dropdown-menu-sub-content], [data-slot=select-content])
+:is([data-highlighted],[aria-selected=true]) {
+  color: var(--player-blue);
+  background: var(--dialog-hover);
+}
+@media (width <= 540px) {
+  :is([data-slot=dialog-content], [data-slot=alert-dialog-content]) {
+    --dialog-title: 400 calc(26px * var(--app-font-scale)) / 1.31 var(--app-font-family);
+    --dialog-item: 400 calc(20px * var(--app-font-scale)) / 1.4 var(--app-font-family);
+    --dialog-body: 400 calc(19px * var(--app-font-scale)) / 1.47 var(--app-font-family);
+    --dialog-action: 500 calc(19px * var(--app-font-scale)) / 1.37 var(--app-font-family);
+  }
+  [data-slot=dialog-content] :is(.playlist-selection-delete-actions,.playlist-add-create-actions,.stream-address-actions) { flex-wrap: wrap; }
+  [data-slot=dialog-content] :is(.playlist-selection-delete-actions,.playlist-add-create-actions) button { padding-inline: 15px; }
+}

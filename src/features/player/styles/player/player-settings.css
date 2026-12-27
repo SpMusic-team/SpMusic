@@ -1,0 +1,207 @@
+:is(.player-settings, .settings-popup, .appearance-sheet) {
+  --settings-heading: calc(32px * var(--app-font-scale));
+  --settings-title: calc(28px * var(--app-font-scale));
+  --settings-body: calc(24px * var(--app-font-scale));
+  --settings-label: calc(22px * var(--app-font-scale));
+  font-family: var(--app-font-family);
+}
+/* Keep the dock and paint bounds fixed. Moving the scroll surface behind
+   the nav avoids resizing and repainting a fullscreen WebView overlay. */
+.settings-popup {
+  --expand-curve: linear(0, .12 6%, .25 12%, .43 22%, .60 31%, .78 41%, .90 53%, .96 65%, .985 78%, 1);
+  --collapse-curve: linear(0, .3 20%, .61 39%, .81 60%, .88 82%, 1);
+  --panel-motion: 410ms var(--expand-curve);
+  position: fixed;
+  z-index: 50;
+  inset: auto 25px 24px;
+  --settings-footer: 64px;
+  height: min(calc(416px + var(--settings-footer)), 100dvh - 72px);
+  color: var(--player-blue);
+  outline: none;
+}
+.settings-popup:not([data-recent]) { height: min(calc(338px + var(--settings-footer)), 100dvh - 72px); }
+.settings-popup[data-closing] { pointer-events: none; --panel-motion: 150ms var(--collapse-curve); }
+.settings-popup[data-still] { --panel-motion: 0s; }
+.settings-popup::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  background: rgb(0 0 0 / .53);
+  opacity: 1;
+  pointer-events: none;
+  will-change: opacity;
+  transition: opacity var(--panel-motion);
+}
+.settings-popup-clip {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  border-radius: 30px;
+}
+.settings-popup-body {
+  height: 100%;
+  padding: 8px 0 calc(var(--settings-footer) + 16px);
+  overflow: auto;
+  scrollbar-width: none;
+  overscroll-behavior: contain;
+  border-radius: 30px;
+  background: var(--player-dock);
+  transform: translateY(0);
+  will-change: transform;
+  transition: transform var(--panel-motion);
+}
+.settings-popup:is([data-starting-style], [data-closing], [data-ending-style])::before { opacity: 0; }
+.settings-popup:is([data-starting-style], [data-closing], [data-ending-style]) .settings-popup-body { transform: translateY(calc(100% - var(--settings-footer))); }
+.settings-popup[data-with-playback] { --settings-footer: 200px; }
+.settings-popup-playback {
+  position: absolute;
+  inset: auto 0 0;
+  height: var(--settings-footer);
+  padding: 8px var(--playlist-dock-inline-padding) 0;
+  background: var(--player-dock);
+  border-radius: 30px;
+}
+.settings-popup-nav {
+  position: absolute;
+  inset: auto 0 0;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  background: var(--player-dock);
+  border-radius: 30px;
+  box-shadow: 0 4px 4px -2px #0004;
+}
+.settings-popup-body h2 { font-size: calc(57px * var(--app-font-scale)); font-weight: 400; line-height: 64px; letter-spacing: -.25px; text-align: center; }
+.settings-popup-body p { margin: 10px 0 22px; color: var(--app-text); font: var(--dialog-detail); text-align: center; }
+.settings-popup button, .player-settings .settings-content button { cursor: pointer; }
+.settings-popup button:disabled { cursor: default; }
+.settings-popup button:enabled:hover, .settings-content button:hover { background-color: color-mix(in srgb, var(--player-blue) 9%, transparent); }
+.settings-popup-body > button { display: flex; align-items: center; gap: 32px; padding-inline: 36px; height: 64px; width: 100%; font-size: var(--settings-label); font-weight: 500; }
+.settings-tags { display: flex; gap: 10px; padding: 16px 33px; overflow-x: auto; scrollbar-width: thin; }
+.settings-tags button { flex: none; max-width: 100%; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; padding: 7px 18px; line-height: 32px; background: var(--player-blue); color: var(--app-surface); border-radius: 30px; font-size: var(--settings-body); font-weight: 500; }
+.settings-popup .settings-tags button:hover { background: color-mix(in srgb, var(--player-blue) 85%, var(--player-ink)); }
+.settings-popup-nav button { display: grid; place-items: center; height: 64px; border-radius: 30px; }
+.settings-popup-nav button:last-child { position: relative; isolation: isolate; }
+
+.player-shell:has(.player-settings) .window-bar { background: transparent; }
+.player-settings[data-scheme="dark"] > .playlist-library-sidebar {
+  --player-surface-variant: color-mix(in srgb, var(--player-outline-variant) 60%, var(--player-dock));
+}
+.player-settings {
+  position: absolute;
+  inset: 0;
+  z-index: 31;
+  background: var(--player-dock);
+  color: var(--app-text-strong);
+  font-size: var(--settings-body);
+  line-height: 32px;
+}
+.player-settings > .playlist-library-sidebar { padding-bottom: 24px; }
+.settings-content { color: var(--app-text-strong); overflow: clip; position: absolute; inset: 40px 0 0; display: flex; flex-direction: column; }
+@media (width > 1024px) {
+  .player-shell:has(.player-settings) .window-bar { left: 320px; width: calc(100% - 320px); }
+  .settings-content { left: 320px; }
+}
+.settings-toolbar:not([hidden]) {
+  display: flex;
+  flex: 0 0 103px;
+  align-items: center;
+  padding-inline: 10px;
+  box-shadow: 0 2px 3px #0004;
+  z-index: 1;
+}
+.settings-glyph { display: block; background: currentColor; mask: center / contain no-repeat; }
+.settings-popup-nav button:not(:last-child) { color: var(--player-blue-soft); }
+.settings-toolbar button, .settings-search button:has(.settings-glyph) { flex: none; display: grid; place-items: center; width: 68px; height: 68px; border-radius: 50%; }
+.settings-toolbar h2 { flex: 1; margin-left: 33px; font-size: var(--settings-heading); font-weight: 400; line-height: 40px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.settings-scroll { flex: 1; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--player-outline-variant) transparent; }
+.settings-scroll h3 { padding: 27px 28px 0; margin-bottom: -4px; color: var(--player-blue); font-weight: 400; }
+.settings-row { display: flex; align-items: center; text-align: left; width: 100%; gap: 44px; padding: 18px 16px; min-height: 129px; }
+.settings-row img { flex: none; }
+.player-settings[data-scheme="dark"] .settings-row img[data-layered] { filter: brightness(1.35); }
+.settings-row strong { display: block; font-size: var(--settings-title); font-weight: 500; line-height: 36px; }
+.settings-row span span, .settings-row small { display: block; color: var(--app-text); margin-top: 4px; }
+.settings-row small { font-size: .8em; color: var(--player-muted); }
+.settings-detail, .settings-note { padding: 24px 28px; }
+.settings-detail[aria-current] { background: var(--player-blue-soft); }
+.settings-note { color: var(--player-muted); text-align: center; }
+
+.settings-search form { margin: 28px 28px 10px; display: flex; align-items: center; min-height: 74px; border-radius: 40px; background: var(--app-surface); }
+.settings-search input { min-width: 0; flex: 1; border: none; outline: none; background: transparent; font-size: var(--settings-title); line-height: 36px; }
+.settings-search input::placeholder { color: var(--player-muted); }
+.settings-history { display: flex; align-items: center; margin-inline: 28px; }
+.settings-history button:last-child { color: var(--player-muted); }
+.settings-history button:first-child { flex: 1; min-width: 0; text-align: left; padding-left: 20px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.settings-history button:first-child, .settings-clear { height: 75px; }
+.settings-clear { width: 100%; color: var(--app-text); }
+@media (width < 520px) {
+  .settings-row { gap: 16px; }
+  .settings-toolbar h2 { margin-left: 0; }
+  .settings-search form, .settings-history { margin-inline: 12px; }
+
+  .settings-tags { padding-inline: 16px; }
+}
+
+.settings-popup-nav button:last-child::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  z-index: -1;
+  background: color-mix(in srgb, var(--player-outline-variant) 55%, var(--player-dock));
+}
+.settings-popup:not([data-still]) .settings-popup-nav button:last-child::before { animation: settings-press 300ms ease-out; }
+.player-settings, .player-settings .settings-scroll { touch-action: pan-y; }
+.settings-search {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  background: var(--player-dock);
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 165ms linear(0, .59 9%, .71 27%, .84 52%, .97 75%, 1), visibility 0s 165ms;
+}
+.settings-search[data-open=true] {
+  opacity: 1;
+  visibility: visible;
+  transition: opacity 200ms linear(0, .14 7%, .44 26%, .71 44%, .84 57%, .96 76%, 1);
+}
+.player-settings:not([data-still]) .settings-search[data-open=true] .settings-scroll { animation: settings-reveal 170ms step-end; }
+
+.settings-row:active, .settings-popup button:enabled:active { background-color: color-mix(in srgb, var(--app-text-strong) 18%, transparent); }
+@keyframes settings-press { from { clip-path: inset(0 48% round 32px); } to { clip-path: inset(0 round 32px); } }
+@keyframes settings-reveal { from { opacity: 0; } to { opacity: 1; } }
+.player-settings[data-still] .settings-content * { animation: none !important; transition: none !important; }
+@media (prefers-reduced-motion: reduce) {
+  .settings-popup::before, .settings-popup .settings-popup-body, .player-settings .settings-content * { animation: none !important; transition: none !important; }
+}
+.player-settings:not([data-still]) {
+  /* Keep one composited surface between entry and exit, including the first
+     frame of a back action on a full-resolution WebView. */
+  will-change: opacity;
+  animation: settings-reveal 75ms linear;
+}
+
+/* Each control owns one cue. Search and rotary controls draw theirs separately. */
+:is(.player-settings,.settings-popup,.appearance-sheet) :is(button,input,textarea,select,a,[tabindex]):focus-visible:not(:where(.settings-search input,.audio-knob [role=slider],[tabindex="-1"])) {
+  outline: 3px solid var(--player-blue);
+  outline-offset: -4px;
+  scroll-margin-block: 10px;
+}
+:is(.settings-content,.appearance-sheet) button:is([aria-pressed=true],[data-variant=outline]):focus-visible {
+  outline: 3px solid var(--ink, var(--player-blue));
+  outline-offset: 2px;
+}
+.settings-search form:has(input:focus-visible) {
+  outline: 3px solid var(--player-blue);
+  outline-offset: 2px;
+  border-radius: var(--app-focus-radius);
+}
+.settings-search form input:focus-visible, .audio-knob [role=slider]:focus-visible { outline: none; }
+.settings-content .appearance-slider input[type=range]:focus-visible { outline-offset: 6px; }
+@media (forced-colors: active) {
+  :is(.player-settings,.settings-popup,.appearance-sheet) :focus-visible,
+  .settings-search form:has(input:focus-visible) { outline-color: Highlight !important; }
+  .audio-knob [role=slider]:focus-visible::after { border-color: Highlight; }
+}

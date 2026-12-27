@@ -2,10 +2,8 @@ import { getCurrentWindow } from '@tauri-apps/api/window'
 import { useEffect, useState, type PointerEvent } from 'react'
 import { useSystemIcons } from '@/features/appearance/hooks/useAppearance'
 import { appCopy } from '@/features/player/model/playerCopy'
-import type { RatingMode } from '../model/trackRating'
-import type { PlaylistControllerMode } from '@/features/player/model/playlistControllerMode'
+import { SettingsIcon } from 'lucide-react'
 import { IconButton } from './IconButton'
-import { SettingsDialog, type SettingsDialogState } from './SettingsDialog'
 
 type TauriWindow = ReturnType<typeof getCurrentWindow>
 
@@ -15,22 +13,9 @@ export type WindowLayoutState = {
 }
 
 type WindowBarProps = {
-  settingsDialog: SettingsDialogState
-  onSettingsOpenChange: (open: boolean) => void
-  ratingMode?: RatingMode
-  onRatingModeChange?: (mode: RatingMode) => void
-  controllerMode?: PlaylistControllerMode
-  onControllerModeChange?: (mode: PlaylistControllerMode) => void
+  settingsOpen: boolean
+  onSettingsClick: (trigger: HTMLButtonElement) => void
   onWindowStateChange: (state: WindowLayoutState) => void
-  debugToolsEnabled?: boolean
-  debugToolsOpen?: boolean
-  onDebugToolsOpenChange?: (open: boolean) => void
-  librarySettings?: {
-    selectedFolderCount: number
-    status: 'loading' | 'ready' | 'clearing' | 'error'
-    errors: Readonly<Record<string, string>>
-    onClear: () => Promise<void>
-  }
   playlistOpen?: boolean
   libraryOverview?: boolean
   onTogglePlaylist?: () => void
@@ -45,17 +30,9 @@ function getTauriWindow(): TauriWindow | null {
 }
 
 export function WindowBar({
-  settingsDialog,
-  onSettingsOpenChange,
-  ratingMode = 'thumbs',
-  onRatingModeChange,
-  controllerMode = 'movable',
-  onControllerModeChange,
+  settingsOpen,
+  onSettingsClick,
   onWindowStateChange,
-  debugToolsEnabled = false,
-  debugToolsOpen = false,
-  onDebugToolsOpenChange,
-  librarySettings,
   playlistOpen = false,
   libraryOverview = false,
   onTogglePlaylist,
@@ -174,18 +151,9 @@ export function WindowBar({
       </div>
       <h1 id="app-title" className="sr-only">{appCopy.appTitle}</h1>
       <div className="window-actions" onDoubleClick={(event) => event.stopPropagation()} onPointerDown={(event) => event.stopPropagation()}>
-        <SettingsDialog
-          dialogState={settingsDialog}
-          onOpenChange={onSettingsOpenChange}
-          ratingMode={ratingMode}
-          onRatingModeChange={onRatingModeChange}
-          controllerMode={controllerMode}
-          onControllerModeChange={onControllerModeChange}
-          debugToolsEnabled={debugToolsEnabled}
-          debugToolsOpen={debugToolsOpen}
-          onDebugToolsOpenChange={onDebugToolsOpenChange}
-          librarySettings={librarySettings}
-        />
+        <IconButton className="window-settings-trigger" icon={SettingsIcon} label={appCopy.controls.settings}
+          selected={settingsOpen} aria-expanded={settingsOpen}
+          onClick={event=>onSettingsClick(event.currentTarget)} />
         <IconButton icon={systemIcons.minimize} label={appCopy.controls.minimize} onClick={() => runWindowAction((windowRef) => windowRef.minimize())} />
         <IconButton
           icon={maximized ? systemIcons.restore : systemIcons.maximize}

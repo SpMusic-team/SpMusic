@@ -1,0 +1,59 @@
+.desktop-palette { color: var(--ink); width: 44px; height: 44px; margin-right: 14px; }
+.desktop-selection { padding: 0 var(--gutter) 22px; margin-top: -10px; }
+.desktop-selection button, .settings-appearance .global-shortcut-settings button {
+  font: inherit;
+  font-size: var(--settings-label);
+  color: var(--ink);
+  background: transparent;
+  height: auto;
+  padding: 10px 20px;
+  border-radius: 40px;
+  transition: background-color .16s, color .16s;
+  box-shadow: none;
+}
+.desktop-selection button, .settings-appearance .global-shortcut-settings button[data-variant=outline] {
+  border: 1.5px solid var(--muted);
+}
+.desktop-selection button:enabled:hover, .settings-appearance .global-shortcut-settings button:enabled:hover {
+  background: var(--player-blue-soft);
+  color: var(--player-ink);
+}
+.settings-appearance .global-shortcut-settings button[data-variant=default] {
+  color:var(--app-surface);
+  background:var(--ink);
+}
+.settings-appearance [role=alert], .settings-appearance [data-slot=field-error] {
+  color:var(--app-text-strong);
+  font-size:var(--settings-label);
+  border-left:4px solid var(--ink);
+  padding-left:14px;
+}
+.settings-appearance .global-shortcut-settings {
+  padding: 28px var(--gutter);
+  color: var(--app-text);
+  gap: 26px;
+}
+.settings-appearance .global-shortcut-settings [data-slot=field-group] { gap: 0; }
+.settings-appearance .global-shortcut-settings [data-slot=field] {
+  display:flex;
+  flex-flow: row wrap;
+  align-items:center;
+  justify-content:space-between;
+  padding-block: 26px;
+  gap: 16px;
+}
+.settings-appearance .global-shortcut-settings [data-slot=field-content] { flex: 1 0 232px; gap: 6px; }
+.settings-appearance .global-shortcut-settings [data-slot=field-label] {
+  font-size: var(--settings-title);
+  color: var(--app-text-strong);
+  font-weight: 500;
+  line-height: 1.286;
+}
+.settings-appearance .global-shortcut-settings [data-slot=field-description] {
+  font-size: var(--settings-body);
+  color: var(--app-text);
+  line-height: 1.34;
+}
+.settings-appearance .global-shortcut-settings [role=status] { color: var(--ink); }
+.settings-appearance .global-shortcut-settings [data-slot=field] > div:last-child { max-width:100%; }
+.settings-appearance .global-shortcut-settings button { white-space:normal; overflow-wrap:anywhere; }

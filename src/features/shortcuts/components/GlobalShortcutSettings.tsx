@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
-import { Field, FieldContent, FieldDescription, FieldError, FieldGroup, FieldLabel, FieldLegend, FieldSet } from '@/components/ui/field'
+import { Field, FieldContent, FieldDescription, FieldError, FieldGroup, FieldLabel, FieldSet } from '@/components/ui/field'
 import {
   defaultShortcutBindings, formatShortcut, shortcutActions, shortcutLabels, shortcutFromKeyEvent,
   shortcutErrorMessage, validateShortcutBindings,
@@ -11,7 +11,7 @@ import { getGlobalShortcutSettings, setGlobalShortcutsSuspended, updateGlobalSho
 
 type Capture = { action: ShortcutAction; ready: boolean; code: string | null; binding: string | null }
 
-export function GlobalShortcutSettings() {
+export function GlobalShortcutSettings({ active = true, onSaved }: {active?:boolean, onSaved?:(title:string)=>void} = {}) {
   const [settings, setSettings] = useState<GlobalShortcutSettings | null>(null)
   const [draft, setDraft] = useState<ShortcutBindings>({ ...defaultShortcutBindings })
   const [loading, setLoading] = useState(true)
@@ -73,6 +73,10 @@ export function GlobalShortcutSettings() {
   }, [finishRecording])
 
   useEffect(() => {
+    if (!active) {
+      if (captureRef.current) void finishRecording()
+      return
+    }
     function onKeyDown(event: KeyboardEvent) {
       const capture = captureRef.current
       if (!capture) return
@@ -111,7 +115,7 @@ export function GlobalShortcutSettings() {
       window.removeEventListener('keyup', onKeyUp, true)
       window.removeEventListener('blur', onBlur)
     }
-  }, [finishRecording])
+  }, [active,finishRecording])
 
   async function beginRecording(action: ShortcutAction) {
     const generation = ++generationRef.current
@@ -141,6 +145,9 @@ export function GlobalShortcutSettings() {
     setNotice(null)
     try {
       const saved = await updateGlobalShortcutSettings(draft)
+      for (const action of shortcutActions) {
+        if (saved.bindings[action]!==settings?.bindings[action]) onSaved?.(shortcutLabels[action]+'快捷键')
+      }
       if (!mountedRef.current) return
       setSettings(saved)
       setDraft({ ...saved.bindings })
@@ -161,22 +168,21 @@ export function GlobalShortcutSettings() {
   const disabled = loading || busy || !settings || needsRecovery
   return (
     <FieldSet className="global-shortcut-settings" disabled={loading || !settings}>
-      <FieldLegend>全局快捷键</FieldLegend>
       <FieldDescription>应用在后台也可使用。点击组合录制，清除可禁用该项。音量每次调整 5%。</FieldDescription>
       {loading ? <FieldDescription role="status">正在读取快捷键…</FieldDescription> : null}
       <FieldGroup>
         {shortcutActions.map((action) => {
           const issues = [...validation, ...(settings?.issues ?? [])].filter((issue) => issue.action === action)
-          const id = `shortcut-${action}`
+          const id = 'shortcut-' + action
           return (
-            <Field key={action} orientation="horizontal" data-invalid={issues.length > 0} data-disabled={disabled}>
+            <Field key={action} data-setting={shortcutLabels[action]+'快捷键'} orientation="horizontal" data-invalid={issues.length > 0} data-disabled={disabled}>
               <FieldContent>
                 <FieldLabel htmlFor={id}>{shortcutLabels[action]}</FieldLabel>
                 <FieldDescription>默认：{formatShortcut(defaultShortcutBindings[action])}</FieldDescription>
                 {issues.length ? <FieldError errors={issues} /> : null}
               </FieldContent>
               <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
-                <Button id={id} type="button" variant="outline" size="sm" aria-invalid={issues.length > 0} disabled={disabled} onClick={() => void beginRecording(action)}>
+                <Button id={id} type="button" variant="outline" data-variant="outline" size="sm" aria-invalid={issues.length > 0} disabled={disabled} onClick={() => void beginRecording(action)}>
                   {recording === action ? '正在录制…' : formatShortcut(draft[action])}
                 </Button>
                 <Button type="button" variant="ghost" size="sm" aria-label={`清除${shortcutLabels[action]}快捷键`} disabled={disabled || draft[action] === null} onClick={() => {
@@ -193,14 +199,14 @@ export function GlobalShortcutSettings() {
       {settings?.issues.filter((issue) => issue.action === null).map((issue, index) => <FieldError key={index}>{issue.message}</FieldError>)}
       {notice ? <FieldDescription role="status" aria-live="polite">{notice}</FieldDescription> : null}
       <div className="flex flex-wrap justify-end gap-2">
-        {recording ? <Button type="button" variant="outline" size="sm" onClick={() => void finishRecording()}>取消录制</Button> : null}
-        {(settings?.suspended || needsRecovery) && !recording ? <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void finishRecording()}>恢复快捷键</Button> : null}
-        <Button type="button" variant="outline" size="sm" disabled={disabled} onClick={() => {
+        {recording ? <Button type="button" variant="outline" data-variant="outline" size="sm" onClick={() => void finishRecording()}>取消录制</Button> : null}
+        {(settings?.suspended || needsRecovery) && !recording ? <Button type="button" variant="outline" data-variant="outline" size="sm" disabled={busy} onClick={() => void finishRecording()}>恢复快捷键</Button> : null}
+        <Button type="button" variant="outline" data-variant="outline" size="sm" disabled={disabled} onClick={() => {
           setDraft({ ...defaultShortcutBindings })
           setError(null)
           setNotice('已恢复默认组合，保存后生效。')
         }}>恢复默认</Button>
-        <Button type="button" size="sm" disabled={disabled || validation.length > 0 || (!dirty && !settings?.issues.length) || settings?.suspended} onClick={() => void save()}>保存快捷键</Button>
+        <Button type="button" data-variant="default" size="sm" disabled={disabled || validation.length > 0 || (!dirty && !settings?.issues.length) || settings?.suspended} onClick={() => void save()}>保存快捷键</Button>
       </div>
     </FieldSet>
   )

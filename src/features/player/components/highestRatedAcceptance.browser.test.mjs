@@ -1,3 +1,4 @@
+import {setRatingMode} from './settingsTestHelpers.mjs'
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { readFileSync, mkdtempSync, mkdirSync } from 'node:fs'
@@ -47,8 +48,7 @@ try {
   assert.equal(await songs().count(),1,'intermediate and low/unrated scores are excluded in thumbs mode')
   const geometry=await songs().first().locator('.playlist-card-format .playlist-card-rating-thumb').evaluate(n=>({w:n.getBoundingClientRect().width,h:n.getBoundingClientRect().height,color:getComputedStyle(n).color}))
   assert(geometry.w>0&&geometry.h>0)
-  await page.getByRole('button',{name:'设置',exact:true}).filter({visible:true}).click()
-  await page.locator('#player-rating-mode').click();await page.getByRole('option',{name:'五星评分',exact:true}).click();await page.keyboard.press('Escape')
+  await setRatingMode(page,'五星评分')
   await songs().first().locator('.playlist-card-format .playlist-card-rating-star').first().waitFor()
   assert.deepEqual(await ids(),['a','duet','literal','b'],'stars mode restores intermediate scores with rating-descending order')
   assert.equal(await songs().first().locator('.playlist-card-format .playlist-card-rating-star').count(),5)
@@ -93,8 +93,7 @@ try {
     await page.screenshot({path:path.join(evidence,'highest-stars-fixed-tier-'+level+'.png')})
   }
   const thumbTiers=[]
-  await page.getByRole('button',{name:'设置',exact:true}).filter({visible:true}).click()
-  await page.locator('#player-rating-mode').click();await page.getByRole('option',{name:'赞／踩',exact:true}).click();await page.keyboard.press('Escape')
+  await setRatingMode(page,'赞／踩')
   assert.deepEqual(await ids(),['a'],'switching to thumbs removes scores 2–4')
   for(const level of [0,1,2,3,4,5,6,7,8,9]){
     await changeLayout(level)
@@ -117,8 +116,7 @@ try {
     await page.screenshot({path:path.join(evidence,'highest-thumbs-fixed-tier-'+level+'.png')})
   }
   await changeLayout(4)
-  await page.getByRole('button',{name:'设置',exact:true}).filter({visible:true}).click()
-  await page.locator('#player-rating-mode').click();await page.getByRole('option',{name:'五星评分',exact:true}).click();await page.keyboard.press('Escape')
+  await setRatingMode(page,'五星评分')
   assert.deepEqual(await ids(),['a','duet','literal','b'],'switching back restores all eligible stars')
   assert.equal(await songs().first().locator('.playlist-card-format .playlist-card-rating-star').count(),5)
   await page.screenshot({path:path.join(evidence,'highest-stars-1280.png')})
@@ -140,8 +138,7 @@ try {
   await rate('a',5);await songs().first().waitFor()
   await songs().first().click();await ready();assert.deepEqual(await page.evaluate(()=>window.vm.queue.tracks.map(t=>t.id)),['a','duet','literal','b'])
   const savedQueue=await page.evaluate(()=>window.vm.queue.tracks.map(t=>t.id))
-  await page.getByRole('button',{name:'设置',exact:true}).filter({visible:true}).click()
-  await page.locator('#player-rating-mode').click();await page.getByRole('option',{name:'赞／踩',exact:true}).click();await page.keyboard.press('Escape')
+  await setRatingMode(page,'赞／踩')
   await page.evaluate(()=>window.vm.playlist.onOpenChange(false));await page.evaluate(()=>window.vm.playlist.onOpenChange(true));await category('highest-rated')
   assert.deepEqual(await ids(),['a'],'thumbs display matches only liked tracks')
   assert.deepEqual(await page.evaluate(()=>window.vm.queue.tracks.map(t=>t.id)),savedQueue,'mode switch leaves active playback queue snapshot unchanged')
@@ -151,8 +148,7 @@ try {
   await page.getByRole('button',{name:'随机播放最高评级',exact:true}).click();await ready()
   assert.deepEqual(await page.evaluate(()=>window.vm.queue.tracks.map(t=>t.id)),['a'],'new thumbs shuffle uses filtered display scope')
   await page.evaluate(()=>window.vm.playlist.onOpenChange(false));await page.evaluate(()=>window.vm.playlist.onOpenChange(true));await category('highest-rated')
-  await page.getByRole('button',{name:'设置',exact:true}).filter({visible:true}).click()
-  await page.locator('#player-rating-mode').click();await page.getByRole('option',{name:'五星评分',exact:true}).click();await page.keyboard.press('Escape')
+  await setRatingMode(page,'五星评分')
   assert.deepEqual(await ids(),['a','duet','literal','b'])
   await songs().first().click();await ready()
   await rate('duet',1);assert.deepEqual(await page.evaluate(()=>window.vm.queue.tracks.map(t=>t.id)),['a','duet','literal','b'],'rating change preserves playback snapshot')
@@ -163,8 +159,7 @@ try {
   assert.equal(await songs().first().locator('.playlist-card-rating-star:visible').count(),1)
   await songs().first().click();await ready();assert.deepEqual(await page.evaluate(()=>window.vm.queue.tracks.map(t=>t.id)),['duet','missing'],'lowest row play uses the displayed source')
   await page.evaluate(()=>window.vm.playlist.onOpenChange(false));await page.evaluate(()=>window.vm.playlist.onOpenChange(true));await category('lowest-rated')
-  await page.getByRole('button',{name:'设置',exact:true}).filter({visible:true}).click()
-  await page.locator('#player-rating-mode').click();await page.getByRole('option',{name:'赞／踩',exact:true}).click();await page.keyboard.press('Escape')
+  await setRatingMode(page,'赞／踩')
   assert.deepEqual(await ids(),['duet','missing'],'lowest mode switch retains only dislikes')
   assert.equal(await songs().first().locator('.playlist-card-rating-thumb.is-disliked:visible').count(),1)
   await page.getByRole('button',{name:'随机播放最低评级',exact:true}).click();await ready();assert.deepEqual((await page.evaluate(()=>window.vm.queue.tracks.map(t=>t.id))).sort(),['duet','missing'],'lowest shuffle uses only disliked songs')

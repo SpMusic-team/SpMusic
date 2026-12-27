@@ -1,0 +1,69 @@
+.settings-appearance[data-media] .appearance-slider label::before { height: 3px; }
+[data-media] .appearance-note { color: var(--player-muted); padding-block: 12px 26px; }
+.settings-appearance[data-media] button:disabled[role=switch] { opacity: 1; }
+.settings-appearance[data-media] button:disabled[role=switch] i { opacity: .42; }
+[data-media] .appearance-warning { white-space: pre-line; }
+[data-media] .appearance-scan button[aria-busy=true]::after { display: none; }
+.library-spinner {
+  width: 44px;
+  height: 44px;
+  border: 6px solid var(--player-outline-variant);
+  border-top-color: var(--ink);
+  border-radius: 50%;
+  animation: library-spin .85s linear infinite;
+}
+@keyframes library-spin { to { transform: rotate(1turn); } }
+[data-still] .library-spinner { animation: none; }
+.media-color { display: block; width: 94px; height: 46px; border-radius: 24px; margin-top: 10px; }
+.media-tokens { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 14px; font-size: var(--settings-label); }
+.media-tokens span { padding: 8px 20px; border-radius: 30px; background: var(--player-outline-variant); }
+.appearance-sheet .media-picker { width: auto; height: 86px; border: none; padding: 0; }
+.media-scroll { overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; overflow-wrap: anywhere; }
+.media-scroll button { text-align: left; }
+.media-scroll button[role=checkbox], .media-scroll button[role=radio] {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 50px;
+  flex: 1;
+}
+.media-scroll button:is([role=checkbox],[role=radio])::before {
+  content: '';
+  width: 1.12em;
+  height: 1.12em;
+  flex: none;
+  border: 1.5px solid currentColor;
+  border-radius: 4px;
+}
+.media-scroll button[role=checkbox]::before {
+  /* Both icons use a 27px outline centered in a 36px viewBox. */
+  width: 1.5em;
+  height: 1.5em;
+  margin-inline: -.1875em;
+  background: currentColor;
+  border: 0;
+  border-radius: 0;
+  mask: url('/src/assets/folder-selection/0ffa0.svg') center / contain no-repeat;
+}
+.media-scroll button[role=checkbox][aria-checked=true]::before {
+  mask-image: url('/src/assets/folder-selection/f34de.svg');
+}
+.media-scroll button[role=radio]::before { border-radius: 50%; }
+.media-scroll button[role=radio][aria-checked=true]::before { background: radial-gradient(circle,currentColor 50%,transparent 54%); }
+.media-categories { height: min(460px,48dvh); padding: 0 34px 18px; font-size: var(--settings-label); }
+.media-categories > div { display: flex; flex-wrap: wrap; }
+.media-categories small { display: block; width: 100%; color: var(--app-text); margin-block: 6px 14px; }
+.media-categories > div small { padding-left: 44px; }
+.media-categories svg { display: inline-block; width: 1em; height: 1em; }
+.media-grip { width: 38px; color: var(--player-muted); cursor: grab !important; }
+.media-categories section { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.appearance-sheet[data-dialog="音乐文件夹"] {
+  bottom: 50%;
+  transform: translate(-50%,50%);
+  transition: transform 190ms ease-out, opacity 170ms ease;
+}
+.appearance-sheet[data-dialog="音乐文件夹"]:is([data-starting-style],[data-ending-style]) { transform: translate(-50%,50%) scale(.92); opacity: 0; }
+.media-action { width: 100%; min-height: 72px; padding-block: 12px; border-top: 1.5px solid var(--player-progress-unplayed); flex: none; }
+.media-export { max-height: 40dvh; }
+.media-export button { margin: 14px 38px; font-size: var(--settings-label); }
+@media (prefers-reduced-motion: reduce) { .library-spinner { animation: none; } }

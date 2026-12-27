@@ -42,10 +42,12 @@ import { ThemeTokensTab } from './theme-manager/ThemeTokensTab'
 type ThemeManagerProps = {
   open: boolean
   onOpenChange: (open: boolean) => void
+  onApplied?: () => void
 }
 
-export function ThemeManager({ open, onOpenChange }: ThemeManagerProps) {
+export function ThemeManager({ open, onOpenChange, onApplied }: ThemeManagerProps) {
   const themeDraft = useThemeDraft()
+  const original = useRef({draft:themeDraft.draft,scheme:themeDraft.draftColorSchemePreference})
   const fileInputRef = useRef<HTMLInputElement>(null)
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false)
   const cancelDraftRef = useRef(themeDraft.cancelDraft)
@@ -66,6 +68,8 @@ export function ThemeManager({ open, onOpenChange }: ThemeManagerProps) {
 
   function applyDraft() {
     if (!themeDraft.applyDraft()) return
+    if (original.current.scheme!==themeDraft.draftColorSchemePreference ||
+        JSON.stringify(original.current.draft)!==JSON.stringify(themeDraft.draft)) onApplied?.()
     keepAppliedPreviewRef.current = true
     onOpenChange(false)
   }

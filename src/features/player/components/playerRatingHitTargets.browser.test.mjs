@@ -1,3 +1,4 @@
+import {setRatingMode} from './settingsTestHelpers.mjs'
 // Real PlayerShell/PlayerSurface pointer path; only native transport is controlled.
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
@@ -62,10 +63,7 @@ try {
   }
 
   async function setMode(mode) {
-    await page.getByRole('button',{name:'设置',exact:true}).filter({visible:true}).click()
-    await page.locator('#player-rating-mode').click()
-    await page.getByRole('option',{name:mode==='stars'?'五星评分':'赞／踩',exact:true}).click()
-    await page.keyboard.press('Escape')
+    await setRatingMode(page,mode==='stars'?'五星评分':'赞／踩')
     await page.waitForFunction(mode=>localStorage.getItem('spmusic.player.rating-mode.v1')===mode,mode)
   }
 

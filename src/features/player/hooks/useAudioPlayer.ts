@@ -1854,6 +1854,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
     libraryImportPendingRef.current = false
     coverWarmupQueueRef.current = []
     const priorPaths = selectedFolderPathsRef.current
+    let cleared = false
     selectedFolderPathsRef.current = []
     libraryStatusRef.current = 'clearing'
     libraryRestorePendingRef.current = false
@@ -1878,6 +1879,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
         setLibraryFolderPlaylists([])
         commitFolderSettings(settings)
         setLibraryFolderErrors({})
+        cleared = priorPaths.length>0
         // A fast native result can batch clearing -> ready into one render.
         // Release the synchronous guard even if the layout effect sees no change.
         libraryStatusRef.current = 'ready'
@@ -1900,6 +1902,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
     })
     libraryMutationRef.current = mutation.catch(() => undefined)
     await mutation
+    return cleared
   }, [commitFolderSettings])
 
   useEffect(() => {

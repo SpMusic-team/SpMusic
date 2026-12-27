@@ -1,5 +1,6 @@
 import { PlaylistAddDialog, PlaylistDeleteDialog, SelectionIcon } from './PlaylistSongDialogs'
 import { DataHistogram24Filled, Grid24Filled } from '@fluentui/react-icons'
+import { PlayerSettingsMenu, type SettingsMenuOptions } from './PlayerSettings'
 import { Menu, Search, Play, ListPlus, ListX } from 'lucide-react'
 import { AnimatePresence, animate, motion, useIsPresent, usePresence, useMotionValue, type MotionValue, type MotionStyle } from 'motion/react'
 import { Fragment, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react'
@@ -56,6 +57,7 @@ type PlaylistPlaybackDockProps = {
   searchOpen: boolean
   onSearchToggle?: () => void
   onClose: () => void
+  settingsMenu?: SettingsMenuOptions
   onHome?: () => void
   homeSelected?: boolean
   selection?: LibraryDockSelection
@@ -83,7 +85,7 @@ function SelectionPanel({ selection }: { selection: LibraryDockSelection }) {
     if (!snapshot || !snapshot.songKeys.length) return
     setDeleteCanRemoveFromList(snapshot.canRemoveFromList)
     setDeleteSnapshot(snapshot)
-    setDeleteMode('list')
+    setDeleteMode(snapshot.canRemoveFromList || snapshot.canDeleteFiles === false ? 'list' : 'files')
     setDeleteError(null)
   }
   const beginAdd = () => {
@@ -243,6 +245,7 @@ export function PlaylistPlaybackDock({
   searchOpen,
   onSearchToggle,
   onClose,
+  settingsMenu,
   onHome,
   homeSelected = false,
   selection,
@@ -368,7 +371,9 @@ export function PlaylistPlaybackDock({
   const { viewportRef: swipeViewportRef, x: swipeX, highlight: swipeHighlight, preview: swipePreview, active: swipeActive, pageStride: swipePageStride, onClickCapture: onSwipeClickCapture } = usePlaylistControllerSwipe(playback, disabled || controllerHidden || selectionActive || !isPresent,
     requireCanvasPreview ? (token) => !token.track.coverFilePath && !token.track.coverImage && !token.artwork.coverFilePath && !token.artwork.coverImage
       || Boolean(previewCoverLayer?.previewTokenId === token.id && (previewCoverEmpty || previewCoverReady && previewCoverLayer.resource.view)) : undefined, commandBusy)
-  function renderTrackRow(track: Track | null, artwork: TrackArtwork | null | undefined, playlistTrack: PlaylistTrackItemViewModel | undefined, neighbor = false) {
+  function renderTrackRow(track: Track | null, artwork: TrackArtwork | null | undefined, playlistTrack: PlaylistTrackItemViewModel | undefined, plane: 'current' | 'neighbor' | 'menu' = 'current', openPlayer = onClose) {
+    const neighbor = plane === 'neighbor'
+    const project = plane === 'current' && sharedPlayerLayout
     const matchingArtwork = artwork?.id === track?.id ? artwork : undefined
     const matchingPlaylistTrack = playlistTrack?.id === track?.id ? playlistTrack : undefined
     // Never render a dangling separator: an unknown artist or album is simply
@@ -390,17 +395,17 @@ export function PlaylistPlaybackDock({
     const coverState = resolvedEmpty ? 'empty' : canvasSource || coverThumbnail || showImageSource
       ? 'ready'
       : localArtwork ? 'loading' : 'empty'
-    const coverLayoutId = neighbor || !sharedPlayerLayout ? undefined : playerViewTransitionLayoutId('cover', track?.id)
-    const copyLayoutId = neighbor || !sharedPlayerLayout ? undefined : playerViewTransitionLayoutId('copy', track?.id)
+    const coverLayoutId = !project ? undefined : playerViewTransitionLayoutId('cover', track?.id)
+    const copyLayoutId = !project ? undefined : playerViewTransitionLayoutId('copy', track?.id)
 
     return (
-      <motion.div className="playlist-playback-track" data-cover-state={coverState} data-swipe-plane={neighbor ? 'neighbor' : 'current'} style={{ x: swipeX, left: neighbor ? `${(swipePreview?.direction ?? 1) * swipePageStride}px` : undefined }} aria-hidden={neighbor || undefined} inert={neighbor || undefined}>
+      <motion.div className="playlist-playback-track" data-cover-state={coverState} data-swipe-plane={plane} style={{ x: swipeX, left: neighbor ? `${(swipePreview?.direction ?? 1) * swipePageStride}px` : undefined }} aria-hidden={neighbor || undefined} inert={neighbor || undefined}>
         {!neighbor ? <motion.span className="playlist-controller-swipe-highlight" style={{ opacity: swipeHighlight }} aria-hidden="true" /> : null}
         <button
           type="button"
           className="playlist-playback-track-button"
           aria-label={track ? `打开播放界面：${track.title}` : '打开播放界面'}
-          onClick={onClose}
+          onClick={openPlayer}
           tabIndex={neighbor ? -1 : undefined}
           draggable={false}
         >
@@ -495,6 +500,33 @@ export function PlaylistPlaybackDock({
     }
   }, [appearanceMotion.disabled, keepStationaryContent, readHandoff, stationaryHandoff])
 
+  const progress = (
+    <ProgressControl
+      className="playlist-playback-progress"
+      timeline={timeline}
+      disabled={disabled || commandBusy}
+      isPlaying={playback.isPlaying}
+      showTimes={false}
+      trackSwitchMotion={activeBookmarkMotion ? {
+        key: activeBookmarkMotion.key,
+        startRatio: activeBookmarkMotion.startRatio,
+        endRatio: timeline.durationSeconds > 0 ? Math.min(1, Math.max(0, activeBookmarkMotion.targetPositionMs / 1000 / timeline.durationSeconds)) : 0,
+        bookmark: true,
+        durationSeconds: appearanceMotion.trackCardCommitDurationSeconds * appearance.motion.durationScale,
+        ease: appearanceMotion.trackCardCommitEase,
+        disabled: appearanceMotion.disabled,
+        ready: activeBookmarkMotion.ready,
+      } : activeSwitchKey && bookmarkSwitch.suppressedSelectionKey !== selectionKey ? {
+        key: activeSwitchKey,
+        startRatio: selectionIntent?.progressStartRatio ?? 0,
+        durationSeconds: appearanceMotion.trackCardCommitDurationSeconds * appearance.motion.durationScale,
+        ease: appearanceMotion.trackCardCommitEase,
+        disabled: appearanceMotion.disabled,
+        ready: selectionIntent?.source !== 'automatic' || !playback.isSelectionPending,
+      } : undefined}
+    />
+  )
+
   return (
     <motion.aside
       ref={(element) => {
@@ -540,33 +572,10 @@ export function PlaylistPlaybackDock({
       >
       <div ref={swipeViewportRef} className="playlist-controller-swipe-viewport" data-swipe-active={swipeActive ? 'true' : undefined} onClickCapture={onSwipeClickCapture} onDragStart={(event) => event.preventDefault()}>
         {renderTrackRow(displayedTrack, displayedArtwork, displayedPlaylistTrack)}
-        {swipePreview ? renderTrackRow(swipePreview.track, swipePreview.artwork, playlistTracks?.find((item) => item.id === swipePreview?.targetTrackId), true) : null}
+        {swipePreview ? renderTrackRow(swipePreview.track, swipePreview.artwork, playlistTracks?.find((item) => item.id === swipePreview?.targetTrackId), 'neighbor') : null}
       </div>
 
-      <ProgressControl
-        className="playlist-playback-progress"
-        timeline={timeline}
-        disabled={disabled || commandBusy}
-        isPlaying={playback.isPlaying}
-        showTimes={false}
-        trackSwitchMotion={activeBookmarkMotion ? {
-          key: activeBookmarkMotion.key,
-          startRatio: activeBookmarkMotion.startRatio,
-          endRatio: timeline.durationSeconds > 0 ? Math.min(1, Math.max(0, activeBookmarkMotion.targetPositionMs / 1000 / timeline.durationSeconds)) : 0,
-          bookmark: true,
-          durationSeconds: appearanceMotion.trackCardCommitDurationSeconds * appearance.motion.durationScale,
-          ease: appearanceMotion.trackCardCommitEase,
-          disabled: appearanceMotion.disabled,
-          ready: activeBookmarkMotion.ready,
-        } : activeSwitchKey && bookmarkSwitch.suppressedSelectionKey !== selectionKey ? {
-          key: activeSwitchKey,
-          startRatio: selectionIntent?.progressStartRatio ?? 0,
-          durationSeconds: appearanceMotion.trackCardCommitDurationSeconds * appearance.motion.durationScale,
-          ease: appearanceMotion.trackCardCommitEase,
-          disabled: appearanceMotion.disabled,
-          ready: selectionIntent?.source !== 'automatic' || !playback.isSelectionPending,
-        } : undefined}
-      />
+      {progress}
 
       {/* Reset only the shortcut tooltips at the offscreen boundary. Keep the
           transport, progress interaction, and shared artwork nodes mounted. */}
@@ -601,14 +610,21 @@ export function PlaylistPlaybackDock({
           pressFeedbackTone="surface-variant"
           onClick={onSearchToggle}
         /> : null}
-        <IconButton
+        {settingsMenu ? <PlayerSettingsMenu {...settingsMenu} onHome={onHome} searchOpen={searchOpen} onSearch={onSearchToggle}
+          renderPlaybackRow={dismiss => <div className="settings-popup-playback"
+            data-playback-command-busy={commandBusy && !disabled ? '' : undefined}
+            data-playback-track-present={track ? '' : undefined}
+            data-playback-stream={track?.stream ? '' : undefined}>
+            {renderTrackRow(displayedTrack, displayedArtwork, displayedPlaylistTrack, 'menu', () => { dismiss(); onClose() })}
+            {progress}
+          </div>} /> : <IconButton
           className="playlist-playback-nav-button"
           icon={Menu}
           label="打开播放界面"
           pressFeedback
           pressFeedbackTone="surface-variant"
           onClick={onClose}
-        />
+        />}
       </nav>
       </div>
       </motion.div>

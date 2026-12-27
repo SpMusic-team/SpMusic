@@ -35,7 +35,7 @@ const open=async()=>{
  })
 }
 const close=async()=>{
- await page.getByRole('button',{name:'打开播放界面',exact:true}).click()
+ await page.getByRole('button',{name:/^打开播放界面/}).click()
  await page.waitForFunction(()=>!document.querySelector('.playlist-panel'))
 }
 const assets=async route=>{

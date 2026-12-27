@@ -23,6 +23,8 @@ const shared = readFileSync(new URL('./allSongs.browser.test.mjs', import.meta.u
 const literal = shared.match(/const fixture = (`[\s\S]*?`)\r?\nconst html/)
 assert(literal, 'reuse native fixture without executing another suite')
 let fixture = runInNewContext(literal[1], { dependency })
+// The shared file must belong to a selected scan root to appear in All Songs.
+fixture = fixture.replaceAll('/audio/common/shared.flac', '/audio/a/shared.flac')
 fixture = fixture.replace('length:50', 'length:1000')
 fixture = fixture.replace('React.createElement(PlayerShell)', 'React.createElement(ThemeProbe)')
 fixture += `
@@ -39,6 +41,7 @@ const originalInvoke=window.backendInvoke;
 window.backendInvoke=async(command,args)=>{
  const input=args?.input;
  if(command==='audio_get_current_track'&&window.currentTrackGate){window.calls.push({command,input});const result=currentTrack;await new Promise(resolve=>window.currentTrackResolvers.push(resolve));return result;}
+ if(command==='library_get_folders')return {revision:0,roots:window.scanRoots};
  if(command==='library_get_playlists')return window.persistedPlaylists;
  if(command==='audio_import_playlist'){
    const result=await originalInvoke(command,args);window.persistedPlaylists=[...window.persistedPlaylists.filter(item=>item.sourcePath!==result.sourcePath),result];return result;
@@ -71,23 +74,23 @@ async function open({ width = 1280, kind = 'playlist', sources = ['a'], m3u = fa
   page.setDefaultTimeout(8000)
   const errors = []
   page.on('pageerror', error => errors.push(error.message))
-  await page.addInitScript(() => {
+  await page.addInitScript(choices => {
+    window.scanRoots = choices.map(choice => ({path:'/audio/'+choice,selected:true,directoryRules:[]}))
     localStorage.setItem('spmusic.playlist.layout-level.v1', '4')
     localStorage.setItem('spmusic.all-songs.layout-level.v1', '4')
-  })
+  }, m3u ? [] : sources)
   await page.route('**/src/features/player/services/audioCommands.ts*', route => route.fulfill({ contentType: 'text/javascript', body: service }))
   await page.route('**/src/features/player/components/PlayerSurface.tsx*', route => route.fulfill({ contentType: 'text/javascript', body: surface }))
   await page.route('**/__selection_delete_surface.js', route => route.fulfill({ contentType: 'text/javascript', body: realSurface }))
   await page.route('**/__selection_delete_fixture.js', route => route.fulfill({ contentType: 'text/javascript', body: fixture }))
   await page.route('**/__selection_delete_test', route => route.fulfill({ contentType: 'text/html', body: html }))
   await page.goto(origin + '/__selection_delete_test')
-  await page.waitForFunction(() => Boolean(window.viewModel && window.themeApi))
-  for (const choice of sources) {
-    await page.evaluate(({ choice, m3u }) => {
-      window.choice = choice; window.playlistImport = m3u
-      if (m3u) window.viewModel.playlist.library.onImportPlaylist()
-      else window.viewModel.playlist.library.onSelectFolders()
-    }, { choice, m3u })
+  await page.waitForFunction(() => Boolean(window.viewModel?.folderSelection?.committed && window.themeApi) && !window.viewModel.playlist.library.isPlaylistRestorePending && window.viewModel.playlist.library.items.length >= window.scanRoots.length)
+  for (const choice of m3u ? sources : []) {
+    await page.evaluate(choice => {
+      window.choice = choice; window.playlistImport = true
+      window.viewModel.playlist.library.onImportPlaylist()
+    }, choice)
     await page.waitForFunction(() => !window.viewModel.playlist.library.isImportPending && !window.viewModel.playback.isAudioBusy && !window.viewModel.playback.isSelectionPending)
   }
   await page.evaluate(kind => {
@@ -95,9 +98,9 @@ async function open({ width = 1280, kind = 'playlist', sources = ['a'], m3u = fa
     else window.viewModel.playlist.library.onSelect(window.viewModel.playlist.library.items[0].scope)
   }, kind)
   const grid = page.locator(kind === 'songs' ? '.all-songs-list' : '.playlist-grid:not(.all-songs-list)')
-  await grid.locator('.playlist-card').first().waitFor()
+  await grid.locator('.playlist-card:visible').first().waitFor()
   await page.getByRole('button', { name: '选择', exact: true }).first().click()
-  await grid.locator('.playlist-card[data-select-mode="true"]').first().waitFor()
+  await grid.locator('.playlist-card[data-select-mode="true"]:visible').first().waitFor()
   return { page, errors, grid }
 }
 const activeDock = page => page.locator('.playlist-playback-dock:not([data-dock-superseded])')
@@ -194,16 +197,15 @@ try {
     assert.equal((await deleteCalls(context.page)).length, 0)
     assert.equal(await context.grid.locator('[data-selected="true"]').count(), 1)
   })
-  await check('folder list removal is unavailable until explicit file mode', {}, async context => {
+  await check('folder opens file confirmation without deleting on cancel', {}, async context => {
     await choose(context, [0])
     const dialog = await beginDelete(context)
-    assert.equal(await dialog.getByRole('button', { name: '删除', exact: true }).isDisabled(), true)
-    assert.match(await dialog.textContent(), /文件夹扫描视图不支持/)
+    assert.match(await dialog.innerText(), /移至回收站/)
+    assert.equal(await dialog.getByRole('button', { name: '删除文件', exact: true }).count(), 0)
+    assert.equal(await dialog.getByRole('button', { name: '删除', exact: true }).isEnabled(), true)
+    await dialog.locator('button:focus').waitFor()
+    assert.equal(await dialog.locator('button:focus').innerText(), '取消')
     assert.equal((await deleteCalls(context.page)).length, 0)
-    await dialog.getByRole('button', { name: '删除文件', exact: true }).click()
-    assert.match(await dialog.textContent(), /移至回收站/)
-    assert.equal(await dialog.getByRole('button', { name: '删除', exact: true }).isDisabled(), false)
-    assert.equal((await deleteCalls(context.page)).length, 0, 'switching mode does not delete')
     await dialog.getByRole('button', { name: '取消', exact: true }).click()
     assert.equal((await deleteCalls(context.page)).length, 0)
   })
@@ -223,6 +225,18 @@ try {
     assert.equal(bottom.dialog, bottom.panel, 'confirmation uses the bottom selection panel surface')
     assert.equal(bottom.dialog, bottom.dock, 'confirmation shares the existing dock bottom edge')
     await context.page.screenshot({ path: join(evidenceDirectory, 'delete-confirm.png') })
+    const description = dialog.locator('[data-slot="dialog-description"]')
+    assert.deepEqual(await description.evaluate(node => {
+      const style = getComputedStyle(node)
+      return [style.fontSize, style.lineHeight, style.color]
+    }), ['22px', '32px', 'rgb(79, 86, 97)'])
+    await context.page.evaluate(() => window.themeApi.setColorSchemePreference('dark'))
+    await context.page.waitForFunction(() => window.themeApi.resolvedColorScheme === 'dark')
+    assert.equal(await description.evaluate(node => getComputedStyle(node).color), 'rgb(212, 221, 218)')
+    await dialog.evaluate(element => Promise.all(element.getAnimations({ subtree: true }).map(animation => animation.finished)))
+    assert.equal(await dialog.locator('.playlist-selection-delete-confirm').evaluate(node => getComputedStyle(node).color), 'rgb(120, 189, 231)')
+    await context.page.screenshot({ path: join(evidenceDirectory, 'delete-confirm-dark.png') })
+    await context.page.evaluate(() => window.themeApi.setColorSchemePreference('light'))
     await context.page.clock.install()
     const completionClockStart = new Date()
     await context.page.clock.pauseAt(completionClockStart)
@@ -274,9 +288,10 @@ try {
   })
   await check('partial file deletion reconciles every source and retains failures', { kind: 'songs', sources: ['a', 'b'] }, async context => {
     await activeDock(context.page).getByRole('button', { name: '全选', exact: true }).click()
-    await context.page.evaluate(() => { window.deleteFailures = ['/audio/common/shared.flac'] })
+    await context.page.evaluate(() => { window.deleteFailures = ['/audio/a/shared.flac'] })
     const dialog = await beginDelete(context)
-    await dialog.getByRole('button', { name: '删除文件', exact: true }).click()
+    assert.match(await dialog.innerText(), /移至回收站/)
+    await context.page.screenshot({path:join(evidenceDirectory,'all-songs-files.png')})
     await dialog.getByRole('button', { name: '删除', exact: true }).click()
     await dialog.waitFor({ state: 'hidden' })
     await context.page.getByRole('alert').filter({ hasText: /fixture locked file/ }).waitFor()
@@ -289,8 +304,8 @@ try {
       counts: window.viewModel.playlist.library.items.map(item => item.trackCount) }))
     assert.deepEqual([...result.deleted].sort(), ['/audio/a/0.flac', '/audio/b/0.flac'])
     assert.equal(result.songs.length, 1)
-    assert.equal(result.songs[0].sourcePath, '/audio/common/shared.flac')
-    assert.deepEqual(result.counts, [1, 1])
+    assert.equal(result.songs[0].sourcePath, '/audio/a/shared.flac')
+    assert.deepEqual(result.counts, [1, 0], 'only the selected root containing the locked file retains a song')
     assert.equal(await context.grid.locator('[data-selected="true"]').count(), 1)
     assert.equal(await activeDock(context.page).locator('.playlist-selection-count').textContent(), '1/1')
     await context.page.screenshot({ path: join(evidenceDirectory, 'partial-failure.png') })
@@ -315,7 +330,7 @@ try {
     await create.getByLabel('播放列表名称', { exact: true }).fill('Delete session fixture')
     await create.getByRole('button', { name: '创建', exact: true }).click()
     const grid = context.page.locator('.playlist-grid:not(.all-songs-list)')
-    await grid.locator('.playlist-card').first().waitFor()
+    await grid.locator('.playlist-card:visible').first().waitFor()
     await context.page.getByRole('button', { name: '选择', exact: true }).first().click()
     await choose({ ...context, grid }, [0])
     const dialog = await beginDelete(context)
@@ -332,7 +347,6 @@ try {
     await context.page.waitForFunction(() => window.viewModel.playback.track?.id === 'a-0' && !window.viewModel.playback.isAudioBusy && !window.viewModel.playback.isSelectionPending)
     await choose(context, [0])
     const dialog = await beginDelete(context)
-    await dialog.getByRole('button', { name: '删除文件', exact: true }).click()
     await dialog.getByRole('button', { name: '删除', exact: true }).click()
     await context.page.locator('.playlist-selection-completed').waitFor()
     await context.page.waitForFunction(() => window.viewModel.playback.track === null)
@@ -348,7 +362,6 @@ try {
     await context.page.waitForFunction(() => window.currentTrackResolvers.length === 1)
     await choose(context, [1])
     const dialog = await beginDelete(context)
-    await dialog.getByRole('button', { name: '删除文件', exact: true }).click()
     await dialog.getByRole('button', { name: '删除', exact: true }).click()
     await context.page.waitForFunction(() => window.currentTrackResolvers.length === 2)
     await context.page.evaluate(() => window.currentTrackResolvers.shift()())

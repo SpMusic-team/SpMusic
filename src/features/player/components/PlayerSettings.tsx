@@ -1,0 +1,525 @@
+import type { RecentSetting } from './useRecentSettings'
+import { available, firstSetting, focusSetting, moveSettingsFocus, settingsTab } from './settingsFocus'
+import { behaviorPages } from './behaviorPages'
+import type { DesktopSettings } from './DesktopPreference'
+import { useImperativeHandle, type Ref, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { Dialog } from '@base-ui/react/dialog'
+import { EllipsisVertical, Menu } from 'lucide-react'
+import { useAppearanceMotion } from '@/features/appearance/hooks/useAppearance'
+import { backgroundPages, coverPages, libraryPages } from './mediaSettingsPages'
+import { visualizationPages } from './visualizationPages'
+import { appearancePages } from './appearancePages'
+import { aboutPages, changelog, headsetPages, networkPages, rootActions, supportPages } from './additionalSettingsPages'
+import { PressFeedbackButton } from './PressFeedbackButton'
+import { SettingsPreview, Sheet } from './SettingsAppearancePreview'
+import { audioPages, audioParent, outputAdvanced } from './audioPages'
+import { useSettingsPalette } from './useSettingsPalette'
+import type { Preference, PreviewValues } from './settingsPreferences'
+import { IconButton } from './IconButton'
+import '../styles/player/player-settings.css'
+
+const assets = import.meta.glob<string>('/src/assets/player-settings/{*,root/*}.svg', { eager: true, import: 'default' })
+
+function Glyph({ name, size = 32, layered = false }: { name: string, size?: number, layered?: boolean }) {
+  const src = assets['/src/assets/player-settings/' + (layered ? 'root/' : '') + name + '.svg']
+  if (size === 56) return <img src={src} data-layered={layered || undefined} alt="" width={size} height={size} />
+  return <span aria-hidden className="settings-glyph" style={{width:size, height:size, maskImage:'url("' + src + '")'}} />
+}
+
+function toSection([title, summary, icon]: string[]) {
+  return { title, summary, icon }
+}
+
+const mainSections = [
+  ['外观', '皮肤、播放界面、语言、通知', 'RectangleLandscapeHintCopy'],
+  ['音频', '交叉淡入淡出、播放增益、音量、输出', 'Speaker'],
+  ['可视化', '预设、透明度、帧率限制', 'SoundWaveCircle'],
+  ['背景', '模糊、细节、强度、饱和度', 'ColorBackgroundAccent'],
+  ['专辑封面', '下载、图片质量、清除缓存', 'Image'],
+  ['媒体库', '重新扫描、音乐文件夹、列表、队列选项', 'FolderMultiple'],
+  ['耳机与设备','连接时暂停或恢复、蓝牙、媒体键','Headphones'],
+  ['行为', '启动与恢复、系统媒体控制、全局快捷键', 'DesktopKeyboard'],
+  ['网络与串流','串流缓冲、图片下载、播放记录同步','MoreHorizontal'],
+  ['关于','版本、更新日志、开源许可','ErrorCircle'],
+].map(toSection)
+
+const supportSections = rootActions.map((item,i)=>toSection([item.title,item.description ?? '', ['QuestionCircle','ArrowExit','ArrowEnter'][i]]))
+const sections = [...mainSections,...supportSections]
+const groups:Record<string,Record<string,Preference[]>> = {
+  外观:appearancePages,音频:audioPages,可视化:visualizationPages,背景:backgroundPages,
+  专辑封面:coverPages,媒体库:libraryPages,耳机与设备:headsetPages,行为:behaviorPages,
+  网络与串流:networkPages,关于:aboutPages,技术支持:supportPages,
+}
+const allPages:Record<string,Preference[]> = Object.assign({},...Object.values(groups))
+const aliases:Record<string,string> = {
+  评价类型:'评分模式 五星评分 赞 踩',固定播放控制器:'播放控制器 可移动 固定 静态导航栏',
+  音乐文件夹:'歌曲文件夹 清空歌曲选择',关闭窗口时:'托盘 退出应用',启动页面:'所有歌曲 播放列表 媒体库 播放界面',
+  系统媒体控制:'锁屏 媒体键 SMTC MPRIS',播放器界面:'播放界面',技术支持:'帮助',
+  防止显示器休眠:'保持屏幕常亮',从文件导入播放列表:'M3U M3U8',主菜单中显示设置:'最近更改 快捷方式',
+  '可视化、歌词时延':'可视化延迟',音频输出:'输出设备 Hi-Res','长音轨前后跳转 10 秒':'快退',
+}
+const targets = new Map(Object.keys(allPages).map(name=>[name,name]))
+const results = sections.flatMap(section => {
+  const pages = groups[section.title] ?? {[section.title]:[]}
+  return Object.entries(pages).flatMap(([page,items])=>{
+    const entries = items.filter(item=>!['note','hint','heading','audio','warning','link'].includes(item.kind) && item.title!=='恢复默认值')
+    return [undefined,...entries].map(item=>{
+      const label = item?.title ?? page
+      const root = !item && page===section.title
+      const description = root ? section.summary : item?.description ?? ''
+      const trail = page===section.title || !item ? section.title : section.title+' / '+page
+      // Keep repeated labels addressable on each individual output device.
+      const destination = item ? page+' › '+label : page
+      if (item) {
+        targets.set(destination,page)
+        if (!targets.has(label)) targets.set(label,page)
+      }
+      const text = [label,aliases[label],description,item?.options?.join(' '),item && page!==section.title ? page : ''].join(' ').normalize('NFKC').toLowerCase()
+      return {label,section,root,description,trail,text,destination}
+    })
+  })
+}).sort((a,b)=>Number(b.root)-Number(a.root))
+
+const searchPage = '搜索设置'
+function route(label: string) {
+  return targets.get(label) ?? label
+}
+
+export type SettingsMenuOptions = {
+  shortcuts: RecentSetting[]
+  onOpen: (page:string,target?:string) => void
+}
+
+type MenuProps = SettingsMenuOptions & {
+  renderPlaybackRow?: (dismiss: () => void) => ReactNode
+  player?: boolean
+  onHome?: () => void
+  onSearch?: () => void
+  searchOpen: boolean
+}
+
+// Let Dialog.Portal own the lifetime of the row, including the last exit frame.
+function MenuPlayback({ render, dismiss }: { render: NonNullable<MenuProps['renderPlaybackRow']>, dismiss: () => void }) {
+  return render(dismiss)
+}
+
+export function PlayerSettingsMenu({ shortcuts, onOpen, onHome, onSearch, searchOpen, player, renderPlaybackRow }: MenuProps) {
+  const { disabled } = useAppearanceMotion()
+  const [phase, setPhase] = useState<'closed' | 'open' | 'closing'>('closed')
+  const body = useRef<HTMLDivElement>(null)
+  const [menuShortcuts, setMenuShortcuts] = useState(shortcuts)
+
+  // The moving surface is a child of the dialog. Keep the modal and its
+  // stationary nav mounted until that surface has actually finished moving.
+  useLayoutEffect(() => {
+    if (phase !== 'closing') return
+    let cancelled = false
+    const transitions = body.current?.getAnimations() ?? []
+    void Promise.allSettled(transitions.map(animation => animation.finished)).then(() => {
+      if (!cancelled) setPhase('closed')
+    })
+    return () => { cancelled = true }
+  }, [phase])
+
+  function choose(page:string,target?:string) {
+    if (phase !== 'open') return
+    // Mount behind the scrim before it clears, so the library never flashes through.
+    onOpen(page,target)
+    setPhase('closing')
+  }
+  return <Dialog.Root open={phase !== 'closed'} onOpenChange={open => {
+    if (open) setMenuShortcuts(shortcuts.filter(entry=>allPages[entry.page]?.some(row=>row.title===entry.title && row.kind!=='link')))
+    setPhase(open ? 'open' : 'closing')
+  }}>
+    <Dialog.Trigger render={<IconButton className={player ? "control-optional settings-trigger" : "playlist-playback-nav-button settings-trigger"}
+      icon={Menu} label="更多选项" pressFeedback pressFeedbackTone="surface-variant" />} />
+    <Dialog.Portal>
+      <Dialog.Popup onKeyDown={event=>moveSettingsFocus(event,event.currentTarget)} finalFocus={() => {
+        const pane=document.querySelector('.player-settings .settings-pane[data-active=true]')
+        const target=pane?.querySelector<HTMLElement>('[data-entry-focus]')
+        if (target) return target.matches('button') ? target : firstSetting(target) ?? pane?.querySelector<HTMLElement>('.settings-toolbar button')
+        return firstSetting(pane?.querySelector('.settings-scroll') ?? null) ?? true
+      }}
+        className="settings-popup" data-recent={menuShortcuts.length>0 || undefined} data-with-playback={!!renderPlaybackRow || undefined} data-closing={phase === 'closing' || undefined} data-still={disabled || undefined} aria-label="更多选项" aria-describedby={undefined}>
+        <div className="settings-popup-clip">
+          <div ref={body} className="settings-popup-body">
+            <h2>SPMusic</h2>
+            <p>v 0.1</p>
+            <button onClick={() => choose('设置')}><Glyph name="menuSettings" />设置</button>
+            {menuShortcuts.length>0 && <div className="settings-tags" role="group" aria-label="最近更改的设置">
+              {menuShortcuts.map(({page,title}) => <button key={JSON.stringify([page,title])} title={page+' › '+title}
+                onClick={() => choose(page,title)}>{menuShortcuts.some(other=>other.title===title && other.page!==page)?page+' · '+title:title}</button>)}
+            </div>}
+            <button onClick={() => choose('更新日志')}><Glyph name="menuErrorCircle" />更新日志</button>
+            <button onClick={() => choose('帮助')}><Glyph name="menuQuestionCircle" />帮助</button>
+          </div>
+        </div>
+        {renderPlaybackRow && <MenuPlayback render={renderPlaybackRow} dismiss={() => setPhase('closing')} />}
+        <div className="settings-popup-nav" onClick={() => setPhase('closing')}>
+          <button aria-label={searchOpen ? '返回来源页面' : '打开媒体库'} disabled={!onHome} onClick={onHome}><Glyph name="menuGrid" size={48} /></button>
+          <button aria-label="播放统计" disabled><Glyph name="menuDataHistogram" size={48} /></button>
+          <button aria-label="搜索" disabled={!onSearch} onClick={onSearch}><Glyph name="menuSearch" size={48} /></button>
+          <button aria-label="收起更多选项"><Glyph name="menuNavigation" size={48} /></button>
+        </div>
+      </Dialog.Popup>
+    </Dialog.Portal>
+  </Dialog.Root>
+}
+
+type PageProps = {
+  searchRef: Ref<() => void>
+  desktop: DesktopSettings
+  direct?: boolean
+  initial: string
+  sidebar: ReactNode
+  initialTarget?: string
+  history: string[]
+  onHistory: (entries: string[]) => void
+  onClose: () => void
+}
+
+const systemTheme = window.matchMedia('(prefers-color-scheme: dark)')
+function subscribeTheme(listener: () => void) {
+  systemTheme.addEventListener('change', listener)
+  return () => systemTheme.removeEventListener('change', listener)
+}
+function readTheme() {
+  return systemTheme.matches ? '暗色' : '亮色'
+}
+
+export function PlayerSettings({ searchRef, desktop, direct, initial, sidebar, initialTarget, history, onHistory, onClose }: PageProps) {
+  const { disabled } = useAppearanceMotion()
+  const [path, setPath] = useState(() => {
+    if (initial === '更新日志') return ['设置','关于']
+    if (initial === '帮助') return ['设置','技术支持']
+    if (direct) return [initial]
+    if (initial === '设置') return ['设置']
+    const parents: string[] = []
+    let name = route(initial)
+    while (audioPages[name] && name !== '音频') {
+      name = audioParent(name)
+      parents.unshift(name)
+    }
+    for (const [parent,pages] of Object.entries(groups)) {
+      if (parent!==name && pages[name]) parents.push(parent)
+    }
+    return ['设置', ...parents, initial]
+  })
+  const [values, update] = useState<PreviewValues>({})
+  const system = useSyncExternalStore(subscribeTheme, readTheme)
+  const theme = values['外观/设置主题'] === '跟随日间/夜间模式' ? system : String(values['外观/设置主题'] ?? '默认')
+  const palette = useSettingsPalette(theme === '默认' ? '亮色' : theme)
+  const [rootSheet,setRootSheet] = useState<Preference | undefined>(initial==='更新日志'?changelog:undefined)
+  const [commandsMenu,setCommandsMenu] = useState(false)
+  const [query, setQuery] = useState('')
+  const page = useRef<HTMLElement>(null)
+  const input = useRef<HTMLInputElement>(null)
+  const current = path.at(-1)!
+  const showingSearch = current === searchPage
+  const still = disabled || values['外观/动画'] === '已禁用'
+  // Keep the outgoing pane mounted through its final frame, including its scroll offset.
+  const [leaving, setLeaving] = useState('')
+  const [reverse, setReverse] = useState(false)
+  const goingBack = useRef(false)
+  const term = query.trim()
+  const words = term.normalize('NFKC').toLowerCase().split(/\s+/)
+  const matches = !term ? [] : results.filter(({text}) => words.every(word=>text.includes(word)))
+    .sort((a,b)=>Number(b.label.toLowerCase()===term.toLowerCase())-Number(a.label.toLowerCase()===term.toLowerCase()))
+
+  const searchScroll = useRef<HTMLDivElement>(null)
+  const positions = useRef(new Map<string,number>())
+  useLayoutEffect(()=>{searchScroll.current?.scrollTo(0,0)},[term])
+
+  // Parent panes stay mounted. Remember the actual control (including the
+  // selected chip or search result), not just a shared page title.
+  const remembered = useRef(new WeakMap<HTMLElement,HTMLElement>())
+  const depth = path.length
+  useLayoutEffect(() => {
+    const pane = page.current?.querySelector<HTMLElement>(showingSearch ? '.settings-search' : '.settings-pane[data-active=true]')
+    if (!pane) return
+    const scroll = pane.querySelector<HTMLElement>('.settings-scroll')!
+    const title = current===initial && initialTarget ? initialTarget :
+      current.split(' › ').at(-1)
+    const target = (title !== route(current) || (current===initial && initialTarget)) && !showingSearch
+      ? Array.from(scroll.querySelectorAll<HTMLElement>('[data-setting]')).find(node=>node.dataset.setting===title)
+      : undefined
+    const previous = goingBack.current ? remembered.current.get(pane) : undefined
+    if (!goingBack.current && !showingSearch) scroll.scrollTop = positions.current.get(route(current)) ?? 0
+    if (target && !previous) {
+      target.dataset.entryFocus=''
+      target.scrollIntoView({block:'center'})
+    }
+    const fallback = pane.querySelector<HTMLButtonElement>('.settings-toolbar button')
+    function enter() {
+      if (available(previous)) return focusSetting(previous)
+      if (showingSearch) return input.current?.focus({preventScroll:true})
+      const control = target?.matches('button') ? target : firstSetting(target ?? scroll)
+      if (control) focusSetting(control,!!target)
+      else fallback?.focus({preventScroll:true})
+    }
+    enter()
+    // Closing list dialogs can still own focus during the first commit.
+    const frame = requestAnimationFrame(()=>{
+      if (!pane.contains(document.activeElement) && !document.querySelector('.appearance-sheet')) enter()
+    })
+    // Shortcut and native preference controls become available asynchronously.
+    let pending = !previous && (target || document.activeElement===fallback) ? target ?? scroll : undefined
+    const observer = new MutationObserver(()=>{
+      if (document.querySelector('[role=dialog],[role=alertdialog]')) return
+      const last = remembered.current.get(pane)
+      if (pending && document.activeElement===fallback) {
+        const ready = firstSetting(pending)
+        if (ready) { pending=undefined; focusSetting(ready) }
+        return
+      }
+      pending=undefined
+      if (document.activeElement!==document.body || !last) return
+      // Native saves and shortcut capture temporarily disable the focused
+      // control. Return to it once enabled, unless the user has moved on.
+      if (available(last)) return focusSetting(last)
+      const row = last.closest<HTMLElement>('[data-setting]')
+      if (row && (row.querySelector('.appearance-line:disabled,[role=group] button:disabled') ||
+          last.closest('.global-shortcut-settings')) && !firstSetting(row)) {
+        pending = row
+        fallback?.focus({preventScroll:true})
+        return
+      }
+      focusSetting(firstSetting(row) ?? firstSetting(scroll) ?? (showingSearch ? input.current : fallback))
+    })
+    observer.observe(scroll,{childList:true,subtree:true,attributes:true,attributeFilter:['disabled']})
+    return ()=>{
+      cancelAnimationFrame(frame)
+      observer.disconnect()
+      if (target) delete target.dataset.entryFocus
+    }
+  }, [current, showingSearch, depth, initial, initialTarget])
+
+  function search() {
+    if (closing.current) return
+    setCommandsMenu(false)
+    if (showingSearch) {
+      input.current?.focus()
+      input.current?.select()
+    } else if (path.includes(searchPage)) {
+      goingBack.current = false
+      setLeaving('')
+      setPath(path.slice(0,path.indexOf(searchPage)+1))
+    } else navigate(searchPage)
+  }
+
+  function removeHistory(index: number) {
+    onHistory(index<0 ? [] : history.filter((_,i)=>i!==index))
+    requestAnimationFrame(()=>{
+      const rows = searchScroll.current?.querySelectorAll('.settings-history')
+      const next = rows?.[index] ?? rows?.[index-1]
+      focusSetting(next?.querySelector('button') ?? input.current)
+    })
+  }
+
+  useLayoutEffect(()=>{
+    if (commandsMenu) focusSetting(page.current?.querySelector('.settings-command-clear'))
+  },[commandsMenu])
+
+  function closeCommands() {
+    setCommandsMenu(false)
+    focusSetting(page.current?.querySelector('[aria-label="命令选项"]'))
+  }
+  function savePosition() {
+    if (!showingSearch) positions.current.set(route(current),page.current?.querySelector('.settings-pane[data-active=true] .settings-scroll')?.scrollTop ?? 0)
+  }
+  function navigate(label: string) {
+    savePosition()
+    setCommandsMenu(false)
+    setReverse(false)
+    setLeaving('')
+    goingBack.current = false
+    setPath(previous => [...previous, label])
+  }
+  function remember(entry = term) {
+    if (entry) onHistory([entry, ...history.filter(value => value !== entry)].slice(0, 20))
+  }
+  function back() {
+    if (path.length === 1) return void close()
+    savePosition()
+    setCommandsMenu(false)
+    goingBack.current = true
+    if (showingSearch) setQuery('')
+    setReverse(true)
+    const reduce = still || window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    setLeaving(!reduce && !showingSearch && path.at(-2) !== searchPage ? current : '')
+    setPath(previous => previous.slice(0,-1))
+  }
+  function select(label:string) {
+    const action = rootActions.find(item=>item.title===label)
+    if (action?.kind==='dialog') setRootSheet(action)
+    else navigate(label)
+  }
+  function row(item: typeof sections[number]) {
+    return <button key={item.title} className="settings-row" data-setting={item.title} onClick={()=>select(item.title)}>
+      <Glyph name={item.icon} size={56} layered/>
+      <span><strong>{item.title}</strong>{item.summary && <span>{item.summary}</span>}</span>
+    </button>
+  }
+  function resultRow({section,label,root,description,trail,destination}:typeof results[number]) {
+    return <PressFeedbackButton key={label+'-'+trail} className="settings-row" data-detail={!root || undefined}
+      onClick={()=>{remember(label);select(destination)}}>
+      {root && <Glyph name={section.icon} size={56}/>}
+      <span><strong>{label}</strong>{description && <span>{description}</span>}{!root && <small>{trail}</small>}</span>
+    </PressFeedbackButton>
+  }
+  const edge = useRef<{start:number, direction:number} | null>(null)
+  const closing = useRef(false)
+  async function close() {
+    const panel = page.current
+    if (!panel || closing.current) return
+    closing.current = true
+    if (!still) {
+      // React can commit the unmount a frame after finished resolves. Keep
+      // the last transparent frame, even when the library is busy rendering.
+      const opacity = Number(getComputedStyle(panel).opacity)
+      const fade = panel.animate({
+        opacity: [opacity, opacity * .52, opacity * .12, 0],
+        offset: [0, .16, .35, 1],
+      }, { duration: 145, fill: 'forwards' })
+      await fade.finished.catch(() => {})
+    }
+    if (panel.isConnected) onClose()
+  }
+  useImperativeHandle(searchRef,()=>search)
+  return <section ref={page} className="player-settings" style={palette} data-scheme={palette.colorScheme} data-still={still || undefined} data-fast={values['外观/动画'] === '快' || undefined}
+    onPointerDownCapture={event => {
+      if (event.pointerType === 'mouse' || !event.isPrimary || event.button !== 0) return
+      const right = event.clientX >= event.currentTarget.clientWidth - 24
+      if (event.clientX > 24 && !right) return
+      // Own edge gestures before a row captures the pointer and starts its ripple.
+      if (!event.currentTarget.contains(event.target as Node)) return
+      event.stopPropagation()
+      goingBack.current = false
+      edge.current = { start:event.clientX, direction:right?-1:1 }
+      event.currentTarget.setPointerCapture(event.pointerId)
+    }}
+    onPointerMove={event => {
+      if (edge.current === null || !event.isPrimary) return
+      if (still || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+      const dx = Math.max(0, (event.clientX - edge.current.start) * edge.current.direction)
+      const progress = Math.min(1, dx / (event.currentTarget.clientWidth * .62))
+      const pane = event.currentTarget.querySelector<HTMLElement>('.settings-pane[data-active=true]')
+      if (!pane) return
+      pane.dataset.dragging = edge.current.direction===1?'left':'right'
+      pane.style.transform = 'translateX(' + progress * 6 * edge.current.direction + '%) scale(' + (1 - progress * .14) + ')'
+      pane.style.borderRadius = progress * 38 + 'px'
+      pane.style.setProperty('--edge-y', (event.clientY - pane.getBoundingClientRect().top) / (1-progress*.14) + 'px')
+    }}
+    onLostPointerCapture={event => {
+      if (event.target!==event.currentTarget) return
+      const pane = event.currentTarget.querySelector<HTMLElement>('[data-dragging]')
+      if (pane && !goingBack.current) {
+        if (!still) pane.animate([
+          { transform: pane.style.transform, borderRadius: pane.style.borderRadius },
+          { transform: 'none', borderRadius: '0' },
+        ], { duration: 180, easing: 'ease-out' })
+        pane.style.transform = ''
+        pane.style.borderRadius = ''
+        delete pane.dataset.dragging
+      }
+      edge.current = null
+    }}
+    onPointerUp={event => {
+      if (edge.current === null || (event.clientX - edge.current.start) * edge.current.direction <= Math.min(160, event.currentTarget.clientWidth * .15)) return
+      const pane = event.currentTarget.querySelector<HTMLElement>('[data-dragging]')
+      if (pane) {
+        pane.style.setProperty('--edge-start',pane.style.transform)
+        pane.style.setProperty('--edge-radius',pane.style.borderRadius)
+      }
+      back()
+    }} aria-label="设置" onFocusCapture={event=>{
+      const pane = event.target.closest<HTMLElement>('.settings-pane[data-active=true],.settings-search[data-open=true]')
+      if (pane) remembered.current.set(pane,event.target)
+    }} onKeyDown={event=>{
+      const origin = event.target as HTMLElement
+      if (!event.currentTarget.contains(origin) || event.defaultPrevented || event.nativeEvent.isComposing) return
+      // A portal may be mounted before Base UI transfers keyboard focus.
+      // Let the top dialog alone handle Escape during that frame.
+      if (document.querySelector('.appearance-sheet,.settings-popup,[role=dialog][data-open],[role=alertdialog][data-open]')) return
+      const scope = event.currentTarget.querySelector<HTMLElement>(showingSearch?'.settings-search':'.settings-pane[data-active=true]')
+      if (!scope) return
+      const side = event.currentTarget.querySelector<HTMLElement>('.playlist-library-sidebar')
+      const inSidebar = side?.contains(origin)
+      const key = event.key
+      if (key==='Escape' || (event.altKey && key==='ArrowLeft')) {
+        if (!event.repeat) {
+          if (commandsMenu) closeCommands()
+          else back()
+        }
+      } else if (key==='F6') {
+        const regions = [scope.querySelector('.settings-scroll'),scope.querySelector('.settings-toolbar,form'),side]
+          .filter((node):node is HTMLElement=>!!node && !!firstSetting(node))
+        const index = regions.findIndex(region=>region.contains(origin))
+        const next = regions[(index+(event.shiftKey?-1:1)+regions.length)%regions.length]
+        focusSetting(next?.matches('form') ? input.current : firstSetting(next))
+      } else if (key==='Delete' && origin.closest('.settings-history')) {
+        if (!event.repeat) origin.closest('.settings-history')?.querySelector<HTMLButtonElement>('button:last-child')?.click()
+      } else if (key==='Tab' && !event.altKey && !event.ctrlKey && !event.metaKey) {
+        settingsTab(event,inSidebar && side ? side : scope)
+        return
+      } else {
+        moveSettingsFocus(event,inSidebar && side ? side : scope)
+        return
+      }
+      event.stopPropagation()
+      event.preventDefault()
+    }}>
+    {rootSheet && <Sheet item={rootSheet} values={values} value={values[rootSheet.title] ?? ''} still={still}
+      theme={theme==='默认'?String(values['皮肤/内置皮肤'] ?? '默认'):theme} navigate={navigate} dismiss={()=>setRootSheet(undefined)}
+      change={v=>update({...values,[rootSheet.title]:v})}/>}
+    {sidebar}
+    <div className="settings-content" data-font={values['外观/设置字体']}>
+      {(leaving ? [...path, leaving] : path).map((label, index) => {
+        if (label === searchPage) return null
+        const name = route(label)
+        const active = index === path.length - 1
+        return <div key={index + label} className="settings-pane" role="region" aria-label={name} data-active={active} inert={!active} aria-hidden={!active}
+          data-parent={index === path.length - 2} data-root={index === 0}
+          data-leaving={index === path.length} data-returning={reverse && active}
+          onAnimationEnd={event => {
+            if (event.target === event.currentTarget && event.animationName === 'appearance-back-out') setLeaving('')
+          }}>
+          <div className="settings-toolbar">
+            <button aria-label="返回" onClick={back}><Glyph name="Size32ThemeRegular1" /></button>
+            <h2>{name === outputAdvanced ? '高级选项' : name}</h2>
+            <button aria-label="搜索设置" aria-keyshortcuts="Control+f" onClick={search}><Glyph name="Search" /></button>
+            {!sidebar && <button aria-label="关闭设置" onClick={close}><Glyph name="Size32ThemeRegular" /></button>}
+            {name==='最近处理的命令' && <button aria-label="命令选项" aria-expanded={commandsMenu} onClick={()=>setCommandsMenu(!commandsMenu)}><EllipsisVertical/></button>}
+          </div>
+          {name==='最近处理的命令' && commandsMenu && <button className="settings-command-clear" onClick={closeCommands}>清空</button>}
+          <div className="settings-scroll" onPointerDown={()=>{if(commandsMenu)setCommandsMenu(false)}}>
+            {targets.has(label) ? <SettingsPreview desktop={desktop} active={active} close={close} theme={theme} page={name} values={values} update={update} navigate={navigate} still={still} />
+              : <>
+                <h3>设置</h3>
+                {mainSections.map(item => row(item))}
+                <h3 aria-label="其他设置">其他设置</h3>
+                {supportSections.map(item => row(item))}
+              </>}
+          </div>
+        </div>
+      })}
+      <div inert={!showingSearch} data-open={showingSearch} data-behind={path.at(-2)===searchPage || undefined} className="settings-search">
+        <form onSubmit={event => { event.preventDefault(); remember(); if (matches.length && term) select(matches[0].destination) }}>
+          <button type="button" aria-label="返回设置" onClick={back}><Glyph name="ArrowLeft" /></button>
+          <input ref={input} aria-label="搜索设置" placeholder="搜索" value={query} autoComplete="off" onChange={event => setQuery(event.target.value)} />
+          <button type="button" aria-label={query ? '清除搜索内容' : '关闭设置搜索'} onClick={() => { if (!query) back(); else { setQuery(''); input.current?.focus() } }}><Glyph name="Dismiss1" size={28} /></button>
+        </form>
+        <span className="sr-only" role="status">{showingSearch && (term ? matches.length+" 条搜索结果" : history.length+" 条搜索记录")}</span>
+        <div ref={searchScroll} className="settings-scroll" onTouchMove={()=>input.current?.blur()}>
+          {term ? matches.length ? matches.map(resultRow) : <p className="settings-note">无内容</p> : <>
+            {history.map((entry,index) => <div className="settings-history" key={entry}>
+              <button onClick={() => { setQuery(entry); input.current?.focus() }}>{entry}</button>
+              <button aria-label={'删除搜索记录 ' + entry} onClick={() => removeHistory(index)}><Glyph name="Dismiss2" size={28} /></button>
+            </div>)}
+            {history.length > 0 && <button className="settings-clear" onClick={() => removeHistory(-1)}>清除搜索记录</button>}
+          </>}
+        </div>
+      </div>
+    </div>
+  </section>
+}

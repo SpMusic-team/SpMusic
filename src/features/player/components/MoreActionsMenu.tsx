@@ -142,7 +142,7 @@ export function MoreActionsMenu({
   const beginDelete = () => {
     if (!actions?.deleteSnapshot || !actions.onDeleteSongs || actions.disabled) return
     setDeletion({ snapshot: actions.deleteSnapshot, action: actions.onDeleteSongs })
-    setDeleteMode('list')
+    setDeleteMode(actions.deleteSnapshot.canRemoveFromList ? 'list' : 'files')
     setError(null)
   }
   const confirmDelete = async () => {

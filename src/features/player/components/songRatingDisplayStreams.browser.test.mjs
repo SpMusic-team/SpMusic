@@ -1,3 +1,4 @@
+import {setRatingMode} from './settingsTestHelpers.mjs'
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { readFileSync, mkdtempSync, mkdirSync } from 'node:fs'
@@ -33,7 +34,7 @@ const toastHost=document.createElement('div');document.body.append(toastHost);Re
  await page.addInitScript(()=>{if(!sessionStorage.getItem('rating.persistence.initialized')){localStorage.clear();localStorage.setItem('spmusic.player.startup-page.v1','media-library');localStorage.setItem('spmusic.player.rating-mode.v1','stars');sessionStorage.setItem('rating.persistence.initialized','1');localStorage.setItem('spmusic.bookmarks.v1',JSON.stringify({version:1,entries:[{id:'bookmark-a',sourcePath:'/music/a.flac',positionMs:1000,createdAt:1,sort:0}]}));localStorage.setItem('spmusic.most-played.v1',JSON.stringify({version:1,entries:[{sourcePath:'/music/a.flac',playCount:3,lastPlayedAt:100}]}))}})
  const category=async id=>{await page.evaluate(id=>window.vm.playlist.library.onSelectCategory(id),id);await page.waitForFunction(id=>window.vm.playlist.library.route.categoryId===id,id)}
  const card=id=>page.locator(`.playlist-card[data-playlist-track-id="${id}"]:visible`).first()
- const mode=async label=>{await page.getByRole('button',{name:'设置',exact:true}).filter({visible:true}).click();await page.locator('#player-rating-mode').click();await page.getByRole('option',{name:label,exact:true}).click();await page.keyboard.press('Escape')}
+ const mode=async label=>{await setRatingMode(page,label)}
  try{
   await page.goto(origin+'/__highest_test');await page.waitForFunction(()=>window.vm?.playlist.library)
   await category('streams');await card('station').waitFor()

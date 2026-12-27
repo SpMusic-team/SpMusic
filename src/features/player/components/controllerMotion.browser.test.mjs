@@ -1,3 +1,4 @@
+import {openSettingsPage,closeSettingsPage} from './settingsTestHelpers.mjs'
 // Real PlayerSurface/settings/panel/dock with deterministic parent data.
 // Start Vite; SPMUSIC_PLAYWRIGHT points to an existing Playwright installation.
 import assert from 'node:assert/strict'
@@ -106,22 +107,35 @@ async function wheel(page,delta){
   const after=await snapshot(page)
   return {before,after,delta:after.top-before.top}
 }
-async function settings(page){
-  await page.getByRole('button',{name:'设置',exact:true}).click()
-  await page.getByRole('dialog',{name:'设置',exact:true}).waitFor()
-}
-// The settings control is resolved through its visible label, as a user would.
 async function chooseMode(page,mode){
-  await settings(page)
-  await page.getByRole('combobox',{name:'播放控制器'}).click()
-  await page.getByRole('option',{name:mode==='fixed'?'固定':'可移动',exact:true}).click()
-  await page.getByRole('listbox').waitFor({state:'hidden'})
+  const pane=await openSettingsPage(page,'媒体库','列表')
+  const toggle=pane.getByRole('switch',{name:/固定播放控制器/})
+  if(await toggle.getAttribute('aria-checked')!==String(mode==='fixed')) await toggle.click()
   await page.screenshot({path:join(screenshots,'settings-'+mode+'.png')})
-  await page.keyboard.press('Escape')
-  await page.getByRole('dialog',{name:'设置',exact:true}).waitFor({state:'hidden'})
+  await closeSettingsPage(page)
 }
 
 try{
+  await check('more menu keeps live track, transport and progress above navigation',async page=>{
+    const dock=page.locator('.playlist-playback-dock')
+    const popup=page.locator('.settings-popup')
+    await dock.locator('.settings-trigger').click()
+    await popup.waitFor()
+    const detail=popup.locator('.playlist-playback-copy')
+    assert.equal(await detail.textContent(),await dock.locator('.playlist-playback-copy').textContent())
+    assert.match(await detail.textContent(),/Song 0/)
+    await page.waitForFunction(()=>document.querySelector('.settings-popup-body')?.getBoundingClientRect().top===document.querySelector('.settings-popup')?.getBoundingClientRect().top)
+    await page.screenshot({path:join(screenshots,'settings-current-track.png')})
+    const slider=popup.locator('.playlist-playback-progress input[type="range"]')
+    assert.equal(await slider.inputValue(),'45')
+    await slider.press('ArrowRight')
+    await page.waitForFunction(()=>Number(document.querySelector('.playlist-playback-dock .playlist-playback-progress input').value)>45)
+    await popup.locator('.playlist-playback-toggle').click()
+    await page.waitForFunction(()=>window.calls.includes('toggle'))
+    await popup.getByRole('button',{name:'收起更多选项'}).click()
+    await popup.waitFor({state:'detached'})
+    await expectOffset(page,0)
+  })
   await check('hero exit overlaps button fade and shared downward controller motion',async page=>{
     await expectOffset(page,0)
     await page.evaluate(()=>{
@@ -259,7 +273,7 @@ try{
   await check('hover tooltip cleanup, hidden focus and motion-off movement',async page=>{
     await expectOffset(page,0)
     await page.locator('.playlist-panel').focus()
-    await page.getByRole('button',{name:'打开播放界面',exact:true}).hover()
+    await page.getByRole('button',{name:'更多选项',exact:true}).hover()
     await page.locator('[data-slot="tooltip-content"]').waitFor()
     await page.keyboard.press('PageDown')
     const travel=(await snapshot(page)).travel

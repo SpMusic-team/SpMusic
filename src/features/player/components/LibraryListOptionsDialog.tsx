@@ -4,6 +4,7 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import { FieldLabel, FieldLegend, FieldSet } from '@/components/ui/field'
 import { Slider } from '@/components/ui/slider'
+import { navigateDialogSlider } from '@/lib/dialogSliderNavigation'
 import { ALL_SONGS_VIEW_OPTIONS } from '../model/allSongsListOptions'
 import settings from '@/assets/all-songs-list-options/settings.svg'
 import empty from '@/assets/all-songs-list-options/radio-empty.svg'
@@ -61,7 +62,7 @@ function DurationOption({ value, max, step, onChange, format }: NonNullable<Prop
     <FieldSet className="all-songs-options-group all-songs-options-duration">
       <FieldLegend>最短持续时间</FieldLegend>
       <output className="all-songs-options-duration-value">{format(displayed)}</output>
-      <Slider className="all-songs-options-duration-slider" getAriaLabel={() => '最短持续时间'}
+      <Slider onKeyDownCapture={navigateDialogSlider} className="all-songs-options-duration-slider" getAriaLabel={() => '最短持续时间'}
         getAriaValueText={(_formatted, current) => format(current)} value={displayed}
         min={value === 0 ? 0 : step} max={Math.max(max, value)} step={step}
         onValueChange={next => { if (typeof next === 'number') setPreview(next) }}

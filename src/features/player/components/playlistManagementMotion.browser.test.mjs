@@ -237,7 +237,7 @@ async function ordinaryPlayerReturn(page) {
         return {visible:getComputedStyle(element).visibility!=='hidden',superseded:element.hasAttribute('data-dock-superseded'),x:rect.x,y:rect.y,width:rect.width,height:rect.height,coverWidth:cover.width,coverHeight:cover.height}
       })})
     capture()
-    document.querySelector('.playlist-playback-nav button[aria-label="打开播放界面"]').click()
+    document.querySelector('.playlist-playback-track[data-swipe-plane="current"] .playlist-playback-track-button').click()
     while(performance.now()-start<800){await new Promise(requestAnimationFrame);capture()}
     return samples
   })
@@ -483,7 +483,7 @@ try {
   await page.evaluate(async()=>{
     document.querySelector('.playlist-hero-category').click()
     for(let frame=0;frame<5;frame++)await new Promise(requestAnimationFrame)
-    document.querySelector('.playlist-playback-dock:not([aria-hidden="true"]) .playlist-playback-nav button[aria-label="打开播放界面"]').click()
+    document.querySelector('.playlist-playback-dock:not([aria-hidden="true"]) .playlist-playback-track[data-swipe-plane="current"] .playlist-playback-track-button').click()
   })
   await page.waitForFunction(()=>document.querySelector('.player-stage')&&!document.querySelector('.playlist-management'))
   const released=await page.evaluate(()=>({retainedDetailCount:document.querySelectorAll('.playlist-panel').length,

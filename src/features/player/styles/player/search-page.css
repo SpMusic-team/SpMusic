@@ -9,7 +9,7 @@
 .search-page-input input { min-width: 0; height: 48px; padding: 0; border: 0; border-radius: 0; box-shadow: none; background: transparent; color: var(--player-ink); font-size: calc(28px * var(--app-font-scale)); }
 .search-page-input input:focus-visible { outline: 0; box-shadow: none; }
 .search-page-input input::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; display: none; }
-.search-page-input:focus-within { outline: 2px solid var(--player-blue); outline-offset: -2px; }
+.search-page-input:has(input:focus-visible) { outline: 2px solid var(--player-blue); outline-offset: -2px; }
 .search-page-input button { flex: 0 0 auto; color: var(--player-muted); border-radius: var(--app-radius-pill); }
 .search-page-input button svg { width: 28px; height: 28px; }
 .search-page-filters { display: flex; align-items: center; gap: 10px; overflow-x: auto; padding: 4px 5px; scrollbar-width: thin; }

@@ -128,7 +128,7 @@
 .folder-selection-footer { flex: 0 0 auto; }
 .folder-selection-divider[data-slot='separator'] { height: 1.5px; width: 100%; background: var(--player-progress-unplayed); }
 .folder-selection-action[data-slot='button'] { display: flex; width: 100%; height: auto; min-height: 80px; padding: 24px 12px; justify-content: center; border: 0; border-radius: 0; background: transparent; color: inherit; font-size: 24px; line-height: 32px; font-weight: 400; white-space: normal; }
-.folder-selection-dialog [data-slot='button']:hover:not(:disabled) { background: var(--player-surface-variant); }
+.folder-selection-dialog [data-slot='button']:hover:not(:disabled) { background: var(--dialog-hover); }
 .folder-selection-dialog [data-slot='button']:focus-visible, .folder-selection-checkbox[data-slot='checkbox']:focus-visible { outline: 2px solid var(--player-blue); outline-offset: 2px; }
 .folder-selection-empty { color: var(--player-muted); }
 @media (width <= 480px) {

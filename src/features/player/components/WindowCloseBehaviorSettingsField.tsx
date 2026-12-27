@@ -1,17 +1,13 @@
-import { useEffect, useId, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { invoke, isTauri } from '@tauri-apps/api/core'
-import { Field, FieldContent, FieldDescription, FieldError, FieldLabel } from '@/components/ui/field'
-import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { appCopy } from '@/features/player/model/playerCopy'
 import {
-  isWindowCloseBehavior,
   parseWindowCloseBehaviorSettings,
   type WindowCloseBehavior,
   type WindowCloseBehaviorSettings,
 } from '@/features/player/model/systemTray'
 
-export function WindowCloseBehaviorSettingsField() {
-  const id = useId()
+export function WindowCloseBehaviorSettingsField({onSaved}:{onSaved:()=>void}) {
   const copy = appCopy.settings.closeBehavior
   const [settings, setSettings] = useState<WindowCloseBehaviorSettings | null>(null)
   const [saving, setSaving] = useState(false)
@@ -34,8 +30,6 @@ export function WindowCloseBehaviorSettingsField() {
     return () => { cancelled = true }
   }, [copy.loadError])
 
-  if (!settings && !error) return null
-
   const items = [
     { value: 'minimizeToTray', label: copy.minimizeToTray },
     { value: 'exit', label: copy.exit },
@@ -48,8 +42,10 @@ export function WindowCloseBehaviorSettingsField() {
       const updated = parseWindowCloseBehaviorSettings(
         await invoke<unknown>('window_close_behavior_set', { closeBehavior }),
       )
-      if (updated) setSettings(updated)
-      else setError(copy.saveError)
+      if (updated) {
+        setSettings(updated)
+        if (updated.closeBehavior!==settings?.closeBehavior) onSaved()
+      } else setError(copy.saveError)
     } catch (reason: unknown) {
       setError(typeof reason === 'string' ? reason : copy.saveError)
     } finally {
@@ -57,36 +53,15 @@ export function WindowCloseBehaviorSettingsField() {
     }
   }
 
-  return (
-    <Field className="player-settings-row" orientation="horizontal">
-      <FieldContent>
-        <FieldLabel htmlFor={id}>{copy.title}</FieldLabel>
-        <FieldDescription id={`${id}-description`}>{copy.description}</FieldDescription>
-        {settings && !settings.trayAvailable ? (
-          <FieldDescription role="status">{copy.trayUnavailable}</FieldDescription>
-        ) : null}
-        {error ? <FieldError>{error}</FieldError> : null}
-      </FieldContent>
-      <Select
-        items={items}
-        value={settings?.closeBehavior ?? 'minimizeToTray'}
-        disabled={saving || !settings}
-        onValueChange={(value) => {
-          if (!isWindowCloseBehavior(value) || value === settings?.closeBehavior) return
-          void saveBehavior(value)
-        }}
-      >
-        <SelectTrigger id={id} aria-describedby={`${id}-description`}>
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectGroup>
-            {items.map((item) => (
-              <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>
-            ))}
-          </SelectGroup>
-        </SelectContent>
-      </Select>
-    </Field>
-  )
+  return <div className="appearance-choice">
+    <div className="appearance-title">{copy.title}</div>
+    <small>{copy.description}</small>
+    <div role="group" aria-label={copy.title}>
+      {items.map(item => <button key={item.value} aria-pressed={item.value===settings?.closeBehavior}
+        disabled={saving || !settings} onClick={()=>{ if (item.value!==settings?.closeBehavior) void saveBehavior(item.value) }}>{item.label}</button>)}
+    </div>
+    {settings && !settings.trayAvailable && <small role="status">{copy.trayUnavailable}</small>}
+    {!isTauri() && <small>仅在桌面应用中可用</small>}
+    {error && <small role="alert">{error}</small>}
+  </div>
 }

@@ -6,7 +6,7 @@ status: "active"
 owner_agent: "lead"
 version_scope: "project"
 created: "2026-11-20"
-updated: "2026-11-20"
+updated: "2026-12-27"
 source_documents:
   - "docs/README.md"
 ---
@@ -15,6 +15,7 @@ source_documents:
 
 描述能力具体怎么落地：数据流、并发、缓存与调度。
 
+- [桌面设置迁移与 Android 对照](./desktop-settings-migration.md) · `IMPL-DESKTOP-SETTINGS-MIGRATION` · active
 - [媒体库专辑分类实现](./album-library.md) · `IMPL-ALBUM-LIBRARY` · active
 - [媒体库艺术家分类实现](./artist-library.md) · `IMPL-ARTIST-LIBRARY` · active
 - [媒体库专辑艺术家与作曲家分类实现](./contributor-library.md) · `IMPL-CONTRIBUTOR-LIBRARY` · active

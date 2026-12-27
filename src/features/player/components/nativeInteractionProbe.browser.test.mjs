@@ -194,7 +194,7 @@ try{
       result[phase]={ms:Date.now()-start,settled,state}
       console.log('NATIVE_LIST_PHASE',JSON.stringify({phase,...result[phase]}))
       await page.evaluate(phase=>window.__spmusicNativeProbe.mark(phase+'-captured'),phase)
-      await page.getByRole('button',{name:'打开播放界面',exact:true}).click()
+      await page.getByRole('button',{name:/^打开播放界面/}).click()
       await page.waitForFunction(()=>window.__spmusicNativeProbe.snapshot().playlistOpen===false)
     }
   }else await page.waitForTimeout(durationMs)

@@ -1,5 +1,5 @@
 // Start Vite and point SPMUSIC_PLAYWRIGHT at an existing Playwright package.
-// Uses unchanged PlayerSurface, PlaylistPanel and SettingsDialog. Audio view
+// Uses unchanged PlayerSurface, PlaylistPanel and PlayerSettings. Audio view
 // model and shortcut-settings IPC are fixtures; no native/global key is registered.
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
@@ -304,13 +304,22 @@ try{
   })
   await check('settings and recording own Ctrl+F; modal events are not hijacked',async page=>{
     await page.getByRole('button',{name:'设置',exact:true}).click()
-    await page.getByRole('dialog').waitFor()
-    assert.equal(await dispatch(page),false,'open settings protects even window-target input')
+    await page.locator('.player-settings').getByText('行为',{exact:true}).click()
+    await page.getByRole('button',{name:'全局快捷键',exact:true}).click()
+    assert.equal(await dispatch(page),true,'window-target shortcut routes to settings')
+    const settingsInput = page.locator('.settings-search input')
+    await settingsInput.fill('音频')
+    await page.keyboard.press('Control+f')
+    assert.deepEqual(await settingsInput.evaluate(el=>[el===document.activeElement,el.selectionStart,el.selectionEnd]),[true,0,2])
+    assert.equal(await page.locator('.search-page:visible').count(),0)
+    await page.keyboard.press('Escape')
+    await settingsInput.waitFor({state:'hidden'})
     assert.deepEqual(await page.evaluate(()=>window.playlistRequests),[])
     await page.locator('#shortcut-next').click()
     await page.getByText('请按快捷键组合，Esc 取消；录制期间全局快捷键已暂停。',{exact:true}).waitFor()
     await page.keyboard.press('Control+f')
     await page.waitForFunction(()=>!window.shortcutSettings.suspended)
+    await page.waitForFunction(()=>document.activeElement?.id==='shortcut-next')
     assert.equal(await page.locator('#shortcut-next').innerText(),'Ctrl + F','recording receives Ctrl+F')
     assert.deepEqual(await page.evaluate(()=>window.playlistRequests),[])
     assert.equal(await page.locator('.playlist-panel').count(),0)
@@ -320,7 +329,7 @@ try{
     assert.equal(await dispatch(page),false)
     assert.deepEqual(await page.evaluate(()=>window.playlistRequests),[])
     await page.evaluate(()=>window.suspendCapture(false))
-    // Exercise the role-based modal guard independently of an open SettingsDialog.
+    // Exercise the role-based modal guard independently of the settings page.
     const prevented=await page.evaluate(()=>{
       const modal=document.createElement('div');modal.setAttribute('role','alertdialog')
       const target=document.createElement('textarea');modal.append(target);document.body.append(modal)

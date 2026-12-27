@@ -667,12 +667,14 @@ type TileRequest = {
   resolve: (value: AudioThumbnailPath | null) => void
   reject: (reason: unknown) => void
 }
-let waitingTile: TileRequest | undefined
+const MAX_TILE_BATCH = 28
+let waitingTiles: TileRequest[] = []
+let waitingTileScheduled = false
 
-async function loadTilePair(a: TileRequest, b: TileRequest) {
-  const results = await invoke<unknown>('audio_load_track_thumbnail_path_pair', { inputs: [a.input, b.input] })
-  if (!Array.isArray(results) || results.length !== 2) throw new Error('Invalid tile pair')
-  for (const [index, job] of [a, b].entries()) {
+function settleTileResults(jobs: readonly TileRequest[], results: unknown, expectedError: string) {
+  if (!Array.isArray(results) || results.length !== jobs.length) throw new Error(expectedError)
+  for (let index = 0; index < jobs.length; index += 1) {
+    const job = jobs[index]!
     const result: unknown = results[index]
     try {
       if (!result || typeof result !== 'object') throw new Error('Invalid tile result')
@@ -685,29 +687,57 @@ async function loadTilePair(a: TileRequest, b: TileRequest) {
   }
 }
 
+async function loadTilePair(a: TileRequest, b: TileRequest) {
+  const results = await invoke<unknown>('audio_load_track_thumbnail_path_pair', { inputs: [a.input, b.input] })
+  settleTileResults([a, b], results, 'Invalid tile pair')
+}
+
+async function loadTileBatch(jobs: readonly TileRequest[]) {
+  const results = await invoke<unknown>('audio_load_track_thumbnail_path_batch', { inputs: jobs.map(job => job.input) })
+  settleTileResults(jobs, results, 'Invalid tile batch')
+}
+
+function flushTileBatch() {
+  waitingTileScheduled = false
+  if (waitingTiles.length === 0) return
+  const batch = waitingTiles
+  waitingTiles = []
+  if (batch.length === 1) {
+    const job = batch[0]!
+    void loadAudioTrackThumbnailPath(job.input).then(job.resolve, job.reject)
+    return
+  }
+  if (batch.length === 2) {
+    const [a, b] = batch as [TileRequest, TileRequest]
+    void loadTilePair(a, b).catch(error => { a.reject(error); b.reject(error) })
+    return
+  }
+  void loadTileBatch(batch).catch(error => {
+    for (const job of batch) job.reject(error)
+  })
+}
+
 export async function loadAudioTrackThumbnailPath(
   input: AudioLoadTrackThumbnailPathInput,
   viewport = false,
 ): Promise<AudioThumbnailPath | null> {
   if (viewport && input.maxEdge === 256) {
     return new Promise((resolve, reject) => {
-      const job = { input, resolve, reject }
-      const first = waitingTile
-      if (first && first.input.clientId === input.clientId && first.input.windowGeneration === input.windowGeneration) {
-        waitingTile = undefined
-        void loadTilePair(first, job).catch(error => { first.reject(error); reject(error) })
-        return
-      }
-      if (first) {
+      const job: TileRequest = { input, resolve, reject }
+      const first = waitingTiles[0]
+      if (first && (first.input.clientId !== input.clientId || first.input.windowGeneration !== input.windowGeneration)) {
         void loadAudioTrackThumbnailPath(input).then(resolve, reject)
         return
       }
-      waitingTile = job
-      setTimeout(() => {
-        if (waitingTile !== job) return
-        waitingTile = undefined
-        void loadAudioTrackThumbnailPath(input).then(resolve, reject)
-      }, 0)
+      waitingTiles.push(job)
+      if (waitingTiles.length >= MAX_TILE_BATCH) {
+        flushTileBatch()
+        return
+      }
+      if (!waitingTileScheduled) {
+        waitingTileScheduled = true
+        setTimeout(flushTileBatch, 0)
+      }
     })
   }
   return parseAudioThumbnailPath(await invoke<unknown>('audio_load_track_thumbnail_path', { input }), input.maxEdge)

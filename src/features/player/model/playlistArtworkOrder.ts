@@ -1,5 +1,15 @@
 export type PlaylistArtworkDirection = -1 | 0 | 1
 
+// IDs are ordered from the trailing edge towards the entering row. During
+// a thumb sweep, prefer the newest row that survived two viewport reports.
+// A disjoint jump leaves no useful work until the next report or release.
+export function retainedSweepIds(previous: readonly string[], visible: readonly string[], columns: number) {
+  if (!previous.length || !visible.length || columns < 1) return undefined
+  const entering = previous.slice(-columns)
+  const retained = entering.filter(id => visible.includes(id))
+  return retained.length ? retained : undefined
+}
+
 export type PlaylistArtworkOrderEntry = {
   rowTop: number
   domIndex: number

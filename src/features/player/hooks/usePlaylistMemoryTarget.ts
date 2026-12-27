@@ -1,5 +1,5 @@
 import { invoke, isTauri } from '@tauri-apps/api/core'
-import { useEffect, type RefObject } from 'react'
+import { useEffect, useRef, type RefObject } from 'react'
 
 // Route intent can change again before the native UI thread applies the hint.
 let latest = 0
@@ -12,12 +12,70 @@ function reportVisible(visible: boolean) {
   }).catch(error => console.warn('播放列表内存模式切换失败', error))
 }
 
-export function usePlaylistMemoryTarget(visible: boolean) {
+export function usePlaylistMemoryTarget(visible: boolean, routeKey?: string) {
+  const wasVisibleRef = useRef(false)
+  const lastRouteKeyRef = useRef<string | undefined>(undefined)
   useEffect(() => {
     if (!isTauri()) return
-    reportVisible(visible)
-    return () => { if (visible) reportVisible(false) }
-  }, [visible])
+    const wasVisible = wasVisibleRef.current
+    const lastRouteKey = lastRouteKeyRef.current
+    wasVisibleRef.current = visible
+    lastRouteKeyRef.current = routeKey
+    if (!visible) {
+      reportVisible(false)
+      return
+    }
+    const routeSwitched = wasVisible && routeKey !== undefined && lastRouteKey !== undefined && lastRouteKey !== routeKey
+    let timer: number | undefined
+    let collectTimer: number | undefined
+    let idle: number | undefined
+    const cancelCollection = () => {
+      if (collectTimer !== undefined) {
+        window.clearTimeout(collectTimer)
+        collectTimer = undefined
+      }
+      if (idle !== undefined && window.cancelIdleCallback) {
+        window.cancelIdleCallback(idle)
+      }
+      idle = undefined
+      window.removeEventListener('pointerdown', cancelCollection, true)
+      window.removeEventListener('keydown', cancelCollection, true)
+      window.removeEventListener('wheel', cancelCollection, true)
+    }
+    if (routeSwitched) {
+      // Bounce through Normal briefly when moving between heavy library views
+      // (such as All Songs -> a playlist detail) so WebView2 compacts the
+      // unmounted route before list interaction starts.
+      reportVisible(false)
+      timer = window.setTimeout(() => {
+        timer = undefined
+        reportVisible(true)
+        // Schedule one idle GC after the route transition settles so detached
+        // V8/Blink objects from the unmounted view are reclaimed before dragging.
+        window.addEventListener('pointerdown', cancelCollection, true)
+        window.addEventListener('keydown', cancelCollection, true)
+        window.addEventListener('wheel', cancelCollection, true)
+        collectTimer = window.setTimeout(() => {
+          collectTimer = undefined
+          const runCollect = () => {
+            idle = undefined
+            cancelCollection()
+            if (!document.hasFocus()) return
+            void invoke('release_idle_playlist_nodes').catch(error => console.warn('路由切换空闲回收失败', error))
+          }
+          if (window.requestIdleCallback) idle = window.requestIdleCallback(runCollect)
+          else runCollect()
+        }, 350)
+      }, 80)
+    } else {
+      reportVisible(true)
+    }
+    return () => {
+      if (timer !== undefined) window.clearTimeout(timer)
+      cancelCollection()
+      if (visible) reportVisible(false)
+    }
+  }, [visible, routeKey])
 }
 
 // Repeated distant landings can leave detached Blink image and layout objects

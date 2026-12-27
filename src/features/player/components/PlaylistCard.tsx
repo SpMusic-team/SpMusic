@@ -47,6 +47,7 @@ type PlaylistCardProps = {
   showReorderHandle?: boolean
   selected: boolean
   artworkVisible: boolean
+  pulseAllowed?: boolean
   denseTile?: boolean
   showExtendedMetadata: boolean
   showAudioFormatOnly?: boolean
@@ -67,21 +68,41 @@ type PlaylistCardCoverState = 'ready' | 'loading' | 'empty' | 'idle' | 'error'
 const COVER_STAGGER_STEP_MS = 120
 const COVER_STAGGER_PHASES = 7
 
-// The pulse has a 350 ms lead-in. Avoid creating a CSS animation for
-// thumbnails that finish during that lead-in. Count elapsed time towards
-// the original delay, including when a long frame delays the timer.
+// Dense cards mount in batches. Share the wake-up, but preserve each
+// placeholder's original 350 ms lead-in and stagger with elapsed time.
+const pendingPulses = new Map<HTMLButtonElement, number>()
+let pulseTimer: number | undefined
+function preparePendingPulses() {
+  pulseTimer = undefined
+  const now = performance.now()
+  for (const [button, start] of pendingPulses) {
+    const elapsed = now - start
+    // Map order is mount order. Prepare a frame's worth of cards together.
+    if (elapsed < 234) {
+      pulseTimer = window.setTimeout(preparePendingPulses, 250 - elapsed)
+      break
+    }
+    pendingPulses.delete(button)
+    button.style.setProperty('--cover-pulse-elapsed', `${elapsed}ms`)
+    delete button.dataset.pulsePending
+  }
+}
+
 function prepareCoverPulse(button: HTMLButtonElement | null) {
   if (!button) return
-  const start = performance.now()
   button.dataset.pulsePending = 'true'
-  const timer = window.setTimeout(() => {
-    button.style.setProperty('--cover-pulse-elapsed', `${performance.now() - start}ms`)
-    delete button.dataset.pulsePending
-  }, 250)
+  pendingPulses.set(button, performance.now())
+  pulseTimer ??= window.setTimeout(preparePendingPulses, 250)
   return () => {
-    window.clearTimeout(timer)
-    delete button.dataset.pulsePending
-    button.style.removeProperty('--cover-pulse-elapsed')
+    if (pendingPulses.delete(button)) {
+      if (!pendingPulses.size) {
+        window.clearTimeout(pulseTimer)
+        pulseTimer = undefined
+      }
+      delete button.dataset.pulsePending
+    } else {
+      button.style.removeProperty('--cover-pulse-elapsed')
+    }
   }
 }
 
@@ -118,7 +139,7 @@ function useCardArtwork(source: PlaylistArtworkSource | undefined, trackId: stri
 
 export const PlaylistCard = memo(function PlaylistCard({
   queued: suppliedQueued, hideRating = false, rating: suppliedRating, ratingMode: suppliedRatingMode, playCount,
-  track: baseTrack,
+  track,
   artworkSource,
   fallbackArtworkSource,
   songKey,
@@ -134,12 +155,13 @@ export const PlaylistCard = memo(function PlaylistCard({
   showReorderHandle = true,
   selected,
   artworkVisible,
+  pulseAllowed = true,
   denseTile,
   showExtendedMetadata,
   showAudioFormatOnly,
   contentVisible,
   contentRepresentative,
-  contentShape = playlistCardContentShape(baseTrack),
+  contentShape = playlistCardContentShape(track),
   coverFailed,
   onCoverFailed,
   onActivate,
@@ -147,12 +169,12 @@ export const PlaylistCard = memo(function PlaylistCard({
   onEnterSelectMode,
 }: PlaylistCardProps) {
   const queued = suppliedQueued ?? false
-  const inheritedRating = useSongRating(baseTrack.id)
+  const inheritedRating = useSongRating(track.id)
   const ratingMode = suppliedRatingMode ?? inheritedRating.mode
   const rating = hideRating || playCount !== undefined ? undefined : visibleSongRating(suppliedRating ?? inheritedRating.rating, ratingMode)
-  const visual = useCardArtwork(artworkSource, baseTrack.id)
-  const fallback = useCardArtwork(fallbackArtworkSource, baseTrack.id)
-  const fallbackKey = fallbackArtworkSource?.keyByTrackId.get(baseTrack.id)
+  const visual = useCardArtwork(artworkSource, track.id)
+  const fallback = useCardArtwork(fallbackArtworkSource, track.id)
+  const fallbackKey = fallbackArtworkSource?.keyByTrackId.get(track.id)
   useLayoutEffect(() => {
     if (!contentVisible || !artworkVisible || visual?.coverThumbnail || !fallback?.coverThumbnail
       || !fallbackKey || !fallbackArtworkSource) return
@@ -160,16 +182,13 @@ export const PlaylistCard = memo(function PlaylistCard({
     // owner deliberately skips a shell-wide render for this thumbnail.
     return fallbackArtworkSource.store.retain(fallbackKey)
   }, [contentVisible, artworkVisible, visual?.coverThumbnail, fallback, fallbackKey, fallbackArtworkSource])
-  const track = artworkSource ? { ...baseTrack,
-    coverTone: visual?.coverTone ?? baseTrack.coverTone,
-    coverThumbnail: visual?.coverThumbnail ?? fallback?.coverThumbnail,
-    hasLocalArtwork: visual?.hasLocalArtwork ?? baseTrack.hasLocalArtwork ?? fallback?.hasLocalArtwork,
-    // Only pair a token with the image it actually names. The owner verifies the
-    // publication before accepting a report, so a mismatched token here would be
-    // rejected — but passing the right one is what lets a library-cache failure be
-    // attributed at all, instead of silently falling back to a URL-only event.
-    coverPresentation: visual?.presentation ?? fallback?.presentation,
-  } : baseTrack
+  // Most recycled tiles only read the image and its presentation token.
+  // Materialize the full track projection only for the richer card below.
+  const thumbnail = artworkSource ? visual?.coverThumbnail ?? fallback?.coverThumbnail : track.coverThumbnail
+  const hasLocalArtwork = artworkSource
+    ? visual?.hasLocalArtwork ?? track.hasLocalArtwork ?? fallback?.hasLocalArtwork
+    : track.hasLocalArtwork
+  const presentation = artworkSource ? visual?.presentation ?? fallback?.presentation : track.coverPresentation
   const disabled = (unavailable && !(selectMode && canSelectUnavailable)) || (!selectMode && !canActivate)
   const longPress = usePlaylistCardLongPress({ identity: songKey ?? track.id,
     disabled: disabled || !contentVisible, selectMode, onEnterSelectMode })
@@ -194,14 +213,14 @@ export const PlaylistCard = memo(function PlaylistCard({
   // coming, so the card keeps the quiet surface instead of claiming there is no
   // cover. The state stays in the machine for the moment the visual pipeline can
   // report a dropped entry, and `error` outranks `loading` for that case.
-  const coverState: PlaylistCardCoverState = coverUrl || track.coverThumbnail
+  const coverState: PlaylistCardCoverState = coverUrl || thumbnail
     ? 'ready'
     : artworkVisible
       ? coverFailed
         ? 'error'
-        : track.hasLocalArtwork === true
+        : hasLocalArtwork === true
           ? 'loading'
-          : track.hasLocalArtwork === false ? 'empty' : 'idle'
+          : hasLocalArtwork === false ? 'empty' : 'idle'
     : 'idle'
 
   // Keep the button's text and cover box mounted when a thumbnail arrives.
@@ -209,11 +228,11 @@ export const PlaylistCard = memo(function PlaylistCard({
   const plainTile = denseTile && contentVisible && !selectMode && !unavailable
     && !track.stream && !queued && rating === undefined && playCount === undefined
     && (coverState === 'idle' || coverState === 'loading'
-      || (track.coverThumbnail && !coverUrl && !showExtendedMetadata && !showAudioFormatOnly && positionMs === undefined))
+      || (thumbnail && !coverUrl && !showExtendedMetadata && !showAudioFormatOnly && positionMs === undefined))
 
   return (
     <button
-      ref={denseTile && coverState === 'loading' ? prepareCoverPulse : undefined}
+      ref={denseTile && pulseAllowed && coverState === 'loading' ? prepareCoverPulse : undefined}
       type="button"
       className="playlist-card"
       data-source-kind={track.stream ? 'stream' : undefined}
@@ -221,6 +240,7 @@ export const PlaylistCard = memo(function PlaylistCard({
       data-has-play-count={(playCount !== undefined || rating !== undefined || queued) || undefined}
       data-song-key={songKey}
       data-cover-state={coverState}
+      data-pulse-suppressed={!pulseAllowed && coverState === 'loading' ? 'true' : undefined}
       data-content-visible={contentVisible ? 'true' : 'false'}
       data-content-representative={contentRepresentative ? 'true' : undefined}
       data-content-shape={contentShape}
@@ -240,13 +260,17 @@ export const PlaylistCard = memo(function PlaylistCard({
     >
       {plainTile ? <>
         <span className="playlist-card-cover" aria-hidden="true">
-          {track.coverThumbnail && <PlaylistCoverImage key={track.id} className="playlist-card-cover-image"
-            image={track.coverThumbnail} reveal presentation={track.coverPresentation} />}
+          {thumbnail && <PlaylistCoverImage key={track.id} className="playlist-card-cover-image"
+            image={thumbnail} reveal presentation={presentation} />}
         </span>
         <span className="playlist-card-title">{title}</span>
         {track.artist?.trim() ? <span className="playlist-card-artist">{track.artist.trim()}</span> : null}
       </> : contentVisible ? <PlaylistCardContent key={track.id}
-        queued={queued} rating={rating} ratingMode={ratingMode} playCount={playCount} track={track} positionMs={positionMs} songKey={songKey} coverUrl={coverUrl} coverPresentation={coverPresentation} artworkVisible={artworkVisible}
+        track={artworkSource ? {
+          ...track, coverTone: visual?.coverTone ?? track.coverTone,
+          coverThumbnail: thumbnail, hasLocalArtwork, coverPresentation: presentation,
+        } : track}
+        queued={queued} rating={rating} ratingMode={ratingMode} playCount={playCount} positionMs={positionMs} songKey={songKey} coverUrl={coverUrl} coverPresentation={coverPresentation} artworkVisible={artworkVisible}
         selectMode={selectMode} showReorderHandle={showReorderHandle} unavailable={unavailable} showExtendedMetadata={showExtendedMetadata} showAudioFormatOnly={showAudioFormatOnly}
         coverState={coverState} coverFailed={coverFailed} onCoverFailed={onCoverFailed} /> : null}
     </button>

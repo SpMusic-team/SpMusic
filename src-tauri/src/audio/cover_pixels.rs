@@ -66,10 +66,10 @@ const ALLOWED_PATH_MAX_EDGES: [u32; 6] = [128, 256, 512, 1024, 1536, 2048];
 const MAX_PLAYLIST_CLIENTS: usize = 16;
 /// Caps simultaneous playlist and track cover decodes. Each active decode
 /// can hold a buffer up to [`MAX_DECODE_BYTES`] while resizing a large cover.
-const MAX_PLAYLIST_DECODE_PERMITS: usize = 6;
+const MAX_PLAYLIST_DECODE_PERMITS: usize = 4;
 
-/// Leave smaller machines at the original limit. The two extra slots
-/// on larger hosts are for foreground work only.
+/// Leave smaller machines at the original limit. Extra slots on larger hosts
+/// are reserved for foreground work only (background warmup stays capped at 3).
 fn playlist_decode_permits_for(parallelism: usize) -> usize {
     if parallelism >= 12 {
         MAX_PLAYLIST_DECODE_PERMITS
@@ -141,7 +141,7 @@ const THUMBNAIL_DIRECTORY: &str = "thumbnails";
 const THUMBNAIL_CACHE_BYTES: u64 = 8 * 1024 * 1024 * 1024;
 const THUMBNAIL_CACHE_FILES: usize = 32768;
 const THUMBNAIL_CACHE_SCAN_LIMIT: usize = 65536;
-const THUMBNAIL_USAGE_RESCAN_WRITES: usize = 256;
+const THUMBNAIL_USAGE_RESCAN_WRITES: usize = 1024;
 const THUMBNAIL_INDEX_DIRECTORY: &str = "thumbnail-index-v1";
 const THUMBNAIL_INDEX_MAGIC: [u8; 4] = *b"SPTI";
 const THUMBNAIL_INDEX_LEN: usize = 93;
@@ -166,7 +166,7 @@ fn transform_version(edge: u32) -> u16 {
 /// the `.jpg` lane, so the player's 1024/1536 `.spxr` cache stays valid. The
 /// transform version still participates in the JPEG filename, so a pixel change
 /// invalidates both lanes together, which is the intended behaviour.
-const THUMBNAIL_IMAGE_VERSION: u16 = 1;
+const THUMBNAIL_IMAGE_VERSION: u16 = 2;
 const THUMBNAIL_DISK_HEADER_LEN: usize = 44;
 /// Upper bound for one published playlist `.jpg`.
 ///
@@ -198,12 +198,6 @@ fn thumbnail_path_max_bytes_for_edge(max_edge: u32) -> u64 {
         .clamp(THUMBNAIL_PATH_MAX_BYTES, THUMBNAIL_PATH_MAX_BYTES_CEILING)
 }
 const THUMBNAIL_JPEG_QUALITY: u8 = 82;
-/// Foreground budget for the path lane's write-then-publish handshake.
-///
-/// Lower than the background warmup budget (5 s) because a path-lane caller is a
-/// visible list cell: it must either get a published path quickly or fail so the
-/// frontend can fall back to the pixel lane. See decision 3.4.
-const THUMBNAIL_PATH_PUBLISH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 /// Extensions that participate in the shared thumbnail budget.
 ///
 /// Every encoding written into the thumbnail directory must be registered here;
@@ -435,7 +429,6 @@ fn thumbnail_writer_loop(shared: Arc<(StdMutex<ThumbnailWriterState>, Condvar)>)
             }
             state.queue.pop_front().unwrap()
         };
-        std::thread::yield_now();
         let started = std::time::Instant::now();
         let outcome = write_thumbnail_cache(&job.cache_dir, &job.filename, &job.payload);
         let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
@@ -713,6 +706,15 @@ impl PlaylistDecodeSlots {
             width,
             held: Arc::new(AtomicUsize::new(0)),
         }
+    }
+
+    fn try_acquire(&self) -> Option<PlaylistDecodePermit> {
+        let mut tokens = self.tokens.try_lock().ok()?;
+        tokens.try_recv().ok()?;
+        Some(PlaylistDecodePermit::new(
+            self.release.clone(),
+            Arc::clone(&self.held),
+        ))
     }
 
     async fn acquire(&self) -> Result<PlaylistDecodePermit, CoverPixelsError> {
@@ -1310,38 +1312,75 @@ impl PlaylistCoverRequestCoordinator {
         validate_path_max_edge(input.max_edge)?;
         self.ensure_current(&input.client_id, input.window_generation)?;
         let request = self.reserve_request()?;
-        let permit = self.slots.acquire().await?;
-        self.ensure_current(&input.client_id, input.window_generation)?;
-        let coordinator = Arc::clone(self);
-        let worker_input = input.clone();
-        tauri::async_runtime::spawn_blocking(move || {
-            let _request = request;
-            let slot = DecodeSlot::new(permit);
-            let current = || {
-                coordinator
-                    .ensure_current(&worker_input.client_id, worker_input.window_generation)
-                    .is_ok()
+        const MAX_LEADER_STALE_RETRIES: usize = 4;
+        for _ in 0..=MAX_LEADER_STALE_RETRIES {
+            self.ensure_current(&input.client_id, input.window_generation)?;
+            let immediate_permit = self.slots.try_acquire();
+            let permit = match immediate_permit {
+                Some(permit) => permit,
+                None => {
+                    // When every decode slot is busy, check the indexed `.jpg` cache
+                    // without waiting for a CPU decode permit.
+                    let hit_dir = app_cache_dir.clone();
+                    let hit_path = input.source_path.clone();
+                    let hit_edge = input.max_edge;
+                    let cached = tauri::async_runtime::spawn_blocking(move || {
+                        try_read_indexed_track_thumbnail_path(&hit_dir, &hit_path, hit_edge)
+                    })
+                    .await
+                    .map_err(|_| playlist_worker_failed())?;
+                    if let Some(hit) = cached {
+                        self.ensure_current(&input.client_id, input.window_generation)?;
+                        return Ok(Some(hit));
+                    }
+                    self.slots.acquire().await?
+                }
             };
-            coordinator.ensure_current(
-                &worker_input.client_id,
-                worker_input.window_generation,
-            )?;
-            let result = load_track_thumbnail_path_blocking(
-                &app_cache_dir,
-                &worker_input.source_path,
-                worker_input.max_edge,
-                // A single song is a real cover request, not a folder walk: a
-                // malformed tag is an error here, exactly as in the pixel lane.
-                false,
-                current,
-                &slot,
-            )?;
-            coordinator
-                .ensure_current(&worker_input.client_id, worker_input.window_generation)?;
-            Ok(result)
-        })
-        .await
-        .map_err(|_| playlist_worker_failed())?
+            self.ensure_current(&input.client_id, input.window_generation)?;
+            let coordinator = Arc::clone(self);
+            let worker_input = input.clone();
+            let worker_cache_dir = app_cache_dir.clone();
+            let step = tauri::async_runtime::spawn_blocking(move || {
+                let slot = DecodeSlot::new(permit);
+                let current = || {
+                    coordinator
+                        .ensure_current(&worker_input.client_id, worker_input.window_generation)
+                        .is_ok()
+                };
+                coordinator.ensure_current(
+                    &worker_input.client_id,
+                    worker_input.window_generation,
+                )?;
+                let step = load_track_thumbnail_path_step(
+                    &worker_cache_dir,
+                    &worker_input.source_path,
+                    worker_input.max_edge,
+                    // A single song is a real cover request, not a folder walk: a
+                    // malformed tag is an error here, exactly as in the pixel lane.
+                    false,
+                    current,
+                    &slot,
+                    true,
+                )?;
+                coordinator
+                    .ensure_current(&worker_input.client_id, worker_input.window_generation)?;
+                Ok::<_, CoverPixelsError>(step)
+            })
+            .await
+            .map_err(|_| playlist_worker_failed())??;
+            match step {
+                TrackPathBlockingStep::Done(result) => {
+                    drop(request);
+                    return Ok(result);
+                }
+                TrackPathBlockingStep::RetryAfterLeaderStale => {
+                    // Leader was cancelled by another client; loop back to
+                    // re-acquire a real PlaylistDecodePermit before retrying.
+                    continue;
+                }
+            }
+        }
+        Err(CoverPixelsError::stale())
     }
 
     /// Folder thumbnail *path* lane (`audio_load_folder_thumbnail_path`).
@@ -1596,7 +1635,11 @@ fn safe_create_directory(path: &Path) -> io::Result<()> {
     let metadata = match fs::symlink_metadata(path) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            fs::create_dir(path)?;
+            match fs::create_dir(path) {
+                Ok(()) => {}
+                Err(create_err) if create_err.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(create_err) => return Err(create_err),
+            }
             fs::symlink_metadata(path)?
         }
         Err(error) => return Err(error),
@@ -1676,13 +1719,11 @@ fn index_path(app_cache_dir: &Path, source_path: &str) -> Option<PathBuf> {
     Some(directory.join(format!("{}.idx", blake3::hash(key.as_bytes()).to_hex())))
 }
 
-fn read_track_index(
-    app_cache_dir: &Path,
-    source_path: &str,
+fn read_track_index_at(
+    path: &Path,
     fingerprint: TrackFingerprint,
 ) -> Option<Option<blake3::Hash>> {
-    let path = index_path(app_cache_dir, source_path)?;
-    let metadata = fs::symlink_metadata(&path).ok()?;
+    let metadata = fs::symlink_metadata(path).ok()?;
     if !ordinary_file(&metadata) || metadata.len() != THUMBNAIL_INDEX_LEN as u64 {
         return None;
     }
@@ -1704,31 +1745,36 @@ fn read_track_index(
     }
 }
 
-fn write_track_index(
+fn read_track_index(
     app_cache_dir: &Path,
     source_path: &str,
     fingerprint: TrackFingerprint,
+) -> Option<Option<blake3::Hash>> {
+    let path = index_path(app_cache_dir, source_path)?;
+    read_track_index_at(&path, fingerprint)
+}
+
+fn write_track_index_at(
+    target: &Path,
+    fingerprint: TrackFingerprint,
     cover_hash: Option<blake3::Hash>,
 ) -> io::Result<()> {
-    let target = index_path(app_cache_dir, source_path)
-        .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
     let parent = target.parent().unwrap();
     let temporary = parent.join(format!(
         ".tmp-{}-{}",
         std::process::id(),
         THUMBNAIL_INDEX_TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed)
     ));
-    let mut bytes = Vec::with_capacity(THUMBNAIL_INDEX_LEN);
-    bytes.extend_from_slice(&THUMBNAIL_INDEX_MAGIC);
-    bytes.extend_from_slice(&fingerprint.size.to_le_bytes());
-    bytes.extend_from_slice(&fingerprint.modified_ns.to_le_bytes());
-    bytes.push(u8::from(cover_hash.is_some()));
+    let mut bytes = [0u8; THUMBNAIL_INDEX_LEN];
+    bytes[0..4].copy_from_slice(&THUMBNAIL_INDEX_MAGIC);
+    bytes[4..12].copy_from_slice(&fingerprint.size.to_le_bytes());
+    bytes[12..28].copy_from_slice(&fingerprint.modified_ns.to_le_bytes());
+    bytes[28] = u8::from(cover_hash.is_some());
     if let Some(hash) = cover_hash {
-        bytes.extend_from_slice(hash.as_bytes());
-    } else {
-        bytes.extend_from_slice(&[0; 32]);
+        bytes[29..61].copy_from_slice(hash.as_bytes());
     }
-    bytes.extend_from_slice(blake3::hash(&bytes).as_bytes());
+    let checksum = blake3::hash(&bytes[..61]);
+    bytes[61..93].copy_from_slice(checksum.as_bytes());
     let outcome = (|| -> io::Result<()> {
         let mut file = OpenOptions::new()
             .write(true)
@@ -1738,7 +1784,7 @@ fn write_track_index(
         // Derived index files are regeneratable cache artifacts protected by
         // unique temp-file creation, atomic replacement, and blake3 checksums.
         drop(file);
-        match fs::symlink_metadata(&target) {
+        match fs::symlink_metadata(target) {
             Ok(metadata) if !ordinary_file(&metadata) => {
                 return Err(io::ErrorKind::InvalidData.into());
             }
@@ -1746,10 +1792,23 @@ fn write_track_index(
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(error) => return Err(error),
         }
-        crate::library_folders::replace_file(&temporary, &target)
+        crate::library_folders::replace_file(&temporary, target)
     })();
-    let _ = fs::remove_file(&temporary);
+    if outcome.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
     outcome
+}
+
+fn write_track_index(
+    app_cache_dir: &Path,
+    source_path: &str,
+    fingerprint: TrackFingerprint,
+    cover_hash: Option<blake3::Hash>,
+) -> io::Result<()> {
+    let target = index_path(app_cache_dir, source_path)
+        .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
+    write_track_index_at(&target, fingerprint, cover_hash)
 }
 
 pub(super) fn load_track_thumbnail_blocking(
@@ -1840,7 +1899,11 @@ fn load_track_thumbnail_blocking_with_mode(
     let cache_dir = app_cache_dir
         .join(AUDIO_CACHE_DIRECTORY)
         .join(THUMBNAIL_DIRECTORY);
-    if let Some(indexed) = read_track_index(app_cache_dir, source_path, fingerprint) {
+    let idx_path = index_path(app_cache_dir, source_path);
+    if let Some(indexed) = idx_path
+        .as_deref()
+        .and_then(|path| read_track_index_at(path, fingerprint))
+    {
         match indexed {
             None => return if skip_invalid_tags { Ok(Vec::new()) } else {
                 super::folder_cover::load_sibling_thumbnail(app_cache_dir, source_path, max_edge, is_current)
@@ -1890,6 +1953,135 @@ fn load_track_thumbnail_blocking_with_mode(
     }
 }
 
+#[derive(Clone, Hash, PartialEq, Eq)]
+struct PathFlightKey {
+    cache_dir: PathBuf,
+    source_hash: blake3::Hash,
+    max_edge: u32,
+    transform_version: u16,
+}
+
+type PathFlightState = Arc<(StdMutex<Option<Result<PlaylistThumbnailPath, CoverPixelsError>>>, Condvar)>;
+
+#[derive(Default)]
+struct PlaylistPathFlights {
+    entries: StdMutex<HashMap<PathFlightKey, PathFlightState>>,
+    #[cfg(test)]
+    follower_joins: StdMutex<HashMap<PathFlightKey, usize>>,
+}
+
+static PLAYLIST_PATH_FLIGHTS: OnceLock<PlaylistPathFlights> = OnceLock::new();
+
+enum PathFlightAttempt {
+    Leader(PathFlightLeader),
+    Follower(PathFlightState),
+}
+
+struct PathFlightLeader {
+    key: PathFlightKey,
+    state: PathFlightState,
+    completed: bool,
+}
+
+impl PathFlightLeader {
+    fn publish(mut self, result: Result<PlaylistThumbnailPath, CoverPixelsError>) {
+        self.completed = true;
+        PLAYLIST_PATH_FLIGHTS
+            .get_or_init(PlaylistPathFlights::default)
+            .finish(&self.key, &self.state, result);
+    }
+}
+
+impl Drop for PathFlightLeader {
+    fn drop(&mut self) {
+        if !self.completed {
+            PLAYLIST_PATH_FLIGHTS
+                .get_or_init(PlaylistPathFlights::default)
+                .finish(
+                    &self.key,
+                    &self.state,
+                    Err(playlist_worker_failed()),
+                );
+        }
+    }
+}
+
+impl PlaylistPathFlights {
+    fn register(&self, key: PathFlightKey) -> PathFlightAttempt {
+        let mut entries = self
+            .entries
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(existing) = entries.get(&key) {
+            return PathFlightAttempt::Follower(Arc::clone(existing));
+        }
+        let state: PathFlightState = Arc::new((StdMutex::new(None), Condvar::new()));
+        entries.insert(key.clone(), Arc::clone(&state));
+        PathFlightAttempt::Leader(PathFlightLeader {
+            key,
+            state,
+            completed: false,
+        })
+    }
+
+    #[cfg(test)]
+    fn record_follower_wait(&self, key: &PathFlightKey) {
+        let mut joins = self
+            .follower_joins
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *joins.entry(key.clone()).or_insert(0) += 1;
+    }
+
+    #[cfg(test)]
+    fn follower_joins(&self, key: &PathFlightKey) -> usize {
+        self.follower_joins
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(key)
+            .copied()
+            .unwrap_or(0)
+    }
+
+    fn finish(
+        &self,
+        key: &PathFlightKey,
+        state: &PathFlightState,
+        result: Result<PlaylistThumbnailPath, CoverPixelsError>,
+    ) {
+        {
+            let mut entries = self
+                .entries
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if entries
+                .get(key)
+                .is_some_and(|current| Arc::ptr_eq(current, state))
+            {
+                entries.remove(key);
+            }
+        }
+        let (lock, wake) = &**state;
+        let mut slot = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        *slot = Some(result);
+        wake.notify_all();
+    }
+}
+
+fn try_read_indexed_track_thumbnail_path(
+    app_cache_dir: &Path,
+    source_path: &str,
+    max_edge: u32,
+) -> Option<PlaylistThumbnailPath> {
+    let fingerprint = source_fingerprint(source_path).ok()?;
+    let hash = read_track_index(app_cache_dir, source_path, fingerprint)??;
+    let cache_dir = app_cache_dir
+        .join(AUDIO_CACHE_DIRECTORY)
+        .join(THUMBNAIL_DIRECTORY);
+    let filename = playlist_thumbnail_path_filename(hash, max_edge);
+    read_playlist_thumbnail_path_cache(&cache_dir, &filename, max_edge)
+}
+
 /// Path-lane counterpart of [`load_track_thumbnail_blocking_with_mode`].
 ///
 /// Same fingerprint, index, probe, and sibling order, but the terminal step
@@ -1904,6 +2096,13 @@ fn load_track_thumbnail_blocking_with_mode(
 /// lane and feed the frontend's failure counter for free.
 ///
 /// `slot` is released once encoding finishes and before the publish wait.
+enum TrackPathBlockingStep {
+    Done(Option<PlaylistThumbnailPath>),
+    RetryAfterLeaderStale,
+}
+
+const MAX_BLOCKING_LEADER_STALE_RETRIES: usize = 4;
+
 pub(super) fn load_track_thumbnail_path_blocking(
     app_cache_dir: &Path,
     source_path: &str,
@@ -1912,17 +2111,49 @@ pub(super) fn load_track_thumbnail_path_blocking(
     is_current: impl FnOnce() -> bool + Copy,
     slot: &DecodeSlot,
 ) -> Result<Option<PlaylistThumbnailPath>, CoverPixelsError> {
+    for _ in 0..=MAX_BLOCKING_LEADER_STALE_RETRIES {
+        match load_track_thumbnail_path_step(
+            app_cache_dir,
+            source_path,
+            max_edge,
+            skip_invalid_tags,
+            is_current,
+            slot,
+            // Synchronous callers keep their permit while waiting so a retry
+            // after a cancelled cross-client leader never decodes without one.
+            false,
+        )? {
+            TrackPathBlockingStep::Done(result) => return Ok(result),
+            TrackPathBlockingStep::RetryAfterLeaderStale => continue,
+        }
+    }
+    Err(CoverPixelsError::stale())
+}
+
+fn load_track_thumbnail_path_step(
+    app_cache_dir: &Path,
+    source_path: &str,
+    max_edge: u32,
+    skip_invalid_tags: bool,
+    is_current: impl FnOnce() -> bool + Copy,
+    slot: &DecodeSlot,
+    release_slot_when_following: bool,
+) -> Result<TrackPathBlockingStep, CoverPixelsError> {
     let fingerprint = source_fingerprint(source_path)?;
     let cache_dir = app_cache_dir
         .join(AUDIO_CACHE_DIRECTORY)
         .join(THUMBNAIL_DIRECTORY);
-    if let Some(indexed) = read_track_index(app_cache_dir, source_path, fingerprint) {
+    let idx_path = index_path(app_cache_dir, source_path);
+    if let Some(indexed) = idx_path
+        .as_deref()
+        .and_then(|path| read_track_index_at(path, fingerprint))
+    {
         match indexed {
             None => {
                 return if skip_invalid_tags {
                     // Indexed as "no artwork": proven absence, exactly like the
                     // pixel lane's `Ok(Vec::new())`.
-                    Ok(None)
+                    Ok(TrackPathBlockingStep::Done(None))
                 } else {
                     super::folder_cover::load_sibling_thumbnail_path(
                         app_cache_dir,
@@ -1931,12 +2162,13 @@ pub(super) fn load_track_thumbnail_path_blocking(
                         is_current,
                         slot,
                     )
+                    .map(TrackPathBlockingStep::Done)
                 };
             }
             Some(hash) => {
                 let filename = playlist_thumbnail_path_filename(hash, max_edge);
                 if let Some(hit) = read_playlist_thumbnail_path_cache(&cache_dir, &filename, max_edge) {
-                    return Ok(Some(hit));
+                    return Ok(TrackPathBlockingStep::Done(Some(hit)));
                 }
             }
         }
@@ -1953,40 +2185,96 @@ pub(super) fn load_track_thumbnail_path_blocking(
     )? {
         TrackCoverProbe::Bytes(bytes) => {
             let hash = blake3::hash(&bytes);
+            let filename = playlist_thumbnail_path_filename(hash, max_edge);
             // The index describes the source, not the existence of any one
             // derivative. Readers always validate the requested edge on disk.
             let index_source = || {
                 if is_current() && source_fingerprint(source_path).ok() == Some(fingerprint) {
-                    let _ = write_track_index(app_cache_dir, source_path, fingerprint, Some(hash));
+                    if let Some(target) = idx_path.as_deref() {
+                        let _ = write_track_index_at(target, fingerprint, Some(hash));
+                    }
                 }
             };
-            let published = match prepare_thumbnail_path(
+            if let Some(hit) = read_playlist_thumbnail_path_cache(&cache_dir, &filename, max_edge) {
+                index_source();
+                return Ok(TrackPathBlockingStep::Done(Some(hit)));
+            }
+            let key = PathFlightKey {
+                cache_dir: cache_dir.clone(),
+                source_hash: hash,
+                max_edge,
+                transform_version: transform_version(max_edge),
+            };
+            let flights = PLAYLIST_PATH_FLIGHTS.get_or_init(PlaylistPathFlights::default);
+            #[cfg(test)]
+            let follower_key = key.clone();
+            let leader = match flights.register(key) {
+                PathFlightAttempt::Follower(state) => {
+                    drop(bytes);
+                    if release_slot_when_following {
+                        slot.release();
+                    }
+                    #[cfg(test)]
+                    flights.record_follower_wait(&follower_key);
+                    let (lock, wake) = &*state;
+                    let mut guard = lock
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    while guard.is_none() {
+                        guard = wake
+                            .wait(guard)
+                            .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    }
+                    let outcome = guard.clone().unwrap_or_else(|| Err(playlist_worker_failed()));
+                    drop(guard);
+                    if !is_current() {
+                        return Err(CoverPixelsError::stale());
+                    }
+                    return match outcome {
+                        Ok(published) => {
+                            index_source();
+                            Ok(TrackPathBlockingStep::Done(Some(published)))
+                        }
+                        Err(err) if matches!(err.code, CoverPixelsErrorCode::StaleRequest) => {
+                            // Cross-client leader cancellation: signal caller to
+                            // retry with a real decode slot instead of recursing.
+                            Ok(TrackPathBlockingStep::RetryAfterLeaderStale)
+                        }
+                        Err(err) => Err(err),
+                    };
+                }
+                PathFlightAttempt::Leader(leader) => leader,
+            };
+            let result = match prepare_thumbnail_path(
                 app_cache_dir,
                 &bytes,
                 hash,
                 max_edge,
                 current,
-            )? {
-                ThumbnailPathPreparation::Ready(published) => {
+            ) {
+                Ok(ThumbnailPathPreparation::Ready(published)) => {
                     index_source();
-                    published
+                    Ok(published)
                 }
-                ThumbnailPathPreparation::ReadyToPublish(job) => {
+                Ok(ThumbnailPathPreparation::ReadyToPublish(job)) => {
                     drop(bytes);
                     slot.release();
-                    job.publish_with(index_source)?
+                    job.publish_with(index_source)
                 }
+                Err(error) => Err(error),
             };
-            Ok(Some(published))
+            leader.publish(result.clone());
+            Ok(TrackPathBlockingStep::Done(Some(result?)))
         }
-        TrackCoverProbe::Absent => Ok(None),
+        TrackCoverProbe::Absent => Ok(TrackPathBlockingStep::Done(None)),
         TrackCoverProbe::Sibling => super::folder_cover::load_sibling_thumbnail_path(
             app_cache_dir,
             source_path,
             max_edge,
             is_current,
             slot,
-        ),
+        )
+        .map(TrackPathBlockingStep::Done),
     }
 }
 
@@ -2410,13 +2698,24 @@ fn publish_playlist_thumbnail_path(
     max_edge: u32,
     after_enqueue: impl FnOnce(),
 ) -> Result<PlaylistThumbnailPath, CoverPixelsError> {
+    publish_playlist_thumbnail_path_with_dims(cache_dir, filename, jpeg, max_edge, None, after_enqueue)
+}
+
+fn publish_playlist_thumbnail_path_with_dims(
+    cache_dir: PathBuf,
+    filename: String,
+    jpeg: &[u8],
+    max_edge: u32,
+    known_dims: Option<(u32, u32)>,
+    after_enqueue: impl FnOnce(),
+) -> Result<PlaylistThumbnailPath, CoverPixelsError> {
     // Validate the EDGE here as well as at the coordinator. This function is reachable
     // with a caller-supplied filename, so relying on the coordinator alone let an
     // unaccepted tier (768, 2048) reach the writer and produce a file.
     validate_path_max_edge(max_edge)?;
-    // Reject an over-cap JPEG HERE, before it can occupy the writer queue or touch the
-    // disk. Checking after the write would already have paid both costs, and the
-    // reviewer's rule is that oversized output must never be enqueued at all.
+    // Reject an over-cap JPEG HERE, before it can touch the disk. Checking after
+    // the write would already have paid the I/O cost, and oversized output must
+    // never be published at all.
     let max_bytes = thumbnail_path_max_bytes_for_edge(max_edge);
     if jpeg.len() as u64 > max_bytes {
         tracing::debug!(
@@ -2431,11 +2730,36 @@ fn publish_playlist_thumbnail_path(
             "encoded playlist thumbnail exceeds the per-edge byte cap",
         ));
     }
-    let target = cache_dir.join(&filename);
-    let writer = THUMBNAIL_WRITER.get_or_init(ThumbnailWriter::new);
-    writer.try_enqueue(cache_dir.clone(), filename.clone(), jpeg);
+    // Preserve the source-index contract: record the source even if the
+    // derivative directory later fails to write.
     after_enqueue();
-    writer.wait_path_idle(&target, THUMBNAIL_PATH_PUBLISH_TIMEOUT);
+    // Write directly from the worker thread (decode permit is already released)
+    // instead of serializing 100+ cold JPEGs behind the single background writer.
+    let outcome = write_thumbnail_cache(&cache_dir, &filename, jpeg);
+    match outcome {
+        ThumbnailWriteOutcome::Written => {
+            if let Some((width, height)) = known_dims {
+                let target = cache_dir.join(&filename);
+                return Ok(PlaylistThumbnailPath {
+                    path: target.to_string_lossy().into_owned(),
+                    width,
+                    height,
+                    byte_len: jpeg.len() as u64,
+                });
+            }
+        }
+        ThumbnailWriteOutcome::AlreadyPresent => {}
+        ThumbnailWriteOutcome::Skipped(_) | ThumbnailWriteOutcome::Failed(_, _) => {
+            tracing::debug!(
+                operation = "audio.playlist_thumbnail_path.publish",
+                "playlist thumbnail JPEG could not be published directly",
+            );
+            return Err(CoverPixelsError::internal(
+                CoverPixelsErrorCode::WorkerFailed,
+                "playlist thumbnail could not be published",
+            ));
+        }
+    }
     read_playlist_thumbnail_path_cache(&cache_dir, &filename, max_edge).ok_or_else(|| {
         tracing::debug!(
             operation = "audio.playlist_thumbnail_path.publish",
@@ -2465,6 +2789,8 @@ pub(super) struct ThumbnailPublishJob {
     cache_dir: PathBuf,
     filename: String,
     jpeg: Vec<u8>,
+    width: u32,
+    height: u32,
     /// Edge this job was prepared at. The publish step re-checks the written file
     /// against the per-tier cap, so it must use the same edge the preparation used.
     max_edge: u32,
@@ -2483,11 +2809,12 @@ impl ThumbnailPublishJob {
         self,
         after_enqueue: impl FnOnce(),
     ) -> Result<PlaylistThumbnailPath, CoverPixelsError> {
-        publish_playlist_thumbnail_path(
+        publish_playlist_thumbnail_path_with_dims(
             self.cache_dir,
             self.filename,
             &self.jpeg,
             self.max_edge,
+            Some((self.width, self.height)),
             after_enqueue,
         )
     }
@@ -2515,8 +2842,8 @@ pub(super) fn prepare_thumbnail_path(
     if !is_current() {
         return Err(CoverPixelsError::stale());
     }
-    let (image, ..) = decode_playlist_image(bytes, max_edge)?;
-    let jpeg = encode_playlist_jpeg(image)?;
+    let (image, width, height, .., is_bgr) = decode_playlist_image_with_order(bytes, max_edge)?;
+    let jpeg = encode_playlist_jpeg_with_order(image, is_bgr)?;
     // A stale request must not pay the publish wait and must not hand the
     // frontend a path it will immediately discard.
     if !is_current() {
@@ -2527,6 +2854,8 @@ pub(super) fn prepare_thumbnail_path(
             cache_dir,
             filename,
             jpeg,
+            width,
+            height,
             max_edge,
         },
     ))
@@ -2615,9 +2944,9 @@ fn read_playlist_thumbnail_path_cache(
     filename: &str,
     max_edge: u32,
 ) -> Option<PlaylistThumbnailPath> {
-    thumbnail_cache_root(cache_dir)?;
     let path = cache_dir.join(filename);
     let metadata = fs::symlink_metadata(&path).ok()?;
+    thumbnail_cache_root(cache_dir)?;
     // Per-tier cap: a 1536 hero may be larger than a 512 one, but a 512 request can
     // never accept a 16 MiB payload.
     let max_bytes = thumbnail_path_max_bytes_for_edge(max_edge);
@@ -2792,16 +3121,6 @@ fn write_thumbnail_cache_with_limits(
     if let Err(error) = safe_create_directory(cache_dir) {
         return ThumbnailWriteOutcome::Failed("cache_directory", error);
     }
-    match fs::symlink_metadata(cache_dir) {
-        Ok(metadata) if ordinary_directory(&metadata) => {}
-        Ok(_) => {
-            return ThumbnailWriteOutcome::Failed(
-                "cache_directory_type",
-                io::ErrorKind::NotADirectory.into(),
-            );
-        }
-        Err(error) => return ThumbnailWriteOutcome::Failed("cache_directory_metadata", error),
-    }
     let Some(response_len) = u32::try_from(response.len()).ok() else {
         return ThumbnailWriteOutcome::Skipped("response_too_large");
     };
@@ -2811,21 +3130,20 @@ fn write_thumbnail_cache_with_limits(
         Ok(false) => {}
         Err(error) => return ThumbnailWriteOutcome::Failed("target_metadata", error),
     }
-    let mut encoded = Vec::with_capacity(THUMBNAIL_DISK_HEADER_LEN + response.len());
-    if is_playlist_thumbnail_path_name(filename) {
-        // `.jpg` is stored as raw JPEG bytes: there is no SPTC container, so the
-        // bytes on disk stay directly consumable by the asset protocol. Budget
-        // accounting, the temp-file protocol, atomic rename, and eviction are
-        // shared with `.spxr` and intentionally not forked.
-        encoded.extend_from_slice(response);
+    let encoded: std::borrow::Cow<'_, [u8]> = if is_playlist_thumbnail_path_name(filename) {
+        // `.jpg` is stored as raw JPEG bytes: there is no SPTC container, so borrow
+        // the caller buffer directly instead of copying every cold thumbnail.
+        std::borrow::Cow::Borrowed(response)
     } else {
-        encoded.extend_from_slice(&THUMBNAIL_DISK_MAGIC);
-        encoded.extend_from_slice(&THUMBNAIL_DISK_VERSION.to_le_bytes());
-        encoded.extend_from_slice(&0_u16.to_le_bytes());
-        encoded.extend_from_slice(&response_len.to_le_bytes());
-        encoded.extend_from_slice(blake3::hash(response).as_bytes());
-        encoded.extend_from_slice(response);
-    }
+        let mut container = Vec::with_capacity(THUMBNAIL_DISK_HEADER_LEN + response.len());
+        container.extend_from_slice(&THUMBNAIL_DISK_MAGIC);
+        container.extend_from_slice(&THUMBNAIL_DISK_VERSION.to_le_bytes());
+        container.extend_from_slice(&0_u16.to_le_bytes());
+        container.extend_from_slice(&response_len.to_le_bytes());
+        container.extend_from_slice(blake3::hash(response).as_bytes());
+        container.extend_from_slice(response);
+        std::borrow::Cow::Owned(container)
+    };
     let tracked = byte_limit == THUMBNAIL_CACHE_BYTES && file_limit == THUMBNAIL_CACHE_FILES;
     let mut usage_guard = tracked.then(|| {
         THUMBNAIL_USAGE
@@ -2883,8 +3201,11 @@ fn write_thumbnail_cache_with_limits(
         Ok(false) => return ThumbnailWriteOutcome::Skipped("disk_budget"),
         Err(error) => return ThumbnailWriteOutcome::Failed("disk_budget_scan", error),
     }
-    // The background writer is single-threaded. create_new also isolates
-    // concurrent processes and prevents a crash from exposing partial bytes.
+    // Release the usage lock during temp-file write and atomic rename so
+    // parallel `.jpg` publishes never serialize disk I/O behind the mutex.
+    drop(usage_guard);
+    // Unique temp files isolate concurrent workers and processes and prevent a
+    // crash from exposing partial bytes.
     let temp_path = cache_dir.join(format!(
         ".tmp-{}-{}",
         std::process::id(),
@@ -2903,9 +3224,6 @@ fn write_thumbnail_cache_with_limits(
         // Derived thumbnails are regeneratable cache files protected by unique
         // temp-file creation, atomic rename, and decode validation on read.
         drop(file);
-        if thumbnail_target_present(&target).map_err(|error| ("target_metadata", error))? {
-            return Ok(ThumbnailWriteOutcome::AlreadyPresent);
-        }
         match fs::rename(&temp_path, &target) {
             Ok(()) => Ok(ThumbnailWriteOutcome::Written),
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
@@ -2918,19 +3236,23 @@ fn write_thumbnail_cache_with_limits(
             Err(error) => Err(("publish", error)),
         }
     })();
-    if matches!(outcome, Ok(ThumbnailWriteOutcome::Written)) {
-        if let Some(usage) = usage_guard
-            .as_mut()
-            .and_then(|usage| usage.get_mut(cache_dir))
+    if tracked && matches!(outcome, Ok(ThumbnailWriteOutcome::Written)) {
+        if let Ok(mut usage_map) = THUMBNAIL_USAGE
+            .get_or_init(|| StdMutex::new(HashMap::new()))
+            .lock()
         {
-            usage.bytes = usage.bytes.saturating_add(additional_bytes);
-            usage.files = usage.files.saturating_add(1);
-            usage.writes_since_scan += 1;
+            if let Some(usage) = usage_map.get_mut(cache_dir) {
+                usage.bytes = usage.bytes.saturating_add(additional_bytes);
+                usage.files = usage.files.saturating_add(1);
+                usage.writes_since_scan += 1;
+            }
         }
     }
-    if let Err(error) = fs::remove_file(&temp_path) {
-        if error.kind() != io::ErrorKind::NotFound {
-            return ThumbnailWriteOutcome::Failed("temp_cleanup", error);
+    if !matches!(outcome, Ok(ThumbnailWriteOutcome::Written)) {
+        if let Err(error) = fs::remove_file(&temp_path) {
+            if error.kind() != io::ErrorKind::NotFound {
+                return ThumbnailWriteOutcome::Failed("temp_cleanup", error);
+            }
         }
     }
     match outcome {
@@ -3386,10 +3708,11 @@ fn decode_and_pack_with_strategy(
 mod playlist_resize;
 
 const LARGE_PLAYLIST_BYTES: u64 = 8 * 1024 * 1024;
-const STREAMING_PNG_MIN_BYTES: u64 = 4 * 1024 * 1024;
+const STREAMING_PNG_MIN_BYTES: u64 = 1024 * 1024;
 // Allow four full 1024x1024 RGB frames, or more reduced JPEG frames.
 // Leave headroom for concurrent playback and WebView image uploads.
 const PLAYLIST_FRAME_BUDGET: u64 = 12 * 1024 * 1024;
+const PLAYLIST_LIGHT_FRAME_BUDGET: u64 = 6 * 1024 * 1024;
 
 // Account for source frames on blocking workers, never on the async runtime.
 // These are header estimates, not an upper bound on codec scratch space or RSS.
@@ -3403,8 +3726,17 @@ struct FrameBudget {
 
 impl FrameBudget {
     fn acquire(&self, decoded_bytes: u64) -> FrameReservation<'_> {
-        let charge = if decoded_bytes >= LARGE_PLAYLIST_BYTES {
-            PLAYLIST_FRAME_BUDGET
+        self.acquire_with_limit(decoded_bytes, PLAYLIST_FRAME_BUDGET, LARGE_PLAYLIST_BYTES)
+    }
+
+    fn acquire_light(&self, decoded_bytes: u64) -> FrameReservation<'_> {
+        let clamped = decoded_bytes.min(PLAYLIST_LIGHT_FRAME_BUDGET);
+        self.acquire_with_limit(clamped, PLAYLIST_LIGHT_FRAME_BUDGET, u64::MAX)
+    }
+
+    fn acquire_with_limit(&self, decoded_bytes: u64, limit: u64, exclusive_at: u64) -> FrameReservation<'_> {
+        let charge = if decoded_bytes >= exclusive_at {
+            limit
         } else {
             decoded_bytes
         };
@@ -3414,7 +3746,7 @@ impl FrameBudget {
         let used = self.used.lock().unwrap_or_else(|e| e.into_inner());
         let mut used = self
             .available
-            .wait_while(used, |used| *used + charge > PLAYLIST_FRAME_BUDGET)
+            .wait_while(used, |used| *used + charge > limit)
             .unwrap_or_else(|e| e.into_inner());
         *used += charge;
         FrameReservation {
@@ -3467,6 +3799,7 @@ fn frame_budget_blocks_until_space_is_returned_and_keeps_large_images_exclusive(
 }
 
 static PLAYLIST_FRAME_GATE: OnceLock<FrameBudget> = OnceLock::new();
+static PLAYLIST_LIGHT_FRAME_GATE: OnceLock<FrameBudget> = OnceLock::new();
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum DecodeTarget {
@@ -3484,10 +3817,11 @@ enum DecodeTarget {
 /// The returned tuple is fixed by that decision's documented contract, so the
 /// "very complex type" lint is expected rather than factored into a private alias.
 #[allow(clippy::type_complexity)]
-fn decode_image(
+fn decode_image_with_order(
     bytes: &[u8],
     max_edge: u32,
     target: DecodeTarget,
+    allow_bgr_output: bool,
 ) -> Result<
     (
         DynamicImage,
@@ -3497,10 +3831,62 @@ fn decode_image(
         u32,
         bool,
         bool,
+        bool,
     ),
     CoverPixelsError,
 > {
     validate_decode_max_edge(max_edge)?;
+    let playlist = target != DecodeTarget::Player;
+    #[cfg(windows)]
+    if playlist
+        && matches!(max_edge, 128 | 256)
+        && bytes.len() <= 2 * 1024 * 1024
+        && bytes.starts_with(&[0xff, 0xd8])
+        && bytes.ends_with(&[0xff, 0xd9])
+    {
+        if let Some((sw, sh)) = playlist_resize::probe_sequential_rgb24_jpeg_no_exif(bytes) {
+            let decoded_bytes = u64::from(sw).saturating_mul(u64::from(sh)).saturating_mul(3);
+            if validate_source_dimensions(sw, sh, decoded_bytes).is_ok() {
+                if let Some((rgb, is_bgr, _reservation)) =
+                    playlist_resize::native_scaled_jpeg_preverified(bytes, (sw, sh), max_edge)
+                {
+                    let (w, h) = scaled_dimensions(sw, sh, max_edge)?;
+                    let mut output = if (rgb.width(), rgb.height()) == (w, h) {
+                        rgb
+                    } else {
+                        playlist_resize::resize(&rgb, w, h)
+                    };
+                    if is_bgr && allow_bgr_output {
+                        return Ok((
+                            DynamicImage::ImageRgb8(output),
+                            w,
+                            h,
+                            sw,
+                            sh,
+                            false,
+                            true,
+                            true,
+                        ));
+                    }
+                    if is_bgr {
+                        for pixel in output.as_mut().chunks_exact_mut(3) {
+                            pixel.swap(0, 2);
+                        }
+                    }
+                    return Ok((
+                        DynamicImage::ImageRgb8(output),
+                        w,
+                        h,
+                        sw,
+                        sh,
+                        false,
+                        true,
+                        false,
+                    ));
+                }
+            }
+        }
+    }
 
     let mut reader = ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
@@ -3514,7 +3900,6 @@ fn decode_image(
     let mut decoder = reader.into_decoder().map_err(invalid_image)?;
     let (encoded_width, encoded_height) = decoder.dimensions();
     let decoded_bytes = decoder.total_bytes();
-    let playlist = target != DecodeTarget::Player;
     let full_size = validate_source_dimensions(encoded_width, encoded_height, decoded_bytes);
     if let Err(error) = &full_size {
         let reduced_only = target == DecodeTarget::PlaylistJpeg
@@ -3545,21 +3930,63 @@ fn decode_image(
     let orientation = decoder.orientation().map_err(invalid_image)?;
     let orientation_applied = orientation != Orientation::NoTransforms;
     #[cfg(windows)]
-    let native = if playlist && full_size.is_ok() {
+    // Oversized sources can reach this point only under the reduced-only
+    // playlist JPEG checks above. A rejected transform still goes through
+    // scaled_jpeg and the full_size guard below.
+    let native = if playlist {
         playlist_resize::native_scaled_jpeg(bytes, (encoded_width, encoded_height), max_edge)
     } else {
         None
     };
     #[cfg(not(windows))]
-    let native: Option<(image::RgbImage, FrameReservation<'static>)> = None;
-    let (mut reduced_frame, mut reservation) = match native {
-        Some((rgb, guard)) => (Some(rgb), Some(guard)),
-        None => (None, playlist.then(|| {
+    let native: Option<(image::RgbImage, bool, FrameReservation<'static>)> = None;
+    let (mut reduced_frame, native_bgr, mut reservation) = match native {
+        Some((rgb, is_bgr, guard)) => (Some(rgb), is_bgr, Some(guard)),
+        None => (None, false, None),
+    };
+    if reduced_frame.is_none()
+        && playlist
+        && full_size.is_ok()
+        && !orientation_applied
+        && decoded_bytes >= STREAMING_PNG_MIN_BYTES
+        && bytes.starts_with(b"\x89PNG\r\n\x1a\n")
+    {
+        let size = (encoded_width, encoded_height);
+        let (w, h) = scaled_dimensions(size.0, size.1, max_edge)?;
+        if let Some(pre) = playlist_streaming_png_pre_dimensions(size, (w, h), max_edge) {
+            let stream_charge = u64::from(pre.0)
+                .saturating_mul(u64::from(pre.1))
+                .saturating_mul(4)
+                .saturating_add(bytes.len() as u64);
+            let _light_guard = PLAYLIST_LIGHT_FRAME_GATE
+                .get_or_init(FrameBudget::default)
+                .acquire_light(stream_charge);
+            if let Some(reduced) = playlist_resize::reduce_png(bytes, size, pre) {
+                drop(decoder);
+                let image = match &reduced {
+                    DynamicImage::ImageRgb8(rgb) => {
+                        DynamicImage::ImageRgb8(playlist_resize::resize(rgb, w, h))
+                    }
+                    DynamicImage::ImageRgba8(rgba) => {
+                        DynamicImage::ImageRgba8(playlist_resize::resize_rgba(rgba, w, h))
+                    }
+                    _ => reduced.resize_exact(w, h, FilterType::Lanczos3),
+                };
+                return Ok((image, w, h, size.0, size.1, false, true, false));
+            }
+        }
+    }
+    if reduced_frame.is_none() && playlist {
+        reservation = Some(if decoded_bytes < LARGE_PLAYLIST_BYTES {
+            PLAYLIST_LIGHT_FRAME_GATE
+                .get_or_init(FrameBudget::default)
+                .acquire_light(decoded_bytes)
+        } else {
             PLAYLIST_FRAME_GATE
                 .get_or_init(FrameBudget::default)
                 .acquire(decoded_bytes)
-        })),
-    };
+        });
+    }
     if reduced_frame.is_none() && playlist && max_edge <= 256 && decoded_bytes >= 16 * 1024 * 1024 {
         reduced_frame = playlist_resize::scaled_jpeg(bytes, (encoded_width, encoded_height), max_edge);
     }
@@ -3575,7 +4002,29 @@ fn decode_image(
             _ => (encoded_width, encoded_height),
         };
         let (w, h) = scaled_dimensions(sw, sh, max_edge)?;
-        let output = playlist_resize::resize(&reduced.into_rgb8(), w, h);
+        let reduced_rgb = reduced.into_rgb8();
+        let mut output = if (reduced_rgb.width(), reduced_rgb.height()) == (w, h) {
+            reduced_rgb
+        } else {
+            playlist_resize::resize(&reduced_rgb, w, h)
+        };
+        if native_bgr && allow_bgr_output {
+            return Ok((
+                DynamicImage::ImageRgb8(output),
+                w,
+                h,
+                sw,
+                sh,
+                orientation_applied,
+                true,
+                true,
+            ));
+        }
+        if native_bgr {
+            for pixel in output.as_mut().chunks_exact_mut(3) {
+                pixel.swap(0, 2);
+            }
+        }
         return Ok((
             DynamicImage::ImageRgb8(output),
             w,
@@ -3584,31 +4033,12 @@ fn decode_image(
             sh,
             orientation_applied,
             true,
+            false,
         ));
     }
     // A failed or unsupported reduced decode must never expand an oversize
     // image. The SPXR lane also requires the original geometry to be valid.
     full_size?;
-    if playlist
-        && !orientation_applied
-        && decoded_bytes >= STREAMING_PNG_MIN_BYTES
-        && bytes.starts_with(b"\x89PNG\r\n\x1a\n")
-    {
-        let size = (encoded_width, encoded_height);
-        let (w, h) = scaled_dimensions(size.0, size.1, max_edge)?;
-        if let Some(pre) = playlist_streaming_png_pre_dimensions(size, (w, h), max_edge) {
-            if let Some(reduced) = playlist_resize::reduce_png(bytes, size, pre) {
-                drop(decoder);
-                let image = match &reduced {
-                    DynamicImage::ImageRgb8(rgb) => {
-                        DynamicImage::ImageRgb8(playlist_resize::resize(rgb, w, h))
-                    }
-                    _ => reduced.resize_exact(w, h, FilterType::Lanczos3),
-                };
-                return Ok((image, w, h, size.0, size.1, false, true));
-            }
-        }
-    }
     let mut image = DynamicImage::from_decoder(decoder).map_err(invalid_image)?;
     image.apply_orientation(orientation);
 
@@ -3647,6 +4077,9 @@ fn decode_image(
             DynamicImage::ImageRgb8(rgb) if playlist => {
                 DynamicImage::ImageRgb8(playlist_resize::resize(rgb, width, height))
             }
+            DynamicImage::ImageRgba8(rgba) if playlist => {
+                DynamicImage::ImageRgba8(playlist_resize::resize_rgba(rgba, width, height))
+            }
             _ => image.resize_exact(width, height, FilterType::Lanczos3),
         };
     }
@@ -3659,6 +4092,7 @@ fn decode_image(
         source_height,
         orientation_applied,
         resized,
+        false,
     ))
 }
 
@@ -3679,7 +4113,50 @@ fn decode_playlist_image(
     ),
     CoverPixelsError,
 > {
-    decode_image(bytes, max_edge, DecodeTarget::PlaylistJpeg)
+    let (img, w, h, sw, sh, oa, rz, _) =
+        decode_image_with_order(bytes, max_edge, DecodeTarget::PlaylistJpeg, false)?;
+    Ok((img, w, h, sw, sh, oa, rz))
+}
+
+#[allow(clippy::type_complexity)]
+fn decode_playlist_image_with_order(
+    bytes: &[u8],
+    max_edge: u32,
+) -> Result<
+    (
+        DynamicImage,
+        u32,
+        u32,
+        u32,
+        u32,
+        bool,
+        bool,
+        bool,
+    ),
+    CoverPixelsError,
+> {
+    decode_image_with_order(bytes, max_edge, DecodeTarget::PlaylistJpeg, true)
+}
+
+#[allow(clippy::type_complexity)]
+fn decode_image(
+    bytes: &[u8],
+    max_edge: u32,
+    target: DecodeTarget,
+) -> Result<
+    (
+        DynamicImage,
+        u32,
+        u32,
+        u32,
+        u32,
+        bool,
+        bool,
+    ),
+    CoverPixelsError,
+> {
+    let (img, w, h, sw, sh, oa, rz, _) = decode_image_with_order(bytes, max_edge, target, false)?;
+    Ok((img, w, h, sw, sh, oa, rz))
 }
 
 /// Encodes a playlist cover as baseline JPEG (decision 3.6).
@@ -3688,8 +4165,26 @@ fn decode_playlist_image(
 /// already applied EXIF orientation, and neither lane applies the embedded ICC
 /// profile. The JPEG is encoded without either metadata block.
 fn encode_playlist_jpeg(image: DynamicImage) -> Result<Vec<u8>, CoverPixelsError> {
-    let rgb = image.into_rgb8();
-    let mut output = Vec::new();
+    encode_playlist_jpeg_with_order(image, false)
+}
+
+fn encode_playlist_jpeg_with_order(
+    image: DynamicImage,
+    is_bgr: bool,
+) -> Result<Vec<u8>, CoverPixelsError> {
+    let mut rgb = image.into_rgb8();
+    #[cfg(windows)]
+    if let Some(encoded) =
+        playlist_resize::native_encode_jpeg_with_order(&rgb, THUMBNAIL_JPEG_QUALITY, is_bgr)
+    {
+        return Ok(encoded);
+    }
+    if is_bgr {
+        for pixel in rgb.as_mut().chunks_exact_mut(3) {
+            pixel.swap(0, 2);
+        }
+    }
+    let mut output = Vec::with_capacity(24 * 1024);
     image::codecs::jpeg::JpegEncoder::new_with_quality(&mut output, THUMBNAIL_JPEG_QUALITY)
         .encode_image(&rgb)
         .map_err(|error| {
@@ -4883,12 +5378,28 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
+    fn windows_large_baseline_uses_bounded_eighth_scale() {
+        let bytes = jpeg_with_orientation(8192, 704, 1);
+        let (rgb, _, lease) =
+            playlist_resize::native_scaled_jpeg(&bytes, (8192, 704), 256).unwrap();
+        assert_eq!(rgb.dimensions(), (1024, 88));
+        drop(lease);
+        assert!(playlist_resize::native_scaled_jpeg(&bytes, (8192, 704), 512).is_none());
+        let intermediate = jpeg_with_orientation(4608, 1280, 1);
+        assert!(playlist_resize::native_scaled_jpeg(&intermediate, (4608, 1280), 256).is_none());
+    }
+
+    #[cfg(windows)]
+    #[test]
     fn windows_reduced_jpeg_checks_size_channels_and_rotation() {
         let bytes = jpeg_with_orientation(1600, 1200, 6);
-        let (rgb, lease) = playlist_resize::native_scaled_jpeg(&bytes, (1600, 1200), 256).unwrap();
-        assert_eq!(rgb.dimensions(), (800, 600));
-        assert_eq!(lease.charge, 800 * 600 * 3);
-        for (actual, expected) in rgb.get_pixel(100, 100).0.into_iter().zip([12, 34, 56]) {
+        let (rgb, is_bgr, lease) =
+            playlist_resize::native_scaled_jpeg(&bytes, (1600, 1200), 256).unwrap();
+        assert_eq!(rgb.dimensions(), (400, 300));
+        assert_eq!(lease.charge, 400 * 300 * 3);
+        let raw = rgb.get_pixel(50, 50).0;
+        let sample = if is_bgr { [raw[2], raw[1], raw[0]] } else { raw };
+        for (actual, expected) in sample.into_iter().zip([12, 34, 56]) {
             assert!(actual.abs_diff(expected) <= 3);
         }
         drop((rgb, lease));
@@ -4907,10 +5418,10 @@ mod tests {
         let bytes = jpeg_with_orientation(3000, 2000, 6);
         #[cfg(windows)]
         {
-            let (rgb, lease) =
+            let (rgb, _is_bgr, lease) =
                 playlist_resize::native_scaled_jpeg(&bytes, (3000, 2000), 256).unwrap();
-            assert_eq!(rgb.dimensions(), (750, 500));
-            assert_eq!(lease.charge, 750 * 500 * 3);
+            assert_eq!(rgb.dimensions(), (375, 250));
+            assert_eq!(lease.charge, 375 * 250 * 3);
         }
         let scaled = playlist_resize::scaled_jpeg(&bytes, (3000, 2000), 256).unwrap();
         assert_eq!(scaled.dimensions(), (1500, 1000));
@@ -6122,7 +6633,7 @@ mod tests {
         assert_eq!(transform_version(512), 3);
         assert_eq!(
             playlist_thumbnail_path_filename(hash, 256),
-            format!("{}-256-t{version}-j1.jpg", hash.to_hex())
+            format!("{}-256-t{version}-j{THUMBNAIL_IMAGE_VERSION}.jpg", hash.to_hex())
         );
         // Both lanes must invalidate together when the transform version moves,
         // so the JPEG key has to carry the same marker, and differ everywhere
@@ -6162,7 +6673,10 @@ mod tests {
             playlist_thumbnail_path_from_bytes(directory.path(), &bytes, blake3::hash(&bytes), 256, || true)
                 .expect("publish thumbnail JPEG");
         assert_eq!((published.width, published.height), (64, 48));
-        assert!(published.path.ends_with(&format!("-256-t{}-j1.jpg", transform_version(256))));
+        assert!(published.path.ends_with(&format!(
+            "-256-t{}-j{THUMBNAIL_IMAGE_VERSION}.jpg",
+            transform_version(256)
+        )));
         // The frontend hands this string straight to `convertFileSrc`, so it must
         // stay a plain path. On Windows a `fs::canonicalize` result starts with
         // `\\?\`, which the asset protocol cannot serve; every list cover would
@@ -6543,7 +7057,10 @@ mod tests {
         )
         .expect("folder artwork lookup")
         .expect("an ordinary directory image is a confirmed cover");
-        assert!(published.path.ends_with(&format!("-256-t{}-j1.jpg", transform_version(256))));
+        assert!(published.path.ends_with(&format!(
+            "-256-t{}-j{THUMBNAIL_IMAGE_VERSION}.jpg",
+            transform_version(256)
+        )));
         assert!(Path::new(&published.path).is_file());
         assert!(!published.path.starts_with(r"\\?\"));
         assert_eq!((published.width, published.height), (64, 48));
@@ -6895,7 +7412,7 @@ mod tests {
         let edge = 512u32;
         let cap = thumbnail_path_max_bytes_for_edge(edge);
         let filename = playlist_thumbnail_path_filename(blake3::hash(b"oversize-output"), edge);
-        assert!(filename.ends_with("-512-t3-j1.jpg"));
+        assert!(filename.ends_with(&format!("-512-t3-j{THUMBNAIL_IMAGE_VERSION}.jpg")));
 
         // ONE directory variable, created before the call: this is the directory handed to
         // the publisher AND the directory the assertion joins with. Using two different
@@ -6950,7 +7467,7 @@ mod tests {
         let source_hash = blake3::hash(b"same-name-replacement");
         let name = playlist_thumbnail_path_filename(source_hash, 512);
         assert!(
-            name.ends_with("-512-t3-j1.jpg"),
+            name.ends_with(&format!("-512-t3-j{THUMBNAIL_IMAGE_VERSION}.jpg")),
             "the key under test must be the real 512 tier: {name}"
         );
         let path = thumbs.join(&name);
@@ -7177,7 +7694,10 @@ mod tests {
                     .unwrap_or_else(|e| panic!("playlist path entry refused edge {edge}: {e:?}"))
                     .unwrap_or_else(|| panic!("playlist path entry returned None at {edge}"));
                 assert!(
-                    published.path.ends_with(&format!("-{edge}-t{}-j1.jpg", transform_version(edge))),
+                    published.path.ends_with(&format!(
+                        "-{edge}-t{}-j{THUMBNAIL_IMAGE_VERSION}.jpg",
+                        transform_version(edge)
+                    )),
                     "the derived key must carry the requested edge {edge}: {}",
                     published.path
                 );
@@ -7208,7 +7728,10 @@ mod tests {
                     .unwrap_or_else(|e| panic!("track path entry refused edge {edge}: {e:?}"))
                     .unwrap_or_else(|| panic!("track path entry returned None at {edge}"));
                 assert!(
-                    published.path.ends_with(&format!("-{edge}-t{}-j1.jpg", transform_version(edge))),
+                    published.path.ends_with(&format!(
+                        "-{edge}-t{}-j{THUMBNAIL_IMAGE_VERSION}.jpg",
+                        transform_version(edge)
+                    )),
                     "the derived key must carry the requested edge {edge}: {}",
                     published.path
                 );
@@ -7233,7 +7756,10 @@ mod tests {
                     .unwrap_or_else(|e| panic!("folder path entry refused edge {edge}: {e:?}"))
                     .unwrap_or_else(|| panic!("folder path entry returned None at {edge}"));
                 assert!(
-                    published.path.ends_with(&format!("-{edge}-t{}-j1.jpg", transform_version(edge))),
+                    published.path.ends_with(&format!(
+                        "-{edge}-t{}-j{THUMBNAIL_IMAGE_VERSION}.jpg",
+                        transform_version(edge)
+                    )),
                     "the derived key must carry the requested edge {edge}: {}",
                     published.path
                 );
@@ -7351,7 +7877,7 @@ mod tests {
     #[test]
     fn playlist_decode_width_matches_the_documented_core_count_table() {
         // Pinned expectations: if the rule changes, this table is the review checkpoint.
-        let cases = [(1usize, 1usize), (2, 1), (4, 3), (5, 4), (6, 4), (8, 4), (11, 4), (12, 6), (16, 6), (32, 6)];
+        let cases = [(1usize, 1usize), (2, 1), (4, 3), (5, 4), (6, 4), (8, 4), (11, 4), (12, 4), (16, 4), (32, 4)];
         for (cores, expected) in cases {
             assert_eq!(
                 playlist_decode_permits_for(cores),
@@ -7420,5 +7946,338 @@ mod tests {
             let computed = width.saturating_sub(reserved).max(1);
             assert_eq!(computed, ceiling, "width {width} ceiling");
         }
+    }
+
+    #[test]
+    fn indexed_track_path_cache_hit_bypasses_saturated_decode_slots() {
+        use lofty::{
+            config::WriteOptions,
+            picture::{MimeType, Picture, PictureType},
+            tag::{Tag, TagExt, TagType},
+        };
+        struct TempRoot(PathBuf);
+        impl TempRoot {
+            fn new(prefix: &str) -> Self {
+                let path = std::env::temp_dir().join(format!(
+                    "spmusic-{prefix}-{}-{}",
+                    std::process::id(),
+                    SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
+                ));
+                fs::create_dir_all(&path).unwrap();
+                Self(path)
+            }
+            fn path(&self) -> &Path {
+                &self.0
+            }
+        }
+        impl Drop for TempRoot {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+        let cache = TempRoot::new("path-hit-bypass");
+        let audio_dir = TempRoot::new("path-hit-bypass-audio");
+        let track = audio_dir.path().join("track.wav");
+        let mut wav = Vec::with_capacity(60);
+        wav.extend_from_slice(b"RIFF");
+        wav.extend_from_slice(&52u32.to_le_bytes());
+        wav.extend_from_slice(b"WAVEfmt ");
+        wav.extend_from_slice(&16u32.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes());
+        wav.extend_from_slice(&8000u32.to_le_bytes());
+        wav.extend_from_slice(&16000u32.to_le_bytes());
+        wav.extend_from_slice(&2u16.to_le_bytes());
+        wav.extend_from_slice(&16u16.to_le_bytes());
+        wav.extend_from_slice(b"data");
+        wav.extend_from_slice(&16u32.to_le_bytes());
+        wav.resize(60, 0);
+        fs::write(&track, wav).unwrap();
+        let mut jpeg = Vec::new();
+        image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(
+            300,
+            300,
+            image::Rgb([20, 120, 200]),
+        ))
+        .write_to(&mut Cursor::new(&mut jpeg), image::ImageFormat::Jpeg)
+        .unwrap();
+        let mut tag = Tag::new(TagType::Id3v2);
+        tag.push_picture(
+            Picture::unchecked(jpeg)
+                .pic_type(PictureType::CoverFront)
+                .mime_type(MimeType::Jpeg)
+                .build(),
+        );
+        tag.save_to_path(&track, WriteOptions::default()).unwrap();
+
+        let source_path = track.to_string_lossy().into_owned();
+        let warmed = load_track_thumbnail_path_blocking(
+            cache.path(),
+            &source_path,
+            256,
+            false,
+            || true,
+            &DecodeSlot::detached(),
+        )
+        .unwrap()
+        .expect("initial warm publish should succeed");
+
+        let coordinator = Arc::new(PlaylistCoverRequestCoordinator::new());
+        let generation = coordinator.begin_window("bypass-client").unwrap();
+        let held: Vec<_> = tauri::async_runtime::block_on(async {
+            let mut out = Vec::new();
+            for _ in 0..coordinator.slots.width {
+                out.push(coordinator.slots.acquire().await.unwrap());
+            }
+            out
+        });
+        assert!(coordinator.slots.try_acquire().is_none());
+        let hit = tauri::async_runtime::block_on(coordinator.load_track_path(
+            cache.path().to_path_buf(),
+            AudioLoadTrackThumbnailInput {
+                client_id: "bypass-client".into(),
+                source_path,
+                max_edge: 256,
+                window_generation: generation,
+            },
+        ))
+        .unwrap()
+        .expect("indexed hit must bypass saturated decode slots");
+        assert_eq!(hit.path, warmed.path);
+        drop(held);
+    }
+
+    #[test]
+    fn concurrent_duplicate_cover_hashes_deduplicate_path_decode() {
+        use lofty::{
+            config::WriteOptions,
+            picture::{MimeType, Picture, PictureType},
+            tag::{Tag, TagExt, TagType},
+        };
+        struct TempRoot(PathBuf);
+        impl TempRoot {
+            fn new(prefix: &str) -> Self {
+                let path = std::env::temp_dir().join(format!(
+                    "spmusic-{prefix}-{}-{}",
+                    std::process::id(),
+                    SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
+                ));
+                fs::create_dir_all(&path).unwrap();
+                Self(path)
+            }
+            fn path(&self) -> &Path {
+                &self.0
+            }
+        }
+        impl Drop for TempRoot {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+        let cache = TempRoot::new("path-flight-dedupe");
+        let audio_dir = TempRoot::new("path-flight-dedupe-audio");
+        let mut jpeg = Vec::new();
+        image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(
+            320,
+            320,
+            image::Rgb([200, 80, 40]),
+        ))
+        .write_to(&mut Cursor::new(&mut jpeg), image::ImageFormat::Jpeg)
+        .unwrap();
+        let tracks: Vec<_> = (0..2)
+            .map(|i| {
+                let path = audio_dir.path().join(format!("dup-{i}.wav"));
+                let mut wav = Vec::with_capacity(60);
+                wav.extend_from_slice(b"RIFF");
+                wav.extend_from_slice(&52u32.to_le_bytes());
+                wav.extend_from_slice(b"WAVEfmt ");
+                wav.extend_from_slice(&16u32.to_le_bytes());
+                wav.extend_from_slice(&1u16.to_le_bytes());
+                wav.extend_from_slice(&1u16.to_le_bytes());
+                wav.extend_from_slice(&8000u32.to_le_bytes());
+                wav.extend_from_slice(&16000u32.to_le_bytes());
+                wav.extend_from_slice(&2u16.to_le_bytes());
+                wav.extend_from_slice(&16u16.to_le_bytes());
+                wav.extend_from_slice(b"data");
+                wav.extend_from_slice(&16u32.to_le_bytes());
+                wav.resize(60, 0);
+                fs::write(&path, wav).unwrap();
+                let mut tag = Tag::new(TagType::Id3v2);
+                tag.push_picture(
+                    Picture::unchecked(jpeg.clone())
+                        .pic_type(PictureType::CoverFront)
+                        .mime_type(MimeType::Jpeg)
+                        .build(),
+                );
+                tag.save_to_path(&path, WriteOptions::default()).unwrap();
+                path.to_string_lossy().into_owned()
+            })
+            .collect();
+        let results: Vec<_> = std::thread::scope(|scope| {
+            let handles: Vec<_> = tracks
+                .iter()
+                .map(|source_path| {
+                    let cache_path = cache.path();
+                    scope.spawn(move || {
+                        load_track_thumbnail_path_blocking(
+                            cache_path,
+                            source_path,
+                            256,
+                            false,
+                            || true,
+                            &DecodeSlot::detached(),
+                        )
+                    })
+                })
+                .collect();
+            handles.into_iter().map(|h| h.join().unwrap().unwrap().unwrap()).collect()
+        });
+        assert_eq!(results[0].path, results[1].path);
+        for source_path in &tracks {
+            let fp = source_fingerprint(source_path).unwrap();
+            assert!(matches!(read_track_index(cache.path(), source_path, fp), Some(Some(_))));
+        }
+    }
+
+    #[test]
+    fn cancelled_leader_follower_reacquires_decode_slot_before_retrying() {
+        use std::time::Duration;
+        use lofty::{
+            config::WriteOptions,
+            picture::{MimeType, Picture, PictureType},
+            tag::{Tag, TagExt, TagType},
+        };
+        let cache = TestDirectory::new();
+        let audio_dir = TestDirectory::new();
+        let mut jpeg = Vec::new();
+        image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(
+            320,
+            320,
+            image::Rgb([40, 120, 210]),
+        ))
+        .write_to(&mut Cursor::new(&mut jpeg), image::ImageFormat::Jpeg)
+        .unwrap();
+        let track = audio_dir.path().join("leader-stale.wav");
+        let mut wav = Vec::with_capacity(60);
+        wav.extend_from_slice(b"RIFF");
+        wav.extend_from_slice(&52u32.to_le_bytes());
+        wav.extend_from_slice(b"WAVEfmt ");
+        wav.extend_from_slice(&16u32.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes());
+        wav.extend_from_slice(&8000u32.to_le_bytes());
+        wav.extend_from_slice(&16000u32.to_le_bytes());
+        wav.extend_from_slice(&2u16.to_le_bytes());
+        wav.extend_from_slice(&16u16.to_le_bytes());
+        wav.extend_from_slice(b"data");
+        wav.extend_from_slice(&16u32.to_le_bytes());
+        wav.resize(60, 0);
+        fs::write(&track, wav).unwrap();
+        let mut tag = Tag::new(TagType::Id3v2);
+        tag.push_picture(
+            Picture::unchecked(jpeg.clone())
+                .pic_type(PictureType::CoverFront)
+                .mime_type(MimeType::Jpeg)
+                .build(),
+        );
+        tag.save_to_path(&track, WriteOptions::default()).unwrap();
+        let source_path = track.to_string_lossy().into_owned();
+        let source_hash = blake3::hash(&jpeg);
+        let cache_dir = cache
+            .path()
+            .join(AUDIO_CACHE_DIRECTORY)
+            .join(THUMBNAIL_DIRECTORY);
+        let key = PathFlightKey {
+            cache_dir,
+            source_hash,
+            max_edge: 256,
+            transform_version: transform_version(256),
+        };
+        let flight_key = key.clone();
+        let flights = PLAYLIST_PATH_FLIGHTS.get_or_init(PlaylistPathFlights::default);
+        let leader = match flights.register(key) {
+            PathFlightAttempt::Leader(leader) => leader,
+            PathFlightAttempt::Follower(_) => panic!("expected test to become leader"),
+        };
+
+        let coordinator = Arc::new(PlaylistCoverRequestCoordinator::new());
+        let generation = coordinator.begin_window("follower-client").unwrap();
+        // Leave exactly 1 permit so the follower enters load_track_thumbnail_path_step,
+        // joins the in-flight leader, and releases its permit while waiting.
+        let mut held: Vec<_> = tauri::async_runtime::block_on(async {
+            let mut out = Vec::new();
+            for _ in 0..coordinator.slots.width.saturating_sub(1) {
+                out.push(coordinator.slots.acquire().await.unwrap());
+            }
+            out
+        });
+
+        let follower_coordinator = Arc::clone(&coordinator);
+        let follower_cache = cache.path().to_path_buf();
+        let follower_path = source_path.clone();
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        let follower = std::thread::spawn(move || {
+            let result = tauri::async_runtime::block_on(follower_coordinator.load_track_path(
+                follower_cache,
+                AudioLoadTrackThumbnailInput {
+                    client_id: "follower-client".into(),
+                    source_path: follower_path,
+                    max_edge: 256,
+                    window_generation: generation,
+                },
+            ));
+            let _ = done_tx.send(result);
+        });
+
+        // Wait until the follower has actually joined the in-flight leader and
+        // released its permit before claiming that permit and cancelling leader.
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while flights.follower_joins(&flight_key) < 1 {
+            assert!(
+                Instant::now() < deadline,
+                "follower never joined in-flight leader and released its permit"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let last_permit = loop {
+            if let Some(permit) = coordinator.slots.try_acquire() {
+                break permit;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "follower joined leader but never returned its decode permit"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        held.push(last_permit);
+        assert!(coordinator.slots.try_acquire().is_none());
+
+        leader.publish(Err(CoverPixelsError::stale()));
+
+        // While all permits remain held, the follower must stay blocked instead
+        // of bypassing the slot cap to decode on its own.
+        assert!(
+            done_rx.recv_timeout(Duration::from_millis(200)).is_err(),
+            "follower retried and completed without holding a decode permit"
+        );
+        let expected_path = cache
+            .path()
+            .join(AUDIO_CACHE_DIRECTORY)
+            .join(THUMBNAIL_DIRECTORY)
+            .join(playlist_thumbnail_path_filename(source_hash, 256));
+        assert!(
+            !expected_path.exists(),
+            "follower must not write thumbnail cache before reacquiring a slot"
+        );
+
+        drop(held);
+        let published = done_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("follower should finish after a permit becomes available")
+            .expect("follower retry should succeed")
+            .expect("track has embedded cover");
+        follower.join().unwrap();
+        assert_eq!(PathBuf::from(&published.path), expected_path);
+        assert!(expected_path.is_file());
     }
 }

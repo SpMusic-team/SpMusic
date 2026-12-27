@@ -413,7 +413,7 @@ async function harness(options = {}) {
     applyManualSongOrder: (tracks) => tracks,
     isSongOrderPermutation: () => false,
     mergeFilteredSongOrder: (order) => order,
-    sameSongOrder: () => true,
+    sameSongOrder: sameDeps,
     saveManualSongOrder: () => {},
     isPlayerDragDiagnosticsRecording: () => false,
     playerDragDiagnosticId: () => '',
@@ -789,6 +789,22 @@ async function harness(options = {}) {
     scope, activated, loadAndPlayCalls, diagnostics, selectionErrors, activationVisuals,
   }
 }
+
+test('repeated visual windows reuse publications but a changed source under the same ID reopens demand', async () => {
+  const h = await harness()
+  try {
+    const tracks = h.sources[0].tracks
+    const ids = tracks.map(track => track.id)
+    const first = h.visuals()[ids[1]].presentation.token.identity
+    const reads = h.pathRequests.length
+    await h.publishFirst([...ids], false)
+    assert.equal(h.pathRequests.length, reads)
+    tracks[1].sourcePath = 'D:\\rescanned\\replacement.flac'
+    const rows = await h.publishFirst([...ids], false)
+    assert.notEqual(rows[ids[1]].presentation.token.identity, first)
+    assert.equal(h.pathRequests.length, reads + 1)
+  } finally { h.unmount() }
+})
 
 test('a late permit query starts the queued third cover before either in-flight cover settles', async () => {
   const permit = Promise.withResolvers()

@@ -88,6 +88,7 @@ async function harness() {
     loadAudioPlaylistCoverThumbnailPath: (input) => { requests.push({ kind: 'cover', input }); return backends.shift()() },
     scheduleLaneJob: (lane, kind, identity, load) => load(),
     markPlaylistCoverDecoded: (image) => { decoded.push(image) },
+    presented: new WeakSet(),
     FakeImage,
   }
   const compiled = ts.transpileModule(source, {
@@ -110,6 +111,7 @@ async function harness() {
     const loadAudioPlaylistCoverThumbnailPath = (input) => globalThis.__pathLaneTest.loadAudioPlaylistCoverThumbnailPath(input)
     const scheduleLaneJob = (lane, kind, identity, load) => globalThis.__pathLaneTest.scheduleLaneJob(lane, kind, identity, load)
     const markPlaylistCoverDecoded = (image) => globalThis.__pathLaneTest.markPlaylistCoverDecoded(image)
+    const isPlaylistCoverPresented = (image) => globalThis.__pathLaneTest.presented.has(image)
     const Image = function Image() { return new globalThis.__pathLaneTest.FakeImage() }
   `
   // A distinct fragment per harness keeps every import a fresh module instance, so
@@ -822,6 +824,13 @@ test('verifiedCacheKey reuses cached 256px URL without re-invoking native comman
   assert.equal(h.requests.length, 1)
   assert.equal(predecodeCalls, 1)
 
+  const warmKey = 'scope\u0000/music/cached.flac\u0000rev1\u0000256'
+  assert.equal(h.module.hasPresentedThumbnail(warmKey), false, 'decoding alone does not admit sweep prefetch')
+  globalThis.__pathLaneTest.presented.add(first.image)
+  assert.equal(h.module.hasPresentedThumbnail(warmKey), true)
+  assert.equal(h.module.hasPresentedThumbnail(warmKey.replace('rev1', 'rev2')), false)
+  assert.equal(h.requests.length, 1, 'checking the buffer must not request a thumbnail')
+
   // Second attempt with same verifiedCacheKey skips native IPC and re-predecodes cached URL.
   const secondPromise = h.module.attemptTrackThumbnailPath(input, h.options({
     verifiedCacheKey: 'scope\u0000/music/cached.flac\u0000rev1\u0000256',
@@ -882,7 +891,7 @@ test('verifiedCacheKey reuses cached 256px URL without re-invoking native comman
   assert.equal(h.requests.length, 5)
 })
 
-test('a burst of synchronous hits detaches every preloader that cannot return to the pool', async () => {
+test('a burst of synchronous hits reuses the pool across macrotasks without overflow', async () => {
   const h = await harness()
   const discarded = new Set()
   let listeners = 0
@@ -906,9 +915,46 @@ test('a burst of synchronous hits detaches every preloader that cannot return to
   assert(results.every(result => result.status === 'ready'))
   assert.equal(listeners, 0, 'synchronous hits need neither load/error handlers nor abort listeners')
   await new Promise(resolve => setTimeout(resolve, 10))
-  assert.equal(h.images.length, 100)
-  assert.equal(discarded.size, 76)
-  assert([...discarded].every(image => !image.onload && !image.onerror && !image.complete))
+  assert.equal(h.images.length, 24)
+  assert.equal(discarded.size, 0)
+  assert(h.images.every(image => !image.onload && !image.onerror && !image.complete))
+})
+
+test('concurrent cache misses still detach overflow images after releasing their handlers', async () => {
+  const h = await harness()
+  const results = Array.from({ length: 30 }, () =>
+    h.module.runPreparedPathAttempt(h.call(h.reference), h.options()))
+  await h.flush()
+  assert.equal(h.images.length, 30)
+  const discarded = new Set()
+  const inactive = { adoptNode(node) { discarded.add(node); node.ownerDocument = inactive } }
+  for (const image of h.images) {
+    image.ownerDocument = { defaultView: {}, implementation: { createHTMLDocument: () => inactive } }
+    image.decode()
+  }
+  assert((await Promise.all(results)).every(result => result.status === 'ready'))
+  assert.equal(discarded.size, 6)
+  assert([...discarded].every(image => !image.onload && !image.onerror && !image.src))
+})
+
+test('a request withdrawn while the entire preloader pool is quarantined never starts a load', async () => {
+  const h = await harness()
+  let reads = 0
+  globalThis.__pathLaneTest.FakeImage = class extends globalThis.__pathLaneTest.FakeImage {
+    set src(value) {
+      if (value) reads++
+      this.complete = Boolean(value)
+      this.naturalWidth = value ? 64 : 0
+    }
+  }
+  const controller = new AbortController()
+  const run = options => h.module.runPreparedPathAttempt(h.call(h.reference), options)
+  const burst = Array.from({ length: 24 }, () => run(h.options()))
+  const last = run({ ...h.options(), signal: controller.signal })
+  await Promise.all(burst)
+  controller.abort()
+  assert.equal((await last).status, 'dropped')
+  assert.equal(reads, 24)
 })
 
 test('synchronously complete predecodes return image elements to the pool after a macrotask without stale onload interference', async () => {

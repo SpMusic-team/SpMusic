@@ -278,6 +278,26 @@ test('AlbumSong across all PLAYLIST_SONG_LAYOUTS omits format line in tile views
   }
 })
 
+test('dense cards wait for the artwork owner without enumerating unrelated track metadata', () => {
+  let enumerations = 0
+  const track = new Proxy(makeTrack({
+    hasLocalArtwork: true, coverThumbnail: { src: 'blob:previous-owner', width: 256, height: 256 },
+  }), {
+    ownKeys(target) { enumerations++; return Reflect.ownKeys(target) },
+  })
+  const render = artworkSource => renderToStaticMarkup(createElement(PlaylistCard, baseCardProps({
+    denseTile: true, track, artworkSource,
+  })))
+  const pending = render({ keyByTrackId: new Map(), store: {} })
+  assert.match(pending, /data-cover-state="loading"/)
+  assert.doesNotMatch(pending, /previous-owner/)
+  assert.match(pending, /艺术家甲/)
+  const direct = render(undefined)
+  assert.match(direct, /data-cover-state="ready"/)
+  assert.match(direct, /src="blob:previous-owner"/)
+  assert.equal(enumerations, 0)
+})
+
 test('PlaylistCard with showExtendedMetadata={false} omits format line, music note, bitDepth and album suffix', () => {
   const markup = renderToStaticMarkup(createElement(PlaylistCard, baseCardProps({
     coverUrl: 'blob:album-song-cover',

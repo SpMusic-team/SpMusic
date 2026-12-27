@@ -1,4 +1,4 @@
-import { markPlaylistCoverDecoded } from '../model/playlistCoverReadiness'
+import { isPlaylistCoverPresented, markPlaylistCoverDecoded } from '../model/playlistCoverReadiness'
 import type { PlaylistCoverImage } from '../model/playerUiViewModel'
 import {
   audioThumbnailPathUrl,
@@ -285,7 +285,13 @@ const PRELOADER_CAPACITY = 24
 let pendingPreloaderReturns = 0
 const MAX_VERIFIED_TRACK_PATHS = 4096
 const verifiedTrackPaths = new Map<string, PlaylistCoverImage>()
+
+export function hasPresentedThumbnail(cacheKey: string) {
+  const image = verifiedTrackPaths.get(cacheKey)
+  return Boolean(image && isPlaylistCoverPresented(image) && pathLaneAvailable())
+}
 let inactiveDocument: Document | undefined
+let inactiveDocumentAdopted = 0
 let pathLaneResetGeneration = 0
 
 function rememberVerifiedTrackThumbnailPath(cacheKey: string, image: PlaylistCoverImage): void {
@@ -320,6 +326,32 @@ function pendingPredecodes(signal: AbortSignal) {
   return pending
 }
 
+const pendingPreloaderQueue: HTMLImageElement[] = []
+let preloaderReturnTimer: ReturnType<typeof setTimeout> | undefined
+let preloaderReturnGeneration = 0
+let returnBarrier: Promise<void> | undefined
+let resumePreloads: (() => void) | undefined
+
+function wakePreloads() {
+  returnBarrier = undefined
+  resumePreloads?.()
+  resumePreloads = undefined
+}
+
+function flushPendingPreloaders() {
+  preloaderReturnTimer = undefined
+  wakePreloads()
+  if (preloaderReturnGeneration !== pathLaneResetGeneration) {
+    pendingPreloaderQueue.length = 0
+    return
+  }
+  while (pendingPreloaderQueue.length > 0) {
+    const element = pendingPreloaderQueue.pop()!
+    pendingPreloaderReturns--
+    idlePreloaders.push(element)
+  }
+}
+
 function releasePreloader(element: HTMLImageElement, generation: number, outcome: 'loaded' | 'cached' | 'discard') {
   // Reserve before queuing the return. A synchronous viewport burst can
   // otherwise exceed capacity before the first timer fires.
@@ -327,8 +359,13 @@ function releasePreloader(element: HTMLImageElement, generation: number, outcome
     && idlePreloaders.length + pendingPreloaderReturns < PRELOADER_CAPACITY
   if (!keep && element.ownerDocument?.defaultView) {
     // Blink can retain never-mounted images through viewport listeners.
-    inactiveDocument ??= element.ownerDocument.implementation.createHTMLDocument()
+    // Rotate the detached owner document periodically so Oilpan can reclaim it.
+    if (!inactiveDocument || inactiveDocumentAdopted >= 64) {
+      inactiveDocument = element.ownerDocument.implementation.createHTMLDocument()
+      inactiveDocumentAdopted = 0
+    }
     inactiveDocument.adoptNode(element)
+    inactiveDocumentAdopted += 1
   }
   element.removeAttribute('src')
   if (!keep) return
@@ -339,16 +376,23 @@ function releasePreloader(element: HTMLImageElement, generation: number, outcome
   // A synchronous hit can still have a queued load event. Leave its
   // handlers unset for one macrotask before lending it to another job.
   pendingPreloaderReturns++
-  setTimeout(() => {
-    if (generation !== pathLaneResetGeneration) return
-    pendingPreloaderReturns--
-    idlePreloaders.push(element)
-  }, 0)
+  preloaderReturnGeneration = generation
+  pendingPreloaderQueue.push(element)
+  preloaderReturnTimer ??= setTimeout(flushPendingPreloaders, 0)
 }
 
 function predecodeCoverImage(image: PlaylistCoverImage, options: AttemptOptions): Promise<PredecodeResult> {
   if (options.signal?.aborted) return Promise.resolve({ status: 'aborted' })
   const generation = pathLaneResetGeneration
+  // A burst of cache hits can fill the entire pool before the browser
+  // delivers its queued load events. Wait for that existing task instead
+  // of creating a throwaway image for every remaining hit.
+  if (pendingPreloaderReturns === PRELOADER_CAPACITY) {
+    returnBarrier ??= new Promise<void>(resolve => { resumePreloads = resolve })
+    return returnBarrier.then((): PredecodeResult | Promise<PredecodeResult> =>
+      generation !== pathLaneResetGeneration || abandoned(options)
+        ? { status: 'aborted' } : predecodeCoverImage(image, options))
+  }
   const element = idlePreloaders.pop() ?? new Image()
   element.alt = ''
   element.decoding = 'async'
@@ -578,7 +622,15 @@ function enterPixelLaneOnFailure(run: () => Promise<PreparedPathOutcome>): Promi
 /** Test seam: restore the initial session state. */
 export function resetPathLaneForTest(): void {
   pathLaneResetGeneration += 1
+  inactiveDocument = undefined
+  inactiveDocumentAdopted = 0
+  if (preloaderReturnTimer !== undefined) {
+    clearTimeout(preloaderReturnTimer)
+    preloaderReturnTimer = undefined
+  }
+  pendingPreloaderQueue.length = 0
   pendingPreloaderReturns = 0
+  wakePreloads()
   idlePreloaders.length = 0
   verifiedTrackPaths.clear()
   consecutiveFailures = 0

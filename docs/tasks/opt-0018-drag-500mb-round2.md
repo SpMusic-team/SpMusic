@@ -2,11 +2,11 @@
 doc_id: "PLAN-OPT-0018-DRAG-500MB-ROUND2"
 title: "OPT-0018 拖动性能复核与第二轮优化方案"
 doc_type: "plan"
-status: "ready"
+status: "superseded"
 owner_agent: "lead"
 version_scope: "project"
 created: "2026-12-11"
-updated: "2026-12-11"
+updated: "2026-12-27"
 source_documents:
   - "user request: 记录首轮不足及接下来需要完成和优化的方向"
   - "docs/tasks/opt-0018-drag-500mb-plan.md"
@@ -19,6 +19,8 @@ source_documents:
 ---
 
 # OPT-0018 拖动性能复核与第二轮优化方案
+
+> 本阶段已于 2026-12-27 收尾。下文保留当时的计划和执行条件，当前版本与未达目标见[最终验收记录](../test/opt-0018-final-acceptance-2026-12-27.md)。
 
 **首轮证明了值得继续的优化方向，最终版本尚未通过验收。** 先冻结当前源码和 `optionalLimit = 180`，修正测量工具，再决定改动。第二轮同时守住三项体验：按住往返时画面跟手，松手后可见封面及时补齐，普通模式整组峰值不超过 500 MB。任何一项改善都不能抵消另一项失败。
 

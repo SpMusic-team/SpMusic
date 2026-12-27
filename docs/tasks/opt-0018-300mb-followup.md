@@ -2,11 +2,11 @@
 doc_id: "PLAN-OPT-0018-300MB"
 title: "列表拖动整组峰值向 300 MB 靠近的后续优化方案"
 doc_type: "plan"
-status: "ready"
+status: "superseded"
 owner_agent: "lead"
 version_scope: "project"
 created: "2026-11-27"
-updated: "2026-12-11"
+updated: "2026-12-27"
 source_documents:
   - "docs/test/opt-0018-0019-integration-2026-11-26.md"
   - "docs/test/opt-0018-independent-list-2026-11-25.md"
@@ -16,6 +16,8 @@ source_documents:
 ---
 
 # 列表拖动整组峰值向 300 MB 靠近的后续优化方案
+
+> 本阶段已于 2026-12-27 收尾。下文保留当时的计划和执行条件，当前版本与未达目标见[最终验收记录](../test/opt-0018-final-acceptance-2026-12-27.md)。
 
 ## 目标与差距
 

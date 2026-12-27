@@ -485,7 +485,7 @@ function FolderHierarchyScene({ categoryId = 'folders', playlist, allSongsCoverS
       transition={offscreenEntry ? appearance.libraryNavigation.transition : !location && managementChrome.atomicOverview ? { duration: 0 } : returnTransition}
       initial={!location && managementChrome.atomicOverview ? false : 'initial'} animate={present && offscreenEntry ? entryControls : location ? sectionControls : 'animate'}
       exit={location ? undefined : managementChrome.atomicOverview ? 'animate' : 'exit'} tabIndex={-1}>
-      {location ? <CollectionHero className="folder-hero" artworkRef={heroArtworkRef} localProjection={heroOffscreen || !sharedProjection}
+      {location ? <CollectionHero className="folder-hero" artworkRef={heroArtworkRef} offscreen={heroOffscreen} localProjection={heroOffscreen || !sharedProjection}
         artworkLayoutId={!sharedProjection || heroOffscreen ? undefined : `folder-cover:${locationKey}`}
         titleLayoutId={!sharedProjection || heroOffscreen ? undefined : `folder-name:${locationKey}`}
         transition={returnTransition} songKey={heroCover?.key} artwork={<Cover item={heroCover} store={store} hero />}

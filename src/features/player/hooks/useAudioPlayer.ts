@@ -44,7 +44,7 @@ import {
   readPlaybackSession,
   type SavedPlaybackSession,
 } from '@/features/player/model/playbackSessionStorage'
-import { createPlaylistArtworkGrace } from '@/features/player/model/playlistArtworkGrace'
+import { createPlaylistArtworkGrace, type PlaylistArtworkResident } from '@/features/player/model/playlistArtworkGrace'
 import { playlistCoverImageFromPixels } from '@/features/player/model/playlistCoverPixels'
 import { coverImageEventDetail, createCoverPresentation, createCoverRecoveryLedger, decodePlaylistCover, isCurrentCoverReport, isPlaylistCoverDecoded, nextCoverSessionGeneration, releasePlaylistCoverUrl, type CoverPresentation, type CoverRecoveryLedger } from '@/features/player/model/playlistCoverReadiness'
 import {
@@ -439,6 +439,16 @@ function hydratedCacheSet(cache: Map<string, AudioTrackRef>, sourcePath: string,
 
 export function playlistScope(playlist: AudioFolderPlaylist): string {
   return `${playlist.sourceKind}\u0000${normalizeAudioSourcePath(playlist.sourcePath)}`
+}
+
+const artworkPaths = new WeakMap<AudioFolderTrackRef, { raw: string; path: string }>()
+function artworkSourcePath(descriptor: AudioFolderTrackRef) {
+  const raw = descriptor.sourcePath
+  const known = artworkPaths.get(descriptor)
+  if (known?.raw === raw) return known.path
+  const path = normalizeAudioSourcePath(raw)
+  artworkPaths.set(descriptor, { raw, path })
+  return path
 }
 
 function trackSummaryFromTrack(track: Track): TrackSummary {
@@ -839,8 +849,12 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
   const backgroundArtworkAllowedRef = useRef(sourceArtworkAllowed)
   useLayoutEffect(() => { backgroundArtworkAllowedRef.current = sourceArtworkAllowed }, [sourceArtworkAllowed])
   const playlistTrackMetadataRef = useRef<Readonly<Record<string, PlaylistTrackMetadata>>>({})
-  const playlistVisualWindowKeyRef = useRef<string | null>(null)
+  const playlistVisualWindowKeyRef = useRef<{
+    epoch: number; scope: string; keepPersistentArtwork: boolean; scrollingFast: boolean; heroKey: string
+    visible: string[]; held: string[]; budgeted: string[]; sources: string[]; warm: string[]
+  } | null>(null)
   const playlistTrackVisualsRef = useRef<Readonly<Record<string, PlaylistTrackVisual>>>({})
+  const playlistTrackVisualsStateRef = useRef<Readonly<Record<string, PlaylistTrackVisual>>>(playlistTrackVisualsRef.current)
   const playlistVisualEdgeRef = useRef(new Map<string, PlaylistArtworkEdge>())
   const playlistVisualStaleIdsRef = useRef(new Set<string>())
   const currentArtworkRefreshRef = useRef(0)
@@ -961,6 +975,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
     const previous = persistentVisualsRef.current
     persistentVisualsRef.current = { first, current }
     if (queueVisibleRef.current || first !== previous.first || current !== previous.current) {
+      playlistTrackVisualsStateRef.current = next
       setPlaylistTrackVisuals(next)
     }
   }, [playlistArtworkStore])
@@ -994,7 +1009,11 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
     }
     const pending = pendingPlaylistVisualUpdatesRef.current
     if (pending.size === 0) return
-    const nextVisuals: Record<string, PlaylistTrackVisual> = { ...playlistTrackVisualsRef.current }
+    const currentVisuals = playlistTrackVisualsRef.current
+    const nextVisuals: Record<string, PlaylistTrackVisual> =
+      currentVisuals === playlistTrackVisualsStateRef.current
+        ? { ...currentVisuals }
+        : currentVisuals as Record<string, PlaylistTrackVisual>
     const changedTrackIds: string[] = []
     for (const [trackId, visual] of pending) {
       nextVisuals[trackId] = visual
@@ -3544,7 +3563,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
         ? denseLanding ? openingPathLimit(width, 'viewport') : Math.min(width, 6)
         : width
       while (
-        playlistVisualHydrationActiveRef.current < effectiveWidth + Math.min(2, playlistVisiblePathsReturnedRef.current)
+        playlistVisualHydrationActiveRef.current < effectiveWidth + Math.min(denseLanding ? 8 : 2, playlistVisiblePathsReturnedRef.current)
         && (playlistForcedRecoveryQueueRef.current.length > 0 || playlistVisualHydrationQueueRef.current.length > 0)
       ) {
         // A forced pixel recovery runs ahead of normal hydration: it was admitted
@@ -3830,7 +3849,12 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
             const { firstId, currentId } = artworkOwnerIdentityRef.current
             const denseGrid = playlistVisualRequiredIdsRef.current.size >= 64
             let allVisibleReady = false
-            if (denseGrid && !job.forcePixels && pendingPlaylistVisualUpdatesRef.current.size < 28) {
+            if (
+              denseGrid
+              && !job.forcePixels
+              && pendingPlaylistVisualUpdatesRef.current.size < 28
+              && playlistVisualRequiredIdsRef.current.has(job.trackId)
+            ) {
               allVisibleReady = true
               for (const reqId of playlistVisualRequiredIdsRef.current) {
                 if (
@@ -3851,7 +3875,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
               || pendingPlaylistVisualUpdatesRef.current.size >= 28
               || allVisibleReady
             if (immediateBatch) flushPendingPlaylistVisualUpdates()
-            else pendingPlaylistVisualTimerRef.current ??= setTimeout(flushPendingPlaylistVisualUpdates, 64)
+            else pendingPlaylistVisualTimerRef.current ??= setTimeout(flushPendingPlaylistVisualUpdates, 16)
             published = !hasUnrenderableCover
             if (previousThumbnail && previousVisual && previousEdge && coverThumbnail) {
               const pendingPrevious = playlistPendingReplacementRef.current.get(previousThumbnail.src)
@@ -4102,6 +4126,10 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
     showPlaylistArtworkRef.current = showArtwork
     const playlist = folderPlaylistRef.current
     const descriptorsById = getFolderTrackMap(playlist)
+    const sourceFor = (id: string) => {
+      const descriptor = descriptorsById.get(id)
+      return descriptor ? artworkSourcePath(descriptor) : ''
+    }
     const orderedDesiredIds: string[] = []
     const seenIds = new Set<string>()
     const firstTrackId = keepPersistentArtwork ? playlist?.tracks[0]?.id : undefined
@@ -4206,7 +4234,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
       && !playlistVisualStaleIdsRef.current.has(id)
       && !playlistVisualHydrationActiveJobsRef.current.has(id)
       && !playlistPendingReplacementRef.current.has(src)
-      && playlistVisualSourceRef.current.get(id) === normalizeAudioSourcePath(descriptorsById.get(id)?.sourcePath ?? '')
+      && playlistVisualSourceRef.current.get(id) === sourceFor(id)
     const requiredBytesForRows = artworkDesiredIds.reduce((total, id) => {
       if (!visibleIds.has(id) && !heldIds.has(id) && id !== firstTrackId && id !== dockTrackId) return total
       const targetEdge = targetEdgeFor(id)
@@ -4256,11 +4284,13 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
     flushPendingPlaylistVisualUpdates()
     let committedBytes = requiredBytes + oldReplacementBytes + activeBytes
     const currentVisuals = playlistTrackVisualsRef.current
-    const residents = Object.entries(currentVisuals).flatMap(([id, visual]) => {
+    const entries = Object.entries(currentVisuals)
+    const residents: PlaylistArtworkResident[] = []
+    for (const [id, visual] of entries) {
       const source = playlistVisualSourceRef.current.get(id)
-      if (!visual.coverThumbnail || !source || source !== normalizeAudioSourcePath(descriptorsById.get(id)?.sourcePath ?? '')) return []
-      return [{ id, source, bytes: playlistImageBytes(visual.coverThumbnail) }]
-    })
+      if (!visual.coverThumbnail || !source || source !== sourceFor(id)) continue
+      residents.push({ id, source, bytes: playlistImageBytes(visual.coverThumbnail) })
+    }
     const requiredIds = new Set(artworkDesiredIds.filter((id) => visibleIds.has(id) || heldIds.has(id) || id === firstTrackId || id === dockTrackId))
     playlistVisualRequiredIdsRef.current = requiredIds
     // Reserve warm resources before optional cold prefetch. The final retain
@@ -4300,8 +4330,19 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
     // The hero tier participates in the key: a viewport change moves only the tier, and without
     // it here the early return below would skip the recompute entirely.
     const heroKey = heroEdge === undefined ? '' : JSON.stringify([heroEdge, heroDescriptor?.id, heroSourcePath, heroRevision])
-    const windowKey = `${playlistScopeEpochRef.current}\u0000${scope}\u0000${keepPersistentArtwork}\u0000${scrollingFast}\u0000${heroKey}\u0000${[...visibleIds].join('\u0000')}\u0001${[...heldIds].join('\u0000')}\u0002${budgetedIds.map((id) => `${id}:${normalizeAudioSourcePath(descriptorsById.get(id)?.sourcePath ?? '')}`).join('\u0000')}\u0003${[...warmIds].join('\u0000')}`
-    if (playlistVisualWindowKeyRef.current === windowKey) return
+    // Compare ordered snapshots instead of joining every Windows path into
+    // a large string. Each accepted window also owns its async continuation.
+    const previous = playlistVisualWindowKeyRef.current
+    const epoch = playlistScopeEpochRef.current
+    const visible = [...visibleIds], held = [...heldIds], warm = [...warmIds]
+    if (previous && previous.epoch === epoch && previous.scope === scope
+      && previous.keepPersistentArtwork === keepPersistentArtwork && previous.scrollingFast === scrollingFast
+      && previous.heroKey === heroKey && sameSongOrder(previous.visible, visible)
+      && sameSongOrder(previous.held, held) && sameSongOrder(previous.warm, warm)
+      && sameSongOrder(previous.budgeted, budgetedIds)
+      && budgetedIds.every((id, index) => previous.sources[index] === sourceFor(id))) return
+    const windowKey = { epoch, scope, keepPersistentArtwork, scrollingFast, heroKey,
+      visible, held, budgeted: budgetedIds, sources: budgetedIds.map(sourceFor), warm }
     playlistVisualWindowKeyRef.current = windowKey
     playlistHeroPendingStartRef.current = undefined
     // Hero withdrawal. `heroEdge === undefined` means the hero is not on screen
@@ -4331,43 +4372,36 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
       job.cancelPredecode()
     }
     playlistVisualHydrationQueueRef.current = []
-    const retained = Object.fromEntries(
-      Object.entries(currentVisuals).filter(([trackId]) => residentIds.has(trackId)
-        && playlistVisualSourceRef.current.get(trackId) === normalizeAudioSourcePath(descriptorsById.get(trackId)?.sourcePath ?? '')),
-    )
+    const retained: Record<string, PlaylistTrackVisual> = Object.create(null)
     const evictedTrackIds: string[] = []
-    for (const [trackId, visual] of Object.entries(currentVisuals)) {
-      const sourceChanged = playlistVisualSourceRef.current.get(trackId) !== normalizeAudioSourcePath(descriptorsById.get(trackId)?.sourcePath ?? '')
+    for (const [trackId, visual] of entries) {
+      const source = sourceFor(trackId)
+      const sourceChanged = playlistVisualSourceRef.current.get(trackId) !== source
       const leftDemand = !residentIds.has(trackId)
-      if (leftDemand || sourceChanged) evictedTrackIds.push(trackId)
+      if (!leftDemand && !sourceChanged) {
+        retained[trackId] = visual
+        continue
+      }
+      evictedTrackIds.push(trackId)
       // Leaving demand is a documented retry trigger: the row is no longer on
       // screen, so the transient verdict from the spent epoch must not follow it
       // back in. A source change is an identity change and re-arms the same way.
-      if (leftDemand || sourceChanged) {
-        playlistVisualTransientRef.current.delete(trackId)
-        playlistArtworkRecoveryRef.current?.rearm(trackId, JSON.stringify(['playlist', trackId,
-          normalizeAudioSourcePath(descriptorsById.get(trackId)?.sourcePath ?? '')]))
-      }
-      if ((!residentIds.has(trackId) || sourceChanged) && visual.coverThumbnail) {
-        releasePlaylistCoverUrl(visual.coverThumbnail.src)
-      }
-      if (leftDemand || sourceChanged) {
-        for (const [src, pending] of playlistPendingReplacementRef.current) {
-          if (pending.trackId !== trackId) continue
-          if (pending.previous.coverThumbnail) releasePlaylistCoverUrl(pending.previous.coverThumbnail.src)
-          for (const older of pending.olderVisuals) {
-            if (older.visual.coverThumbnail) releasePlaylistCoverUrl(older.visual.coverThumbnail.src)
-          }
-          playlistPendingReplacementRef.current.delete(src)
-          syncPlaylistReplacementObserverRef.current()
+      playlistVisualTransientRef.current.delete(trackId)
+      playlistArtworkRecoveryRef.current?.rearm(trackId, JSON.stringify(['playlist', trackId, source]))
+      if (visual.coverThumbnail) releasePlaylistCoverUrl(visual.coverThumbnail.src)
+      for (const [src, pending] of playlistPendingReplacementRef.current) {
+        if (pending.trackId !== trackId) continue
+        if (pending.previous.coverThumbnail) releasePlaylistCoverUrl(pending.previous.coverThumbnail.src)
+        for (const older of pending.olderVisuals) {
+          if (older.visual.coverThumbnail) releasePlaylistCoverUrl(older.visual.coverThumbnail.src)
         }
+        playlistPendingReplacementRef.current.delete(src)
+        syncPlaylistReplacementObserverRef.current()
       }
-      if (leftDemand || sourceChanged) {
-        playlistVisualEdgeRef.current.delete(trackId)
-        playlistVisualSourceRef.current.delete(trackId)
-      }
+      playlistVisualEdgeRef.current.delete(trackId)
+      playlistVisualSourceRef.current.delete(trackId)
     }
-    const nextVisuals = Object.keys(retained).length === Object.keys(currentVisuals).length
+    const nextVisuals = evictedTrackIds.length === 0
       ? currentVisuals
       : retained
     playlistTrackVisualsRef.current = nextVisuals
@@ -4414,12 +4448,12 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
         if (
           !descriptor.available
           || !desiredIds.has(descriptor.id)
-          || playlistVisualFailedRef.current.get(descriptor.id) === normalizeAudioSourcePath(descriptor.sourcePath)
+          || playlistVisualFailedRef.current.get(descriptor.id) === artworkSourcePath(descriptor)
           // A spent epoch settles as a transient failure. It must not be re-admitted
           // by every demand pass while the row stays in the viewport; only the
           // documented retry triggers (identity change, re-entry, owner lifecycle)
           // clear this.
-          || playlistVisualTransientRef.current.get(descriptor.id) === normalizeAudioSourcePath(descriptor.sourcePath)
+          || playlistVisualTransientRef.current.get(descriptor.id) === artworkSourcePath(descriptor)
           || playlistVisualRetryTimersRef.current.has(descriptor.id)
           // Exact match, not "at least": a measured tier must match the layout, so a hero
           // at 1536 with a 1024 target is OUT of date and its replacement must publish.
@@ -4428,8 +4462,9 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
             && !playlistVisualStaleIdsRef.current.has(descriptor.id)
             && playlistVisualEdgeRef.current.get(descriptor.id) === targetEdgeFor(descriptor.id))
           || (activeJob?.generation === generation
-            && activeJob.normalizedSourcePath === normalizeAudioSourcePath(descriptor.sourcePath))
+            && activeJob.normalizedSourcePath === artworkSourcePath(descriptor))
         ) continue
+        const normalizedSourcePath = artworkSourcePath(descriptor)
         jobs.push({
           clientId: playlistCoverClientIdRef.current!,
           generation,
@@ -4438,7 +4473,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
           scope,
           trackId: descriptor.id,
           sourcePath: descriptor.sourcePath,
-          normalizedSourcePath: normalizeAudioSourcePath(descriptor.sourcePath),
+          normalizedSourcePath,
           maxEdge: targetEdgeFor(descriptor.id),
           attempt: 0,
           optional: !requiredIds.has(descriptor.id),

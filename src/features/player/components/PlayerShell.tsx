@@ -121,7 +121,6 @@ export function PlayerShell() {
     return kind === 'queue' || kind === 'streams' || kind === 'lowest-rated' || kind === 'highest-rated' || kind === 'most-played' || kind === 'all-songs' || kind === 'recent-played' || kind === 'recent-added' || kind === 'long-tracks'
       ? { view: 'category', categoryId: kind === 'queue' ? 'queue' : kind === 'lowest-rated' ? 'lowest-rated' : kind === 'highest-rated' ? 'highest-rated' : kind === 'streams' ? 'streams' : kind === 'most-played' ? 'most-played' : kind === 'long-tracks' ? 'long-tracks' : kind === 'recent-added' ? 'recent-added' : kind === 'recent-played' ? 'recent-played' : 'songs' } : { view: 'tracks' }
   })
-  usePlaylistMemoryTarget(isSearchOpen || (isPlaylistOpen && (libraryRoute.view === 'tracks' || libraryRoute.view === 'category')))
   const [flatFolderLocation, setFlatFolderLocation] = useState<{ rootPath: string; directoryPath: string } | null>(null)
   const [albumLocation, setAlbumLocation] = useState<string | null>(null)
   const [artistLocation, setArtistLocation] = useState<ArtistLocation>(null)
@@ -134,6 +133,18 @@ export function PlayerShell() {
   // While the player is in front, prepare its source list for the cover's
   // return path. The existing artwork lane keeps this work optional and bounded.
   const player = useAudioPlayer(isPlaylistOpen && libraryRoute.view === 'tracks', playlistArtworkSettled, !isPlaylistOpen)
+  const memoryTargetVisible = player.startupRestoreReady
+    && (isSearchOpen || (isPlaylistOpen && (libraryRoute.view === 'tracks' || libraryRoute.view === 'category')))
+  const memoryTargetRouteKey = isSearchOpen
+    ? 'search'
+    : !isPlaylistOpen
+      ? 'player'
+      : libraryRoute.view === 'tracks'
+        ? 'tracks'
+        : libraryRoute.view === 'category'
+          ? `category:${libraryRoute.categoryId}`
+          : 'overview'
+  usePlaylistMemoryTarget(memoryTargetVisible, memoryTargetRouteKey)
   const committedFolderSettings = player.folderSelection.committed
   const [locationSettings, setLocationSettings] = useState(committedFolderSettings)
   if (locationSettings !== committedFolderSettings) {

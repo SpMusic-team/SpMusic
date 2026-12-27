@@ -226,6 +226,29 @@ async function transition(page, selector, direction, evidenceName, scale=1) {
     minCombinedDockOpacity:Math.min(...samples.map(sample=>sample.docks.reduce((sum,item)=>sum+item.contentOpacity,0)))}
 }
 
+async function dockScrollProjection(page) {
+  // Reproduce the inline projection left by Motion during a dock scroll tween.
+  const offsets = await page.locator('.playlist-playback-dock').evaluate(dock => {
+    const background = dock.querySelector(':scope > .controller-shared-background')
+    const transform = background.style.transform
+    const moving = dock.dataset.controllerMoving
+    const offset = () => background.getBoundingClientRect().top - dock.getBoundingClientRect().top
+    try {
+      delete dock.dataset.controllerMoving
+      background.style.transform = 'translateY(6px)'
+      const projected = offset()
+      dock.dataset.controllerMoving = 'true'
+      return { projected, scrolling: offset() }
+    } finally {
+      background.style.transform = transform
+      if (moving === undefined) delete dock.dataset.controllerMoving
+      else dock.dataset.controllerMoving = moving
+    }
+  })
+  assert(Math.abs(offsets.projected - 6) < 0.1, 'idle dock allows shared projection')
+  assert(Math.abs(offsets.scrolling) < 0.1, 'scrolling background follows the dock without a second translation')
+}
+
 async function ordinaryPlayerReturn(page) {
   const samples=await page.evaluate(async()=>{
     const samples=[],start=performance.now()
@@ -479,6 +502,7 @@ try {
   assert.equal(await page.locator('.playlist-playback-dock').count(),1,'rapid reversal cleans up old docks')
   assert.deepEqual(await playbackSnapshot(page),before,'browsing animation preserves track, queue and playback')
   assert.equal(await page.evaluate(()=>window.calls.filter(call=>['audio_load_and_play','audio_transition_playback','audio_play','audio_pause'].includes(call.command)).length),commandCount,'navigation never issues playback commands')
+  await dockScrollProjection(page)
   report.push(await ordinaryPlayerReturn(page))
   await page.evaluate(async()=>{
     document.querySelector('.playlist-hero-category').click()

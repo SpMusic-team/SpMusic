@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { orderPlaylistArtworkRows, playlistArtworkTrackIds, type PlaylistArtworkOrderInput } from './playlistArtworkOrder.ts'
+import { orderPlaylistArtworkRows, playlistArtworkTrackIds, retainedSweepIds, type PlaylistArtworkOrderInput } from './playlistArtworkOrder.ts'
+
+test('a sustained sweep reads only surviving tracks from the previous entering row', () => {
+  assert.deepEqual(retainedSweepIds(['a', 'b', 'c', 'd'], ['c', 'd', 'e', 'f'], 2), ['c', 'd'])
+  assert.deepEqual(retainedSweepIds(['c', 'd', 'a', 'b'], ['b', 'x', 'y'], 2), ['b'])
+  assert.equal(retainedSweepIds(['a', 'b'], ['x', 'y'], 2), undefined)
+  assert.equal(retainedSweepIds(['a', 'b'], ['a', 'b'], 0), undefined)
+})
 
 type Entry = { id: string; rowTop: number; domIndex: number; inViewport: boolean; viewportDistance: number; side: -1 | 0 | 1 }
 const visible = (id: string, rowTop: number, domIndex: number): Entry => ({ id, rowTop, domIndex, inViewport: true, viewportDistance: 0, side: 0 })

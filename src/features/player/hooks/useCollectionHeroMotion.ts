@@ -21,6 +21,7 @@ type VisibilityOptions = {
 type MotionOptions = {
   panelRef: RefObject<HTMLElement | null>
   dockRef: RefObject<HTMLElement | null>
+  extraMovingRef?: RefObject<HTMLElement | null>
   mode: PlaylistControllerMode
   seeking: boolean
   layoutKey: string
@@ -29,14 +30,14 @@ type MotionOptions = {
   rowSelector?: string
 }
 
-export function useCollectionHeroMotion({ panelRef, dockRef, mode, seeking, layoutKey,
+export function useCollectionHeroMotion({ panelRef, dockRef, extraMovingRef, mode, seeking, layoutKey,
   controllerEnabled, actionsPassed, rowSelector }: MotionOptions) {
   const appearance = useAppearanceMotion()
   const returnTransition = useMemo(() => ({ ...appearance.layoutTransition,
     duration: Math.min((appearance.layoutTransition.duration ?? 0) * (5 / 6), 0.55) }), [appearance.layoutTransition])
   usePlaylistOverscroll(panelRef, appearance.disabled, layoutKey, { rowSelector })
   const controllerMotion = usePlaylistControllerMotion(panelRef, dockRef, mode, seeking, layoutKey,
-    actionsPassed, appearance.layoutTransition, controllerEnabled)
+    actionsPassed, appearance.layoutTransition, controllerEnabled, extraMovingRef)
   return { controllerMotion, returnTransition }
 }
 

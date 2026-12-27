@@ -603,7 +603,7 @@ function AlbumScene({ albums: rootEntries, categoryId = 'album', playlist, allSo
       transition={offscreenEntry ? appearance.libraryNavigation.transition : !hasHero && managementChrome.atomicOverview ? { duration: 0 } : returnTransition}
       initial={!hasHero && managementChrome.atomicOverview ? false : 'initial'} animate={present && offscreenEntry ? entryControls : hasHero ? sectionControls : 'animate'}
       exit={hasHero ? undefined : managementChrome.atomicOverview ? 'animate' : 'exit'} tabIndex={-1}>
-      {hasHero ? <CollectionHero className="album-hero" artworkRef={artworkRef} localProjection={heroOffscreen || !sharedProjection}
+      {hasHero ? <CollectionHero className="album-hero" artworkRef={artworkRef} offscreen={heroOffscreen} localProjection={heroOffscreen || !sharedProjection}
         artworkLayoutId={!sharedProjection || heroOffscreen ? undefined : `${heroPrefix}-cover:${heroIdentity}`}
         titleLayoutId={!sharedProjection || heroOffscreen ? undefined : `${heroPrefix}-name:${heroIdentity}`} transition={returnTransition}
         songKey={heroCover?.key} coverKey={heroCoverItem?.key} artwork={<AlbumCover song={heroCoverItem} store={store} hero />}

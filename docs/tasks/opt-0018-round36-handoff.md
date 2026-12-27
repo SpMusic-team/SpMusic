@@ -2,11 +2,11 @@
 doc_id: "PLAN-OPT-0018-ROUND36-HANDOFF"
 title: "OPT-0018 第 36 轮起的播放列表优化与播放页回归方案"
 doc_type: "plan"
-status: "ready"
+status: "superseded"
 owner_agent: "lead"
 version_scope: "project"
 created: "2026-12-18"
-updated: "2026-12-18"
+updated: "2026-12-27"
 source_documents:
   - "用户确定的 300 MB、首访 500 ms、任务管理器 CPU 峰值低于 10% 及播放页修复要求"
   - "docs/test/opt-0018-round35-player-and-cpu-2026-12-18.md"
@@ -16,6 +16,8 @@ source_documents:
 ---
 
 # OPT-0018 第 36 轮起的播放列表优化与播放页回归方案
+
+> 本阶段已于 2026-12-27 收尾。下文保留当时的计划和执行条件，当前版本与未达目标见[最终验收记录](../test/opt-0018-final-acceptance-2026-12-27.md)。
 
 ## 接手第一步
 

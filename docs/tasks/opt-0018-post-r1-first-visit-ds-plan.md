@@ -2,11 +2,11 @@
 doc_id: "TASK-OPT-0018-POST-R1-FIRST-VISIT"
 title: "第三轮列表封面首次到达优化执行方案"
 doc_type: "task"
-status: "ready"
+status: "superseded"
 owner_agent: "lead"
 version_scope: "project"
 created: "2026-11-10"
-updated: "2026-11-10"
+updated: "2026-12-27"
 source_documents:
   - "docs/changes/optimizations/OPT-0018-develop-integration.md"
   - "docs/test/opt-0018-r1-formal-ab-2026-11-10.md"
@@ -15,6 +15,8 @@ source_documents:
 ---
 
 # 第三轮列表封面首次到达优化
+
+> 本阶段已于 2026-12-27 收尾。下文保留当时的计划和执行条件，当前版本与未达目标见[最终验收记录](../test/opt-0018-final-acceptance-2026-12-27.md)。
 
 ## 可直接发给 DS
 

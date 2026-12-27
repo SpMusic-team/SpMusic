@@ -32,6 +32,13 @@ const realSurface = await (await fetch(origin + '/src/features/player/components
 const surface = `import React from '${dependency('react.js')}';import {PlayerSurface as Surface} from '/__tile_window_surface.js';
 const ratings = ${level < 3 ? 'null' : "Object.fromEntries(Array.from({length:1821},(_,i)=>['a-'+i,i%4===1?5:i%4===2?1:0]))"};
 export function PlayerSurface(props){window.viewModel=props.viewModel;
+const playlist=props.viewModel.playlist
+const report=playlist.onVisibleTrackIdsChange
+const observe=React.useCallback((ids,keep,show,demand)=>{
+  if(demand?.settledEdgeIds?.length) window.lastBufferedEdge=demand
+  return report(ids,keep,show,demand)
+},[report])
+if(${level}===2 && report) return React.createElement(Surface,{...props,viewModel:{...props.viewModel,playlist:{...playlist,onVisibleTrackIdsChange:observe}}})
 return React.createElement(Surface, ratings ? {...props,viewModel:{...props.viewModel, feedback:{...props.viewModel.feedback,ratingsByTrackId:ratings}}} : props)}`
 const html = (await (await fetch(origin)).text()).replace(/src="\/src\/[^\"]+"/, 'src="/__tile_window_fixture.js"')
 const browser = await chromium.launch({ headless: true, channel: 'msedge' })
@@ -223,6 +230,7 @@ try {
     // fast-scroll flag is set. Drive a continuous movement to enter sweep.
     const sweep = await page.locator('.playlist-grid').evaluate(async grid => {
       const panel = grid.closest('.playlist-panel')
+      window.lastBufferedEdge = undefined
       let sampled = 0
       for (let step = 0; step < 6; step++) {
         panel.scrollTop -= 2000
@@ -240,6 +248,12 @@ try {
       return sampled
     })
     assert(sweep > 0, 'sampled the recycled rows during movement')
+    await page.waitForFunction(() => Boolean(window.lastBufferedEdge))
+    const edge = await page.evaluate(() => window.lastBufferedEdge)
+    assert.equal(edge.scrollingFast, false)
+    assert(edge.settledEdgeIds.length <= first.columns, 'buffer at most one adjacent row')
+    assert(edge.settledEdgeIds.every(id => edge.prefetchIds.includes(id) && !edge.visibleIds.includes(id)),
+      'settled edge must not displace visible demand')
     await jump(800, first)
     await page.waitForFunction(() => !document.querySelector('.playlist-sweep-band'))
     const buttons = await page.evaluateHandle(() => [...document.querySelectorAll('.playlist-static-row > button')])
@@ -250,6 +264,24 @@ try {
         total: nodes.length, retained: nodes.filter(node => node.isConnected).length,
       }))
       assert(total > first.columns && retained === total, `retained ${retained}/${total} buttons`)
+      // A recycled row can be composited separately from the scroll surface.
+      // Check that its painted position still targets the new song after release.
+      await page.waitForFunction(() => !document.querySelector('.playlist-sweep-band'))
+      const visible = forward.settled.visible
+      const id = visible[Math.floor(visible.length / 2)].id
+      const hit = await page.locator(`.playlist-static-row > button[data-playlist-track-id="${id}"]`).evaluate(card => {
+        const box = card.getBoundingClientRect()
+        const target = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)
+        return target?.closest('button')?.dataset.playlistTrackId
+      })
+      assert.equal(hit, id, 'recycled row receives clicks at its visible position')
+      for (const index of [first.columns, tracks - 1, 800]) {
+        const edgeJump = await jump(index, first)
+        assertWindow(edgeJump.settled, index, first)
+        await page.waitForFunction(() => !document.querySelector('.playlist-sweep-band'))
+        assert(await buttons.evaluate(nodes => nodes.every(node => node.isConnected)),
+          `the full recycled band survives the pinned boundary at ${index}`)
+      }
     } finally {
       await buttons.dispose()
     }

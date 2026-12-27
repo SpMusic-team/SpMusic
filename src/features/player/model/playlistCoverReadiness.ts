@@ -295,6 +295,9 @@ export function nextCoverSessionGeneration(): number {
  */
 export function coverAbsoluteUrl(url: string | null | undefined): string | undefined {
   if (!url) return undefined
+  if ((url.startsWith('asset://') || url.startsWith('blob:')) && !url.includes('..') && !url.includes(' ')) {
+    return url
+  }
   try {
     return new URL(url, typeof window === 'undefined' ? undefined : window.location.href).href
   } catch {

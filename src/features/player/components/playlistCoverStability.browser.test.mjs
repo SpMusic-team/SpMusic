@@ -37,7 +37,7 @@ const ordinaryPlayerReturn = runInNewContext('(' + ordinaryReturnSource + ')', {
 } })
 const service = (await (await fetch(origin + '/src/features/player/services/audioCommands.ts')).text())
   .replace(/import \{ convertFileSrc, invoke \} from [^;]+;/, 'const invoke=(...args)=>window.backendInvoke(...args);const convertFileSrc=path=>path;')
-  .replace(/import \{ listen \} from [^;]+;/, 'const listen=async(name,callback)=>{(window.listeners??={})[name]=callback;return ()=>delete window.listeners[name];};')
+  .replace(/import \{ listen \} from [^;]+;/, 'const listen=async(name,callback)=>{(window.listeners??={})[name]=callback;return ()=>{if(window.listeners[name]===callback)delete window.listeners[name]};};')
 assert(service.includes('window.backendInvoke'), 'replace native transport only')
 const realSurface = await (await fetch(origin + '/src/features/player/components/PlayerSurface.tsx')).text()
 const surface = `import React from '${dependency('react.js')}';import {PlayerSurface as RealSurface} from '/__stability_surface.js';export function PlayerSurface(props){window.viewModel=props.viewModel;return React.createElement(RealSurface,props)}`
@@ -150,6 +150,11 @@ async function verifyOverview(page, reducedMotion) {
       document.querySelector('.media-library-more').click()
     })
     await page.getByRole('menuitem', { name: '打开播放界面', exact: true }).click()
+    if (smoke) console.log('Overview player action', await page.evaluate(() => ({
+      playlistOpen: window.viewModel.playlist.isOpen,
+      libraryOpen: window.viewModel.playlist.library.isOpen,
+      menu: Boolean(document.querySelector('[role="menu"]')),
+    })))
     await page.waitForFunction(() => document.querySelector('.player-stage') && !document.querySelector('.playlist-management') && !document.querySelector('.media-library-overview') && !document.querySelector('.playlist-playback-dock') && !document.querySelector('.player-shell').hasAttribute('data-controller-background-present'))
     await page.locator('.window-bar button[aria-label="播放列表"]').click({ force: true })
     await page.waitForFunction(() => document.querySelector('.playlist-panel') && !document.querySelector('.playlist-management') && !document.querySelector('.media-library-overview'))
@@ -330,7 +335,7 @@ try {
       await page.waitForFunction(() => !document.querySelector(window.dockSelector))
       assert.equal(await page.locator('.playlist-playback-track[data-swipe-plane="current"][data-cover-state="empty"]').count(), 1, 'no-cover song shows the intended empty state')
       await page.setViewportSize({ width: 480, height: 800 })
-      await page.getByRole('button', { name: '打开媒体库', exact: true }).click()
+      await page.locator('.window-bar').getByRole('button', { name: '打开媒体库', exact: true }).click()
       await page.getByRole('dialog', { name: '媒体库', exact: true }).waitFor()
       await page.keyboard.press('Escape')
       await page.getByRole('dialog', { name: '媒体库', exact: true }).waitFor({ state: 'hidden' })

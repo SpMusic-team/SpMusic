@@ -507,6 +507,7 @@ export function PlaylistPlaybackDock({
       disabled={disabled || commandBusy}
       isPlaying={playback.isPlaying}
       showTimes={false}
+      hidden={controllerHidden && !selectionActive}
       trackSwitchMotion={activeBookmarkMotion ? {
         key: activeBookmarkMotion.key,
         startRatio: activeBookmarkMotion.startRatio,
@@ -535,6 +536,7 @@ export function PlaylistPlaybackDock({
       }}
       className="playlist-playback-dock"
       style={{ y: controllerVisualY }}
+      data-follow-dock={controllerOffsetY && isPresent && keepStationaryContent && !stationaryHandoff ? 'true' : undefined}
       data-controller-hidden={controllerHidden && !selectionActive ? 'true' : undefined}
       data-selection-active={selectionActive ? 'true' : undefined}
       inert={controllerHidden && !selectionActive || !isPresent || undefined}

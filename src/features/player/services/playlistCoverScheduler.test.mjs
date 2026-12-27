@@ -66,6 +66,8 @@ test('only opening track paths can queue additional waves of reads', async () =>
   for (const [lane, kind, edge, priority, width, expected, phase = 'viewport'] of [
     ['path', 'track', 256, 1, 4, 24, 'navigation'],
     ['path', 'track', 256, 1, 16, 24, 'navigation'],
+    ['path', 'track', 256, 1, 8, 16],
+    ['path', 'track', 256, 0, 8, 16],
     ['path', 'track', 256, 1, 4, 12],
     ['path', 'track', 256, 0, 4, 12],
     ['path', 'track', 256, 0, 4, 4, 'navigation'],

@@ -2,11 +2,11 @@
 doc_id: "TASK-OPT-0018-DRAG-MEMORY-R1"
 title: "OPT-0018 拖动内存第一轮实现与测试方案"
 doc_type: "task"
-status: "ready"
+status: "superseded"
 owner_agent: "lead"
 version_scope: "project"
 created: "2026-11-17"
-updated: "2026-11-17"
+updated: "2026-12-27"
 source_documents:
   - "docs/test/opt-0018-drag-memory-observation-2026-11-15.md"
   - "docs/test/opt-0018-drag-formal-ab-2026-11-15.md"
@@ -14,6 +14,8 @@ source_documents:
 ---
 
 # OPT-0018 拖动内存第一轮实现与测试方案
+
+> 本阶段已于 2026-12-27 收尾。下文保留当时的计划和执行条件，当前版本与未达目标见[最终验收记录](../test/opt-0018-final-acceptance-2026-12-27.md)。
 
 DS 负责复现、实现可拆分的候选、执行筛查和交回原始证据。Codex 根据结果淘汰方案、确定最后做法并负责最终实现与验收。DS 将候选留在独立工作树或实验分支，每个候选单独提交或导出补丁，保留失败结果。所有正式实验使用同一可重放 Git 基线。
 

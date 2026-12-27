@@ -861,6 +861,39 @@ async fn audio_load_track_thumbnail_path_pair(
     Ok([task.await.map_err(|e| e.to_string())?, other])
 }
 
+const MAX_TRACK_THUMBNAIL_BATCH: usize = 28;
+
+#[tauri::command]
+async fn audio_load_track_thumbnail_path_batch(
+    state: State<'_, AppPaths>,
+    inputs: Vec<AudioLoadTrackThumbnailInput>,
+) -> Result<Vec<Result<Option<PlaylistThumbnailPath>, CoverPixelsError>>, String> {
+    if inputs.is_empty() || inputs.len() > MAX_TRACK_THUMBNAIL_BATCH {
+        return Err("Expected 1..=28 tile requests in a batch".into());
+    }
+    let client_id = inputs[0].client_id.as_str();
+    let window_generation = inputs[0].window_generation;
+    if inputs.iter().any(|item| {
+        item.max_edge != 256
+            || item.client_id != client_id
+            || item.window_generation != window_generation
+    }) {
+        return Err("Expected tile requests from one playlist window".into());
+    }
+    let mut handles = Vec::with_capacity(inputs.len());
+    for input in inputs {
+        let cache_dir = state.cache_dir.clone();
+        handles.push(tauri::async_runtime::spawn(load_track_thumbnail_path(
+            cache_dir, input,
+        )));
+    }
+    let mut results = Vec::with_capacity(handles.len());
+    for handle in handles {
+        results.push(handle.await.map_err(|e| e.to_string())?);
+    }
+    Ok(results)
+}
+
 #[tauri::command]
 async fn audio_load_folder_thumbnail_path(
     state: State<'_, AppPaths>,
@@ -1038,6 +1071,7 @@ pub fn run() {
             audio_load_folder_thumbnail,
             audio_load_track_thumbnail_path,
             audio_load_track_thumbnail_path_pair,
+            audio_load_track_thumbnail_path_batch,
             audio_load_folder_thumbnail_path,
             audio_load_playlist_cover_thumbnail_path,
         ])

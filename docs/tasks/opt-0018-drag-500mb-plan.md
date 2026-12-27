@@ -2,11 +2,11 @@
 doc_id: "PLAN-OPT-0018-DRAG-500MB"
 title: "低内存拖动流畅度与普通模式 500 MB 峰值优化方案"
 doc_type: "plan"
-status: "ready"
+status: "superseded"
 owner_agent: "lead"
 version_scope: "project"
 created: "2026-12-11"
-updated: "2026-12-11"
+updated: "2026-12-27"
 source_documents:
   - "user request: 改善低内存模式掉帧，普通模式拖动峰值控制在 500 MB 内"
   - "docs/tasks/opt-0018-300mb-followup.md"
@@ -18,6 +18,8 @@ source_documents:
 ---
 
 # 低内存拖动流畅度与普通模式 500 MB 峰值优化方案
+
+> 本阶段已于 2026-12-27 收尾。下文保留当时的计划和执行条件，当前版本与未达目标见[最终验收记录](../test/opt-0018-final-acceptance-2026-12-27.md)。
 
 首轮筛选后，按[复核与第二轮优化方案](./opt-0018-drag-500mb-round2.md)继续。下文保留原实验设计和验收要求。
 

@@ -102,7 +102,8 @@ export function coverOwnerAdmissionWidth(): number {
 // requests, independent of how wide the native decoder pool can grow.
 export function openingPathLimit(width: number, phase?: Job['openingTile']) {
   if (!phase || width < 4) return width
-  return Math.max(width, phase === 'navigation' ? 24 : 12)
+  if (phase === 'navigation') return Math.max(width, 24)
+  return Math.max(width, width >= 8 ? Math.min(24, width * 2) : 12)
 }
 
 export function subscribeCoverOwnerWidth(listener: () => void): () => void {

@@ -2,11 +2,11 @@
 doc_id: "TASK-OPT-0018-DRAG-MEMORY-R2"
 title: "OPT-0018 拖动内存第二轮 DS 执行方案"
 doc_type: "task"
-status: "in-review"
+status: "superseded"
 owner_agent: "lead"
 version_scope: "project"
 created: "2026-11-17"
-updated: "2026-11-18"
+updated: "2026-12-27"
 source_documents:
   - "docs/tasks/opt-0018-drag-memory-r1-plan.md"
   - "docs/test/opt-0018-drag-memory-r1-2026-11-17.md"
@@ -14,6 +14,8 @@ source_documents:
 ---
 
 # OPT-0018 拖动内存第二轮 DS 执行方案
+
+> 本阶段已于 2026-12-27 收尾。下文保留当时的计划和执行条件，当前版本与未达目标见[最终验收记录](../test/opt-0018-final-acceptance-2026-12-27.md)。
 
 后续探索与实现由 Codex 接手。二级大列表的实际卡片窗口化已接入 develop 工作树，并保留 256 px 封面。首次挂载、回访、真实滚动条松手时延和原始峰值的复测见 `D:/SpMusic-opt0018-r2-diag/codex-runs.md`。窗口化稳定降低 renderer 峰值，300,000,000 bytes 整组拖动目标仍待完成。下文保留此前 DS 复核方案。
 

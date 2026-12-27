@@ -39,6 +39,7 @@ type ProgressControlProps = {
   disabled: boolean
   isPlaying: boolean
   showTimes?: boolean
+  hidden?: boolean
   className?: string
   trackSwitchMotion?: { key: string; startRatio: number; endRatio?: number; bookmark?: boolean; durationSeconds: number; ease: Easing; disabled: boolean; ready: boolean }
 }
@@ -95,10 +96,12 @@ export const ProgressControl = memo(function ProgressControl({
   disabled,
   isPlaying,
   showTimes = true,
+  hidden = false,
   className,
   trackSwitchMotion,
 }: ProgressControlProps) {
   const [semanticPosition, setSemanticPosition] = useState(timeline.positionSeconds)
+  const hiddenRef = useRef(hidden)
   const pointerPreviewRef = useRef(false)
   const keyboardPreviewRef = useRef(false)
   const previewValueRef = useRef(timeline.positionSeconds)
@@ -152,7 +155,7 @@ export const ProgressControl = memo(function ProgressControl({
   }, [])
 
   const updateVisualProgress = useCallback(() => {
-    if (!timeline.visualClock || timelineInteractionRef.current !== 'following' || switchVisualOwnerRef.current) return
+    if (hiddenRef.current || !timeline.visualClock || timelineInteractionRef.current !== 'following' || switchVisualOwnerRef.current) return
     const durationSeconds = timelineDurationRef.current
     const positionSeconds = Math.min(
       Math.max(timeline.visualClock.getPositionSeconds(), 0),
@@ -264,17 +267,19 @@ export const ProgressControl = memo(function ProgressControl({
 
   useEffect(() => {
     const visualClock = timeline.visualClock
-    if (!visualClock || !isPlaying || timeline.interaction !== 'following') return
+    if (!visualClock || !isPlaying || timeline.interaction !== 'following' || hidden) return
     const sampleSemanticPosition = () => {
       const nextPosition = Math.min(
         Math.max(visualClock.getPositionSeconds(), 0),
         timeline.durationSeconds > 0 ? timeline.durationSeconds : 0,
       )
-      setSemanticPosition((previous) => previous === nextPosition ? previous : nextPosition)
+      const nextWholeSecond = Math.floor(nextPosition)
+      setSemanticPosition((previous) => Math.floor(previous) === nextWholeSecond ? previous : nextWholeSecond)
     }
-    const intervalId = window.setInterval(sampleSemanticPosition, 500)
+    sampleSemanticPosition()
+    const intervalId = window.setInterval(sampleSemanticPosition, 1000)
     return () => window.clearInterval(intervalId)
-  }, [isPlaying, timeline.durationSeconds, timeline.interaction, timeline.visualClock])
+  }, [hidden, isPlaying, timeline.durationSeconds, timeline.interaction, timeline.visualClock])
 
   useLayoutEffect(() => {
     const slider = progressSliderRef.current
@@ -373,10 +378,15 @@ export const ProgressControl = memo(function ProgressControl({
   }, [paintVisualRatio, timeline.interaction, trackSwitchMotion?.bookmark, trackSwitchMotion?.endRatio, trackSwitchMotion?.disabled, trackSwitchMotion?.durationSeconds, trackSwitchMotion?.ease, trackSwitchMotion?.key, trackSwitchMotion?.ready, trackSwitchMotion?.startRatio, updateVisualProgress])
 
   useEffect(() => {
-    if (!timeline.visualClock) return
+    hiddenRef.current = hidden
+    if (!hidden && timeline.visualClock) updateVisualProgress()
+  }, [hidden, timeline.visualClock, updateVisualProgress])
+
+  useEffect(() => {
+    if (!timeline.visualClock || hidden) return
     updateVisualProgress()
     return timeline.visualClock.subscribe(updateVisualProgress)
-  }, [timeline.visualClock, updateVisualProgress])
+  }, [hidden, timeline.visualClock, updateVisualProgress])
 
   useLayoutEffect(() => {
     // Selection can cancel a preview without unmounting this slider. Drop the

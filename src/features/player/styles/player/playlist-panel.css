@@ -227,6 +227,20 @@
   border-radius: 999px;
 }
 
+/* When the hero is completely outside the scrollport, suppressing backdrop
+   reads and skipping subtree painting avoids GPU work with zero visible change. */
+.playlist-hero[data-hero-offscreen="true"]:not(:focus-within) {
+  visibility: hidden;
+}
+
+.playlist-hero[data-hero-offscreen="true"] .playlist-hero-category,
+.playlist-hero[data-hero-offscreen="true"] .playlist-hero-title,
+.playlist-hero[data-hero-offscreen="true"] .playlist-hero-meta,
+.playlist-hero[data-hero-offscreen="true"] .playlist-hero-icon,
+.playlist-hero[data-hero-offscreen="true"] .playlist-hero-actions .playlist-select-toggle {
+  backdrop-filter: none;
+}
+
 .playlist-hero-icon svg,
 .playlist-hero-icon [data-slot="icon"] {
   width: 25px;
@@ -462,7 +476,23 @@
 /* A dense landing can reveal a hundred independently decoded tiles. Keep
    the placeholder animation, but shorten the overlap of the final fades. */
 .playlist-grid[data-content-window="bounded"][data-layout-level="2"] .playlist-card-cover-image[data-loaded="true"][data-reveal="new"] {
+  opacity: var(--playlist-tile-alpha, 1);
+  animation-name: playlist-tile-cover-reveal;
   animation-duration: calc(var(--app-motion-fast, 160ms) * .375);
+  animation-timing-function: steps(3, end);
+}
+
+/* Sample the fade as part of the recycled row instead of creating a
+   separate composited opacity animation for every incoming thumbnail. */
+@property --playlist-tile-alpha {
+  syntax: '<number>';
+  inherits: false;
+  initial-value: 1;
+}
+
+@keyframes playlist-tile-cover-reveal {
+  from { --playlist-tile-alpha: 0; }
+  to { --playlist-tile-alpha: 1; }
 }
 
 @keyframes playlist-card-cover-reveal {
@@ -511,7 +541,7 @@
   50% { background-color: var(--cover-placeholder-pulse); }
 }
 
-.playlist-card[data-cover-state="loading"]:where(:not([data-pulse-pending])) .playlist-card-cover {
+.playlist-card[data-cover-state="loading"]:where(:not([data-pulse-pending]):not([data-pulse-suppressed])) .playlist-card-cover {
   /* A local hit resolves within a few frames: the delay keeps it from
      flashing a pulse that never completes. Cards share the phase offset set
      as --cover-placeholder-stagger by the card itself. The iteration count is
@@ -884,6 +914,7 @@
    grid. Keep clipping overlays in selection mode and on unavailable items. */
 .playlist-grid[data-layout-level="2"] .playlist-card:not([data-select-mode="true"], [data-unavailable="true"]) .playlist-card-cover {
   overflow: visible;
+  contain: layout style;
 }
 
 .playlist-grid[data-layout-level="2"] .playlist-card-cover-image {
@@ -1135,6 +1166,10 @@
   contain: layout style;
 }
 .playlist-sweep-row, .playlist-static-row {
+  /* Only the bounded, uniform grid creates these recycled rows. Keep the
+     same compositing boundary on release so moving a row does not require
+     rasterizing the surrounding scroll surface again. */
+  will-change: transform;
   height: var(--measured-tile-height);
   display: flex;
   gap: 21px;

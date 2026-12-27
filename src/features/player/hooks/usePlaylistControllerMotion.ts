@@ -2,6 +2,55 @@ import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from '
 import { animate, useMotionValue, type AnimationPlaybackControls, type Transition } from 'motion/react'
 import type { PlaylistControllerMode } from '@/features/player/model/playlistControllerMode'
 
+const CONTROLLER_MOTION_STEP_MS = 16
+const NAMED_BEZIERS: Record<string, readonly [number, number, number, number]> = {
+  linear: [0, 0, 1, 1],
+  ease: [0.25, 0.1, 0.25, 1],
+  easeIn: [0.42, 0, 1, 1],
+  easeOut: [0, 0, 0.58, 1],
+  easeInOut: [0.42, 0, 0.58, 1],
+}
+
+function resolveBezier(ease: unknown): readonly [number, number, number, number] | null {
+  if (ease === undefined) return NAMED_BEZIERS.easeOut
+  if (typeof ease === 'string') return NAMED_BEZIERS[ease] ?? null
+  if (Array.isArray(ease) && ease.length === 4 && ease.every((n) => typeof n === 'number' && Number.isFinite(n))) {
+    return [ease[0], ease[1], ease[2], ease[3]]
+  }
+  return null
+}
+
+function sampleCubic(p1: number, p2: number, u: number) {
+  const inv = 1 - u
+  return 3 * inv * inv * u * p1 + 3 * inv * u * u * p2 + u * u * u
+}
+
+function sampleCubicDerivative(p1: number, p2: number, u: number) {
+  const inv = 1 - u
+  return 3 * inv * inv * p1 + 6 * inv * u * (p2 - p1) + 3 * u * u * (1 - p2)
+}
+
+function evalCubicBezier(bezier: readonly [number, number, number, number], t: number) {
+  if (t <= 0) return 0
+  if (t >= 1) return 1
+  const [x1, y1, x2, y2] = bezier
+  if (x1 === y1 && x2 === y2) return t
+  let low = 0
+  let high = 1
+  let u = t
+  for (let i = 0; i < 8; i += 1) {
+    const x = sampleCubic(x1, x2, u)
+    const err = x - t
+    if (Math.abs(err) < 1e-5) break
+    if (err < 0) low = u
+    else high = u
+    const dx = sampleCubicDerivative(x1, x2, u)
+    const next = Math.abs(dx) > 1e-6 ? u - err / dx : (low + high) * 0.5
+    u = next >= low && next <= high ? next : (low + high) * 0.5
+  }
+  return sampleCubic(y1, y2, u)
+}
+
 export function usePlaylistControllerMotion(
   panelRef: RefObject<HTMLElement | null>,
   dockRef: RefObject<HTMLElement | null>,
@@ -11,6 +60,7 @@ export function usePlaylistControllerMotion(
   heroPassed: boolean,
   transition: Transition,
   enabled = true,
+  extraMovingRef?: RefObject<HTMLElement | null>,
 ) {
   const offsetY = useMotionValue(0)
   const [hidden, setHidden] = useState(false)
@@ -25,11 +75,24 @@ export function usePlaylistControllerMotion(
   const targetRef = useRef<number | null>(null)
   const syncHeroRef = useRef<(() => void) | null>(null)
 
+  const setControllerMoving = useCallback((moving: boolean) => {
+    const dock = dockRef.current
+    const extra = extraMovingRef?.current
+    if (moving) {
+      if (dock) dock.dataset.controllerMoving = 'true'
+      extra?.setAttribute('data-controller-moving', 'true')
+    } else {
+      if (dock) delete dock.dataset.controllerMoving
+      extra?.removeAttribute('data-controller-moving')
+    }
+  }, [dockRef, extraMovingRef])
+
   const stop = useCallback(() => {
     animationRef.current?.stop()
     animationRef.current = null
     targetRef.current = null
-  }, [])
+    setControllerMoving(false)
+  }, [setControllerMoving])
 
   const readTop = useCallback(() => {
     const panel = panelRef.current
@@ -74,13 +137,72 @@ export function usePlaylistControllerMotion(
       if (targetRef.current === target) return
       stop()
       targetRef.current = target
-      if (Number(transitionRef.current.duration ?? 0) === 0 || offsetY.get() === target) {
+      const transition = transitionRef.current
+      const duration = typeof transition.duration === 'number' && Number.isFinite(transition.duration)
+        ? transition.duration : 0
+      const from = offsetY.get()
+      if (duration <= 0 || from === target) {
         offsetY.set(target)
-      } else {
-        // One shared trajectory for the dock and its actions; a reversal
-        // starts from the painted position rather than waiting on a queue.
-        animationRef.current = animate(offsetY, target, transitionRef.current)
+        return
       }
+      const type = 'type' in transition ? transition.type : undefined
+      const ease = 'ease' in transition ? transition.ease : undefined
+      const bezier = (type === undefined || type === 'tween') ? resolveBezier(ease) : null
+      setControllerMoving(true)
+      if (!bezier) {
+        // Fall back to Framer Motion for spring or custom easing transitions.
+        animationRef.current = animate(offsetY, target, {
+          ...transition,
+          onComplete: () => {
+            setControllerMoving(false)
+          },
+        })
+        return
+      }
+      // Pace the dock/controller tween at ~60 Hz instead of the display's 320 Hz
+      // rAF loop so alternating drags do not trigger redundant 3.125 ms paints.
+      const durationMs = duration * 1000
+      const startAt = performance.now()
+      let stopped = false
+      let rafId: number | undefined
+      let timerId: number | undefined
+      const step = () => {
+        rafId = undefined
+        timerId = undefined
+        if (stopped || disposed) return
+        const elapsed = performance.now() - startAt
+        if (elapsed >= durationMs) {
+          offsetY.set(target)
+          animationRef.current = null
+          setControllerMoving(false)
+          return
+        }
+        const progress = evalCubicBezier(bezier, elapsed / durationMs)
+        offsetY.set(from + (target - from) * progress)
+        // The action buttons fade on the display clock. A last timer tick can
+        // miss that fade's final frame, leaving the dock a few pixels behind.
+        // Keep the bulk of the tween paced and sync only its tail to paint.
+        if (durationMs - elapsed <= 2 * CONTROLLER_MOTION_STEP_MS) {
+          rafId = window.requestAnimationFrame(step)
+        } else {
+          timerId = window.setTimeout(step, CONTROLLER_MOTION_STEP_MS)
+        }
+      }
+      // Respond on the very next paint frame, then pace subsequent steps at ~60 Hz.
+      rafId = window.requestAnimationFrame(step)
+      animationRef.current = {
+        stop: () => {
+          stopped = true
+          if (rafId !== undefined) {
+            window.cancelAnimationFrame(rafId)
+            rafId = undefined
+          }
+          if (timerId !== undefined) {
+            window.clearTimeout(timerId)
+            timerId = undefined
+          }
+        },
+      } as AnimationPlaybackControls
     }
     syncHeroRef.current = () => {
       if (mode === 'fixed' || locked()) return
@@ -182,7 +304,7 @@ export function usePlaylistControllerMotion(
       window.removeEventListener('pointercancel', pointerUp, true)
       window.removeEventListener('blur', blur)
     }
-  }, [dockRef, enabled, mode, offsetY, panelRef, readTop, rebase, stop])
+  }, [dockRef, enabled, mode, offsetY, panelRef, readTop, rebase, setControllerMoving, stop])
 
   useLayoutEffect(() => {
     heroPassedRef.current = heroPassed

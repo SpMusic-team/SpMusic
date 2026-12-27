@@ -45,7 +45,7 @@ async function harness(options = {}) {
   /** Latest hook return value, which exposes the detail panel's demand setters. */
   let api = null
 
-  const work = { revisions: 0, admissions: 0, rowIdentities: 0 }
+  const work = { revisions: 0, admissions: 0, rowIdentities: 0, normalizations: 0 }
   const pathRequests = []
   const trackPixelRequests = []
   const coverPixelRequests = []
@@ -315,7 +315,7 @@ async function harness(options = {}) {
     const setTimeout = (callback, delay) => globalThis.__libraryArtworkTest.setTimeout(callback, delay)
     const clearTimeout = (handle) => globalThis.__libraryArtworkTest.clearTimeout(handle)
     // The real source-path normalizer, inlined so the module has no imports left.
-    const normalizeAudioSourcePath = (path) => path.replaceAll('\\\\', '/')
+    const normalizeAudioSourcePath = (path) => { window.work.normalizations++; return path.replaceAll('\\\\', '/') }
     // Real semantics: the revision is keyed on the descriptor array object, so a
     // rescan (a new array) is a new revision and an unrelated metadata update on
     // the same array is not.
@@ -898,6 +898,28 @@ test('replacing a full viewport publishes both arriving and evicted snapshots', 
   } finally { h.unmount() }
 })
 
+test('a dense window re-admits a previously satisfied row on DOM failure', async () => {
+  const h = await harness({ trackCount: 86 })
+  try {
+    const detail = h.sources[0]
+    const api = h.render(true, detail)
+    const { store, keyByTrackId } = api.artworkSource
+    const ids = detail.tracks.slice(1).map(track => track.id)
+    const read = id => store.getSnapshot(keyByTrackId.get(id))?.presentation
+    api.setVisibleTrackIds(detail.sourcePath, ids, false, true, { visibleIds: ids, atScrollStart: false })
+    await h.flush()
+    await h.flush()
+    assert(ids.every(read))
+    const paths = h.pathRequests.length
+    const first = read(ids[0])
+    await h.failPresentation(first)
+    assert.equal(h.trackPixelRequests.length, 1)
+    assert.equal(h.pathRequests.length, paths)
+    assert(ids.every(read))
+    assert.notEqual(read(ids[0]).src, first.src)
+  } finally { h.unmount() }
+})
+
 test('shrinking a dense window keeps the pinned and requested rows during batch eviction', async () => {
   const h = await harness({ trackCount: 112 })
   try {
@@ -918,6 +940,23 @@ test('shrinking a dense window keeps the pinned and requested rows during batch 
       assert(ready(ids[1]))
       assert(requested.every(ready))
     } finally { release() }
+  } finally { h.unmount() }
+})
+
+test('repeated dense sweep windows reuse normalized paths for visible and incoming tracks', async () => {
+  const h = await harness({ trackCount: 180 })
+  try {
+    const detail = h.sources[0]
+    const api = h.render(true, detail)
+    const ids = detail.tracks.map(track => track.id)
+    const before = h.work.normalizations
+    for (let i = 1; i <= 20; i++) {
+      const visibleIds = ids.slice(i, i + 84)
+      api.setVisibleTrackIds(detail.sourcePath, ids.slice(i, i + 112), false, true, {
+        scrollingFast: true, visibleIds, sweepIds: visibleIds.slice(-14),
+      })
+    }
+    assert.equal(h.work.normalizations, before)
   } finally { h.unmount() }
 })
 

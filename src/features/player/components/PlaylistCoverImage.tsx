@@ -75,10 +75,14 @@ export function PlaylistCoverImage({ image, src, className, reveal = false, pres
         || actualSource === new URL(source, window.location.href).href
       const identity = image && originalSucceeded ? image : actualSource
       if (!presentedInThisElement.current) {
-        const motionDisabled = Boolean(element.closest('.spmusic-app[data-motion="off"], .playlist-grid[data-cover-motion="off"]'))
-          || prefersReducedMotion()
-        if (motionDisabled || isPlaylistCoverPresented(identity)) element.removeAttribute('data-reveal')
-        else if (revealOnLoad) element.setAttribute('data-reveal', 'new')
+        if (!revealOnLoad) {
+          if (element.hasAttribute('data-reveal')) element.removeAttribute('data-reveal')
+        } else {
+          const motionDisabled = prefersReducedMotion()
+            || Boolean(element.closest('.spmusic-app[data-motion="off"], .playlist-grid[data-cover-motion="off"]'))
+          if (motionDisabled || isPlaylistCoverPresented(identity)) element.removeAttribute('data-reveal')
+          else element.setAttribute('data-reveal', 'new')
+        }
       }
       markPlaylistCoverPresented(identity)
       if (!image && originalSucceeded) markPlaylistCoverPresented(source)
@@ -123,7 +127,7 @@ export function PlaylistCoverImage({ image, src, className, reveal = false, pres
     const element = imageRef.current
     if (!loaded || !revealOnLoad || !element || element.getAttribute('data-reveal') !== 'new') return
     const finishReveal = (event: AnimationEvent) => {
-      if (event.animationName !== 'playlist-card-cover-reveal') return
+      if (event.animationName !== 'playlist-card-cover-reveal' && event.animationName !== 'playlist-tile-cover-reveal') return
       element.removeAttribute('data-reveal')
       element.removeEventListener('animationend', finishReveal)
       element.removeEventListener('animationcancel', finishReveal)

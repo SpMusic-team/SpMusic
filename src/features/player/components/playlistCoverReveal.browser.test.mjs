@@ -199,18 +199,21 @@ try{
       passed++;console.log('PASS dense slot reuse, failed resource and recovery')
     } finally { await page.close() }
   }
-  if (!only || only === 'cancel') {
+  for (const dense of [false, true]) {
+    if (only && only !== 'cancel') continue
     const { page, errors } = await open()
     try {
-      await page.evaluate(async () => {
+      await page.evaluate(async dense => {
+        if (dense) document.querySelector('.playlist-grid').dataset.contentWindow = 'bounded'
+        const expected = dense ? 'playlist-tile-cover-reveal' : 'playlist-card-cover-reveal'
         await window.prepare('cancelled')
         document.addEventListener('animationstart', function cancel(event) {
-          if (event.animationName !== 'playlist-card-cover-reveal') return
+          if (event.animationName !== expected) return
           document.removeEventListener('animationstart', cancel)
           event.target.style.animation = 'none'
         })
         window.showCover('thumbnail', 'cancelled')
-      })
+      }, dense)
       await page.waitForFunction(() => {
         const image = document.querySelector('.playlist-card-cover-image')
         return image?.style.animationName === 'none' && !image.dataset.reveal && getComputedStyle(image).opacity === '1'
@@ -218,7 +221,7 @@ try{
       await assertRevealListenersReleased(page)
       assert.deepEqual(errors, [])
       passed++
-      console.log('PASS', 'cancelled cover reveal stays visible and releases both listeners')
+      console.log('PASS', dense ? 'dense' : 'regular', 'cancelled cover reveal stays visible and releases both listeners')
     } finally {
       await page.close()
     }

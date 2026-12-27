@@ -584,10 +584,259 @@ pub(super) fn probe_thumbnail_cover_bytes(
 ) -> Result<Option<Vec<u8>>, AudioCommandError> {
     let path = input_path(requested_path)?;
     validate_existing_file(&path)?;
+    if let Some(bytes) = try_read_flac_picture_fast(&path) {
+        return Ok(Some(bytes));
+    }
+    if let Some(bytes) = try_read_id3v2_apic_fast(&path) {
+        return Ok(Some(bytes));
+    }
     match read_cover_tag(&path)? {
         Some(tag) => take_playlist_cover_bytes(tag),
         None => Ok(None),
     }
+}
+
+/// Streaming fast path for ID3v2.3 / ID3v2.4 `APIC` frames in `.mp3` files.
+/// Falls back to lofty on unsynchronisation, extended headers, compression,
+/// encryption, data-length indicator, or absent APIC.
+fn try_read_id3v2_apic_fast(path: &Path) -> Option<Vec<u8>> {
+    use std::io::{Read, Seek, SeekFrom};
+    const MAX_COVER_BYTES: usize = 16 * 1024 * 1024;
+    let ext = path.extension()?.to_str()?;
+    if !ext.eq_ignore_ascii_case("mp3") {
+        return None;
+    }
+    let mut file = fs::File::open(path).ok()?;
+    let mut hdr = [0u8; 10];
+    file.read_exact(&mut hdr).ok()?;
+    if &hdr[0..3] != b"ID3" {
+        return None;
+    }
+    let ver = hdr[3];
+    if ver != 3 && ver != 4 {
+        return None;
+    }
+    let tag_flags = hdr[5];
+    // Bail out on unsynchronisation (0x80) or extended header (0x40).
+    if tag_flags & 0xc0 != 0 {
+        return None;
+    }
+    let synchsafe = |b: &[u8]| -> Option<usize> {
+        if b.iter().any(|&x| x & 0x80 != 0) {
+            return None;
+        }
+        Some(
+            (usize::from(b[0]) << 21)
+                | (usize::from(b[1]) << 14)
+                | (usize::from(b[2]) << 7)
+                | usize::from(b[3]),
+        )
+    };
+    let tag_size = synchsafe(&hdr[6..10])?;
+    if tag_size > MAX_COVER_BYTES + 1024 * 1024 {
+        return None;
+    }
+    let tag_end = 10u64 + tag_size as u64;
+    let mut pos = 10u64;
+    let mut cur_pos = 10u64;
+    let mut fhdr = [0u8; 10];
+    let mut prefix_buf = [0u8; 512];
+    let mut fallback: Option<(u64, usize)> = None;
+    for _ in 0..512 {
+        if pos + 10 > tag_end {
+            break;
+        }
+        if cur_pos != pos {
+            let delta = i64::try_from(pos.checked_sub(cur_pos)?).ok()?;
+            file.seek(SeekFrom::Current(delta)).ok()?;
+            cur_pos = pos;
+        }
+        file.read_exact(&mut fhdr).ok()?;
+        cur_pos += 10;
+        if fhdr[0] == 0 {
+            break;
+        }
+        let frame_size = if ver == 4 {
+            synchsafe(&fhdr[4..8])?
+        } else {
+            u32::from_be_bytes([fhdr[4], fhdr[5], fhdr[6], fhdr[7]]) as usize
+        };
+        let frame_start = pos + 10;
+        let frame_end = frame_start.checked_add(frame_size as u64)?;
+        if frame_size == 0 || frame_end > tag_end {
+            return None;
+        }
+        if &fhdr[0..4] == b"APIC" {
+            // Reject compressed/encrypted/unsync/grouped/data-length frames.
+            if fhdr[8] != 0 || fhdr[9] != 0 || frame_size > MAX_COVER_BYTES + 4096 {
+                return None;
+            }
+            let scan_len = frame_size.min(prefix_buf.len());
+            let prefix = &mut prefix_buf[..scan_len];
+            file.read_exact(prefix).ok()?;
+            cur_pos += scan_len as u64;
+            let enc = prefix[0];
+            if enc > 3 {
+                return None;
+            }
+            let mime_end = 1 + prefix[1..].iter().position(|&b| b == 0)?;
+            let pic_type_pos = mime_end + 1;
+            if pic_type_pos >= prefix.len() {
+                return None;
+            }
+            let pic_type = prefix[pic_type_pos];
+            let desc_start = pic_type_pos + 1;
+            let data_rel = if enc == 1 || enc == 2 {
+                // UTF-16 null terminator (00 00) aligned to 2 bytes from desc_start.
+                let mut d = desc_start;
+                let mut found = None;
+                while d + 1 < prefix.len() {
+                    if prefix[d] == 0 && prefix[d + 1] == 0 {
+                        found = Some(d + 2);
+                        break;
+                    }
+                    d += 2;
+                }
+                found?
+            } else {
+                desc_start + 1 + prefix[desc_start..].iter().position(|&b| b == 0)?
+            };
+            if data_rel >= frame_size {
+                return None;
+            }
+            let data_len = frame_size - data_rel;
+            if data_len == 0 || data_len > MAX_COVER_BYTES {
+                return None;
+            }
+            let data_start = frame_start + data_rel as u64;
+            if pic_type == 3 {
+                if cur_pos != data_start {
+                    file.seek(SeekFrom::Start(data_start)).ok()?;
+                }
+                let mut bytes = vec![0u8; data_len];
+                file.read_exact(&mut bytes).ok()?;
+                return Some(bytes);
+            }
+            if fallback.is_none() {
+                fallback = Some((data_start, data_len));
+            }
+        }
+        pos = frame_end;
+    }
+    let (data_start, data_len) = fallback?;
+    file.seek(SeekFrom::Start(data_start)).ok()?;
+    let mut bytes = vec![0u8; data_len];
+    file.read_exact(&mut bytes).ok()?;
+    Some(bytes)
+}
+
+/// Streaming fast path for FLAC `METADATA_BLOCK_PICTURE` (block type 6).
+/// Skips Vorbis comments, lyrics, seektables and padding without invoking
+/// lofty. Falls back to lofty when no block-6 picture exists or on any
+/// non-standard layout (including ID3v2-prefixed FLACs or Vorbis-comment
+/// base64 pictures).
+fn try_read_flac_picture_fast(path: &Path) -> Option<Vec<u8>> {
+    use std::io::{Read, Seek, SeekFrom};
+    const MAX_COVER_BYTES: u64 = 16 * 1024 * 1024;
+    const MAX_BLOCK_BYTES: u64 = MAX_COVER_BYTES + 64 * 1024;
+    let ext = path.extension()?.to_str()?;
+    if !ext.eq_ignore_ascii_case("flac") {
+        return None;
+    }
+    let mut file = fs::File::open(path).ok()?;
+    let mut magic = [0u8; 4];
+    file.read_exact(&mut magic).ok()?;
+    if &magic != b"fLaC" {
+        return None;
+    }
+    let mut fallback: Option<(u64, usize)> = None;
+    let mut saw_streaminfo = false;
+    let mut header = [0u8; 4];
+    let mut u32_buf = [0u8; 4];
+    let mut cur_pos = 4u64;
+    // Guard against corrupt looping metadata headers.
+    for _ in 0..256 {
+        file.read_exact(&mut header).ok()?;
+        cur_pos = cur_pos.checked_add(4)?;
+        let is_last = (header[0] & 0x80) != 0;
+        let block_type = header[0] & 0x7f;
+        if block_type == 127 {
+            return None;
+        }
+        let block_len = u64::from(u32::from_be_bytes([0, header[1], header[2], header[3]]));
+        let block_start = cur_pos;
+        if block_type == 0 {
+            saw_streaminfo = true;
+        }
+        if saw_streaminfo && block_type == 6 && (32..=MAX_BLOCK_BYTES).contains(&block_len) {
+            let block_end = block_start.checked_add(block_len)?;
+            let parsed = (|| -> Option<(u32, u64, usize)> {
+                file.read_exact(&mut u32_buf).ok()?;
+                cur_pos = cur_pos.checked_add(4)?;
+                let pic_type = u32::from_be_bytes(u32_buf);
+                file.read_exact(&mut u32_buf).ok()?;
+                cur_pos = cur_pos.checked_add(4)?;
+                let mime_len = u64::from(u32::from_be_bytes(u32_buf));
+                let after_mime = cur_pos.checked_add(mime_len)?;
+                if after_mime.checked_add(4)? > block_end {
+                    return None;
+                }
+                file.seek(SeekFrom::Current(i64::try_from(mime_len).ok()?)).ok()?;
+                cur_pos = after_mime;
+                file.read_exact(&mut u32_buf).ok()?;
+                cur_pos = cur_pos.checked_add(4)?;
+                let desc_len = u64::from(u32::from_be_bytes(u32_buf));
+                // Skip description + width/height/depth/colors (16 bytes).
+                let skip_meta = desc_len.checked_add(16)?;
+                let after_meta = cur_pos.checked_add(skip_meta)?;
+                if after_meta.checked_add(4)? > block_end {
+                    return None;
+                }
+                file.seek(SeekFrom::Current(i64::try_from(skip_meta).ok()?)).ok()?;
+                cur_pos = after_meta;
+                file.read_exact(&mut u32_buf).ok()?;
+                cur_pos = cur_pos.checked_add(4)?;
+                let data_len = u64::from(u32::from_be_bytes(u32_buf));
+                let data_start = cur_pos;
+                if data_len == 0
+                    || data_len > MAX_COVER_BYTES
+                    || data_start.checked_add(data_len)? > block_end
+                {
+                    return None;
+                }
+                Some((pic_type, data_start, data_len as usize))
+            })();
+            if let Some((pic_type, data_start, data_len)) = parsed {
+                if pic_type == 3 {
+                    // CoverFront wins immediately, matching selected_cover_index.
+                    let mut bytes = vec![0u8; data_len];
+                    file.read_exact(&mut bytes).ok()?;
+                    return Some(bytes);
+                }
+                if fallback.is_none() {
+                    fallback = Some((data_start, data_len));
+                }
+            } else {
+                return None;
+            }
+            if cur_pos != block_end {
+                let delta = i64::try_from(block_end.checked_sub(cur_pos)?).ok()?;
+                file.seek(SeekFrom::Current(delta)).ok()?;
+                cur_pos = block_end;
+            }
+        } else {
+            file.seek(SeekFrom::Current(i64::try_from(block_len).ok()?)).ok()?;
+            cur_pos = cur_pos.checked_add(block_len)?;
+        }
+        if is_last {
+            break;
+        }
+    }
+    let (data_start, data_len) = fallback?;
+    file.seek(SeekFrom::Start(data_start)).ok()?;
+    let mut bytes = vec![0u8; data_len];
+    file.read_exact(&mut bytes).ok()?;
+    Some(bytes)
 }
 
 fn read_cover_tag(path: &Path) -> Result<Option<Tag>, AudioCommandError> {
@@ -1363,5 +1612,202 @@ mod tests {
         assert!((1..=MAX_PROBE_WORKERS).contains(&limit));
         assert_eq!(CoverSourceCoordinator::with_slots(0).slots, 1);
         assert_eq!(CoverSourceCoordinator::with_slots(64).slots, 64);
+    }
+
+    fn build_flac_block(is_last: bool, block_type: u8, payload: &[u8]) -> Vec<u8> {
+        let mut out = Vec::with_capacity(4 + payload.len());
+        out.push((if is_last { 0x80 } else { 0 }) | (block_type & 0x7f));
+        let len = payload.len() as u32;
+        out.extend_from_slice(&len.to_be_bytes()[1..4]);
+        out.extend_from_slice(payload);
+        out
+    }
+
+    fn build_flac_picture_payload(pic_type: u32, mime: &[u8], desc: &[u8], data: &[u8]) -> Vec<u8> {
+        let mut out = Vec::new();
+        out.extend_from_slice(&pic_type.to_be_bytes());
+        out.extend_from_slice(&(mime.len() as u32).to_be_bytes());
+        out.extend_from_slice(mime);
+        out.extend_from_slice(&(desc.len() as u32).to_be_bytes());
+        out.extend_from_slice(desc);
+        // width, height, depth, colors
+        out.extend_from_slice(&1u32.to_be_bytes());
+        out.extend_from_slice(&1u32.to_be_bytes());
+        out.extend_from_slice(&24u32.to_be_bytes());
+        out.extend_from_slice(&0u32.to_be_bytes());
+        out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+        out.extend_from_slice(data);
+        out
+    }
+
+    fn synchsafe_bytes(n: usize) -> [u8; 4] {
+        [
+            ((n >> 21) & 0x7f) as u8,
+            ((n >> 14) & 0x7f) as u8,
+            ((n >> 7) & 0x7f) as u8,
+            (n & 0x7f) as u8,
+        ]
+    }
+
+    fn build_id3_apic_frame(ver: u8, enc: u8, mime: &[u8], pic_type: u8, desc: &[u8], data: &[u8], flags: [u8; 2]) -> Vec<u8> {
+        let mut body = Vec::new();
+        body.push(enc);
+        body.extend_from_slice(mime);
+        body.push(0);
+        body.push(pic_type);
+        body.extend_from_slice(desc);
+        if enc == 1 || enc == 2 {
+            body.extend_from_slice(&[0, 0]);
+        } else {
+            body.push(0);
+        }
+        body.extend_from_slice(data);
+        let mut frame = Vec::with_capacity(10 + body.len());
+        frame.extend_from_slice(b"APIC");
+        let size = if ver == 4 {
+            synchsafe_bytes(body.len())
+        } else {
+            (body.len() as u32).to_be_bytes()
+        };
+        frame.extend_from_slice(&size);
+        frame.extend_from_slice(&flags);
+        frame.extend_from_slice(&body);
+        frame
+    }
+
+    fn build_id3_file(ver: u8, tag_flags: u8, frames: &[u8]) -> Vec<u8> {
+        let mut out = Vec::with_capacity(10 + frames.len() + 16);
+        out.extend_from_slice(b"ID3");
+        out.push(ver);
+        out.push(0);
+        out.push(tag_flags);
+        out.extend_from_slice(&synchsafe_bytes(frames.len()));
+        out.extend_from_slice(frames);
+        // Minimal MPEG frame sync stub padding after tag
+        out.extend_from_slice(&[0xff, 0xfb, 0x90, 0x00, 0, 0, 0, 0]);
+        out
+    }
+
+    #[test]
+    fn try_read_flac_picture_fast_matches_lofty_and_prefers_cover_front() {
+        let dir = std::env::temp_dir().join(format!("spmusic-flac-fast-{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+        let flac_path = dir.join("sample.flac");
+        let non_front = vec![0xff, 0xd8, 0xff, 0xe0, 0x01, 0x02, 0xff, 0xd9];
+        let front = vec![0xff, 0xd8, 0xff, 0xe0, 0xaa, 0xbb, 0xcc, 0xdd, 0xff, 0xd9];
+
+        // Minimal STREAMINFO (34 bytes) with 44100 Hz, 2ch, 16bps.
+        let mut streaminfo = [0u8; 34];
+        streaminfo[0..2].copy_from_slice(&4096u16.to_be_bytes());
+        streaminfo[2..4].copy_from_slice(&4096u16.to_be_bytes());
+        streaminfo[10] = 0x0a; // sample rate 44100 high bits
+        streaminfo[11] = 0xc4;
+        streaminfo[12] = 0x42; // 2ch + 16bps
+        streaminfo[13] = 0xf0;
+
+        let mut vorbis = Vec::new();
+        vorbis.extend_from_slice(&3u32.to_le_bytes());
+        vorbis.extend_from_slice(b"spm");
+        vorbis.extend_from_slice(&0u32.to_le_bytes());
+
+        let mut flac = b"fLaC".to_vec();
+        flac.extend_from_slice(&build_flac_block(false, 0, &streaminfo));
+        flac.extend_from_slice(&build_flac_block(false, 4, &vorbis));
+        flac.extend_from_slice(&build_flac_block(
+            false,
+            6,
+            &build_flac_picture_payload(6, b"image/jpeg", b"media", &non_front),
+        ));
+        flac.extend_from_slice(&build_flac_block(
+            true,
+            6,
+            &build_flac_picture_payload(3, b"image/jpeg", b"front", &front),
+        ));
+        fs::write(&flac_path, &flac).unwrap();
+
+        let fast = try_read_flac_picture_fast(&flac_path).expect("fast FLAC read should succeed");
+        assert_eq!(fast, front, "must prefer CoverFront (type 3) over earlier non-front block");
+
+        let tag = read_cover_tag(&flac_path).unwrap().expect("lofty should read synthetic FLAC");
+        let lofty_front = tag
+            .pictures()
+            .iter()
+            .find(|p| p.pic_type() == lofty::picture::PictureType::CoverFront)
+            .expect("lofty should expose CoverFront");
+        assert_eq!(fast, lofty_front.data());
+
+        // Non-FLAC, missing block-6, and corrupt payloads must return None.
+        let bad_ext = dir.join("sample.mp3");
+        fs::write(&bad_ext, &flac).unwrap();
+        assert_eq!(try_read_flac_picture_fast(&bad_ext), None);
+
+        let no_pic = dir.join("nopic.flac");
+        let mut flac_no_pic = b"fLaC".to_vec();
+        flac_no_pic.extend_from_slice(&build_flac_block(true, 0, &streaminfo));
+        fs::write(&no_pic, &flac_no_pic).unwrap();
+        assert_eq!(try_read_flac_picture_fast(&no_pic), None);
+
+        let corrupt = dir.join("corrupt.flac");
+        fs::write(&corrupt, b"not-a-flac").unwrap();
+        assert_eq!(try_read_flac_picture_fast(&corrupt), None);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn try_read_id3v2_apic_fast_matches_lofty_for_v23_and_v24() {
+        let dir = std::env::temp_dir().join(format!("spmusic-id3-fast-{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+        let non_front = vec![0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x01];
+        let front = vec![0xff, 0xd8, 0xff, 0xe0, 0x11, 0x22, 0x33, 0x44, 0xff, 0xd9];
+
+        // ID3v2.3 (ISO-8859-1)
+        let mut v23_frames = Vec::new();
+        v23_frames.extend_from_slice(&build_id3_apic_frame(3, 0, b"image/png", 6, b"back", &non_front, [0, 0]));
+        v23_frames.extend_from_slice(&build_id3_apic_frame(3, 0, b"image/jpeg", 3, b"cover", &front, [0, 0]));
+        let v23_path = dir.join("v23.mp3");
+        fs::write(&v23_path, build_id3_file(3, 0, &v23_frames)).unwrap();
+        let v23_fast = try_read_id3v2_apic_fast(&v23_path).expect("v2.3 fast read");
+        assert_eq!(v23_fast, front);
+        let v23_tag = read_cover_tag(&v23_path).unwrap().expect("lofty v2.3 tag");
+        let v23_lofty = v23_tag
+            .pictures()
+            .iter()
+            .find(|p| p.pic_type() == lofty::picture::PictureType::CoverFront)
+            .expect("lofty v2.3 CoverFront");
+        assert_eq!(v23_fast, v23_lofty.data());
+
+        // ID3v2.4 (UTF-16 with BOM)
+        let utf16_desc = [0xff, 0xfe, b'c', 0x00, b'v', 0x00];
+        let mut v24_frames = Vec::new();
+        v24_frames.extend_from_slice(&build_id3_apic_frame(4, 1, b"image/png", 6, &utf16_desc, &non_front, [0, 0]));
+        v24_frames.extend_from_slice(&build_id3_apic_frame(4, 1, b"image/jpeg", 3, &utf16_desc, &front, [0, 0]));
+        let v24_path = dir.join("v24.mp3");
+        fs::write(&v24_path, build_id3_file(4, 0, &v24_frames)).unwrap();
+        let v24_fast = try_read_id3v2_apic_fast(&v24_path).expect("v2.4 fast read");
+        assert_eq!(v24_fast, front);
+        let v24_tag = read_cover_tag(&v24_path).unwrap().expect("lofty v2.4 tag");
+        let v24_lofty = v24_tag
+            .pictures()
+            .iter()
+            .find(|p| p.pic_type() == lofty::picture::PictureType::CoverFront)
+            .expect("lofty v2.4 CoverFront");
+        assert_eq!(v24_fast, v24_lofty.data());
+
+        // Unsynchronized (0x80), extended header (0x40), and compressed/flagged APIC must return None.
+        let unsync_path = dir.join("unsync.mp3");
+        fs::write(&unsync_path, build_id3_file(4, 0x80, &v24_frames)).unwrap();
+        assert_eq!(try_read_id3v2_apic_fast(&unsync_path), None);
+
+        let ext_hdr_path = dir.join("exthdr.mp3");
+        fs::write(&ext_hdr_path, build_id3_file(4, 0x40, &v24_frames)).unwrap();
+        assert_eq!(try_read_id3v2_apic_fast(&ext_hdr_path), None);
+
+        let comp_frame = build_id3_apic_frame(4, 0, b"image/jpeg", 3, b"c", &front, [0, 0x08]);
+        let comp_path = dir.join("comp.mp3");
+        fs::write(&comp_path, build_id3_file(4, 0, &comp_frame)).unwrap();
+        assert_eq!(try_read_id3v2_apic_fast(&comp_path), None);
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

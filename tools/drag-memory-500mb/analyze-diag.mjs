@@ -2,6 +2,7 @@
 // to explain low-memory worst frames and normal-mode per-lap memory/ledger growth.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { summarizeRasterFrames } from './raster-frames.mjs'
 
 const args = process.argv.slice(2)
 const dirIdx = args.indexOf('--dir')
@@ -95,6 +96,7 @@ if (existsSync(tracePath)) {
   }
   traceSummary = {
     totalTraceEvents: events.length,
+    rasterFrames: summarizeRasterFrames(events),
     topCategoriesByTotalMs: Object.entries(buckets)
       .sort((a, b) => b[1].totalMs - a[1].totalMs)
       .map(([name, stats]) => ({ name, ...stats })),

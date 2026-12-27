@@ -188,6 +188,22 @@
   pointer-events: none;
 }
 
+.playlist-playback-dock[data-controller-hidden="true"]:not(:focus-within) {
+  visibility: hidden;
+}
+
+.playlist-playback-dock[data-controller-moving="true"],
+.playlist-controller-actions[data-controller-moving="true"] {
+  will-change: transform;
+}
+
+/* The dock owns the scroll translation. During a list-only tween the
+   background can otherwise project a second offset from the previous frame.
+   Leave the shared player transition and dock handoffs to Motion. */
+.playlist-playback-dock[data-follow-dock="true"][data-controller-moving="true"] > .controller-shared-background {
+  transform: none !important;
+}
+
 .playlist-controller-actions > .playlist-hero-icon,
 .playlist-controller-actions > .playlist-select-toggle {
   box-sizing: border-box;

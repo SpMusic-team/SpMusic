@@ -12,6 +12,8 @@ type Props = {
   close?: ReactNode
   extraMetadata?: ReactNode
   localProjection: boolean
+  // Reduced motion also uses local projection while the header is visible.
+  offscreen: boolean
   artworkLayoutId?: string
   titleLayoutId?: string
   transition: Transition
@@ -23,8 +25,8 @@ type Props = {
 // Both collection pages share the same frame, crop, inverse stretch and slots.
 // Data, playback commands and cover ownership stay with the page.
 export function CollectionHero({ artwork, artworkRef, category, title, metadata, actions, close, extraMetadata,
-  localProjection, artworkLayoutId, titleLayoutId, transition, songKey, coverKey, className }: Props) {
-  return <header className={cn('playlist-hero', className)} data-song-key={songKey} data-cover-key={coverKey}>
+  localProjection, offscreen, artworkLayoutId, titleLayoutId, transition, songKey, coverKey, className }: Props) {
+  return <header className={cn('playlist-hero', className)} data-hero-offscreen={offscreen ? 'true' : undefined} data-song-key={songKey} data-cover-key={coverKey}>
     <motion.div key={localProjection ? 'hero-artwork-local' : 'hero-artwork-shared'} ref={artworkRef}
       className="playlist-hero-artwork" aria-hidden="true" layoutId={artworkLayoutId}
       layoutCrossfade={false} transition={{ layout: transition }}>{artwork}</motion.div>

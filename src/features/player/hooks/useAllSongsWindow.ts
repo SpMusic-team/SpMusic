@@ -156,6 +156,8 @@ function cacheDescriptor(item: AllSongsCoverItem): WindowRow {
 export type CoverPresentationOwner = Readonly<{ report: (report: CoverPresentationReport) => void }>
 
 export type AllSongsCoverStore = {
+  nativeClientId?: string
+  nativeWindow?: Promise<number | null>
   cache: Map<string, WindowRow>
   listeners: Map<string, Set<() => void>>
   /** Owners by session generation. A report is routed by its token, never by key. */
@@ -283,6 +285,8 @@ export function createAllSongsCoverStore(): AllSongsCoverStore {
 }
 
 export function disposeAllSongsCoverStore(store: AllSongsCoverStore): void {
+  store.nativeClientId = undefined
+  store.nativeWindow = undefined
   for (const [key, row] of store.cache) if (row.coverUrl) store.retire(key, row.coverUrl)
   const keys = [...store.cache.keys()]
   store.cache.clear()
@@ -290,6 +294,16 @@ export function disposeAllSongsCoverStore(store: AllSongsCoverStore): void {
   store.folderRevisions?.clear()
   store.folderScanRevisions = undefined
   for (const key of keys) store.notify(key)
+}
+
+// Rust retains only the last 16 clients. Registering a fresh client for each
+// route, search section or layout eventually evicts the still-live playlist
+// and player. Keep one client per shared store. Concurrent sections must
+// also share the generation or the next begin would invalidate their reads.
+function collectionNativeWindow(store: AllSongsCoverStore) {
+  const clientId = store.nativeClientId ??= `all-songs-${globalThis.crypto?.randomUUID?.() ?? Math.random().toString(36).slice(2)}`
+  const ready = store.nativeWindow ??= beginAudioPlaylistCoverWindow(clientId).catch(() => null)
+  return { clientId, ready }
 }
 
 // A completed scan returns a fresh directoryPaths array even if only an image
@@ -432,8 +446,7 @@ export function useAllSongsWindow(items: readonly AllSongsCoverItem[], panelRef:
     }
     runtimeRef.current = runtime
     directionRef.current = null
-    const clientId = `all-songs-${globalThis.crypto?.randomUUID?.() ?? Math.random().toString(36).slice(2)}`
-    const coverReady = beginAudioPlaylistCoverWindow(clientId).catch(() => null)
+    const { clientId, ready: coverReady } = collectionNativeWindow(store)
     // Every published cover writes an <img src>, so a scrolling list can deliver
     // hundreds of these mutations per frame. Coalesce the document-wide scan into
     // one animation frame; retire() and retain() keep their own synchronous sweep,
@@ -1134,6 +1147,8 @@ export function useAllSongsWindow(items: readonly AllSongsCoverItem[], panelRef:
       window.removeEventListener(COVER_IMAGE_LOAD_EVENT, onReport)
       window.removeEventListener(COVER_IMAGE_ERROR_EVENT, onReport)
       if (store.owners.get(runtime.sessionGeneration)?.report === report) store.owners.delete(runtime.sessionGeneration)
+      // Retry a failed begin on the next visit, without retiring a sibling.
+      if (!store.owners.size && store.nativeWindow === coverReady) store.nativeWindow = undefined
       runtime.recovery.clear()
       runtime.recoveryStart.clear()
       runtime.demandSeen.clear()
@@ -1221,7 +1236,7 @@ export function useAllSongsWindow(items: readonly AllSongsCoverItem[], panelRef:
     }
     identity()
     const reorder = () => {
-      if (!observing || !runtime.mounted) return
+      if (!observing || !runtime.mounted || isPanelFastScrolling(panel, list)) return
       const state = identity()
       const bounds = panel.getBoundingClientRect()
       const entries = []
@@ -1378,7 +1393,13 @@ export function useAllSongsWindow(items: readonly AllSongsCoverItem[], panelRef:
     panel.addEventListener('scroll', onScroll, { passive: true })
     panel.addEventListener('spmusic:collection-fast-scroll', onFastScrollState)
     panel.addEventListener('spmusic:quick-index-scrub', onFastScrollState)
-    const resize = new ResizeObserver(() => { refreshObserver(); scheduleReorder() })
+    const resize = new ResizeObserver(() => {
+      // A compact window changes height while dragging. The fast-state exit
+      // refreshes geometry and demand once the final cards have mounted.
+      if (isPanelFastScrolling(panel, list)) return
+      refreshObserver()
+      scheduleReorder()
+    })
     resize.observe(panel)
     resize.observe(list)
     return () => {

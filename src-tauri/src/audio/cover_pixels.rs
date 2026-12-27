@@ -6518,6 +6518,27 @@ mod tests {
     }
 
     #[test]
+    fn collection_revisits_must_reuse_the_window_to_preserve_playlist_clients() {
+        let coordinator = PlaylistCoverRequestCoordinator::new();
+        let playlist = coordinator.begin_window("library-artwork").unwrap();
+        let player = coordinator.begin_window("player").unwrap();
+        let collection = coordinator.begin_window("all-songs").unwrap();
+        for _ in 0..(MAX_PLAYLIST_CLIENTS * 2) {
+            coordinator.ensure_current("all-songs", collection).unwrap();
+        }
+        coordinator.ensure_current("library-artwork", playlist).unwrap();
+        coordinator.ensure_current("player", player).unwrap();
+
+        // Old behavior: registering a new client per visit displaces both
+        // still-mounted owners even though neither changed its own window.
+        for visit in 0..MAX_PLAYLIST_CLIENTS {
+            coordinator.begin_window(&format!("visit-{visit}")).unwrap();
+        }
+        assert!(coordinator.ensure_current("library-artwork", playlist).is_err());
+        assert!(coordinator.ensure_current("player", player).is_err());
+    }
+
+    #[test]
     fn playlist_generation_allows_a_batch_and_rejects_older_windows() {
         tauri::async_runtime::block_on(async {
             let coordinator = PlaylistCoverRequestCoordinator::new();

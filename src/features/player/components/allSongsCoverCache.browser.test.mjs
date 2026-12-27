@@ -44,7 +44,7 @@ const Observer=window.IntersectionObserver;
 window.IntersectionObserver=class extends Observer{constructor(callback,options){super((entries,observer)=>{for(const e of entries){const key=e.target.dataset.songKey;if(e.isIntersecting)window.desired.add(key);else window.desired.delete(key)}callback(entries,observer)},options)}};
 window.backendInvoke=async(command,args)=>{
  const input=args?.input;
- if(command==='audio_begin_playlist_cover_window')return 1;
+ if(command==='audio_begin_playlist_cover_window'){window.registeredClients.push(input.clientId);return 1}
  if(command==='audio_probe_playlist_cover'){
   window.events.probes.push(input.path);
   if(window.fail.has(input.path))throw Error('fixture artwork read failed');
@@ -63,11 +63,13 @@ window.backendInvoke=async(command,args)=>{
  }
  throw Error('Unexpected native command '+command);
 };
+window.registeredClients=[];
 window.store=createAllSongsCoverStore();
 window.items=Array.from({length:220},(_,i)=>({key:'/audio/'+i+'.flac',sourcePath:'/audio/'+i+'.flac',trackId:i+'.flac',scope:'folder',available:true,track:{title:'Song '+i}}));
 function Card({item}){const url=useAllSongsCoverUrl(window.store,item.key,item.trackId,item.sourcePath);return React.createElement('div',{'data-song-key':item.key,className:'card'},url?React.createElement('img',{src:url}):null,item.track.title)}
 function App(){const panel=React.useRef(null),list=React.useRef(null);useAllSongsWindow(window.items,panel,list,true,false,window.store);return React.createElement('section',{id:'panel',ref:panel},React.createElement('div',{id:'list',ref:list},window.items.map(item=>React.createElement(Card,{item,key:item.key}))))}
 window.root=createRoot(document.getElementById('root'));window.root.render(React.createElement(App));
+window.revisit=key=>window.root.render(React.createElement(App,{key}));
 window.dispose=()=>{window.root.unmount();disposeAllSongsCoverStore(window.store)};
 `
 const html = `<html><head><style>body{margin:0}#panel{height:600px;width:900px;overflow:auto}#list{display:grid;grid-template-columns:repeat(11,80px)}.card{height:64px;font-size:10px}img{width:40px;height:40px}</style></head><body><div id="root"></div><script type="module" src="/__cover_cache_fixture.js"></script></body></html>`
@@ -178,6 +180,27 @@ try {
     assert.deepEqual(errors, [])
     await page.close()
     console.log('CURRENT_UNMOUNT_CLEAN')
+  }
+  {
+    const { page, errors } = await open(current)
+    await settled(page)
+    // Exceed the native 16-client limit while keeping the playlist owner alive.
+    for (let index = 0; index < 20; index++) {
+      const previous = await page.evaluate(index => {
+        const session = [...window.store.owners.keys()][0]
+        window.revisit(index)
+        return session
+      }, index)
+      await page.waitForFunction(previous => window.store.owners.size === 1 && !window.store.owners.has(previous), previous)
+    }
+    await settled(page)
+    assert.equal(await page.evaluate(() => window.registeredClients.length), 21, 'each fresh visit opens a generation')
+    assert.equal(await page.evaluate(() => new Set(window.registeredClients).size), 1,
+      'collection remounts must not consume the native playlist window slots')
+    await page.evaluate(() => window.dispose())
+    assert.deepEqual(errors, [])
+    await page.close()
+    console.log('COLLECTION_REVISIT_20_PASS')
   }
   console.log('ALL_SONGS_COVER_CACHE_PASS')
 } finally { await browser.close() }

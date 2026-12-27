@@ -158,6 +158,29 @@ try {
         return cards.length >= (Math.ceil(600 / (spec.height + 20)) + 12) * spec.columns &&
           cards.every(card => card.querySelector('img')?.naturalWidth > 0)
       }, spec)
+      const release = await page.evaluate(spec => {
+        const panel = document.querySelector('#panel')
+        const jump = row => {
+          panel.scrollTop = row * (spec.height + 20)
+          panel.dispatchEvent(new Event('scroll'))
+        }
+        jump(25)
+        jump(40)
+        window.dispatchEvent(new MouseEvent('mouseup'))
+        const top = panel.getBoundingClientRect().top
+        const card = [...panel.querySelectorAll('.card')].find(node => node.getBoundingClientRect().bottom > top)
+        return { key: card?.dataset.songKey, fast: panel.dataset.collectionFastCount }
+      }, spec)
+      assert.deepEqual(release, { key: 'item-' + 40 * spec.columns, fast: undefined },
+        'mouse release commits the last throttled position before the next paint')
+      await page.waitForFunction(() => {
+        const clip = document.querySelector('#panel').getBoundingClientRect()
+        const visible = [...document.querySelectorAll('.card')].filter(card => {
+          const rect = card.getBoundingClientRect()
+          return rect.bottom > clip.top && rect.top < clip.bottom
+        })
+        return visible.length > 0 && visible.every(card => card.querySelector('img')?.naturalWidth > 0)
+      })
     }
     await page.evaluate(()=>window.dispose())
     assert.equal(await page.evaluate(()=>window.store.cache.size),0,'dispose releases the enlarged local window')

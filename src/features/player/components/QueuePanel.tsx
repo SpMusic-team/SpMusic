@@ -11,6 +11,7 @@ import {
   type CSSProperties,
 } from 'react'
 import { motion } from 'motion/react'
+import { flushSync } from 'react-dom'
 import { Button } from '@/components/ui/button'
 import { useAppearanceMotion } from '@/features/appearance/hooks/useAppearance'
 import { appCopy } from '@/features/player/model/playerCopy'
@@ -88,7 +89,7 @@ export const QueuePanel = memo(function QueuePanel({
   const rowMeasureRef = useRef<HTMLDivElement>(null)
   const scrollFrameRef = useRef<number | null>(null)
   const [viewportHeight, setViewportHeight] = useState(0)
-  const [scrollTop, setScrollTop] = useState(0)
+  const [firstVisible, setFirstVisible] = useState(0)
   const [rowHeight, setRowHeight] = useState(QUEUE_ROW_FALLBACK_PX)
   useEffect(() => {
     onTrackSelectRef.current = onTrackSelect
@@ -104,6 +105,7 @@ export const QueuePanel = memo(function QueuePanel({
       setViewportHeight(viewport.clientHeight)
       const measuredRowHeight = rowMeasure.getBoundingClientRect().height
       if (measuredRowHeight > 0) {
+        setFirstVisible(Math.floor(viewport.scrollTop / measuredRowHeight))
         setRowHeight((previous) => (
           Math.abs(previous - measuredRowHeight) < 0.5 ? previous : measuredRowHeight
         ))
@@ -121,12 +123,20 @@ export const QueuePanel = memo(function QueuePanel({
   }, [])
 
   const handleScroll = useCallback(() => {
+    const next = Math.floor((viewportRef.current?.scrollTop ?? 0) / rowHeight)
+    if (Math.abs(next - firstVisible) > QUEUE_OVERSCAN_ROWS) {
+      if (scrollFrameRef.current !== null) cancelAnimationFrame(scrollFrameRef.current)
+      scrollFrameRef.current = null
+      flushSync(() => setFirstVisible(next))
+      return
+    }
+    if (next === firstVisible) return
     if (scrollFrameRef.current !== null) return
     scrollFrameRef.current = requestAnimationFrame(() => {
       scrollFrameRef.current = null
-      setScrollTop(viewportRef.current?.scrollTop ?? 0)
+      setFirstVisible(Math.floor((viewportRef.current?.scrollTop ?? 0) / rowHeight))
     })
-  }, [])
+  }, [firstVisible, rowHeight])
 
   useLayoutEffect(() => {
     const viewport = viewportRef.current
@@ -139,16 +149,15 @@ export const QueuePanel = memo(function QueuePanel({
     if (rowTop >= visibleTop && rowBottom <= visibleBottom) return
     const nextScrollTop = Math.max(0, rowTop - (viewportHeight - rowHeight) / 2)
     viewport.scrollTop = nextScrollTop
-    setScrollTop(nextScrollTop)
+    setFirstVisible(Math.floor(viewport.scrollTop / rowHeight))
   }, [currentTrackId, rowHeight, tracks, viewportHeight])
 
   const { startIndex, visibleTracks } = useMemo(() => {
-    const firstVisible = Math.floor(scrollTop / rowHeight)
     const start = Math.max(0, firstVisible - QUEUE_OVERSCAN_ROWS)
     const visibleCount = Math.ceil(Math.max(viewportHeight, rowHeight) / rowHeight)
     const end = Math.min(tracks.length, firstVisible + visibleCount + QUEUE_OVERSCAN_ROWS)
     return { startIndex: start, visibleTracks: tracks.slice(start, end) }
-  }, [rowHeight, scrollTop, tracks, viewportHeight])
+  }, [rowHeight, firstVisible, tracks, viewportHeight])
 
   return (
     <motion.section

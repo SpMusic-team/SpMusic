@@ -28,6 +28,7 @@ import { PlaylistActionButtons } from '@/features/player/components/PlaylistActi
 import { getShuffleModePresentation, showPlaybackModeToast } from '@/features/player/components/playbackModePresentation'
 import { appCopy } from '@/features/player/model/playerCopy'
 import { useAllSongsRenderWindow } from '@/features/player/hooks/useAllSongsRenderWindow'
+import { useCollectionRenderWindow } from '@/features/player/hooks/useCollectionRenderWindow'
 import { useIdlePlaylistCollection } from '@/features/player/hooks/usePlaylistMemoryTarget'
 import { useAllSongsTileNavigation } from '@/features/player/hooks/useAllSongsTileNavigation'
 import { usePlaylistSongReorder } from '@/features/player/hooks/usePlaylistSongReorder'
@@ -246,6 +247,7 @@ export function PlaylistLibraryPanel({ ratingMode = 'thumbs', ratingsByTrackId, 
   const searchRef = useRef<HTMLInputElement>(null)
   const panelRef = useRef<HTMLElement | null>(null)
   const gridRef = useRef<HTMLDivElement | null>(null)
+  const managementSpaceRef = useRef<HTMLDivElement>(null)
   const songsListRef = useRef<HTMLDivElement | null>(null)
   const songsSpaceRef = useRef<HTMLDivElement | null>(null)
   const pendingSongFocus = useRef<string | null>(null)
@@ -354,7 +356,12 @@ export function PlaylistLibraryPanel({ ratingMode = 'thumbs', ratingsByTrackId, 
     return reorderPreviewKeys.flatMap(key => { const item = byKey.get(key); return item ? [item] : [] })
   }, [visibleSongs, reorderPreviewKeys])
   const songsWindow = useAllSongsRenderWindow(displayedSongs.length, songsLayout, panelRef, songsListRef, songsSpaceRef, songsLoading, { measureKey: `${categoryId}:${songTitlesOnly}` })
-  useIdlePlaylistCollection(panelRef, isPresent && isSongs && songsWindow.enabled)
+  const managementWindow = useCollectionRenderWindow(panelRef, gridRef, managementSpaceRef, {
+    enabled: !isSongs && visible.length > 100, count: visible.length, level: layout.level,
+    estimatedStride: layout.flow === 'tile' ? 240 : 88, initialColumns: 1, sampleTiles: false,
+    loading: false, measureKey: categoryId, songs: false, naturalHeight: true,
+  })
+  useIdlePlaylistCollection(panelRef, isPresent && (isSongs ? songsWindow.enabled : managementWindow.enabled))
   const songsWindowReady = !isSongs || !songsWindow.enabled || songsWindow.measured
   useLayoutEffect(() => {
     if (songsWindowReady) flushSongsTransition()
@@ -582,6 +589,11 @@ export function PlaylistLibraryPanel({ ratingMode = 'thumbs', ratingsByTrackId, 
     }
     if (isSongs && songsWindow.enabled && index !== undefined && songsSpaceRef.current) {
       panel.scrollTop += songsSpaceRef.current.getBoundingClientRect().top - panel.getBoundingClientRect().top + Math.floor(index / songsWindow.columns) * songsWindow.stride
+      return
+    }
+    if (!isSongs && managementWindow.enabled && index !== undefined && managementSpaceRef.current) {
+      panel.scrollTop += managementSpaceRef.current.getBoundingClientRect().top - panel.getBoundingClientRect().top
+        + Math.floor(index / managementWindow.columns) * managementWindow.stride
       return
     }
     const card = index === undefined ? null : (isSongs ? songsListRef.current : gridRef.current)?.children.item(index)
@@ -831,15 +843,15 @@ export function PlaylistLibraryPanel({ ratingMode = 'thumbs', ratingsByTrackId, 
             // card's memo on the exit animation's first frame. Long-press still
             // cannot enter selection mode while leaving; the section is `inert`.
             onToggleSelect={handleSongToggleSelect} onEnterSelectMode={handleSongEnterSelectMode} />)}
-      </motion.div></div> : isQueue ? null : <MotionEmpty className="playlist-management-empty" variants={navigationMotion.chrome} initial={false} animate="animate"><EmptyHeader><EmptyTitle>{(sourceSongs?.length ?? 0) ? '没有匹配的歌曲' : isStreams ? '暂无流' : isLong ? '暂无符合时长的歌曲' : isRecent ? `暂无${category.label}` : '暂无歌曲'}</EmptyTitle><EmptyDescription>{(sourceSongs?.length ?? 0) ? '尝试其他名称，或清空搜索。' : isStreams ? '在更多操作中添加 HTTP(S) 地址，或导入包含网络地址的 M3U / M3U8 播放列表。' : isLong ? `这里显示时长达到 ${(library.longTracksMinDurationMs ?? DEFAULT_LONG_TRACKS_MIN_DURATION_MS) / 60000} 分钟的歌曲，可在更多操作的列表选项中调整最小时长。` : isLowest ? '标记为不喜欢（1 星）的歌曲会显示在这里。' : isHighest ? ratingMode === 'thumbs' ? '标记为喜欢的歌曲会显示在这里。' : '评分为 2～5 星的歌曲会显示在这里。' : isRecentAdded ? '选择音乐文件夹后，这里会按文件创建时间显示歌曲。' : isRecent ? '歌曲实际播放达到一半后，会显示在这里。' : '选择音乐文件夹后，这里会汇总其中及子文件夹内的歌曲；不会自动创建播放列表。下次启动会重新扫描。'}</EmptyDescription></EmptyHeader>{!isRecent || (sourceSongs?.length ?? 0) > 0 ? <Button disabled={library.isImportPending} onClick={(sourceSongs?.length ?? 0) ? () => setQuery('') : isStreams ? library.onImportPlaylist : library.onSelectFolders}>{(sourceSongs?.length ?? 0) ? '清空搜索' : isStreams ? '导入播放列表' : '选择文件夹'}</Button> : null}</MotionEmpty>) : categoryId === 'playlists' && library.isPlaylistRestorePending && !visible.length ? <Empty className="playlist-management-empty"><EmptyHeader><EmptyTitle>正在恢复播放列表</EmptyTitle><EmptyDescription>正在读取已保存的 M3U8 清单。</EmptyDescription></EmptyHeader></Empty> : visible.length ? <div ref={gridRef} className="playlist-management-grid"
+      </motion.div></div> : isQueue ? null : <MotionEmpty className="playlist-management-empty" variants={navigationMotion.chrome} initial={false} animate="animate"><EmptyHeader><EmptyTitle>{(sourceSongs?.length ?? 0) ? '没有匹配的歌曲' : isStreams ? '暂无流' : isLong ? '暂无符合时长的歌曲' : isRecent ? `暂无${category.label}` : '暂无歌曲'}</EmptyTitle><EmptyDescription>{(sourceSongs?.length ?? 0) ? '尝试其他名称，或清空搜索。' : isStreams ? '在更多操作中添加 HTTP(S) 地址，或导入包含网络地址的 M3U / M3U8 播放列表。' : isLong ? `这里显示时长达到 ${(library.longTracksMinDurationMs ?? DEFAULT_LONG_TRACKS_MIN_DURATION_MS) / 60000} 分钟的歌曲，可在更多操作的列表选项中调整最小时长。` : isLowest ? '标记为不喜欢（1 星）的歌曲会显示在这里。' : isHighest ? ratingMode === 'thumbs' ? '标记为喜欢的歌曲会显示在这里。' : '评分为 2～5 星的歌曲会显示在这里。' : isRecentAdded ? '选择音乐文件夹后，这里会按文件创建时间显示歌曲。' : isRecent ? '歌曲实际播放达到一半后，会显示在这里。' : '选择音乐文件夹后，这里会汇总其中及子文件夹内的歌曲；不会自动创建播放列表。下次启动会重新扫描。'}</EmptyDescription></EmptyHeader>{!isRecent || (sourceSongs?.length ?? 0) > 0 ? <Button disabled={library.isImportPending} onClick={(sourceSongs?.length ?? 0) ? () => setQuery('') : isStreams ? library.onImportPlaylist : library.onSelectFolders}>{(sourceSongs?.length ?? 0) ? '清空搜索' : isStreams ? '导入播放列表' : '选择文件夹'}</Button> : null}</MotionEmpty>) : categoryId === 'playlists' && library.isPlaylistRestorePending && !visible.length ? <Empty className="playlist-management-empty"><EmptyHeader><EmptyTitle>正在恢复播放列表</EmptyTitle><EmptyDescription>正在读取已保存的 M3U8 清单。</EmptyDescription></EmptyHeader></Empty> : visible.length ? <div ref={managementSpaceRef} style={managementWindow.spaceStyle ?? { display: 'contents' }}><div ref={gridRef} className="playlist-management-grid"
         data-layout-level={layout.level} data-layout-flow={layout.flow} data-layout-artwork={layout.showArtwork} data-sort={isPlaylists ? rootOptions.playlistSort : undefined}
-        aria-label={layout.label} style={{ ...layout.style, touchAction: 'pan-y' }}>
-        {visible.map((item) => <PlaylistManagementCard key={item.scope} item={item} categoryLabel={category.label}
+        aria-label={layout.label} style={{ ...layout.style, ...managementWindow.gridStyle, touchAction: 'pan-y' }}>
+        {visible.slice(managementWindow.first, managementWindow.end).map((item) => <PlaylistManagementCard key={item.scope} item={item} categoryLabel={category.label}
           selectMode={selectMode} selected={selected.has(item.scope)} atomicOverview={atomicOverview}
           projectionKey={projectionKey} sharedProjection={sharedProjection}
           navigationMotion={navigationMotion} returnTransition={returnTransition}
           onActivate={activate} onEnterSelectMode={handleSongEnterSelectMode} />)}
-      </div> : <MotionEmpty className="playlist-management-empty" variants={navigationMotion.chrome} initial={atomicOverview ? 'initial' : false} animate="animate" exit={atomicOverview ? 'exit' : 'animate'} transition={navigationMotion.transition}><EmptyHeader><EmptyTitle>{!hasDataSource ? `${category.label}尚未接入数据` : categoryItems.length ? `没有匹配的${category.label}` : `暂无${category.label}`}</EmptyTitle><EmptyDescription>{!hasDataSource ? '此分类的数据管理能力尚未接入。可返回媒体库浏览已导入的列表。' : categoryItems.length ? '尝试其他名称，或清空搜索。' : categoryId === 'folder' ? '导入本地音频文件夹后，可在这里浏览；下次启动会重新扫描。M3U8 列表显示在播放列表分类。' : '导入 M3U8 或新建播放列表后会自动保存，重启可继续使用。'}</EmptyDescription></EmptyHeader><Button disabled={library.isImportPending} onClick={!hasDataSource ? library.onOpen : categoryItems.length ? () => setQuery('') : categoryId === 'folder' ? library.onSelectFolders : library.onImportPlaylist}>{!hasDataSource ? '打开播放列表' : categoryItems.length ? '清空搜索' : categoryId === 'folder' ? '选择文件夹' : '导入 M3U8 播放列表'}</Button></MotionEmpty>}
+      </div></div> : <MotionEmpty className="playlist-management-empty" variants={navigationMotion.chrome} initial={atomicOverview ? 'initial' : false} animate="animate" exit={atomicOverview ? 'exit' : 'animate'} transition={navigationMotion.transition}><EmptyHeader><EmptyTitle>{!hasDataSource ? `${category.label}尚未接入数据` : categoryItems.length ? `没有匹配的${category.label}` : `暂无${category.label}`}</EmptyTitle><EmptyDescription>{!hasDataSource ? '此分类的数据管理能力尚未接入。可返回媒体库浏览已导入的列表。' : categoryItems.length ? '尝试其他名称，或清空搜索。' : categoryId === 'folder' ? '导入本地音频文件夹后，可在这里浏览；下次启动会重新扫描。M3U8 列表显示在播放列表分类。' : '导入 M3U8 或新建播放列表后会自动保存，重启可继续使用。'}</EmptyDescription></EmptyHeader><Button disabled={library.isImportPending} onClick={!hasDataSource ? library.onOpen : categoryItems.length ? () => setQuery('') : categoryId === 'folder' ? library.onSelectFolders : library.onImportPlaylist}>{!hasDataSource ? '打开播放列表' : categoryItems.length ? '清空搜索' : categoryId === 'folder' ? '选择文件夹' : '导入 M3U8 播放列表'}</Button></MotionEmpty>}
     </motion.section>
     {hasDataSource ? <motion.div ref={controllerActionsRef} className="playlist-hero-actions playlist-controller-actions"
       role="group" aria-label={`${category.label}操作`}

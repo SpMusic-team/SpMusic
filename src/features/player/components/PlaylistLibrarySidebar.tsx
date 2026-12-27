@@ -1,4 +1,5 @@
-import { useContext, useId, useLayoutEffect, useRef, type SyntheticEvent } from 'react'
+import { useContext, useId, useLayoutEffect, useMemo, useRef, type SyntheticEvent } from 'react'
+import { useCollectionRenderWindow } from '../hooks/useCollectionRenderWindow'
 import { motion, useIsPresent } from 'motion/react'
 import { LibraryChromeTransitionContext } from '@/features/player/hooks/useLibraryChromeTransition'
 import { Button } from '@/components/ui/button'
@@ -49,7 +50,16 @@ export function PlaylistLibrarySidebar({ playlistName, trackCount, totalClock, c
   const stationaryHandoff = atomicOverview || !overlay && chromeTransition.handoff && !chromeTransition.playerVisible
   const headingId = useId()
   const systemIcons = useSystemIcons()
-  const items = library?.items.filter((item) => item.sourceKind !== 'folder') ?? (trackCount > 0 ? [{ scope: 'current', name: playlistName, trackCount, coverTrack, totalClock }] : [])
+  const items = useMemo(() => library?.items.filter(item => item.sourceKind !== 'folder')
+    ?? (trackCount > 0 ? [{ scope: 'current', name: playlistName, trackCount, coverTrack, totalClock }] : []),
+  [library?.items, trackCount, playlistName, coverTrack, totalClock])
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const listRef = useRef<HTMLDivElement>(null)
+  const spaceRef = useRef<HTMLDivElement>(null)
+  const range = useCollectionRenderWindow(scrollRef, listRef, spaceRef, {
+    enabled: items.length > 100, count: items.length, level: 0, estimatedStride: 88,
+    initialColumns: 1, sampleTiles: false, loading: false, measureKey: scrollMode, songs: false, naturalHeight: true,
+  })
   return (
     <motion.aside
       className="playlist-library-sidebar"
@@ -103,8 +113,10 @@ export function PlaylistLibrarySidebar({ playlistName, trackCount, totalClock, c
       <Separator className="playlist-library-separator" />
       <section className="playlist-library-lists" aria-labelledby={headingId}>
         <h2 id={headingId}>播放列表</h2>
-        <div className="playlist-library-list-scroll">
-          {items.length > 0 ? items.map((item) => (
+        <div className="playlist-library-list-scroll" ref={scrollRef}>
+          {items.length > 0 ? <div ref={spaceRef} style={range.spaceStyle ?? { display: 'contents' }}>
+            <div ref={listRef} style={range.gridStyle ?? { display: 'contents' }}>
+            {items.slice(range.first, range.end).map((item) => (
             <Button key={item.scope} className="playlist-library-list" variant="ghost"
               aria-current={!library || (!library.isOpen && library.currentScope === item.scope) ? 'page' : undefined}
               onClick={() => library ? library.onSelect(item.scope) : onCurrentPlaylist()}>
@@ -116,7 +128,9 @@ export function PlaylistLibrarySidebar({ playlistName, trackCount, totalClock, c
                 <span className="playlist-library-list-meta"><systemIcons.music aria-hidden="true" />{item.trackCount}{item.totalClock ? ` | ${item.totalClock}` : ''}</span>
               </span>
             </Button>
-          )) : (
+            ))}
+            </div>
+          </div> : (
             <Empty className="playlist-library-empty">
               <EmptyHeader>
                 <EmptyTitle>{library?.isPlaylistRestorePending ? '正在恢复播放列表' : '暂无播放列表'}</EmptyTitle>

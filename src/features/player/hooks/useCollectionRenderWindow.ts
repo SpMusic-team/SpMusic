@@ -2,7 +2,36 @@ import { flushSync } from 'react-dom'
 import { useLayoutEffect, useState, type RefObject } from 'react'
 import { collectionReadyMargin } from '../model/playlistScrollReadiness'
 
-type View = { firstRow: number; endRow: number; stride: number; columns: number; level: number }
+type View = { firstRow: number; endRow: number; stride: number; columns: number; level: number; tail?: number }
+
+// Search and folder pages share one scroll surface across several windows.
+// Read and classify every grid before React changes any of their children.
+type ScrollStep = (commits: Array<() => void>) => void
+const panelSteps = new WeakMap<HTMLElement, Set<ScrollStep>>()
+function observeScroll(panel: HTMLElement, step: ScrollStep) {
+  let steps = panelSteps.get(panel)
+  if (!steps) {
+    steps = new Set()
+    panelSteps.set(panel, steps)
+    panel.addEventListener('scroll', runScrollSteps, { passive: true })
+  }
+  steps.add(step)
+  return () => {
+    steps.delete(step)
+    if (!steps.size) {
+      panel.removeEventListener('scroll', runScrollSteps)
+      panelSteps.delete(panel)
+    }
+  }
+}
+
+function runScrollSteps(event: Event) {
+  const steps = panelSteps.get(event.currentTarget as HTMLElement)
+  if (!steps) return
+  const commits: Array<() => void> = []
+  for (const step of steps) step(commits)
+  if (commits.length) flushSync(() => { for (const commit of commits) commit() })
+}
 
 type Options = {
   enabled: boolean
@@ -14,6 +43,7 @@ type Options = {
   loading: boolean
   measureKey: string
   songs: boolean
+  naturalHeight?: boolean
 }
 
 // All collection grids keep their native scroll panel and a full-height spacer.
@@ -23,7 +53,7 @@ export function useCollectionRenderWindow(
   panelRef: RefObject<HTMLElement | null>,
   listRef: RefObject<HTMLDivElement | null>,
   spaceRef: RefObject<HTMLDivElement | null>,
-  { enabled, count, level, estimatedStride, initialColumns, sampleTiles, loading, measureKey, songs }: Options,
+  { enabled, count, level, estimatedStride, initialColumns, sampleTiles, loading, measureKey, songs, naturalHeight }: Options,
 ) {
   const [view, setView] = useState<View>({ firstRow: 0, endRow: 0, stride: estimatedStride, columns: initialColumns, level: -1 })
   const measured = view.level === level
@@ -39,6 +69,7 @@ export function useCollectionRenderWindow(
     if (!enabled || loading || !panel || !list || !space) return
     let width = 0, height = 0, listWidth = 0, listHeight = 0, childCount = 0
     let rowStride = estimatedStride, columnCount = initialColumns
+    let tail: number | undefined
     let previous: View | undefined
     let anchor = panel.scrollTop
     let anchorTime = performance.now()
@@ -75,7 +106,7 @@ export function useCollectionRenderWindow(
       }
       panel.dispatchEvent(new CustomEvent('spmusic:collection-fast-scroll', { detail: { fast } }))
     }
-    const update = (sync: boolean) => {
+    const update = (sync: boolean, commits?: Array<() => void>) => {
       const top = panel.getBoundingClientRect().top - space.getBoundingClientRect().top
       const rows = Math.ceil(count / columnCount)
       const margin = compact ? rowStride : collectionReadyMargin(rowStride)
@@ -84,20 +115,21 @@ export function useCollectionRenderWindow(
       const start = Math.min(rows - 1, Math.max(0, Math.floor((top - margin) / rowStride)))
       const end = Math.min(rows, Math.max(start + 1, Math.ceil((top + height + margin) / rowStride)))
       if (previous?.firstRow === start && previous.endRow === end &&
-        previous.columns === columnCount && previous.stride === rowStride) return
-      const next = { firstRow: start, endRow: end, stride: rowStride, columns: columnCount, level }
+        previous.columns === columnCount && previous.stride === rowStride && previous.tail === tail) return
+      const next = { firstRow: start, endRow: end, stride: rowStride, columns: columnCount, level, tail }
       previous = next
       if (sync) {
         lastFastCommitAt = performance.now()
-        flushSync(() => setView(next))
+        if (commits) commits.push(() => setView(next))
+        else flushSync(() => setView(next))
       } else setView(next)
     }
-    const scheduleSweepUpdate = () => {
+    const scheduleSweepUpdate = (commits: Array<() => void>) => {
       const now = performance.now()
       const elapsed = now - lastFastCommitAt
       if (lastFastCommitAt === 0 || elapsed >= 36) {
         clearPendingSweep()
-        update(true)
+        update(true, commits)
         return
       }
       if (pendingSweep === undefined) {
@@ -129,6 +161,21 @@ export function useCollectionRenderWindow(
       }
       if (!size) size = (list.firstElementChild as HTMLElement | null)?.offsetHeight ?? 0
       const gap = Number.parseFloat(style.rowGap) || 0
+      if (naturalHeight) {
+        // Management tiles wrap with flex, while row and text layouts use
+        // grid. Use the untransformed border box, including fractional pixels.
+        const card = list.firstElementChild
+        if (!card || !listWidth) return
+        const box = getComputedStyle(card)
+        size = Number.parseFloat(box.height) || size
+        if (style.display === 'flex') {
+          const inline = listWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
+          const columnGap = parseFloat(style.columnGap) || 0
+          const cardWidth = parseFloat(box.width)
+          if (cardWidth > 0) columnCount = Math.max(1, Math.floor((inline + columnGap) / (cardWidth + columnGap)))
+        }
+        tail = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom) - gap
+      }
       rowStride = size ? Math.round((size + gap) * 64) / 64 : estimatedStride
       update(false)
     }
@@ -181,28 +228,12 @@ export function useCollectionRenderWindow(
         }
       }
     }
-    const onScroll = () => {
+    const onScroll: ScrollStep = commits => {
       const next = panel.scrollTop
       const now = performance.now()
       const direction: -1 | 0 | 1 = next > lastScrollTop ? 1 : next < lastScrollTop ? -1 : 0
       lastScrollTop = next
-      if (scrubbing) {
-        compact = true
-        setScrollingFast(true)
-        clearTimeout(settle)
-        clearTimeout(fastSettle)
-        anchor = next
-        anchorTime = now
-        if (direction !== 0) lastDirection = direction
-        fastSettle = setTimeout(() => {
-          clearPendingSweep()
-          if (compact) update(true)
-          setScrollingFast(false)
-        }, 120)
-        scheduleSweepUpdate()
-        return
-      }
-      if (now > wheelUntil && Math.abs(next - anchor) > rowStride * 5) {
+      if (scrubbing || (now > wheelUntil && Math.abs(next - anchor) > rowStride * 5)) {
         compact = true
         setScrollingFast(true)
       }
@@ -212,7 +243,7 @@ export function useCollectionRenderWindow(
       }
       if (compact) {
         clearTimeout(settle)
-        settle = setTimeout(restore, 240)
+        if (!scrubbing) settle = setTimeout(restore, 240)
         clearTimeout(fastSettle)
         fastSettle = setTimeout(() => {
           clearPendingSweep()
@@ -224,14 +255,21 @@ export function useCollectionRenderWindow(
           if (direction !== 0) lastDirection = direction
           if (reversed) {
             clearPendingSweep()
-            update(true)
+            update(true, commits)
             return
           }
-          scheduleSweepUpdate()
+          scheduleSweepUpdate(commits)
           return
         }
       }
+      update(true, commits)
+    }
+    const release = () => {
+      if (scrubbing || !scrollingFast) return
+      clearTimeout(fastSettle)
+      clearPendingSweep()
       update(true)
+      setScrollingFast(false)
     }
     measure()
     const observer = new ResizeObserver(() => {
@@ -249,7 +287,9 @@ export function useCollectionRenderWindow(
     })
     observer.observe(panel)
     observer.observe(list)
-    panel.addEventListener('scroll', onScroll, { passive: true })
+    const stopScroll = observeScroll(panel, onScroll)
+    window.addEventListener('pointerup', release, true)
+    window.addEventListener('mouseup', release, true)
     panel.addEventListener('wheel', prepare, { passive: true })
     panel.addEventListener('keydown', prepare)
     panel.addEventListener('spmusic:quick-index-scrub', onQuickIndexScrub)
@@ -260,19 +300,21 @@ export function useCollectionRenderWindow(
       clearPendingSweep()
       setScrollingFast(false)
       observer.disconnect()
-      panel.removeEventListener('scroll', onScroll)
+      stopScroll()
+      window.removeEventListener('pointerup', release, true)
+      window.removeEventListener('mouseup', release, true)
       panel.removeEventListener('wheel', prepare)
       panel.removeEventListener('keydown', prepare)
       panel.removeEventListener('spmusic:quick-index-scrub', onQuickIndexScrub)
       document.fonts?.removeEventListener?.('loadingdone', measure)
     }
-  }, [enabled, loading, count, level, estimatedStride, initialColumns, sampleTiles, measureKey, panelRef, listRef, spaceRef])
+  }, [enabled, loading, count, level, estimatedStride, initialColumns, sampleTiles, measureKey, panelRef, listRef, spaceRef, naturalHeight])
 
   return {
     enabled, measured: !enabled || measured, stride, columns,
     first: enabled ? firstRow * columns : 0,
     end: enabled ? Math.min(count, Math.max(endRow * columns, songs && !hasPrevious ? 24 : 0)) : count,
-    spaceStyle: enabled ? { position: 'relative' as const, height: totalRows * stride + (songs ? 56 : 50) } : undefined,
+    spaceStyle: enabled ? { position: 'relative' as const, height: totalRows * stride + (view.tail ?? (songs ? 56 : 50)) } : undefined,
     gridStyle: enabled ? { position: 'absolute' as const, insetInline: 0, top: firstRow * stride } : undefined,
   }
 }

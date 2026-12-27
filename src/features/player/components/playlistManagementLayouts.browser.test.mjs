@@ -26,6 +26,7 @@ import {AppearanceProvider} from '/src/features/appearance/components/Appearance
 import {useAppearance} from '/src/features/appearance/hooks/useAppearance.ts';
 import {PlaylistLibraryPanel} from '/src/features/player/components/PlaylistLibraryPanel.tsx';
 import {PlaylistPanel} from '/src/features/player/components/PlaylistPanel.tsx';
+import {QueuePanel} from '/src/features/player/components/QueuePanel.tsx';
 import '/src/index.css';import '/src/features/player/styles/player.css';
 const noop=()=>{};
 const blob=URL.createObjectURL(new Blob(['<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128"><rect width="128" height="128" fill="#478"/></svg>'],{type:'image/svg+xml'}));
@@ -44,6 +45,9 @@ function Fixture(){
  return React.createElement('main',{className:'player-shell'},view==='management'?React.createElement(PlaylistLibraryPanel,{...common,playlist:{isOpen:true,library,tracks,currentTrackId:'track-75',shuffleMode:'none',onShuffleCycle:noop,onOpenAudio:noop,onOpenChange:noop,isOpenAudioDisabled:false},onOpenPlayer:()=>window.actions.push('open-player')}):React.createElement(PlaylistPanel,{...common,library,tracks,currentTrackId:'track-75',entryPosition:entry,shuffleMode:'none',onShuffleCycle:noop,onVisibleTrackIdsChange:(...args)=>window.demands.push(args),onTrackSelect:id=>window.actions.push('track:'+id),onClose:()=>window.actions.push('open-player')}));
 }
 const root=ReactDOM.createRoot(document.getElementById('root'));window.unmountFixture=()=>root.unmount();root.render(React.createElement(AppearanceProvider,null,React.createElement(Fixture)));
+window.openQueueFixture=()=>root.render(React.createElement(AppearanceProvider,null,React.createElement('main',{className:'player-shell'},
+ React.createElement(QueuePanel,{tracks:Array.from({length:1003},(_,i)=>({...tracks[0],id:'q'+i,title:'Entry '+i})),
+ currentTrackId:'q0',onTrackSelect:id=>window.actions.push('queue:'+id)}))));
 `
 const html = (await (await fetch(origin)).text()).replace(/src="\/src\/[^\"]+"/,'src="/__management_layout_fixture.js"')
 const directory = process.env.SPMUSIC_SCREENSHOT_DIR || join(tmpdir(),'spmusic-management-layouts')
@@ -85,6 +89,63 @@ async function levelIs(page,level){await page.waitForFunction(level=>document.qu
 async function check(name,run,options){if(process.env.SPMUSIC_LAYOUT_CASE&&!name.includes(process.env.SPMUSIC_LAYOUT_CASE))return;const context=await open(options);try{await run(context);assert.deepEqual(context.errors,[]);report.push(name)}catch(error){await context.page.screenshot({path:join(directory,'failure.png')});throw error}finally{await context.page.close()}}
 try{
  if(process.env.SPMUSIC_SCOPE_ONLY!=='1'){
+ for(const level of ['2','4','9']) await check('bounded playlist drag '+level,async({page})=>{
+  await page.evaluate(()=>window.replaceFixtureItems(Array.from({length:1003},(_,i)=>({
+   scope:'bulk-'+i,name:'Playlist '+String(i).padStart(4,'0'),sourceKind:'m3u8',trackCount:12,
+  }))))
+  const grid=page.locator('.playlist-management-grid')
+  if(level==='2'){
+   const sidebar=page.locator('.playlist-library-list-scroll:visible').first()
+   await sidebar.getByText('Playlist 0000',{exact:true}).waitFor()
+   await sidebar.evaluate(el=>{el.scrollTop=el.scrollHeight;el.dispatchEvent(new Event('scroll'));window.dispatchEvent(new MouseEvent('mouseup'))})
+   await sidebar.getByText('Playlist 1002',{exact:true}).waitFor()
+   assert(await sidebar.locator('button').count()<100)
+   await sidebar.evaluate(el=>{el.scrollTop=0;el.dispatchEvent(new Event('scroll'));window.dispatchEvent(new MouseEvent('mouseup'))})
+   await sidebar.getByText('Playlist 0000',{exact:true}).waitFor()
+  }
+  await grid.locator('[data-playlist-scope="bulk-0"]').waitFor()
+  const panel=page.locator('.playlist-management-content')
+  const drag=async fraction=>panel.evaluate((element,fraction)=>{
+   element.scrollTop=(element.scrollHeight-element.clientHeight)*fraction
+   element.dispatchEvent(new Event('scroll'))
+   window.dispatchEvent(new MouseEvent('mouseup'))
+   const clip=element.getBoundingClientRect()
+   const cards=[...element.querySelectorAll('[data-playlist-scope]')]
+   const visible=cards.filter(card=>{
+    const box=card.getBoundingClientRect()
+    return box.bottom>clip.top && box.top<clip.bottom
+   })
+   return {count:cards.length,first:visible[0]?.dataset.playlistScope,last:visible.at(-1)?.dataset.playlistScope,
+    top:visible[0]?.getBoundingClientRect().top,height:element.scrollHeight,fast:element.dataset.collectionFastCount}
+  },fraction)
+  const end=await drag(1)
+  assert.equal(end.last,'bulk-1002',JSON.stringify(end))
+  assert(end.count<150,JSON.stringify(end))
+  const middle=await drag(.55)
+  assert(middle.first && middle.first!==end.first,JSON.stringify(middle))
+  assert.equal(middle.fast,undefined)
+  await page.waitForTimeout(300)
+  const settled=await drag(.55)
+  assert.equal(settled.height,end.height)
+  assert.equal(settled.first,middle.first)
+  assert(Math.abs(settled.top-middle.top)<.1,'expanding the buffer must not shift a row')
+  assert.equal((await drag(0)).first,'bulk-0')
+  await grid.locator('[data-playlist-scope="bulk-0"]').click()
+  assert(await page.evaluate(()=>window.actions.includes('select:bulk-0')))
+ },{level,motion:'reduce',width:1440,height:900})
+ await check('bounded playlist drag queue',async({page})=>{
+  await page.evaluate(()=>window.openQueueFixture())
+  const queue=page.locator('.queue-list-viewport')
+  await queue.locator('[aria-posinset="1"]').waitFor()
+  const positions=await queue.evaluate(el=>[1,0,1].map(fraction=>{
+   el.scrollTop=(el.scrollHeight-el.clientHeight)*fraction
+   el.dispatchEvent(new Event('scroll'))
+   return Number(el.querySelector(fraction?'li:last-child':'li:first-child').getAttribute('aria-posinset'))
+  }))
+  assert.deepEqual(positions,[1003,1,1003])
+  await queue.locator('[aria-posinset="1003"] button').click()
+  assert(await page.evaluate(()=>window.actions.includes('queue:q1002')))
+ },{motion:'reduce'})
  await check('ten levels, physical Ctrl-wheel repetition, boundaries, FLIP/node/focus retention and separate persistence',async({page,wheel,scrollToGrid})=>{
   await levelIs(page,0)
   await page.locator('.playlist-management-card-button').first().focus()

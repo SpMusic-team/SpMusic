@@ -66,9 +66,13 @@ html:has(.desktop-lyrics), body:has(.desktop-lyrics), #root:has(.desktop-lyrics)
   content: "";
   width: 14px;
   height: 18px;
-  background: var(--primary);
+  background: currentColor;
   clip-path: polygon(0 0, 100% 50%, 0 100%);
 }
 .desktop-lyrics .previous::before { transform: rotate(180deg); }
 .desktop-lyrics:is(:hover, :has(:focus-visible)) > :is(button, .desktop-lyrics-logo) { opacity: 1; }
 .desktop-lyrics button:hover { background: #ffffff30; }
+.desktop-lyrics :is(.previous, .next):is(:hover, :focus-visible) {
+  background: white;
+  color: var(--primary);
+}

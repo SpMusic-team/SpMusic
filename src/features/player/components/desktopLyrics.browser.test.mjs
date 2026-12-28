@@ -31,9 +31,15 @@ try {
   for (const name of ['上一首', '下一首']) {
     const button = page.getByRole('button', { name })
     const box = await button.boundingBox()
-    assert.equal(await button.evaluate(node => getComputedStyle(node, '::before').backgroundColor), 'rgb(0, 153, 255)')
+    const triangleColor = () => button.evaluate(node => getComputedStyle(node, '::before').backgroundColor)
+    assert.equal(await triangleColor(), 'rgb(255, 255, 255)')
+    await button.hover()
+    assert.equal(await button.evaluate(node => getComputedStyle(node).backgroundColor), 'rgb(255, 255, 255)')
+    assert.equal(await triangleColor(), 'rgb(0, 153, 255)')
     assert.equal(box.y + box.height / 2, 78)
     await button.click()
+    await line.hover()
+    assert.equal(await triangleColor(), 'rgb(255, 255, 255)')
   }
   await line.dblclick()
   await page.getByText('译文').dblclick()

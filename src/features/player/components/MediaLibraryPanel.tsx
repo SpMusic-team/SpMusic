@@ -4,6 +4,8 @@ import { useAppearanceMotion } from '@/features/appearance/hooks/useAppearance'
 import { LibraryChromeTransitionContext, type LibraryNavigationGeometry } from '@/features/player/hooks/useLibraryChromeTransition'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import { useLibraryPreferences } from '../hooks/useLibraryPreferences'
+import { categoryOptions } from '../model/libraryPreferences'
 import { mediaLibraryCategories } from '@/features/player/model/mediaLibraryCategories'
 import { readLibraryLayoutRect } from '@/features/player/model/libraryNavigationGeometry'
 import type { PlayerPlaylistViewModel } from '@/features/player/model/playerUiViewModel'
@@ -83,6 +85,10 @@ export function MediaLibraryPanel({ playlist, onOpenPlayer }: { playlist: Player
     }
     captureOverviewGeometry(overview, chromeTransition.geometry?.current)
   }, [chromeTransition.geometry])
+  useLibraryPreferences()
+  const options = categoryOptions()
+  const categories = options ? mediaLibraryCategories.filter(item => !options.hidden.includes(item.label))
+    .sort((a,b) => options.order.indexOf(a.label)-options.order.indexOf(b.label)) : mediaLibraryCategories
   const library = playlist.library!
   return <motion.section ref={overviewRef} className="media-library-overview" aria-label="媒体库总览"
     onScroll={() => captureOverviewGeometry(overviewRef.current, chromeTransition.geometry?.current)}
@@ -102,8 +108,8 @@ export function MediaLibraryPanel({ playlist, onOpenPlayer }: { playlist: Player
         </DropdownMenuGroup></DropdownMenuContent>
       </DropdownMenu>
     </motion.header>
-    <nav className="media-library-grid" aria-label="媒体库分类">
-      {mediaLibraryCategories.map((category) => <MediaLibraryCategory key={category.id} category={category} onSelect={() => {
+    <nav className="media-library-grid" data-layout={options?.layout} aria-label="媒体库分类">
+      {categories.map((category) => <MediaLibraryCategory key={category.id} category={category} onSelect={() => {
         captureOverviewGeometry(overviewRef.current, chromeTransition.geometry?.current)
         library.onSelectCategory?.(category.id)
       }} />)}

@@ -37,3 +37,11 @@
   .media-library-category-disc { width: 72px; height: 72px; }
   .media-library-category-label { font-size: calc(28px * var(--app-font-scale)); line-height: 36px; }
 }
+
+.media-library-grid[data-layout^="网格"] { grid-template-columns: repeat(auto-fill,minmax(min(100%, 230px),1fr)); row-gap: 24px; }
+.media-library-grid[data-layout="网格 - 小"] { grid-template-columns: repeat(auto-fill,minmax(min(100%, 172px),1fr)); }
+.media-library-grid[data-layout^="网格"] .media-library-category { flex-direction: column; gap: 12px; }
+.media-library-grid[data-layout^="网格"] .media-library-category-label { font-size: 24px; text-align: center; }
+.media-library-grid[data-layout="列表 - 极小"] { row-gap: 8px; }
+.media-library-grid[data-layout="列表 - 极小"] .media-library-category-disc { width: 60px; height: 60px; }
+.media-library-grid[data-layout="列表 - 极小"] .media-library-category-label { font-size: 22px; }

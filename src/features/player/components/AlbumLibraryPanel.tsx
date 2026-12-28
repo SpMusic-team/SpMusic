@@ -48,6 +48,7 @@ import yearIcon from '@/assets/year-library/1fed4.svg'
 import yearMusicNote from '@/assets/year-library/36e6f.svg'
 import { FOLDER_CARD_LAYOUTS } from '../model/folderCardLayouts'
 import { PLAYLIST_SONG_LAYOUTS } from '../model/playlistSongLayouts'
+import { useLibraryPreferences } from '../hooks/useLibraryPreferences'
 import { mediaLibraryCategories, type MediaLibraryCategoryId } from '../model/mediaLibraryCategories'
 import type { AllSongsItem, PlayerPlaylistViewModel, PlayerTimelineViewModel } from '../model/playerUiViewModel'
 import type { PlaylistControllerMode } from '../model/playlistControllerMode'
@@ -331,7 +332,19 @@ function AlbumScene({ albums: rootEntries, categoryId = 'album', playlist, allSo
   const songs = album?.songs ?? EMPTY
   const visibleSongs = useMemo(() => { const matches = songs.filter(item => `${item.track.title} ${item.track.artist} ${item.track.album}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())); return genreMode ? sortGenreSongs(matches, genreSort) : yearMode ? sortYearSongs(matches, { field: 'title', direction: 'asc' }) : matches }, [songs, query, yearMode, genreMode, genreSort])
   const songIndexNames = useMemo(() => visibleSongs.map(item => item.track.title), [visibleSongs])
+  const prefs = useLibraryPreferences()
   const candidates = useMemo(() => uniqueArtistSongs(detail ? (selectionEnabled && selectMode ? songs : visibleSongs).filter(item => !selectMode || selected.has(item.key)) : (selectionEnabled && selectMode ? orderedAlbums : visibleAlbums).filter(item => !selectMode || selected.has(item.key)).flatMap(item => item.songs)).filter(item => item.available), [selectionEnabled, detail, songs, orderedAlbums, visibleSongs, visibleAlbums, selectMode, selected])
+  function shuffleCategory() {
+    const mode = prefs['随机播放/分类项目随机播放']
+    if (!detail && mode === '随机分类') {
+      const groups = visibleAlbums.filter(item => !selectMode || selected.has(item.key))
+      const group = groups[Math.floor(Math.random()*groups.length)]
+      const entries = group?.songs.filter(song=>song.available).map(({scope,trackId})=>({scope,trackId}))
+      if (entries?.length) library.onPlaySong?.(entries[0].scope,entries[0].trackId,entries)
+      return
+    }
+    void library.onShufflePlay?.(candidates.map(({scope,trackId})=>({scope,trackId})))
+  }
   const showSearch = searchOpen || searchRequestId > dismissedRequest
   const globalSearch = useLibrarySearch()
   const toggleSearch = useCallback(() => { if (globalSearch) { globalSearch(); return }; if (showSearch) setQuery(''); setSearchOpen(!showSearch); setDismissedRequest(searchRequestId) }, [showSearch, searchRequestId, globalSearch])
@@ -589,7 +602,7 @@ function AlbumScene({ albums: rootEntries, categoryId = 'album', playlist, allSo
     style={compact ? { y: controllerMotion.offsetY } : undefined}>
     <PlaylistActionButtons compact={compact} onBack={compact ? goBack : undefined}
       shuffle={{ ...getShuffleModePresentation('shuffle-all', icons), label: `随机播放${categoryLabel}歌曲` }}
-      onShuffle={() => { void library.onShufflePlay?.(candidates.map(({ scope, trackId }) => ({ scope, trackId }))) }}
+      onShuffle={shuffleCategory}
       shuffleDisabled={playlist.isOpenAudioDisabled || loading || !candidates.length || !library.onShufflePlay}
       onPlay={() => play()} playDisabled={playlist.isOpenAudioDisabled || loading || !candidates.length || !library.onPlaySong}
       playbackLocked={playlist.isOpenAudioDisabled} searchOpen={showSearch} onSearch={toggleSearch}
@@ -613,7 +626,7 @@ function AlbumScene({ albums: rootEntries, categoryId = 'album', playlist, allSo
           : <p className="playlist-hero-meta">{albumDetail ? <span className="album-detail-meta-icon" style={{ maskImage: `url("${artistSongsMusicNote}")` }} aria-hidden="true" /> : <icons.music aria-hidden="true" />}{songs.length}{clock(songs) ? ` | ${clock(songs)}` : ''}{albumDetail && album?.year != null ? ` | ${album.year}` : ''}</p>} actions={renderActions()} /> : null}
       <div ref={gridRef} data-layout-level={layout.level} data-layout-flow={layout.flow} data-layout-artwork={layout.showArtwork} style={layout.style}>
         {!hasHero ? <CollectionManagementHeader category={category} chrome={managementChrome} sharedProjection={sharedProjection} onOverview={goBack} returnTransition={returnTransition} more={renderMore(true)} hideActions={selectionEnabled && selectMode}
-          actions={{ shuffleLabel: `随机播放${categoryLabel}歌曲`, onShuffle: () => { void library.onShufflePlay?.(candidates.map(({ scope, trackId }) => ({ scope, trackId }))) },
+          actions={{ shuffleLabel: `随机播放${categoryLabel}歌曲`, onShuffle: shuffleCategory,
             shuffleDisabled: playlist.isOpenAudioDisabled || loading || !candidates.length || !library.onShufflePlay,
             playLabel: `播放${categoryLabel}歌曲`, onPlay: () => play(), playDisabled: playlist.isOpenAudioDisabled || loading || !candidates.length || !library.onPlaySong,
             playbackLocked: playlist.isOpenAudioDisabled, searchLabel: `搜索${categoryLabel}和歌曲`, searchOpen: showSearch, onSearch: toggleSearch,

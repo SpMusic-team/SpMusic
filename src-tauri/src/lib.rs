@@ -7,6 +7,7 @@ mod library_cover_warmup;
 mod library_deletion;
 mod library_folder_directories;
 mod library_folders;
+mod library_settings;
 mod library_playlist_addition;
 mod library_playlist_resolution;
 mod library_playlists;
@@ -23,7 +24,7 @@ use std::sync::Once;
 
 use app_paths::AppPaths;
 use audio::{
-    audio_error, current_output_info, import_m3u8_playlist, load_library_folder, AudioErrorCode,
+    audio_error, current_output_info, import_configured_playlist, load_library_folder, AudioErrorCode,
 };
 use audio::{
     begin_playlist_cover_window, load_cover_pixels, load_folder_thumbnail,
@@ -128,12 +129,20 @@ async fn pick_audio_file(
         })
 }
 
+#[derive(serde::Serialize)]
+struct ImportedPlaylist {
+    #[serde(flatten)]
+    playlist: AudioFolderPlaylist,
+    ratings: std::collections::BTreeMap<String, u8>,
+}
+
 #[tauri::command]
 fn audio_import_playlist(
+    encoding: Option<String>,
     registry: State<'_, LibraryPlaylistRegistry>,
     streams: State<'_, library_streams::LibraryStreamRegistry>,
     audio: State<'_, AudioController>,
-) -> Result<Option<AudioFolderPlaylist>, AudioCommandError> {
+) -> Result<Option<ImportedPlaylist>, AudioCommandError> {
     let Some(path) = rfd::FileDialog::new()
         .set_title("导入 M3U 播放列表")
         .add_filter("M3U 播放列表", &["m3u", "m3u8"])
@@ -141,7 +150,8 @@ fn audio_import_playlist(
     else {
         return Ok(None);
     };
-    let mut playlist = import_m3u8_playlist(&path)?;
+    let mut ratings = std::collections::BTreeMap::new();
+    let mut playlist = import_configured_playlist(&path, encoding.as_deref(), &mut ratings)?;
     let library_added_at_ms = registry
         .upsert(&playlist)
         .map_err(|error| AudioCommandError {
@@ -154,7 +164,7 @@ fn audio_import_playlist(
     streams
         .import(&playlist)
         .map_err(|e| audio_error(AudioErrorCode::InternalError, e.message, true))?;
-    Ok(Some(playlist))
+    Ok(Some(ImportedPlaylist { playlist, ratings }))
 }
 
 #[tauri::command]
@@ -441,8 +451,17 @@ fn library_clear_folders(state: State<'_, LibraryFolderRegistry>) -> Result<(), 
 }
 
 #[tauri::command]
-async fn library_scan_folder(path: String) -> Result<AudioFolderPlaylist, AudioCommandError> {
-    scan_library_folder_in_worker(move || load_library_folder(std::path::Path::new(&path))).await
+async fn library_scan_folder(
+    path: String,
+    filters: Option<library_settings::Filters>,
+) -> Result<AudioFolderPlaylist, AudioCommandError> {
+    scan_library_folder_in_worker(move || {
+        let mut playlist = load_library_folder(std::path::Path::new(&path))?;
+        if let Some(options) = filters {
+            library_settings::filter(&mut playlist, options);
+        }
+        Ok(playlist)
+    }).await
 }
 
 async fn scan_library_folder_in_worker<F>(work: F) -> Result<AudioFolderPlaylist, AudioCommandError>
@@ -490,6 +509,7 @@ mod library_scan_tests {
 
         let playlist = tauri::async_runtime::block_on(library_scan_folder(
             root.to_string_lossy().into_owned(),
+            None,
         ))
         .unwrap();
         assert_eq!(playlist.tracks.len(), 1);
@@ -498,6 +518,7 @@ mod library_scan_tests {
         fs::remove_dir_all(&root).unwrap();
         let error = tauri::async_runtime::block_on(library_scan_folder(
             root.to_string_lossy().into_owned(),
+            None,
         ))
         .unwrap_err();
         assert_eq!(error.code, AudioErrorCode::FileNotFound);
@@ -1049,6 +1070,8 @@ pub fn run() {
             library_add_folder,
             library_clear_folders,
             library_scan_folder,
+            library_settings::library_export_playlists,
+            library_settings::library_folder_versions,
             library_warm_cover_thumbnails,
             library_cancel_cover_warmup,
             audio_probe_playlist_durations,

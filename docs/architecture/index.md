@@ -13,6 +13,10 @@ source_documents:
 
 # 架构文档索引
 
+## 媒体库设置
+
+桌面 WebView 按页保存媒体库偏好（spmusic.library.preferences.v1），插入位置沿用选择菜单存储。长音轨按规范化本地路径记录进度（spmusic.library.positions.v1），显式书签优先。统计沿用最近播放和播放最多两个存储。目录扫描只更新已选来源，完整扫描额外解析已登记播放列表。扫描时长未知时保留条目。library_export_playlists 通过原生目录选择器导出前端提交的自建列表及可选文件列表快照，文件名限于目标目录且不覆盖已有文件。取消不写入。目录快照缓存于 IndexedDB 的 spmusic.library.scans.v1，禁用启动扫描时优先读取。library_folder_versions 在工作线程中只遍历注册目录并返回文件树版本，用于合并目录变化及离线后重新接入。导出评分行使用 #EXT-X-SPMUSIC-RATING，选中导入评分时按曲目 ID 合并。library_delete_tracks 可选 keepPlaylistEntries 默认关闭，仅影响删除文件后是否保留不可用的播放列表关系。
+
 这里记录模块边界、数据契约和跨层约定；新增能力及不兼容契约变化先在这里记录。
 
 ## 桌面歌词

@@ -18,6 +18,8 @@ import { usePlaylistControllerMotion } from '../hooks/usePlaylistControllerMotio
 import { PLAYLIST_SONG_LAYOUTS, type PlaylistSongLayoutDescriptor } from '../model/playlistSongLayouts'
 import { FOLDER_CARD_LAYOUTS } from '../model/folderCardLayouts'
 import { searchLibrary, SEARCH_CATEGORIES, uniqueSearchSongs, type SearchCategory, type SearchCollection, type SearchSection } from '../model/librarySearch'
+import { useLibraryPreferences } from '../hooks/useLibraryPreferences'
+import { categoryOptions } from '../model/libraryPreferences'
 import { persistSearchCategories, readSearchCategories } from '../model/searchFilterStorage'
 import { persistSearchHistory, readSearchHistory, recordSearchHistoryEntry, removeSearchHistoryEntry } from '../model/searchHistoryStorage'
 import { persistSearchQuery, readSearchQuery } from '../model/searchQueryStorage'
@@ -260,6 +262,12 @@ export function SearchPanel({ viewModel, store, controllerMode = 'movable' }: { 
     persistSearchQuery(next)
   }, [])
   const [history, setHistory] = useState<readonly string[]>(() => readSearchHistory())
+  const settings = useLibraryPreferences()
+  const filters = useMemo(() => {
+    const options = settings['搜索/搜索分类'] && categoryOptions(true)
+    return options ? SEARCH_CATEGORIES.filter(([,name]) => !options.hidden.includes(name))
+      .sort((a,b) => options.order.indexOf(a[1])-options.order.indexOf(b[1])) : SEARCH_CATEGORIES
+  }, [settings])
   const [categories, setCategories] = useState<readonly SearchCategory[]>(() => readSearchCategories(ALL_CATEGORIES))
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set())
   const [selectMode, setSelectMode] = useState(false)
@@ -351,12 +359,19 @@ export function SearchPanel({ viewModel, store, controllerMode = 'movable' }: { 
     wasOpenRef.current = search.isOpen
     if (wasOpen && !search.isOpen && queryRef.current.trim()) commitHistory(queryRef.current)
   }, [search.isOpen, commitHistory])
-  const sections = useMemo(() => hasQuery ? searchLibrary(library, query, categories) : [], [hasQuery, library, query, categories])
+  const sections = useMemo(() => hasQuery ? searchLibrary(library, query, categories, !!settings['搜索/搜索音轨标题'])
+    .filter(section => filters.some(([id]) => id === section.category))
+    .sort((a,b) => filters.findIndex(([id]) => id===a.category)-filters.findIndex(([id]) => id===b.category))
+    : [], [hasQuery, library, query, categories, filters, settings])
   const displaySections = useMemo(() => {
     const item = expanded ? sections.find(section => section.category === expanded.category)?.collections.find(item => item.key === expanded.item.key) : undefined
     return expanded && item ? [{ category: expanded.category, label: item.name, collections: [], songs: item.songs }] : sections
   }, [expanded, sections])
-  const queueSongs = useMemo(() => uniqueSearchSongs(displaySections.flatMap(section => [...section.songs, ...section.collections.flatMap(item => item.songs)])), [displaySections])
+  const queueSongs = useMemo(() => {
+    const hits = displaySections.flatMap(section => section.songs)
+    return uniqueSearchSongs(hits.length && settings['搜索/仅播放曲目'] !== false ? hits
+      : displaySections.flatMap(section => [...section.songs, ...section.collections.flatMap(item => item.songs)]))
+  }, [displaySections, settings])
   const visibleKeys = useMemo(
     () => displaySections.flatMap(section => [...section.songs.map(song => `songs:${song.key}`), ...section.collections.map(item => `${section.category}:${item.key}`)]),
     [displaySections],
@@ -764,7 +779,7 @@ export function SearchPanel({ viewModel, store, controllerMode = 'movable' }: { 
       {query ? <Button variant="ghost" size="icon" aria-label="清空搜索" onClick={() => { commitHistory(query); updateQuery(''); setExpanded(null); setSelected(new Set()); setSelectMode(false); inputRef.current?.focus() }}><icons.close /></Button> : null}
       </div>
       <div className="search-page-filters" role="group" aria-label="搜索分类"><Button variant="outline" aria-label="全选搜索分类" aria-pressed={categories.length === ALL_CATEGORIES.length} onClick={() => { updateCategories(categories.length === ALL_CATEGORIES.length ? [] : ALL_CATEGORIES); setExpanded(null); setSelected(new Set()) }}>全选</Button>
-        {SEARCH_CATEGORIES.map(([id, label]) => <Button key={id} variant="outline" aria-label={`筛选${label}`} aria-pressed={categories.includes(id)} onClick={() => { updateCategories(categories.includes(id) ? categories.filter(value => value !== id) : [...categories, id]); setExpanded(null); setSelected(new Set()) }}>{label}</Button>)}
+        {filters.map(([id, label]) => <Button key={id} variant="outline" aria-label={`筛选${label}`} aria-pressed={categories.includes(id)} onClick={() => { updateCategories(categories.includes(id) ? categories.filter(value => value !== id) : [...categories, id]); setExpanded(null); setSelected(new Set()) }}>{label}</Button>)}
       </div>
       <div ref={toolbarRef} className="search-page-actions"><div className="playlist-management-actions">
         {expanded ? <Button variant="outline" onClick={() => { setExpanded(null); setSelected(new Set()) }}>返回搜索结果</Button> : null}

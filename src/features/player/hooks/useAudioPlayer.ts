@@ -1,5 +1,7 @@
 import { appendLibraryQueue, markLibraryQueuePlayed, readLibraryQueue, writeLibraryQueue } from '../model/libraryQueue'
 import { readTrackRatings, writeTrackRatings, updateTrackRating } from '../model/trackRatingStorage'
+import { scanSnapshot } from '../services/libraryScans'
+import { libraryPreferences, resumeTime, rememberTime } from '../model/libraryPreferences'
 import { readMostPlayed, writeMostPlayed, recordMostPlayed } from '../model/mostPlayed'
 import { RecentlyPlayedTracker, readRecentlyPlayed, writeRecentlyPlayed } from '../model/recentlyPlayed'
 import { readLibraryAddedTimes, writeLibraryAddedTimes } from '../model/allSongsListOptions'
@@ -406,6 +408,18 @@ function playlistHeroReadBytes(edge: PlaylistArtworkEdge): number {
   )
 }
 
+async function scanSelectedFolder(path:string, startup=false) {
+  const prefs = libraryPreferences()
+  const minimumSeconds = Number(String(prefs['媒体库/忽略短音频'] ?? '6').match(/\d+/)?.[0] ?? 0)
+  if (startup && prefs['扫描器/启动时扫描'] === false) {
+    const cached = await scanSnapshot(path)
+    if (cached?.sourceKind === 'folder' && Array.isArray(cached.tracks)) return cached
+  }
+  const playlist = await scanLibraryFolder(path, { minimumSeconds, ignoreVideo:prefs['媒体库/忽略视频曲目'] !== false })
+  if (typeof indexedDB !== 'undefined') void scanSnapshot(path,playlist)
+  return playlist
+}
+
 function createPlaylistCoverClientId(): string {
   if (typeof globalThis.crypto?.randomUUID === 'function') return globalThis.crypto.randomUUID()
   return `playlist-${Date.now()}-${Math.random().toString(36).slice(2)}`
@@ -702,6 +716,12 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
   const recentTrackerRef = useRef(new RecentlyPlayedTracker())
   const [libraryQueue, setLibraryQueue] = useState(readLibraryQueue)
   const libraryQueueRef = useRef(libraryQueue)
+  const nextEntry = useRef<string | null>(null)
+  const afterCategory = useRef(false)
+  const queueReturn = useRef<{
+    playlist:AudioFolderPlaylist, index:number, context:PlaybackCategoryContext|null,
+    shuffle:ShuffleMode, repeat:RepeatMode
+  } | null>(null)
   const libraryQueueClearEpochRef = useRef(0)
   const queueConfirmedPlaybackRef = useRef<Pick<AudioPlaybackState, 'phase' | 'currentTrackId' | 'generation'> | null>(null)
   const [currentQueueEntryId, setCurrentQueueEntryId] = useState<string | null>(null)
@@ -1956,7 +1976,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
           while (!disposed && libraryEpochRef.current === epoch && cursor < paths.length) {
             const path = paths[cursor++]
             try {
-              const playlist = await scanLibraryFolder(path)
+              const playlist = await scanSelectedFolder(path,true)
               if (disposed || libraryEpochRef.current !== epoch) return
               if (playlist.sourceKind !== 'folder') throw new Error('返回的歌曲来源不是文件夹')
               rememberLibraryPlaylist(playlist, epoch)
@@ -2326,7 +2346,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
     return () => { disposed = true }
   }, [ensurePlaylistSummaries, enqueueCoverWarmup])
 
-  const rescanSelectedLibraryFolders = useCallback(async () => {
+  const rescanSelectedLibraryFolders = useCallback(async (background = false) => {
     if (playlistSummaryDisposedRef.current || libraryImportPendingRef.current
       || libraryRestorePendingRef.current || libraryStatusRef.current === 'clearing') return
     const paths = folderSettingsRef.current?.roots.filter(isRootSelectionActive).map(root => root.path) ?? []
@@ -2344,7 +2364,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
         while (isCurrent() && cursor < paths.length) {
           const path = paths[cursor++]
           try {
-            const source = await scanLibraryFolder(path)
+            const source = await scanSelectedFolder(path)
             if (!isCurrent()) return
             if (source.sourceKind !== 'folder') throw new Error('返回的歌曲来源不是文件夹')
             rememberLibraryPlaylist(source, epoch)
@@ -2364,6 +2384,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
         }
       }
       await Promise.all([scanNext(), scanNext()])
+      if (!background && isCurrent() && !failures) toast.success('已扫描 ' + paths.length + ' 个音乐文件夹')
       if (isCurrent() && failures) toast.error(`重新扫描完成，${failures} 个文件夹扫描失败`)
     } finally {
       if (libraryImportRunRef.current === runId) libraryImportPendingRef.current = false
@@ -2427,7 +2448,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
         while (current() && cursor < paths.length) {
           const path = paths[cursor++]
           try {
-            const source = await scanLibraryFolder(path)
+            const source = await scanSelectedFolder(path)
             if (!current()) return
             if (source.sourceKind !== 'folder') throw new Error('返回的歌曲来源不是文件夹')
             rememberLibraryPlaylist(source, epoch)
@@ -2483,9 +2504,22 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
     const epoch = libraryEpochRef.current
     try {
       const mutationGeneration = descriptorMutationGenerationRef.current
-      const playlist = await importAudioPlaylist()
+      const prefs = libraryPreferences()
+      const playlist = await importAudioPlaylist(prefs['扫描器/.m3u 总是使用 UTF-8'] === false ? String(prefs['扫描器/标签编码'] ?? 'UTF-8') : undefined)
       if (playlist === null || playlistSummaryDisposedRef.current || libraryEpochRef.current !== epoch || mutationGeneration !== descriptorMutationGenerationRef.current) return
       if (playlist.sourceKind !== 'm3u8') throw new Error('返回的来源不是 M3U8 播放列表')
+      if (prefs['播放列表/导入评分'] && playlist.ratings) {
+        const ratings = {...ratingsRef.current}
+        for (const track of playlist.tracks) {
+          const rating = playlist.ratings[track.id]
+          if (Number.isInteger(rating) && rating >= 1 && rating <= 5) ratings[track.id] = rating as TrackRating
+        }
+        try {
+          writeTrackRatings(ratings)
+          ratingsRef.current = ratings
+          setRatingsByTrackId(ratings)
+        } catch { toast.error('播放列表已导入，评分保存失败') }
+      }
       const scope = playlistScope(playlist)
       registeredM3uScopesRef.current.add(scope)
       sessionPlaylistDescriptorsRef.current.set(scope, playlist)
@@ -5455,7 +5489,12 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
       && nextAudioState.phase !== transportIntent
     if (!settleTransportIntent && isConflictingTransportState && !matchingPlaybackTransition) return
 
-    if (recentTrackerRef.current.sample(nextAudioState, performance.now(), acceptSeekPosition || timelineInteractionRef.current === 'seeking' || Boolean(seekTargetGuardRef.current && seekTargetGuardRef.current.trackId === nextAudioState.currentTrackId && performance.now() < seekTargetGuardRef.current.expiresAt), audioTrackRef.current?.id === nextAudioState.currentTrackId, Boolean(audioTrackRef.current && isStreamSource(audioTrackRef.current)))) {
+    const playingTrack = audioTrackRef.current
+    if (playingTrack && playingTrack.id === nextAudioState.currentTrackId && !isStreamSource(playingTrack)
+      && nextAudioState.durationMs && !nextAudioState.transportTransition && ['playing','paused','ended'].includes(nextAudioState.phase)) {
+      rememberTime(normalizeAudioSourcePath(playingTrack.sourcePath), nextAudioState.durationMs, nextAudioState.positionMs, nextAudioState.phase === 'ended')
+    }
+    if (recentTrackerRef.current.sample(nextAudioState, performance.now(), acceptSeekPosition || timelineInteractionRef.current === 'seeking' || Boolean(seekTargetGuardRef.current && seekTargetGuardRef.current.trackId === nextAudioState.currentTrackId && performance.now() < seekTargetGuardRef.current.expiresAt), audioTrackRef.current?.id === nextAudioState.currentTrackId, Boolean(audioTrackRef.current && isStreamSource(audioTrackRef.current)), Number(libraryPreferences()['媒体库/计入播放次数'] ?? 50))) {
       const track = audioTrackRef.current
       if (track && track.id === nextAudioState.currentTrackId) {
         const sourcePath = normalizeAudioSourcePath(track.sourcePath)
@@ -5684,6 +5723,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
     allSongsSort?: AllSongsPlaybackSort,
   ) => {
     if (isStreamSource(folderTrack)) initialPositionMs = 0
+    else initialPositionMs ??= resumeTime(normalizeAudioSourcePath(folderTrack.sourcePath))
     if (
       transportOperationInProgress()
       || timelineInteractionRef.current === 'seeking'
@@ -6270,6 +6310,24 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
       ?? latestAudioStateRef.current?.currentTrackId
       ?? audioTrackRef.current?.id
     const currentIndex = activeTrackId ? playbackTrackIndex(activeTrackId) ?? 0 : 0
+    if (direction === 1 && currentIndex === playlist.tracks.length - 1 && playbackQueueOrigin(playlist)?.kind === 'queue'
+      && queueReturn.current && libraryPreferences()['队列/队列结束时'] !== '停留在队列/重复队列') {
+      const previous = queueReturn.current
+      const index = (previous.index + 1) % previous.playlist.tracks.length
+      if (await loadPlaylistTrackOrSkip(previous.playlist,index,automatic || latestAudioStateRef.current?.phase === 'playing',1,true,true,false,'next')) {
+        activatePlaylistScope(previous.playlist)
+        categoryPlaybackContextRef.current = previous.context
+        setShuffleMode(previous.shuffle)
+        setRepeatMode(previous.repeat)
+        queueReturn.current = null
+      }
+      return
+    }
+    if (direction === 1 && nextEntry.current && (!afterCategory.current || currentIndex === playlist.tracks.length - 1)) {
+      const id = nextEntry.current
+      if (await playLibraryQueue(id)) return
+      if (nextEntry.current === id) nextEntry.current = null
+    }
     if (automatic && repeatMode === 'repeat-one') {
       await loadPlaylistTrackOrSkip(playlist, currentIndex, true, direction, true, true, false, 'automatic')
       return
@@ -6475,7 +6533,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
       false,
       visualSource,
     )
-  }, [canUseGlobalFlatShuffle, createReshuffledSession, getPageShuffleSession, loadPlaylistTrackOrSkip, playbackTrackIndex, queueTracks, repeatMode, resolveAdjacentCategoryTarget, resolveGlobalFlatShuffleTarget, shuffleMode])
+  }, [activatePlaylistScope, canUseGlobalFlatShuffle, createReshuffledSession, getPageShuffleSession, loadPlaylistTrackOrSkip, playbackTrackIndex, queueTracks, repeatMode, resolveAdjacentCategoryTarget, resolveGlobalFlatShuffleTarget, shuffleMode])
 
   function applyOptimisticTransportPhase(phase: TransportIntentPhase) {
     transportIntentRef.current = phase
@@ -6717,7 +6775,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
             ? sessionPlaylistDescriptorsRef.current.get(`${saved.playlist.sourceKind}\u0000${normalizeAudioSourcePath(saved.playlist.sourcePath)}`) ?? null
             : folderMode === 'file'
               ? await listAudioFolderTracks(saved.sourcePath)
-              : await scanLibraryFolder(saved.playlist.sourcePath)
+              : await scanSelectedFolder(saved.playlist.sourcePath)
         if (cancelled() || selectionRequestIdRef.current !== 0) return
         if (playlist?.sourceKind === 'folder' && folderMode !== 'file') {
           libraryPlaylistObjectsRef.current.add(playlist)
@@ -7319,6 +7377,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
     )
     if (!loaded || selectionRequestIdRef.current !== expectedRequestId
       || latestAudioStateRef.current?.currentTrackId !== trackId) return false
+    const priorShuffle = pageShuffleSessionRef.current
     const hasCategoryContext = Boolean(options?.categoryContext && options.categoryContext.categories.length >= 2)
     const preserveContext = hasCategoryContext || Boolean(options?.preserveCategorySession)
     activatePlaylistScope(playlist, summaries, preserveContext)
@@ -7346,6 +7405,15 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
       setRepeatMode(options.repeatMode)
       pageShuffleSessionRef.current = { scope: playlistScope(playlist), mode: options.shuffleMode, order: options.shuffleOrder }
       if (hasSongSortOptions(selection.kind) && selection.allSongsSort !== 'random') setLibraryShuffleOrder({ kind: selection.kind, order: options.shuffleOrder })
+    } else if (!options?.preserveCategorySession && libraryPreferences()['随机播放/不随机播放']) {
+      setShuffleMode('none')
+      pageShuffleSessionRef.current = null
+    } else if (!options?.sessionOrder && priorShuffle && tracks.length >= 100
+      && libraryPreferences()['随机播放/大型列表无需重新随机化'] !== false
+      && priorShuffle.order.length === tracks.length) {
+      const ids = new Set(tracks.map(track=>track.id))
+      if (priorShuffle.order.every(id=>ids.has(id))) pageShuffleSessionRef.current = {...priorShuffle,scope:playlistScope(playlist)}
+      prefetchAdjacentPlaylistTracks(trackId)
     } else if (options?.sessionOrder?.length && options?.sessionMode) {
       pageShuffleSessionRef.current = { scope: playlistScope(playlist), mode: options.sessionMode, order: options.sessionOrder }
       prefetchAdjacentPlaylistTracks(trackId)
@@ -7485,6 +7553,19 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
     if (!candidates.length) return false
     const order = hasSongSortOptions(selection.kind) && selection.allSongsSort === 'random'
       ? candidates.map(track => track.id) : createPageShuffleOrder(candidates, audioTrackRef.current?.sourcePath)
+    const sample = Number(libraryPreferences()['随机播放/随机播放取样'] ?? 3)
+    if (sample < 6 && !(hasSongSortOptions(selection.kind) && selection.allSongsSort === 'random')) {
+      const counts = new Map(mostPlayedRef.current.map(entry=>[entry.sourcePath,entry.playCount]))
+      const byId = new Map(candidates.map(track=>[track.id,counts.get(normalizeAudioSourcePath(track.sourcePath)) ?? 0]))
+      // Preserve a random order within each sample, promoting its least played song.
+      for (let i=0;i<order.length;i++) {
+        let best=i
+        for (let j=i+1;j<Math.min(order.length,i+7-sample);j++) {
+          if ((byId.get(order[j]) ?? 0) < (byId.get(order[best]) ?? 0)) best=j
+        }
+        ;[order[i],order[best]]=[order[best],order[i]]
+      }
+    }
     return selectPlaybackQueueTrack(selection, order[0], {
       shuffleMode: 'shuffle-all', repeatMode: 'all-categories-until-stop', shuffleOrder: order,
     })
@@ -7559,18 +7640,32 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
     if (!added.length) return
     activatePlaylistScope({ ...active, tracks: [...active.tracks, ...added.map(e => ({ ...e.descriptor }))], libraryQueueEntryIds: [...(active.libraryQueueEntryIds ?? []), ...added.map(e => e.entryId)] } as PlaybackQueuePlaylist)
   }
-  function addToLibraryQueue(snapshot: PlaylistAddSnapshot) {
+  function addToLibraryQueue(snapshot: PlaylistAddSnapshot, placement: 'end' | 'random' = 'end') {
     if (libraryRestorePending || playlistRestorePending || deletePendingRef.current) return false
     const live = [...sessionPlaylistDescriptorsRef.current.values()].filter(source => !playbackQueueOrigin(source)).flatMap(selectableSourceTracks)
     const candidates = snapshot.scope ? selectableSourceTracks(findPlaylistForScope(snapshot.scope)) : [...selectedLibraryTracks(), ...live]
     const byKey = new Map(candidates.map(track => [snapshot.scope ? track.id : normalizeAudioSourcePath(track.sourcePath), track]))
     const tracks = [...new Set(snapshot.songKeys)].flatMap(key => { const track = byKey.get(key); return track ? [track] : [] })
     if (!tracks.length || tracks.length !== new Set(snapshot.songKeys).size) { toast.error('所选歌曲已变化，请重新选择'); return false }
-    const next = appendLibraryQueue(libraryQueueRef.current, tracks)
-    const added = next.length - libraryQueueRef.current.length
+    const prefs = libraryPreferences()
+    const existing = libraryQueueRef.current
+    const clear = prefs['队列/添加时总是清空'] || (!prefs['队列/添加时从不清空'] && existing.every(item => item.playedAt !== null) && !currentQueueEntryId)
+    const next = appendLibraryQueue(clear ? [] : existing, tracks)
+    const added = next.length - (clear ? 0 : existing.length)
+    if (placement === 'random' && !currentQueueEntryId && added) {
+      const pending = next.splice(next.length - added)
+      const first = Math.max(0,next.findIndex(item=>item.playedAt === null))
+      for (const item of pending) next.splice(first + Math.floor(Math.random() * (next.length - first + 1)), 0, item)
+    }
     if (!added) return false
     try { writeLibraryQueue(next) } catch { toast.error('队列保存失败，请重试'); return false }
     libraryQueueRef.current = next; setLibraryQueue(next); appendToActiveLibraryQueue(next)
+    const first = next.find(item=>item.playedAt===null)?.entryId
+    if (prefs['队列/开始播放队列'] === '立即') void playLibraryQueue(first)
+    else if (!currentQueueEntryId && first) {
+      nextEntry.current = first
+      afterCategory.current = String(prefs['队列/开始播放队列']).startsWith('当前分类')
+    }
     toast.success('已添加 ' + added + ' 首歌曲到队列')
     return true
   }
@@ -7602,7 +7697,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
     if (transportOperationInProgress() || timelineInteractionRef.current === 'seeking') return false
     const entries = [...libraryQueueRef.current]
     if (!entries.length) return false
-    if (shuffle) for (let i = entries.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [entries[i], entries[j]] = [entries[j], entries[i]] }
+    if (shuffle && !libraryPreferences()['队列/忽略随机播放']) for (let i = entries.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [entries[i], entries[j]] = [entries[j], entries[i]] }
     const index = entryId ? entries.findIndex(e => e.entryId === entryId) : Math.max(0, entries.findIndex(e => e.playedAt === null))
     if (index < 0) return false
     const liveSources = [...sessionPlaylistDescriptorsRef.current.values()].filter(source => !playbackQueueOrigin(source))
@@ -7613,10 +7708,17 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
     const request = selectionRequestIdRef.current + 1
     const clearEpoch = libraryQueueClearEpochRef.current
     const oldCursor = libraryQueueCursorRef.current
+    const previous = folderPlaylistRef.current
+    const previousIndex = playbackTrackIndex(audioTrackRef.current?.id ?? '') ?? previous?.selectedIndex ?? 0
+    const context = categoryPlaybackContextRef.current
     const loaded = await loadPlaylistTrackOrSkip(playlist, index, true, 1, false, false, false, 'queue')
     if (!loaded || request !== selectionRequestIdRef.current) { if (request === selectionRequestIdRef.current && clearEpoch === libraryQueueClearEpochRef.current) libraryQueueCursorRef.current = oldCursor; return false }
+    if (previous?.tracks.length && playbackQueueOrigin(previous)?.kind !== 'queue')
+      queueReturn.current = {playlist:previous,index:previousIndex,context,shuffle:shuffleMode,repeat:repeatMode}
+    nextEntry.current = null
     activatePlaylistScope(playlist)
-    setShuffleMode('none'); setRepeatMode('sequential')
+    setShuffleMode('none')
+    setRepeatMode(libraryPreferences()['队列/队列结束时'] === '停留在队列/重复队列' ? 'list-loop' : 'sequential')
     return true
   }
 
@@ -8019,9 +8121,10 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
     try {
       const localOnly = mode === 'list' && source && (source.sourceKind === 'custom'
         || !registeredM3uScopesRef.current.has(playlistScope(source)))
+      const keepEntries = mode === 'files' && libraryPreferences()['播放列表/删除曲目时删除播放列表条目'] === false
       const result = localOnly ? {
         removedPaths: [...new Set(pathsByKey.values())], failures: [], playlists: [], state: null, storageError: null,
-      } : await deleteLibraryTracks({ mode, sourcePath: mode === 'list' ? source?.sourcePath : undefined,
+      } : await deleteLibraryTracks({ mode, ...(keepEntries ? {keepPlaylistEntries:true} : {}), sourcePath: mode === 'list' ? source?.sourcePath : undefined,
         trackPaths: [...new Set(pathsByKey.values())] })
       const removed = new Set(result.removedPaths.map(normalizeAudioSourcePath))
       if (mode === 'list' && source && isPersistedCustomPlaylist(source) && removed.size) {
@@ -8046,13 +8149,16 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
         // A registry write failure may return the old snapshot. Successful file
         // moves remain facts and must never be reintroduced by that snapshot.
         const base = updatedM3u.get(scope) ?? playlist
-        const tracks = removeTracks ? base.tracks.filter(item => !removed.has(normalizeAudioSourcePath(item.sourcePath))) : base.tracks
+        const preserve = keepEntries && !origin && (base.sourceKind === 'custom' || base.sourceKind === 'm3u8')
+        const tracks = preserve ? base.tracks.map(item => removed.has(normalizeAudioSourcePath(item.sourcePath))
+          ? {...item,available:false} : item)
+          : removeTracks ? base.tracks.filter(item => !removed.has(normalizeAudioSourcePath(item.sourcePath))) : base.tracks
         let sourcePlaylist = origin?.sourcePlaylist
         if (sourcePlaylist && (physical || playlistScope(sourcePlaylist) === snapshot.scope)) {
           sourcePlaylist = { ...sourcePlaylist,
             tracks: sourcePlaylist.tracks.filter(item => !removed.has(normalizeAudioSourcePath(item.sourcePath))), selectedIndex: 0 }
         }
-        if (tracks.length === playlist.tracks.length && base === playlist && sourcePlaylist === origin?.sourcePlaylist) return playlist
+        if (!preserve && tracks.length === playlist.tracks.length && base === playlist && sourcePlaylist === origin?.sourcePlaylist) return playlist
         const selectedId = playlist.tracks[playlist.selectedIndex]?.id
         const currentIndex = tracks.findIndex(item => item.id === selectedId)
         const next: AudioFolderPlaylist = { ...base, tracks, selectedIndex: currentIndex >= 0 ? currentIndex : 0 }
@@ -8198,6 +8304,24 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
     mostPlayed,
     clearMostPlayed,
     recentlyPlayed,
+    exportLists(include:boolean) {
+      return [...sessionPlaylistDescriptorsRef.current.values()]
+        .filter(list => !playbackQueueOrigin(list) && (list.sourceKind === 'custom' || include && list.sourceKind === 'm3u8'))
+        .map(list => ({name:list.sourceName, tracks:list.tracks.map(track =>
+          [track.sourcePath, ratingsRef.current[track.id] ?? 0] as [string,number])}))
+    },
+    resetStatistics() {
+      try {
+        writeRecentlyPlayed([])
+        writeMostPlayed([])
+        recentlyPlayedRef.current = []
+        mostPlayedRef.current = []
+        setRecentlyPlayed([])
+        setMostPlayed([])
+        recentTrackerRef.current.restart()
+        toast.success('播放统计已重置')
+      } catch { toast.error('播放统计重置失败') }
+    },
     allSongsManualOrder: manualOrders.has(null),
     allSongsManualPaths: manualOrders.get(null),
     addToPlaylist,

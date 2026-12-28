@@ -72,6 +72,7 @@ pub(crate) fn load_folder_playlist(
 
 // Importing a list only resolves descriptors. It must not load audio or
 // require any entry to be playable right now.
+#[cfg(test)]
 pub(crate) fn import_m3u8_playlist(path: &Path) -> Result<AudioFolderPlaylist, AudioCommandError> {
     if !has_supported_m3u8_extension(path) {
         return Err(audio_error(
@@ -432,6 +433,37 @@ fn load_m3u8_playlist(
     selected_id: Option<&str>,
     allow_external_absolute_paths: bool,
 ) -> Result<AudioFolderPlaylist, AudioCommandError> {
+    parse_playlist(
+        playlist_path,
+        selected_id,
+        allow_external_absolute_paths,
+        None,
+        &mut BTreeMap::new(),
+    )
+}
+
+pub(crate) fn import_configured_playlist(
+    path: &Path,
+    encoding: Option<&str>,
+    ratings: &mut BTreeMap<String, u8>,
+) -> Result<AudioFolderPlaylist, AudioCommandError> {
+    if !has_supported_m3u8_extension(path) {
+        return Err(audio_error(
+            AudioErrorCode::UnsupportedFormat,
+            "请选择 M3U 或 M3U8 播放列表",
+            true,
+        ));
+    }
+    parse_playlist(path, None, true, encoding, ratings)
+}
+
+fn parse_playlist(
+    playlist_path: &Path,
+    selected_id: Option<&str>,
+    allow_external_absolute_paths: bool,
+    encoding: Option<&str>,
+    ratings: &mut BTreeMap<String, u8>,
+) -> Result<AudioFolderPlaylist, AudioCommandError> {
     validate_existing_file(playlist_path)?;
 
     let playlist_path = playlist_path
@@ -447,7 +479,7 @@ fn load_m3u8_playlist(
     let directory = directory
         .canonicalize()
         .unwrap_or_else(|_| directory.to_path_buf());
-    let contents = fs::read_to_string(&playlist_path).map_err(|error| {
+    let bytes = fs::read(&playlist_path).map_err(|error| {
         tracing::warn!(
             operation = "audio.source.m3u8.read",
             path = %playlist_path.display(),
@@ -464,9 +496,30 @@ fn load_m3u8_playlist(
     let mut seen = HashSet::new();
     let mut tracks = Vec::new();
 
+    let decoder = encoding
+        .filter(|_| {
+            playlist_path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("m3u"))
+        })
+        .and_then(|label| encoding_rs::Encoding::for_label(label.as_bytes()))
+        .unwrap_or(encoding_rs::UTF_8);
+    let (contents, errors) = decoder.decode_without_bom_handling(&bytes);
+    if errors {
+        return Err(audio_error(
+            AudioErrorCode::UnreadableFile,
+            "播放列表编码无效，请检查扫描器设置",
+            true,
+        ));
+    }
+    let mut pending_rating = None;
     let mut pending_title = None;
     for raw_line in contents.lines() {
         let line = raw_line.trim().trim_start_matches('\u{feff}').trim();
+        if let Some(value) = line.strip_prefix("#EXT-X-SPMUSIC-RATING:") {
+            pending_rating = value.parse::<u8>().ok().filter(|v| (1..=5).contains(v));
+            continue;
+        }
         if let Some(info) = line.strip_prefix("#EXTINF:") {
             pending_title = info
                 .split_once(',')
@@ -477,6 +530,7 @@ fn load_m3u8_playlist(
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
+        let rating = pending_rating.take();
         let title = pending_title.take();
         if super::network::is_stream(line) {
             let url = super::network::canonical_url(line)?;
@@ -490,6 +544,9 @@ fn load_m3u8_playlist(
                 }
             }
             let track = stream_descriptor(&url, title, None);
+            if let Some(value) = rating {
+                ratings.insert(track.id.clone(), value);
+            }
             if seen.insert(track.id.clone()) {
                 tracks.push(track);
             }
@@ -510,6 +567,9 @@ fn load_m3u8_playlist(
         }
 
         let track = folder_track_ref(&candidate_path);
+        if let Some(value) = rating {
+            ratings.insert(track.id.clone(), value);
+        }
         if seen.insert(track.id.clone()) {
             tracks.push(track);
         }

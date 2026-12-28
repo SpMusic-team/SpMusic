@@ -16,6 +16,7 @@ import { useCollectionEntryProjection } from '../hooks/useCollectionEntryProject
 import { CollectionManagementHeader } from '@/features/player/components/CollectionManagementHeader'
 import { LibraryRootMenu } from '@/features/player/components/LibraryRootMenu'
 import { useCollectionManagementChrome } from '@/features/player/hooks/useCollectionManagementChrome'
+import { useLibraryPreferences } from '../hooks/useLibraryPreferences'
 import { mediaLibraryCategories } from '@/features/player/model/mediaLibraryCategories'
 import { DEFAULT_LONG_TRACKS_MIN_DURATION_MS } from '@/features/player/model/longTracks'
 import { memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -257,7 +258,9 @@ export function PlaylistLibraryPanel({ ratingMode = 'thumbs', ratingsByTrackId, 
   const songsLayoutPanelRef = useRef<HTMLElement | null>(null)
   const [failedSongCovers, setFailedSongCovers] = useState<ReadonlySet<string>>(new Set())
   const controllerActionsRef = useRef<HTMLDivElement | null>(null)
-  const [toolbarPassed, setToolbarPassed] = useState(false)
+  const [passed, setToolbarPassed] = useState(false)
+  const prefs = useLibraryPreferences()
+  const toolbarPassed = prefs['列表/底部按钮'] !== '已禁用' && (passed || prefs['列表/头部按钮'] === '已禁用')
   const dockContext = useContext(LibraryDockContext)
   const fallbackDockRef = useRef<HTMLElement | null>(null)
   const dockRouteKey = `category:${categoryId}`
@@ -860,7 +863,7 @@ export function PlaylistLibraryPanel({ ratingMode = 'thumbs', ratingsByTrackId, 
       data-actions-visible={String(toolbarPassed && controllerActive)}
       variants={appearanceMotion.variants.controllerActions} initial="hidden"
       animate={toolbarPassed && controllerActive ? 'visible' : 'hidden'}
-      transition={appearanceMotion.layoutTransition} style={{ y: controllerMotion.offsetY }}>
+      transition={appearanceMotion.layoutTransition} style={{ y: controllerMotion.offsetY, filter:prefs['列表/底部按钮'] === '半透明' ? 'opacity(65%)' : undefined }}>
       <PlaylistActionButtons compact onBack={library.onOpenOverview}
         shuffle={{ ...shufflePresentation, label: `随机播放${category.label}` }}
         onShuffle={() => { if (isSongs) void shuffleSongs(); else playListsRandomly() }} shuffleDisabled={isSongs ? !songPlayTarget || !library.onShufflePlay || playbackCommandLocked || songsLoading : !playTarget || playbackCommandLocked}

@@ -152,6 +152,7 @@ export type PlaylistTrackItemViewModel = TrackSummary
      */
     presentation?: CoverPresentation
     /** Raw library tags: undefined while pending, null when absent. */
+    grouping?: Readonly<Record<string,string | number | boolean>>
     libraryAlbumName?: string | null
     libraryArtistName?: string | null
     libraryComposerName?: string | null

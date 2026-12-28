@@ -2,6 +2,9 @@ import type { RecentSetting } from './useRecentSettings'
 import { available, firstSetting, focusSetting, moveSettingsFocus, settingsTab } from './settingsFocus'
 import { behaviorPages } from './behaviorPages'
 import type { DesktopSettings } from './DesktopPreference'
+import { toast } from 'sonner'
+import { libraryPreferences, saveLibraryPreferences } from '../model/libraryPreferences'
+import { readInsertion, saveInsertion } from '../model/libraryPreferences'
 import { useImperativeHandle, type Ref, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Dialog } from '@base-ui/react/dialog'
 import { EllipsisVertical, ListMusic, Menu } from 'lucide-react'
@@ -202,7 +205,26 @@ export function PlayerSettings({ searchRef, desktop, direct, initial, sidebar, i
     }
     return ['设置', ...parents, initial]
   })
-  const [values, update] = useState<PreviewValues>({})
+  const [values, setValues] = useState<PreviewValues>(() => {
+    const initial: PreviewValues = { ...libraryPreferences() }
+    for (const tool of ['播放列表','队列','下一首播放'] as const) {
+      const position = readInsertion(tool)
+      initial[(tool === '播放列表' ? '播放列表/' : '队列/') + tool + '插入位置'] =
+        position === 'random' ? '随机' : tool !== '播放列表' ? '正常' : position === 'start' ? '在开头插入' : '添加到末尾'
+    }
+    return initial
+  })
+  const update = (next: PreviewValues) => {
+    try {
+      for (const tool of ['播放列表','队列','下一首播放'] as const) {
+        const key = (tool === '播放列表' ? '播放列表/' : '队列/') + tool + '插入位置'
+        if (next[key] !== values[key]) saveInsertion(tool, next[key] === '随机' ? 'random'
+          : tool === '播放列表' && next[key] !== '添加到末尾' ? 'start' : 'end')
+      }
+      saveLibraryPreferences(next)
+    } catch { toast.error('媒体库设置保存失败'); return }
+    setValues(next)
+  }
   const theme = resolvedColorScheme === 'dark' ? '暗色' : '亮色'
   const palette = useSettingsPalette(theme)
   const [rootSheet,setRootSheet] = useState<Preference | undefined>(initial==='更新日志'?changelog:undefined)

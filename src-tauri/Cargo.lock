@@ -104,6 +104,7 @@ dependencies = [
  "base64 0.22.1",
  "blake3",
  "directories",
+ "encoding_rs",
  "image",
  "jpeg-decoder",
  "lofty",

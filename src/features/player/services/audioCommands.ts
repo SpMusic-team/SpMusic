@@ -923,6 +923,7 @@ export async function reorderLibraryPlaylistTracks(input: { sourcePath: string; 
 }
 
 export async function deleteLibraryTracks(input: {
+  keepPlaylistEntries?: boolean
   mode: 'list' | 'files'
   sourcePath?: string
   trackPaths: string[]
@@ -959,8 +960,8 @@ export async function selectLibraryFolders(): Promise<string[] | null> {
   return invoke<string[] | null>('library_select_folders')
 }
 
-export async function importAudioPlaylist(): Promise<AudioFolderPlaylist | null> {
-  return invoke<AudioFolderPlaylist | null>('audio_import_playlist')
+export async function importAudioPlaylist(encoding?:string): Promise<(AudioFolderPlaylist & {ratings?:Record<string,number>}) | null> {
+  return invoke('audio_import_playlist',{encoding})
 }
 
 export async function getLibraryStreams(): Promise<AudioFolderPlaylist> {
@@ -991,8 +992,8 @@ export async function clearLibraryFolders(): Promise<void> {
   return invoke<void>('library_clear_folders')
 }
 
-export async function scanLibraryFolder(path: string): Promise<AudioFolderPlaylist> {
-  return invoke<AudioFolderPlaylist>('library_scan_folder', { path })
+export async function scanLibraryFolder(path: string, filters?: { minimumSeconds:number, ignoreVideo:boolean }): Promise<AudioFolderPlaylist> {
+  return invoke<AudioFolderPlaylist>('library_scan_folder', { path, filters })
 }
 
 export type LibraryCoverWarmupResult = {

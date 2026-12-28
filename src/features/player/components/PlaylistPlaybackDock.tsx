@@ -23,6 +23,7 @@ import selectionCompleted from '@/assets/selection-panel/completed.svg'
 import type { LibraryDockSelection } from '@/features/player/hooks/useLibraryDockBinding'
 import { PressFeedbackButton } from '@/features/player/components/PressFeedbackButton'
 import { useAppearance, useAppearanceMotion, useSystemIcons } from '@/features/appearance/hooks/useAppearance'
+import { useLibraryPreferences } from '../hooks/useLibraryPreferences'
 import { ProgressControl } from '@/features/player/components/ControlDock'
 import { IconButton } from '@/features/player/components/IconButton'
 import { PlaylistPlaybackCoverImage } from '@/features/player/components/PlaylistPlaybackCoverImage'
@@ -500,7 +501,8 @@ export function PlaylistPlaybackDock({
     }
   }, [appearanceMotion.disabled, keepStationaryContent, readHandoff, stationaryHandoff])
 
-  const progress = (
+  const prefs = useLibraryPreferences()
+  const progress = prefs['列表/播放控制器进度条'] === false ? null : (
     <ProgressControl
       className="playlist-playback-progress"
       timeline={timeline}

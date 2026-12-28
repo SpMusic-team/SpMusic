@@ -524,7 +524,7 @@ export function usePlaylistTileRenderWindow(options: Options) {
   useLayoutEffect(() => { if (enabled && present) refresh() }, [enabled, present, offsets, trackIdsKey, refresh])
   const windows = useMemo(() => {
     // The independent measurement ruler needs no live song buttons.
-    if (enabled && level === 2 && !measurement) return []
+    if (enabled && !measurement) return []
     if (!geometry?.columns) return [{ first: 0, end: enabled ? Math.min(60, tracks.length) : tracks.length }]
     const mounted = opening && level === 2 && viewport.visFirst === 0
       ? { ...viewport, end: Math.min(viewport.end, viewport.visEnd + 1) }

@@ -7,7 +7,7 @@ import { shareAudio } from '../services/audioCommands'
 import { OpenTrackInfo, type InfoTarget } from '../hooks/openTrackInfo'
 import { TrackInfoDialog, type InfoLink } from './TrackInfoDialog'
 import { genreEntries } from '../model/genreLibrary'
-import { flatFolderEntries, folderPath } from '../model/folderHierarchy'
+import { flatFolderEntries, folderPath, sortedFolderSongs } from '../model/folderHierarchy'
 import { compareByQuickIndex } from '../model/quickIndex'
 import { highestRatedSongs, lowestRatedSongs } from '../model/highestRated'
 import { mostPlayedSongs, readMostPlayedOptions, writeMostPlayedOptions, isMostPlayedOptions, type MostPlayedOptions } from '../model/mostPlayed'
@@ -663,8 +663,8 @@ export function PlayerShell() {
     let entries = remaining
     if (!target) {
       const folders = flatFolderEntries(allSongs).sort((a, b) => compareByQuickIndex(a.name, b.name))
-      const fallback = folders.map(folder => folder.songs.filter(item => item.available).sort((a, b) => a.track.title.localeCompare(b.track.title, 'zh-CN', { numeric: true }))).find(songs => songs.length)
-      entries = fallback ?? []
+      const fallback = folders.find(folder => folder.songs.some(item => item.available))
+      entries = fallback ? sortedFolderSongs(fallback.songs.filter(item => item.available), '') : []
       target = entries[0]
     }
     if (!target) return

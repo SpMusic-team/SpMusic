@@ -370,10 +370,12 @@ export function SearchPanel({ viewModel, store, controllerMode = 'movable' }: { 
     wasOpenRef.current = search.isOpen
     if (wasOpen && !search.isOpen && queryRef.current.trim()) commitHistory(queryRef.current)
   }, [search.isOpen, commitHistory])
-  const sections = useMemo(() => hasQuery ? searchLibrary(library, query, categories, !!settings['搜索/搜索音轨标题'])
+  const { allSongs, streamSongs, items } = library ?? {}
+  const titleOnly = !!settings['搜索/搜索音轨标题']
+  const sections = useMemo(() => hasQuery ? searchLibrary({ allSongs, streamSongs, items: items ?? [] }, query, categories, titleOnly)
     .filter(section => filters.some(([id]) => id === section.category))
     .sort((a,b) => filters.findIndex(([id]) => id===a.category)-filters.findIndex(([id]) => id===b.category))
-    : [], [hasQuery, library, query, categories, filters, settings])
+    : [], [hasQuery, allSongs, streamSongs, items, query, categories, filters, titleOnly])
   const displaySections = useMemo(() => {
     const item = expanded ? sections.find(section => section.category === expanded.category)?.collections.find(item => item.key === expanded.item.key) : undefined
     return expanded && item ? [{ category: expanded.category, label: item.name, collections: [], songs: item.songs }] : sections

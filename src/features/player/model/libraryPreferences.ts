@@ -51,8 +51,12 @@ export function rememberTime(path:string, duration:number, time:number, ended:bo
   try { localStorage.setItem(positions, JSON.stringify(entries)) }
   catch (error) { console.error('无法保存长音轨进度', error) }
 }
+const categoryKey = '列表/媒体库列表选项'
+export function saveCategoryOptions(value: string) {
+  saveLibraryPreferences({ ...current, [categoryKey]: value })
+}
 export function categoryOptions(search = false) {
-  const raw = current[search ? '搜索/搜索分类' : '列表/媒体库列表选项']
+  const raw = current[search ? '搜索/搜索分类' : categoryKey]
   if (typeof raw === 'string' && raw) {
     try {
       const result = JSON.parse(raw)

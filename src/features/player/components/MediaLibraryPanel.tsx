@@ -1,11 +1,17 @@
-import { useContext, useLayoutEffect, useRef, type CSSProperties } from 'react'
+import { useContext, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { motion, useIsPresent } from 'motion/react'
 import { useAppearanceMotion } from '@/features/appearance/hooks/useAppearance'
 import { LibraryChromeTransitionContext, type LibraryNavigationGeometry } from '@/features/player/hooks/useLibraryChromeTransition'
 import { Button } from '@/components/ui/button'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import { Dialog, DialogContent, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
+import { Separator } from '@/components/ui/separator'
+import { toast } from 'sonner'
+import { CategoryEditor } from './MediaSettingsControls'
+import foldersIcon from '@/assets/folder-root-menu/9b161.svg'
+import rescanIcon from '@/assets/folder-root-menu/9b2af.svg'
+import settingsIcon from '@/assets/folder-root-menu/e41ce.svg'
 import { useLibraryPreferences } from '../hooks/useLibraryPreferences'
-import { categoryOptions } from '../model/libraryPreferences'
+import { categoryOptions, saveCategoryOptions } from '../model/libraryPreferences'
 import { mediaLibraryCategories } from '@/features/player/model/mediaLibraryCategories'
 import { readLibraryLayoutRect } from '@/features/player/model/libraryNavigationGeometry'
 import type { PlayerPlaylistViewModel } from '@/features/player/model/playerUiViewModel'
@@ -71,7 +77,41 @@ function MediaLibraryCategory({ category, onSelect }: { category: typeof mediaLi
   </MotionButton>
 }
 
-export function MediaLibraryPanel({ playlist, onOpenPlayer }: { playlist: PlayerPlaylistViewModel; onOpenPlayer: () => void }) {
+function MediaLibraryMenu({ library }: { library: NonNullable<PlayerPlaylistViewModel['library']> }) {
+  const [open, setOpen] = useState(false)
+  const [editing, setEditing] = useState(false)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const busy = library.isImportPending || library.isFolderRestorePending || library.isFolderRescanPending || library.isPlaylistRescanPending
+  const actions = [
+    { label: '选择文件夹', icon: foldersIcon, run: busy ? undefined : library.onSelectFolders },
+    { label: '重新扫描', icon: rescanIcon, run: busy ? undefined : library.onRescanFolders },
+    { label: '列表选项', icon: settingsIcon, run: () => setEditing(true), keepOpen: true },
+  ]
+  return <Dialog open={open} onOpenChange={value => { if (value) setEditing(false); setOpen(value) }}>
+    <DialogTrigger render={<Button ref={trigger} variant="outline" className="media-library-more" aria-label="更多媒体库操作"><span aria-hidden="true" style={{ maskImage: `url("${more}")` }} /></Button>} />
+    {editing ? <DialogContent key="options" className="media-library-options" showCloseButton={false} aria-describedby={undefined} finalFocus={trigger}>
+      <DialogTitle>列表选项：媒体库</DialogTitle>
+      <CategoryEditor value={JSON.stringify(categoryOptions()) ?? ''} confirm={value => {
+        try {
+          saveCategoryOptions(value)
+          setOpen(false)
+        } catch { toast.error('媒体库设置保存失败') }
+      }} />
+    </DialogContent> : <DialogContent key="menu" className="folder-root-menu media-library-menu" overlayClassName="media-library-scrim" showCloseButton={false} aria-describedby={undefined}>
+      <DialogTitle>媒体库</DialogTitle>
+      <Separator className="folder-root-menu-divider" />
+      {actions.map(({ label, icon, run, keepOpen }) => <Button key={label} variant="ghost" className="folder-root-menu-action" disabled={!run} onClick={() => {
+        if (!keepOpen) setOpen(false)
+        run?.()
+      }}>
+        <span aria-hidden="true" className={icon === settingsIcon ? 'folder-root-menu-settings' : undefined} style={{ maskImage: `url("${icon}")` }} />
+        {label}
+      </Button>)}
+    </DialogContent>}
+  </Dialog>
+}
+
+export function MediaLibraryPanel({ playlist }: { playlist: PlayerPlaylistViewModel }) {
   const appearanceMotion = useAppearanceMotion()
   const chromeTransition = useContext(LibraryChromeTransitionContext)
   const isPresent = useIsPresent()
@@ -98,15 +138,7 @@ export function MediaLibraryPanel({ playlist, onOpenPlayer }: { playlist: Player
       initial={chromeTransition.overviewBoundary ? 'initial' : false} animate="animate" exit="exit"
       transition={appearanceMotion.libraryNavigation.transition}>
       <div className="media-library-brand"><img src={logo} alt="" /><h2>SPMusic</h2></div>
-      <DropdownMenu>
-        <DropdownMenuTrigger render={<Button variant="outline" className="media-library-more" aria-label="更多媒体库操作"><span aria-hidden="true" style={{ maskImage: `url("${more}")`, WebkitMaskImage: `url("${more}")` }} /></Button>} />
-        <DropdownMenuContent align="end"><DropdownMenuGroup>
-          <DropdownMenuItem disabled={library.isImportPending} onClick={library.onSelectFolders}>选择文件夹</DropdownMenuItem>
-          <DropdownMenuItem disabled={library.isImportPending} onClick={library.onImportPlaylist}>导入 M3U8 播放列表</DropdownMenuItem>
-          <DropdownMenuItem onClick={onOpenPlayer}>打开播放界面</DropdownMenuItem>
-          <DropdownMenuItem onClick={() => library.onSelectCategory?.('playlists')}>管理播放列表</DropdownMenuItem>
-        </DropdownMenuGroup></DropdownMenuContent>
-      </DropdownMenu>
+      <MediaLibraryMenu library={library} />
     </motion.header>
     <nav className="media-library-grid" data-layout={options?.layout} aria-label="媒体库分类">
       {categories.map((category) => <MediaLibraryCategory key={category.id} category={category} onSelect={() => {

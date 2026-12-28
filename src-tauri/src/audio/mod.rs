@@ -3,6 +3,7 @@ mod controller;
 mod cover_cache;
 mod cover_pixels;
 mod cue;
+pub(crate) mod virtual_track;
 mod device;
 mod duration;
 // Process-local duration cache for the authoritative playlist duration channel.
@@ -47,7 +48,7 @@ pub(crate) use error::{audio_error, AudioErrorCode};
 #[cfg(test)]
 pub(crate) use playlist::import_m3u8_playlist;
 pub(crate) use playlist::{
-    default_filters, has_supported_audio_extension, import_configured_playlist, load_library_folder,
+    default_filters, has_supported_audio_extension, import_configured_playlist, load_library_folder, scan_library_tree,
     playlist_source_modified_at_ms, restore_playlist_track, source_filters, stream_descriptor,
     system_time_millis,
 };

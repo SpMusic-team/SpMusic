@@ -9,6 +9,7 @@ import { isStreamSource, sortStreamSongs, STREAM_SORTS, STREAMS_SCOPE, type Stre
 import { longTracksSongs, readLongTracksMinDurationMs, writeLongTracksMinDurationMs, isLongTracksMinDurationMs } from '../model/longTracks'
 import { albumEntries } from '../model/albumLibrary'
 import { artistEntries } from '../model/artistLibrary'
+import { physicalTrackPath } from '../model/playlistOccurrences'
 import { insideFolder, parentFolder } from '../model/folderHierarchy'
 import { resolveLibraryReturnLocation } from '../model/libraryReturnLocation'
 import { recentlyAddedSongs } from '../model/recentlyAdded'
@@ -506,6 +507,12 @@ export function PlayerShell() {
     }
     return rows
   }, [player.libraryFolderPlaylists, player.libraryAddedTimes])
+  const libraryCounts = useMemo(() => ({
+    folders: new Set(allSongDescriptors.map(song => parentFolder(physicalTrackPath(song.sourcePath)))).size,
+    playlists: new Set(player.sessionPlaylists.filter(source => source.sourceKind === 'm3u8'
+      || source.sourceKind === 'custom' && source.sourcePath.startsWith('custom:')).map(playlistScope)).size,
+    songs: allSongDescriptors.length,
+  }), [allSongDescriptors,player.sessionPlaylists])
   const allSongsActiveRows = isSongsCategoryOpen ? playlistTracks : null
   const allSongsDurations = isSongsCategoryOpen ? durationData.durationsByScope : null
   // The aggregated rows deliberately carry no artwork. `libraryArtwork` is a Map
@@ -1205,6 +1212,7 @@ export function PlayerShell() {
               },
             exportLists: player.exportLists,
             resetStatistics: player.resetStatistics,
+            counts: libraryCounts,
             selectedFolderCount: player.selectedFolderPaths.length,
             status: player.libraryStatus,
             errors: player.libraryFolderErrors,

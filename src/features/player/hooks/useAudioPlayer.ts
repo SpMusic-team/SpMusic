@@ -1,5 +1,6 @@
 import { appendLibraryQueue, markLibraryQueuePlayed, readLibraryQueue, writeLibraryQueue } from '../model/libraryQueue'
 import { readTrackRatings, writeTrackRatings, updateTrackRating } from '../model/trackRatingStorage'
+import { duplicateOccurrence, occurrenceSource, physicalTrackPath } from '../model/playlistOccurrences'
 import { scanSnapshot } from '../services/libraryScans'
 import { libraryPreferences, resumeTime, rememberTime } from '../model/libraryPreferences'
 import { readMostPlayed, writeMostPlayed, recordMostPlayed } from '../model/mostPlayed'
@@ -415,7 +416,11 @@ async function scanSelectedFolder(path:string, startup=false) {
     const cached = await scanSnapshot(path)
     if (cached?.sourceKind === 'folder' && Array.isArray(cached.tracks)) return cached
   }
-  const playlist = await scanLibraryFolder(path, { minimumSeconds, ignoreVideo:prefs['媒体库/忽略视频曲目'] !== false })
+  const playlist = await scanLibraryFolder(path, {
+    minimumSeconds, ignoreVideo:prefs['媒体库/忽略视频曲目'] !== false,
+    parseCue:prefs['扫描器/解析 CUE 文件'] !== false, keepImage:!!prefs['列表/显示 CUE 光盘镜像文件'],
+    encoding:String(prefs['扫描器/标签编码'] ?? 'UTF-8'),
+  })
   if (typeof indexedDB !== 'undefined') void scanSnapshot(path,playlist)
   return playlist
 }
@@ -2505,7 +2510,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
     try {
       const mutationGeneration = descriptorMutationGenerationRef.current
       const prefs = libraryPreferences()
-      const playlist = await importAudioPlaylist(prefs['扫描器/.m3u 总是使用 UTF-8'] === false ? String(prefs['扫描器/标签编码'] ?? 'UTF-8') : undefined)
+      const playlist = await importAudioPlaylist(prefs['扫描器/.m3u 总是使用 UTF-8'] === false ? String(prefs['扫描器/标签编码'] ?? 'UTF-8') : undefined, prefs['播放列表/不要添加重复项'] === false)
       if (playlist === null || playlistSummaryDisposedRef.current || libraryEpochRef.current !== epoch || mutationGeneration !== descriptorMutationGenerationRef.current) return
       if (playlist.sourceKind !== 'm3u8') throw new Error('返回的来源不是 M3U8 播放列表')
       if (prefs['播放列表/导入评分'] && playlist.ratings) {
@@ -7727,7 +7732,8 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
       || sessionRestorePendingRef.current || audioSelectionInProgressRef.current || libraryStatus === 'clearing' || !snapshot.songKeys.length) return undefined
     const selected = resolvePlaylistAddTracks(snapshot)
     if (selected.size !== new Set(snapshot.songKeys).size) return undefined
-    const paths = new Set([...selected.values()].map(item => normalizeAudioSourcePath(item.sourcePath)))
+    const paths = new Set([...selected.values()].map(item => normalizeAudioSourcePath(occurrenceSource(item.sourcePath))))
+    const canRepeat = libraryPreferences()['播放列表/不要添加重复项'] === false && [...selected.values()].some(item=>!isStreamSource(item))
     const frozenSnapshot = Object.freeze({ scope: snapshot.scope, songKeys: Object.freeze([...new Set(snapshot.songKeys)]) })
     const captured = playlistAddSnapshotsRef.current.get(snapshot) ?? new Map([...selected].map(([key, item]) => [key, { ...item }]))
     playlistAddSnapshotsRef.current.set(frozenSnapshot, captured)
@@ -7737,11 +7743,11 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
     const targets = [...sessionPlaylistDescriptorsRef.current.values()]
       .filter(item => !playbackQueueOrigin(item) && (item.sourceKind === 'custom' || item.sourceKind === 'm3u8'))
       .map(item => {
-        const members = new Set(item.tracks.map(track => normalizeAudioSourcePath(track.sourcePath)))
+        const members = new Set(item.tracks.map(track => normalizeAudioSourcePath(occurrenceSource(track.sourcePath))))
         const containedCount = [...paths].filter(path => members.has(path)).length
         return { scope: playlistScope(item), sourceKind: item.sourceKind, name: playlistDisplayName(item), trackCount: item.tracks.length,
           coverTrack: playlistTrackSummaries(item)[0], coverSourcePath: item.tracks[0]?.sourcePath,
-          containedCount, containsAll: containedCount === paths.size }
+          canRepeat, containedCount, containsAll: containedCount === paths.size }
       })
     return { snapshot: frozenSnapshot, targets, suggestedName }
   }, [resolvePlaylistAddTracks, libraryRestorePending, playlistRestorePending, libraryStatus])
@@ -7793,10 +7799,24 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
     }
     const selected = resolvePlaylistAddTracks(snapshot)
     if (!selected.size) return failed('所选歌曲已不在原来源中，请重新选择。')
-    const selectedPaths = new Map([...selected.values()].map(item => [normalizeAudioSourcePath(item.sourcePath), item]))
-    const memberPaths = new Set(target.tracks.map(item => normalizeAudioSourcePath(item.sourcePath)))
-    const already = [...selectedPaths.keys()].filter(path => memberPaths.has(path))
-    const missing = [...selectedPaths.entries()].filter(([path]) => !memberPaths.has(path)).map(([, item]) => item)
+    const identity = (path:string) => normalizeAudioSourcePath(occurrenceSource(path))
+    const selectedPaths = new Map([...selected.values()].map(item => [identity(item.sourcePath), item]))
+    const members = new Map(target.tracks.map(item => [identity(item.sourcePath), item]))
+    const allowRepeats = libraryPreferences()['播放列表/不要添加重复项'] === false
+    const requested:string[] = []
+    const already:string[] = []
+    const missing:AudioFolderTrackRef[] = []
+    for (const [key,item] of selectedPaths) {
+      const existing = members.get(key)
+      if (existing && (!allowRepeats || isStreamSource(item))) {
+        already.push(key)
+        requested.push(existing.sourcePath)
+      } else {
+        const added = existing ? duplicateOccurrence(item) : item
+        missing.push(added)
+        requested.push(added.sourcePath)
+      }
+    }
     if (!missing.length) return { targetScope, addedCount: 0, alreadyPresentCount: already.length,
       failedKeys: keys.filter(key => !selected.has(key)), errorMessage: selected.size < keys.length ? '部分歌曲已不在原来源中，请重新选择。' : undefined }
     // This is the same mutation lock used by delete/import/create. Adding a
@@ -7821,16 +7841,16 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
       }
       const result = localOnly ? { playlist: { ...target, tracks: localTracks },
         addedPaths: missing.map(item => item.sourcePath), alreadyPresentPaths: already, failures: [] }
-        : await addLibraryPlaylistTracks({ sourcePath: target.sourcePath, trackPaths: [...selectedPaths.values()].map(item => item.sourcePath), position })
+        : await addLibraryPlaylistTracks({ sourcePath: target.sourcePath, trackPaths: requested, position })
       if (playlistScope(result.playlist) !== targetScope) return failed('添加结果的目标列表不匹配，请重新打开播放列表检查。')
       if (isPersistedCustomPlaylist(target)) {
         saveCustomPlaylists(persistedCustomPlaylists().map(item => playlistScope(item) === targetScope ? result.playlist : item))
       }
       commitPlaylistRelationship(target, result.playlist)
-      const succeededPaths = new Set([...result.addedPaths, ...result.alreadyPresentPaths].map(normalizeAudioSourcePath))
+      const succeededPaths = new Set([...result.addedPaths, ...result.alreadyPresentPaths].map(identity))
       const failedKeys = keys.filter(key => {
         const item = selected.get(key)
-        return !item || !succeededPaths.has(normalizeAudioSourcePath(item.sourcePath))
+        return !item || !succeededPaths.has(identity(item.sourcePath))
       })
       const messages = [...new Set(result.failures.map(item => item.message))]
       if (failedKeys.length && !messages.length) messages.push('部分歌曲未能添加，请重新选择后重试。')
@@ -8136,6 +8156,8 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
         saveCustomPlaylists(persistedCustomPlaylists().map(item => playlistScope(item) === sourceScope ? updatedCustom : item))
       }
       const physical = mode === 'files'
+      const removedTrack = (item:AudioFolderTrackRef) =>
+        removed.has(normalizeAudioSourcePath(physical ? physicalTrackPath(item.sourcePath) : item.sourcePath))
       const updatedM3u = new Map(result.playlists.map(item => [playlistScope(item), item]))
       for (const item of result.playlists) registeredM3uScopesRef.current.add(playlistScope(item))
       const changedScopes = new Set<string>()
@@ -8150,13 +8172,13 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
         // moves remain facts and must never be reintroduced by that snapshot.
         const base = updatedM3u.get(scope) ?? playlist
         const preserve = keepEntries && !origin && (base.sourceKind === 'custom' || base.sourceKind === 'm3u8')
-        const tracks = preserve ? base.tracks.map(item => removed.has(normalizeAudioSourcePath(item.sourcePath))
+        const tracks = preserve ? base.tracks.map(item => removedTrack(item)
           ? {...item,available:false} : item)
-          : removeTracks ? base.tracks.filter(item => !removed.has(normalizeAudioSourcePath(item.sourcePath))) : base.tracks
+          : removeTracks ? base.tracks.filter(item => !removedTrack(item)) : base.tracks
         let sourcePlaylist = origin?.sourcePlaylist
         if (sourcePlaylist && (physical || playlistScope(sourcePlaylist) === snapshot.scope)) {
           sourcePlaylist = { ...sourcePlaylist,
-            tracks: sourcePlaylist.tracks.filter(item => !removed.has(normalizeAudioSourcePath(item.sourcePath))), selectedIndex: 0 }
+            tracks: sourcePlaylist.tracks.filter(item => !removedTrack(item)), selectedIndex: 0 }
         }
         if (!preserve && tracks.length === playlist.tracks.length && base === playlist && sourcePlaylist === origin?.sourcePlaylist) return playlist
         const selectedId = playlist.tracks[playlist.selectedIndex]?.id
@@ -8202,7 +8224,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
       }
       if (physical && removed.size) {
         for (const path of hydratedAudioTrackCacheRef.current.keys()) {
-          if (removed.has(normalizeAudioSourcePath(path))) hydratedAudioTrackCacheRef.current.delete(path)
+          if (removed.has(normalizeAudioSourcePath(physicalTrackPath(path)))) hydratedAudioTrackCacheRef.current.delete(path)
         }
       }
       if (result.state) {

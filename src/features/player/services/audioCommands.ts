@@ -960,8 +960,8 @@ export async function selectLibraryFolders(): Promise<string[] | null> {
   return invoke<string[] | null>('library_select_folders')
 }
 
-export async function importAudioPlaylist(encoding?:string): Promise<(AudioFolderPlaylist & {ratings?:Record<string,number>}) | null> {
-  return invoke('audio_import_playlist',{encoding})
+export async function importAudioPlaylist(encoding?:string,allowRepeats=false): Promise<(AudioFolderPlaylist & {ratings?:Record<string,number>}) | null> {
+  return invoke('audio_import_playlist',{encoding,allowRepeats})
 }
 
 export async function getLibraryStreams(): Promise<AudioFolderPlaylist> {
@@ -992,7 +992,7 @@ export async function clearLibraryFolders(): Promise<void> {
   return invoke<void>('library_clear_folders')
 }
 
-export async function scanLibraryFolder(path: string, filters?: { minimumSeconds:number, ignoreVideo:boolean }): Promise<AudioFolderPlaylist> {
+export async function scanLibraryFolder(path: string, filters?: { minimumSeconds:number, ignoreVideo:boolean, parseCue?:boolean, keepImage?:boolean, encoding?:string }): Promise<AudioFolderPlaylist> {
   return invoke<AudioFolderPlaylist>('library_scan_folder', { path, filters })
 }
 

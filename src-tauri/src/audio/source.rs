@@ -172,7 +172,7 @@ pub(crate) fn playback_track_ref(path: &Path, duration: Option<Duration>) -> Aud
         source_kind: None,
         id: track_id(path),
         source_path: path.to_string_lossy().into_owned(),
-        file_name: path
+        file_name: super::virtual_track::physical(path)
             .file_name()
             .and_then(|name| name.to_str())
             .unwrap_or("audio")
@@ -200,20 +200,27 @@ fn load_track_ref_with_options(
         "loading audio track reference",
     );
 
-    validate_existing_file(path)?;
+    let physical = super::virtual_track::physical(path);
+    validate_existing_file(physical)?;
     // A container header or metadata tag alone is not enough to enter the
     // playlist as playable. Decode the first audio buffer now so unsupported
     // codecs and structurally damaged streams fail during Load rather than
     // leaving a track that only fails after the user presses Play.
     let playback_duration = open_source(path)?.total_duration();
     let duration = decode_duration(path)?.or(playback_duration);
-    let metadata = if include_metadata {
-        read_metadata(path, cover_cache_dir, lyrics_cache)
+    let mut metadata = if include_metadata {
+        read_metadata(physical, cover_cache_dir, lyrics_cache)
     } else {
         AudioTrackMetadata::default()
     };
+    if let Some(cue) = super::virtual_track::chapter(path) {
+        metadata.title = Some(cue.title);
+        metadata.track_number = Some(cue.number);
+        metadata.artist = cue.artist.or(metadata.artist);
+        metadata.album = cue.album.or(metadata.album);
+    }
     let track_id = track_id(path);
-    let file_name = path
+    let file_name = physical
         .file_name()
         .and_then(|name| name.to_str())
         .unwrap_or("audio")
@@ -275,6 +282,8 @@ fn open_source_with_replay_gain(
         reads_replay_gain_tags = matches!(replay_gain_policy, ReplayGainPolicy::ReadTags),
         "opening audio source",
     );
+    let chapter = super::virtual_track::chapter(path);
+    let path = super::virtual_track::physical(path);
     SymphoniaAudioSource::open_path(path)
         .map(|source| {
             let total_duration = source.total_duration();
@@ -315,6 +324,10 @@ fn open_source_with_replay_gain(
                 format!("Failed to decode audio file with Symphonia: {error}"),
                 true,
             )
+        })
+        .and_then(|source| match chapter {
+            Some(cue) => cue.wrap(source),
+            None => Ok(source),
         })
 }
 
@@ -365,6 +378,7 @@ pub(super) fn track_id(path: &Path) -> String {
             .unwrap_or_else(|_| path.to_string_lossy().into_owned());
         return super::network::stream_id(&url);
     }
+    if let Some(id) = super::virtual_track::entry_id(path) { return id; }
     let stable_path = path
         .canonicalize()
         .unwrap_or_else(|_| path.to_path_buf())

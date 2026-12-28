@@ -508,14 +508,19 @@ impl AudioRuntime {
             let normalized_path = if is_stream {
                 PathBuf::from(super::network::canonical_url(&path.to_string_lossy())?)
             } else {
-                validate_existing_file(&path)?;
-                path.canonicalize().map_err(|error| {
-                    audio_error(
-                        AudioErrorCode::UnreadableFile,
-                        format!("Failed to normalize audio path: {error}"),
-                        true,
-                    )
-                })?
+                let physical = super::virtual_track::physical(&path);
+                validate_existing_file(physical)?;
+                if physical != path {
+                    path.clone()
+                } else {
+                    path.canonicalize().map_err(|error| {
+                        audio_error(
+                            AudioErrorCode::UnreadableFile,
+                            format!("Failed to normalize audio path: {error}"),
+                            true,
+                        )
+                    })?
+                }
             };
             let (source, stream_status) = if is_stream {
                 let (source, status) = super::network::open_with_status(&normalized_path, || {

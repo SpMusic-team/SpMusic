@@ -12,6 +12,15 @@ const selection = moduleUrl(compile(await readFile(new URL('./folderSelection.ts
 const source = compile(await readFile(new URL('./folderHierarchy.ts', import.meta.url), 'utf8'))
 const { folderEntries, folderRootSongs, folderName, folderPath, insideFolder, parentFolder } = await import(moduleUrl(source.replace("'./playlistTrackSummary'", JSON.stringify(summary)).replace("'./folderSelection'", JSON.stringify(selection))))
 
+const { physicalTrackPath } = await import(moduleUrl(compile(await readFile(new URL('./playlistOccurrences.ts', import.meta.url), 'utf8'))))
+
+test('CUE chapters and playlist occurrences share the physical music folder', () => {
+  const path = '/music/disc.flac/.spmusic-cue-Ax_1-2.flac'
+  assert.equal(parentFolder(physicalTrackPath(path)), '/music')
+  assert.equal(parentFolder(physicalTrackPath(path + '/.spmusic-entry-' + 'a'.repeat(32) + '.flac')), '/music')
+  assert.equal(parentFolder(path), '/music/disc.flac')
+})
+
 const song = path => ({ key: path, scope: 'folder:/music', trackId: path, sourcePath: path, available: true, track: { id: path, title: path, artist: '', album: '' } })
 const root = (path, directoryPaths) => ({ path, status: 'ready', ...(directoryPaths ? { directoryPaths } : {}) })
 

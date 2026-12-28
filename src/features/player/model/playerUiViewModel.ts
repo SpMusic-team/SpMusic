@@ -234,7 +234,7 @@ export type SongReorderRequest = Readonly<{ scope: string | null; expectedKeys: 
 export type SongReorderAction = (request: SongReorderRequest) => Promise<{ ok: boolean; errorMessage?: string }>
 
 export type PlaylistAddSnapshot = Readonly<{ scope: string | null; songKeys: readonly string[] }>
-export type PlaylistAddTarget = PlaylistLibraryItem & Readonly<{ containedCount: number; containsAll: boolean }>
+export type PlaylistAddTarget = PlaylistLibraryItem & Readonly<{ containedCount: number; containsAll: boolean; canRepeat?: boolean }>
 export type PlaylistAddRequest = Readonly<{ snapshot: PlaylistAddSnapshot; targets: readonly PlaylistAddTarget[]; suggestedName?: string; artworkSource?: PlaylistArtworkSource }>
 export type PlaylistInsertionPosition = 'start' | 'end' | 'random'
 export type PlaylistAddResult = Readonly<{

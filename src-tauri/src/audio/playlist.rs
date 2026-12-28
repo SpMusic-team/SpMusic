@@ -120,6 +120,13 @@ pub(crate) fn stream_descriptor(
 pub(crate) fn load_library_folder(
     directory: &Path,
 ) -> Result<AudioFolderPlaylist, AudioCommandError> {
+    scan_library_tree(directory, None)
+}
+
+pub(crate) fn scan_library_tree(
+    directory: &Path,
+    filters: Option<crate::library_settings::Filters>,
+) -> Result<AudioFolderPlaylist, AudioCommandError> {
     if !directory.is_absolute()
         || directory
             .components()
@@ -153,12 +160,28 @@ pub(crate) fn load_library_folder(
             true,
         )
     })?;
-    load_recursive_library_playlist(&directory, modified_at_ms(&metadata))
+    let mut sheets = Vec::new();
+    let mut playlist =
+        load_recursive_library_playlist(&directory, modified_at_ms(&metadata), &mut sheets)?;
+    if let Some(options) = filters {
+        crate::library_settings::filter(&mut playlist, &options);
+        if options.parse_cue {
+            sheets.sort();
+            super::virtual_track::expand(
+                &mut playlist,
+                &sheets,
+                options.keep_image,
+                options.encoding.as_deref(),
+            );
+        }
+    }
+    Ok(playlist)
 }
 
 fn load_recursive_library_playlist(
     root: &Path,
     root_modified_at_ms: Option<u64>,
+    sheets: &mut Vec<PathBuf>,
 ) -> Result<AudioFolderPlaylist, AudioCommandError> {
     let mut pending = vec![(root.to_path_buf(), root_modified_at_ms)];
     let mut visited = HashSet::new();
@@ -221,6 +244,13 @@ fn load_recursive_library_playlist(
             };
             if metadata.is_dir() {
                 pending.push((normalized, modified_at_ms(&metadata)));
+            } else if metadata.is_file()
+                && metadata.len() <= 2_097_152
+                && normalized
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("cue"))
+            {
+                sheets.push(normalized);
             } else if metadata.is_file()
                 && has_supported_audio_extension(&normalized)
                 && sources.insert(normalized.clone())
@@ -439,6 +469,7 @@ fn load_m3u8_playlist(
         allow_external_absolute_paths,
         None,
         &mut BTreeMap::new(),
+        false,
     )
 }
 
@@ -446,6 +477,7 @@ pub(crate) fn import_configured_playlist(
     path: &Path,
     encoding: Option<&str>,
     ratings: &mut BTreeMap<String, u8>,
+    allow_repeats: bool,
 ) -> Result<AudioFolderPlaylist, AudioCommandError> {
     if !has_supported_m3u8_extension(path) {
         return Err(audio_error(
@@ -454,7 +486,7 @@ pub(crate) fn import_configured_playlist(
             true,
         ));
     }
-    parse_playlist(path, None, true, encoding, ratings)
+    parse_playlist(path, None, true, encoding, ratings, allow_repeats)
 }
 
 fn parse_playlist(
@@ -463,6 +495,7 @@ fn parse_playlist(
     allow_external_absolute_paths: bool,
     encoding: Option<&str>,
     ratings: &mut BTreeMap<String, u8>,
+    allow_repeats: bool,
 ) -> Result<AudioFolderPlaylist, AudioCommandError> {
     validate_existing_file(playlist_path)?;
 
@@ -566,7 +599,15 @@ fn parse_playlist(
             continue;
         }
 
-        let track = folder_track_ref(&candidate_path);
+        let mut track = folder_track_ref(&candidate_path);
+        if allow_repeats && seen.contains(&track.id) {
+            let key = format!("{}:{}:{}", playlist_path.display(), track.id, tracks.len());
+            let token = blake3::hash(key.as_bytes()).to_hex();
+            let ext = candidate_path.extension().unwrap().to_string_lossy();
+            track = folder_track_ref(
+                &candidate_path.join(format!(".spmusic-entry-{}.{ext}", &token[..32])),
+            );
+        }
         if let Some(value) = rating {
             ratings.insert(track.id.clone(), value);
         }
@@ -726,7 +767,9 @@ fn is_remote_or_unsupported_uri(entry: &str) -> bool {
 }
 
 fn folder_track_ref(path: &Path) -> AudioFolderTrackRef {
-    let metadata = fs::metadata(path).ok().filter(fs::Metadata::is_file);
+    let metadata = fs::metadata(super::virtual_track::physical(path))
+        .ok()
+        .filter(fs::Metadata::is_file);
     folder_track_ref_with_metadata(path, metadata.is_some(), metadata.as_ref())
 }
 
@@ -742,7 +785,9 @@ fn folder_track_ref_with_metadata(
         created_at_ms: None,
         id: track_id(path),
         source_path: path.to_string_lossy().into_owned(),
-        file_name: file_name_string(path),
+        file_name: super::virtual_track::chapter(path)
+            .map(|cue| format!("{:02} {}", cue.number, cue.title))
+            .unwrap_or_else(|| file_name_string(super::virtual_track::physical(path))),
         available,
         file_created_at_ms: metadata.and_then(file_created_at_ms),
         file_modified_at_ms: metadata.and_then(modified_at_ms),

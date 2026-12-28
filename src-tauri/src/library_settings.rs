@@ -12,9 +12,14 @@ use std::{
 pub(crate) struct Filters {
     minimum_seconds: u64,
     ignore_video: bool,
+    #[serde(default)]
+    pub parse_cue:bool,
+    #[serde(default)]
+    pub keep_image:bool,
+    pub encoding:Option<String>,
 }
 
-pub(crate) fn filter(playlist: &mut AudioFolderPlaylist, options: Filters) {
+pub(crate) fn filter(playlist: &mut AudioFolderPlaylist, options: &Filters) {
     playlist.tracks.retain(|track| {
         let path = Path::new(&track.source_path);
         if options.ignore_video
@@ -90,7 +95,7 @@ fn export(dir: &Path, list: ExportList) -> io::Result<()> {
         if (1..=5).contains(&rating) {
             content.push_str(&format!("#EXT-X-SPMUSIC-RATING:{rating}\n"))
         }
-        content.push_str(&path);
+        content.push_str(&crate::audio::virtual_track::physical(Path::new(&path)).to_string_lossy());
         content.push('\n');
     }
     for i in 0..10000 {

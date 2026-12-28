@@ -90,7 +90,7 @@ export const libraryPages: Record<string,Preference[]> = {
     toggle('文件夹层次结构直接显示根目录','如果仅存在一个音乐文件夹根目录，将它的内容直接显示在文件夹层次结构分类最上方。该选项将进入更下层，直到出现带曲目或多个子文件夹的文件夹。'),
     toggle('文件结构缩放级别','当文件夹中只包含文件时，在文件夹层次结构分类中使用文件夹和文件的缩放级别'),
     toggle('排序时不要忽略冠词','不要忽略专辑、艺术家和编曲者名字开头的冠词 ("the", "a", "an")'),
-    {...toggle('显示 CUE 光盘镜像文件','当前按源文件显示，尚不支持 CUE 分轨',true),disabled:true},
+    toggle('显示 CUE 光盘镜像文件','扫描时同时保留完整音频文件和 CUE 分轨'),
     toggle('在标题中显示流名称','使用 “流 - 音轨标题” 模式作为流标题，而不仅仅是 “音轨标题”。应用于下一个播放的流',true),reset,
   ],
   搜索: [
@@ -118,7 +118,7 @@ export const libraryPages: Record<string,Preference[]> = {
     choice('播放列表插入位置',['在开头插入','添加到末尾','随机']),insertion,
     toggle('删除曲目时删除播放列表条目','关闭后，删除文件会保留对应的播放列表条目并标记为不可用。',true),
     {...toggle('解析播放列表条目','文件夹/媒体库自动扫描时将自动匹配未解析的播放列表条目。如果禁用，在进行存储变更、重命名或移动文件夹等操作时，无法播放的项目仍会在播放列表中显示。',true),extra:'播放列表分类中的重新扫描菜单可随时用于手动解析播放列表'},
-    {...toggle('不要添加重复项','播放列表按文件路径去重，暂不支持重复条目',true),disabled:true},reset,
+    toggle('不要添加重复项','关闭后，导入或使用单个、多个列表添加模式时可保留重复的本地歌曲。切换模式仍用于添加或移除。',true),reset,
   ],
   随机播放: [
     slider('随机播放取样',3,6,'较小随机','全随机'),
@@ -137,6 +137,6 @@ export const libraryPages: Record<string,Preference[]> = {
     split('使用下列符号来分隔多个作曲家','/'),split('使用下列符号分隔多个流派'),
     {...dialog('标签编码','导入非 UTF-8 的 M3U 播放列表时使用'),options:['默认','UTF-8','GB18030','Big5','Shift_JIS','Windows-1252','ISO-8859-1'],initial:'默认'},
     toggle('.m3u 总是使用 UTF-8','如果禁用，.m3u 播放列表使用标签编码中的设置。m3u8 播放列表总是使用 UTF-8',true),
-    {...toggle('解析 CUE 文件','当前播放引擎尚不支持 CUE 分轨'),disabled:true},reset,
+    toggle('解析 CUE 文件','扫描时为多音轨 CUE 创建虚拟文件夹',true),reset,
   ],
 }

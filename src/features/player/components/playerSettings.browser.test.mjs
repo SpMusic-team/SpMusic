@@ -352,6 +352,7 @@ try {
   })
   assert.ok(libraryOverlap.selectionGap >= 0 && libraryOverlap.buttonGap > 0, `expected 媒体库 音乐文件夹 button below row hover box, got ${JSON.stringify(libraryOverlap)}`)
   assert.ok(libraryOverlap.headingGap >= 0, `expected section heading not to overlap following row, got ${JSON.stringify(libraryOverlap)}`)
+  assert.equal(await activePane.locator('[data-setting="重新扫描"] [role=status]').innerText(),'文件夹：0，播放列表：0，歌曲：0')
   await enter('重新扫描')
   await page.getByText('请先选择音乐文件夹',{exact:true}).first().waitFor()
   assert.equal(await activePane.locator('.library-spinner').count(),0)

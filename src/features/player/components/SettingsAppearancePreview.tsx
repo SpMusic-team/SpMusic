@@ -167,6 +167,7 @@ export function SettingsPreview({ desktop, active, back, close, theme, page, val
   const { appearance, colorSchemePreference, setColorSchemePreference, saveAndApplyAppearance } = useAppearance()
   const sheetTheme = theme
   const [scanNotice,setScanNotice] = useState('')
+  const counts = desktop.librarySettings?.counts
   const scanning = Boolean(desktop.librarySettings?.scanning)
   function scan(full:boolean) {
     const library = desktop.librarySettings
@@ -381,7 +382,11 @@ export function SettingsPreview({ desktop, active, back, close, theme, page, val
     if (kind === 'desktop') return <DesktopPreference title={title} desktop={desktop} close={close}/>
     if (kind === 'heading') return <h3>{title}</h3>
     if (kind === 'scan' && page === '媒体库') return <RowButton className="appearance-line" aria-busy={scanning} disabled={scanning} onClick={() => scan(false)}>
-      <span className="appearance-label"><span className="appearance-title" aria-live="polite">{scanning ? '正在扫描文件夹…' : title}</span><small role="status">{scanNotice && !desktop.librarySettings?.selectedFolderCount ? scanNotice : description}</small></span>
+      <span className="appearance-label">
+        <span className="appearance-title" aria-live="polite">{scanning ? '正在扫描文件夹…' : title}</span>
+        <small role="status">文件夹：{counts?.folders ?? 0}，播放列表：{counts?.playlists ?? 0}，歌曲：{counts?.songs ?? 0}</small>
+        {scanNotice && !desktop.librarySettings?.selectedFolderCount && <small role="alert">{scanNotice}</small>}
+      </span>
       {scanning && <i className="library-spinner"/>}
     </RowButton>
     if (kind === 'scan') return <PresetScan item={item} theme={sheetTheme} values={values} navigate={navigate} still={still}/>

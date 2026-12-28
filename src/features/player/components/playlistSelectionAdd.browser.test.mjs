@@ -65,7 +65,12 @@ window.backendInvoke=async(command,args)=>{
  const accepted=[...new Set(input.trackPaths)].filter(path=>!window.addFailures.includes(path));
  const alreadyPresentPaths=accepted.filter(path=>existing.has(path));
  const addedPaths=accepted.filter(path=>!existing.has(path));
- const added=addedPaths.map(path=>({...byPath.get(path)}));
+ const added=addedPaths.map(path=>{
+   if(byPath.has(path))return {...byPath.get(path)};
+   const index=path.lastIndexOf('/.spmusic-entry-');
+   if(index<0)throw Error('unexpected source');
+   return {...byPath.get(path.slice(0,index)),sourcePath:path,id:'entry-'+path.slice(index+16).split('.')[0]};
+ });
  const tracks=input.position==='start'?[...added,...target.tracks]:input.position==='random'?[...target.tracks.slice(0,1),...added,...target.tracks.slice(1)]:[...target.tracks,...added];
  const next={...target,tracks};
  window.persistedPlaylists=window.persistedPlaylists.map(item=>item===target?next:item);
@@ -89,11 +94,12 @@ const html = (await (await fetch(origin)).text()).replace(/src="\/src\/[^\"]+"/,
 const browser = await chromium.launch({ headless: true, channel: process.env.SPMUSIC_BROWSER_CHANNEL || 'msedge' })
 let passed = 0
 
-async function open({ width = 1280, targets = ['a', 'b', 'c'], kind = 'playlist', sourcePlaylist = false } = {}) {
+async function open({ repeats=false, width = 1280, targets = ['a', 'b', 'c'], kind = 'playlist', sourcePlaylist = false } = {}) {
   const page = await browser.newPage({ viewport: { width, height: 1000 }, reducedMotion: 'reduce' })
   page.setDefaultTimeout(8000)
   const errors = []
   page.on('pageerror', error => errors.push(error.message))
+  if(repeats) await page.addInitScript(()=>localStorage.setItem('spmusic.library.preferences.v1',JSON.stringify({'播放列表/不要添加重复项':false})))
   await page.addInitScript(targets => {
     window.seedTargets = targets
     localStorage.setItem('spmusic.playlist.layout-level.v1', '4')
@@ -221,6 +227,17 @@ try {
     await dialog.waitFor({ state: 'hidden' })
     assert.equal((await calls(context.page)).length, 0)
     assert.equal(await context.grid.locator('[data-selected="true"]').count(), 2)
+  })
+  await check('allow repeated local tracks with independent occurrence identities', {repeats:true}, async context=>{
+    await choose(context,[0])
+    await begin(context)
+    await chooseMode(context,'multi')
+    const row=target(context.page,'List a')
+    await row.click()
+    await context.page.waitForFunction(()=>window.calls.some(call=>call.command==='library_add_playlist_tracks'))
+    const [call]=await calls(context.page)
+    assert.match(call.input.trackPaths[0],/\.flac\/\.spmusic-entry-[0-9a-f]{32}\.flac$/)
+    assert.equal(await row.getAttribute('aria-disabled'),null)
   })
   await check('mixed membership adds missing songs once to multiple targets', {}, async context => {
     await choose(context)

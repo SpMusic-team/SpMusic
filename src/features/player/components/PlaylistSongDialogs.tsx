@@ -101,15 +101,15 @@ export function PlaylistAddDialog({ selection, request: initialRequest, containe
     const netAdded = [...addedTargets.current].reverse().find(scope => {
       const current = request.targets.find(target => target.scope === scope)?.containedCount ?? 0
       const original = initialRequest.targets.find(target => target.scope === scope)?.containedCount ?? 0
-      return current > original
+      return current > original || (request.targets.find(item=>item.scope===scope)?.trackCount ?? 0) > (initialRequest.targets.find(item=>item.scope===scope)?.trackCount ?? 0)
     })
     onDone(netAdded, netAdded ? 'added' : changed.current ? 'changed' : 'none')
   }
   const mutate = async (scope: string) => {
     const target = request.targets.find(item => item.scope === scope)
     if (!target || busyRef.current || !selection.onAddToPlaylist) return
-    if (mode === 'multiple' && target.containsAll) return
-    if (mode === 'single' && target.containsAll) { onDone(undefined, 'changed'); return }
+    if (mode === 'multiple' && target.containsAll && !target.canRepeat) return
+    if (mode === 'single' && target.containsAll && !target.canRepeat) { onDone(undefined, 'changed'); return }
     const remove = mode === 'switch' && target.containsAll
     if (remove && !selection.onRemoveFromPlaylist) return
     busyRef.current = true
@@ -182,11 +182,11 @@ export function PlaylistAddDialog({ selection, request: initialRequest, containe
             <Button variant="outline" aria-label="添加模式" data-picker-tool="mode" disabled={busy} onClick={() => openView('mode')}><SelectionIcon source={playlistFilter} size={32} /></Button>
           </div>
         </header>
-        <DialogDescription className="sr-only">{mode === 'switch' ? '切换模式。勾选的列表可移除所选歌曲的列表关系，空心圆可添加缺少的歌曲，歌曲文件不会删除。' : mode === 'multiple' ? '可连续添加到多个列表，已添加的列表显示加号，不会重复添加。' : '选择一个播放列表后立即完成。'}</DialogDescription>
+        <DialogDescription className="sr-only">{mode === 'switch' ? '切换模式。勾选的列表可移除所选歌曲的列表关系，空心圆可添加缺少的歌曲，歌曲文件不会删除。' : mode === 'multiple' ? '可连续添加到多个列表，是否跳过重复歌曲由播放列表设置决定。' : '选择一个播放列表后立即完成。'}</DialogDescription>
         <div className="playlist-add-list" aria-label="可添加的播放列表">
-          {targets.length ? targets.map(target => <Button key={target.scope} variant="ghost" className="playlist-add-row" disabled={busy} aria-disabled={mode === 'multiple' && target.containsAll || undefined} aria-pressed={mode === 'single' ? undefined : target.containsAll}
+          {targets.length ? targets.map(target => <Button key={target.scope} variant="ghost" className="playlist-add-row" disabled={busy} aria-disabled={mode === 'multiple' && target.containsAll && !target.canRepeat || undefined} aria-pressed={mode === 'single' ? undefined : target.containsAll}
             data-target-scope={target.scope} data-contains-all={target.containsAll} data-contained-count={target.containedCount}
-            aria-label={`${target.name}，${target.containsAll ? mode === 'switch' ? '移除列表中的所选歌曲' : mode === 'single' ? '选择此列表' : '已添加' : target.containedCount ? `已包含 ${target.containedCount} 首，添加缺少的歌曲` : '添加到此列表'}`}
+            aria-label={`${target.name}，${target.containsAll ? mode === 'switch' ? '移除列表中的所选歌曲' : target.canRepeat ? '再次添加到此列表' : mode === 'single' ? '选择此列表' : '已添加' : target.containedCount ? `已包含 ${target.containedCount} 首，添加缺少的歌曲` : '添加到此列表'}`}
             onClick={() => { void mutate(target.scope) }}>
             <PlaylistAddCover target={target} source={request.artworkSource} />
             <span className="playlist-add-name">{target.name}</span>

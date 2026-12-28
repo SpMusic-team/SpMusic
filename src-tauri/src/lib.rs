@@ -24,7 +24,7 @@ use std::sync::Once;
 
 use app_paths::AppPaths;
 use audio::{
-    audio_error, current_output_info, import_configured_playlist, load_library_folder, AudioErrorCode,
+    audio_error, current_output_info, import_configured_playlist, AudioErrorCode,
 };
 use audio::{
     begin_playlist_cover_window, load_cover_pixels, load_folder_thumbnail,
@@ -139,6 +139,7 @@ struct ImportedPlaylist {
 #[tauri::command]
 fn audio_import_playlist(
     encoding: Option<String>,
+    allow_repeats: Option<bool>,
     registry: State<'_, LibraryPlaylistRegistry>,
     streams: State<'_, library_streams::LibraryStreamRegistry>,
     audio: State<'_, AudioController>,
@@ -151,7 +152,7 @@ fn audio_import_playlist(
         return Ok(None);
     };
     let mut ratings = std::collections::BTreeMap::new();
-    let mut playlist = import_configured_playlist(&path, encoding.as_deref(), &mut ratings)?;
+    let mut playlist = import_configured_playlist(&path, encoding.as_deref(), &mut ratings, allow_repeats.unwrap_or(false))?;
     let library_added_at_ms = registry
         .upsert(&playlist)
         .map_err(|error| AudioCommandError {
@@ -456,11 +457,7 @@ async fn library_scan_folder(
     filters: Option<library_settings::Filters>,
 ) -> Result<AudioFolderPlaylist, AudioCommandError> {
     scan_library_folder_in_worker(move || {
-        let mut playlist = load_library_folder(std::path::Path::new(&path))?;
-        if let Some(options) = filters {
-            library_settings::filter(&mut playlist, options);
-        }
-        Ok(playlist)
+        audio::scan_library_tree(std::path::Path::new(&path), filters)
     }).await
 }
 

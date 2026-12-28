@@ -4,7 +4,6 @@ SpMusic 是本地优先的桌面音乐播放器，前端为 React / TypeScript�
 
 本地 Windows 终端默认使用 PowerShell（pwsh）。首条命令就按 PowerShell 语法编写，如用 `$env:NAME = 'value'` 设置环境变量，用 `rg` 搜索。只有工具明确要求其他 shell 时才切换。
 
-- 执行开发任务时，必须读取并遵循 [开发流程技能](.agents/skills/dev-workflow/SKILL.md)（任务前拉取合并远端更新，任务后按需构建运行桌面程序、附外观截图或动效 GIF 并完成本地提交，不自动推送）。
 - 保留工作区已有改动。只暂存本任务的文件或改动块。[Git 流程](GIT_WORKFLOW.md)
 - 前端通过已注册的 Tauri command / event 使用系统能力。新能力、持久化结构或不兼容的跨层契约变化，先在 [架构文档](docs/architecture/index.md) 说明。兼容性修正可随代码、测试更新契约。
 - 修复根因，明确报告错误和验证限制。新依赖、权限或外部服务应有具体必要性。

@@ -1,6 +1,6 @@
-use crate::audio::AudioFolderPlaylist;
 use lofty::{file::AudioFile, probe::Probe};
 use serde::Deserialize;
+use std::{collections::HashMap, fs, path::PathBuf};
 use std::{
     fs::{File, OpenOptions},
     io::{self, Write},
@@ -10,19 +10,54 @@ use std::{
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Filters {
+    #[serde(skip)]
+    pub cache_dir: Option<PathBuf>,
+    #[serde(default)]
+    startup: bool,
     minimum_seconds: u64,
     ignore_video: bool,
     #[serde(default)]
-    pub parse_cue:bool,
+    pub parse_cue: bool,
     #[serde(default)]
-    pub keep_image:bool,
-    pub encoding:Option<String>,
+    pub keep_image: bool,
+    pub encoding: Option<String>,
 }
 
-pub(crate) fn filter(playlist: &mut AudioFolderPlaylist, options: &Filters) {
-    playlist.tracks.retain(|track| {
-        let path = Path::new(&track.source_path);
-        if options.ignore_video
+// This cache only answers the short-track filter. Never use rounded seconds
+// for playback, seeking, or library totals.
+pub(crate) struct ScanFilter<'a> {
+    options: &'a Filters,
+    file: Option<PathBuf>,
+    previous: HashMap<String, u64>,
+    current: HashMap<String, u64>,
+}
+
+impl<'a> ScanFilter<'a> {
+    pub fn new(root: &Path, options: &'a Filters) -> Self {
+        let file = options
+            .cache_dir
+            .as_ref()
+            .filter(|_| options.minimum_seconds > 0)
+            .map(|dir| {
+                let id = blake3::hash(root.as_os_str().as_encoded_bytes());
+                dir.join(format!("scan-seconds-v1-{id}.json"))
+            });
+        let previous = file
+            .as_ref()
+            .filter(|_| options.startup)
+            .and_then(|path| fs::read(path).ok())
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default();
+        Self {
+            options,
+            file,
+            previous,
+            current: HashMap::new(),
+        }
+    }
+
+    pub fn accepts(&mut self, path: &Path, metadata: &fs::Metadata) -> bool {
+        if self.options.ignore_video
             && path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
                 matches!(e.to_lowercase().as_str(), "mp4" | "m4a" | "mkv" | "webm")
             })
@@ -30,19 +65,120 @@ pub(crate) fn filter(playlist: &mut AudioFolderPlaylist, options: &Filters) {
         {
             return false;
         }
-        if options.minimum_seconds == 0 {
+        if self.options.minimum_seconds == 0 {
             return true;
         }
-        let Ok(file) = Probe::open(path).and_then(|p| {
-            p.options(lofty::config::ParseOptions::new().read_tags(false))
-                .read()
-        }) else {
-            return true;
+        let key = self.file.as_ref().and_then(|_| {
+            let modified = metadata
+                .modified()
+                .ok()?
+                .duration_since(std::time::UNIX_EPOCH)
+                .ok()?;
+            let mut hash = blake3::Hasher::new();
+            hash.update(path.as_os_str().as_encoded_bytes());
+            hash.update(&metadata.len().to_le_bytes());
+            hash.update(&modified.as_nanos().to_le_bytes());
+            Some(hash.finalize().to_hex().to_string())
+        });
+        let seconds = key
+            .as_ref()
+            .and_then(|k| self.previous.get(k).copied())
+            .or_else(|| {
+                let duration = Probe::open(path)
+                    .ok()?
+                    .options(lofty::config::ParseOptions::new().read_tags(false))
+                    .read()
+                    .ok()?
+                    .properties()
+                    .duration();
+                (!duration.is_zero()).then(|| duration.as_secs())
+            });
+        let Some(seconds) = seconds else { return true };
+        if let Some(key) = key {
+            self.current.insert(key, seconds);
+        }
+        seconds >= self.options.minimum_seconds
+    }
+
+    pub fn finish(self) {
+        let Some(file) = self.file else { return };
+        if self.options.startup && self.current == self.previous {
+            return;
+        }
+        let save = || -> io::Result<()> {
+            if let Some(parent) = file.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            let tmp = file.with_extension(format!("{}.tmp", std::process::id()));
+            let mut writer = OpenOptions::new().write(true).create_new(true).open(&tmp)?;
+            let result = writer.write_all(&serde_json::to_vec(&self.current)?);
+            drop(writer);
+            if let Err(error) = result.and_then(|_| fs::rename(&tmp, &file)) {
+                let _ = fs::remove_file(tmp);
+                return Err(error);
+            }
+            Ok(())
         };
-        let duration = file.properties().duration();
-        duration.is_zero() || duration.as_secs() >= options.minimum_seconds
-    });
-    playlist.selected_index = 0;
+        if let Err(error) = save() {
+            tracing::warn!(%error, "cannot save library scan cache");
+        }
+    }
+}
+
+#[test]
+fn startup_filter_reuses_only_unchanged_successful_duration_probes() {
+    fn one_second_wav() -> Vec<u8> {
+        let data_len = 16_000_u32;
+        let mut bytes = Vec::with_capacity(44 + data_len as usize);
+        bytes.extend_from_slice(b"RIFF");
+        bytes.extend_from_slice(&(36 + data_len).to_le_bytes());
+        bytes.extend_from_slice(b"WAVEfmt ");
+        bytes.extend_from_slice(&16_u32.to_le_bytes());
+        bytes.extend_from_slice(&1_u16.to_le_bytes());
+        bytes.extend_from_slice(&1_u16.to_le_bytes());
+        bytes.extend_from_slice(&8_000_u32.to_le_bytes());
+        bytes.extend_from_slice(&16_000_u32.to_le_bytes());
+        bytes.extend_from_slice(&2_u16.to_le_bytes());
+        bytes.extend_from_slice(&16_u16.to_le_bytes());
+        bytes.extend_from_slice(b"data");
+        bytes.extend_from_slice(&data_len.to_le_bytes());
+        bytes.resize(44 + data_len as usize, 0);
+        bytes
+    }
+    let root = std::env::temp_dir().join(format!("spmusic-filter-{}", std::process::id()));
+    fs::create_dir_all(&root).unwrap();
+    let path = root.join("song.wav");
+    fs::write(&path, one_second_wav()).unwrap();
+    let mut options: Filters = serde_json::from_value(serde_json::json!({
+        "minimumSeconds": 2, "ignoreVideo": true
+    }))
+    .unwrap();
+    options.cache_dir = Some(root.clone());
+    let mut cold = ScanFilter::new(&root, &options);
+    assert!(!cold.accepts(&path, &fs::metadata(&path).unwrap()));
+    let cache = cold.file.clone().unwrap();
+    cold.finish();
+
+    options.startup = true;
+    options.minimum_seconds = 1;
+    let mut warm = ScanFilter::new(&root, &options);
+    assert_eq!(warm.previous.len(), 1);
+    assert!(warm.accepts(&path, &fs::metadata(&path).unwrap()));
+    assert_eq!(warm.previous, warm.current);
+    drop(warm);
+    options.minimum_seconds = 2;
+    fs::write(&path, b"unreadable audio").unwrap();
+    let mut changed = ScanFilter::new(&root, &options);
+    assert!(changed.accepts(&path, &fs::metadata(&path).unwrap()));
+    assert!(changed.current.is_empty());
+    options.startup = false;
+    assert!(ScanFilter::new(&root, &options).previous.is_empty());
+    fs::write(&cache, b"{").unwrap();
+    options.startup = true;
+    assert!(ScanFilter::new(&root, &options).previous.is_empty());
+    fs::remove_file(cache).unwrap();
+    fs::remove_file(path).unwrap();
+    fs::remove_dir(root).unwrap();
 }
 
 fn has_video(path: &Path) -> bool {

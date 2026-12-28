@@ -463,6 +463,17 @@ fn library_clear_folders(state: State<'_, LibraryFolderRegistry>) -> Result<(), 
 
 #[tauri::command]
 async fn library_scan_folder(
+    state: State<'_, AppPaths>,
+    path: String,
+    mut filters: Option<library_settings::Filters>,
+) -> Result<AudioFolderPlaylist, AudioCommandError> {
+    if let Some(options) = &mut filters {
+        options.cache_dir = Some(state.cache_dir.clone());
+    }
+    scan_folder(path, filters).await
+}
+
+async fn scan_folder(
     path: String,
     filters: Option<library_settings::Filters>,
 ) -> Result<AudioFolderPlaylist, AudioCommandError> {
@@ -514,7 +525,7 @@ mod library_scan_tests {
         fs::create_dir(&root).unwrap();
         fs::write(root.join("song.mp3"), b"fixture").unwrap();
 
-        let playlist = tauri::async_runtime::block_on(library_scan_folder(
+        let playlist = tauri::async_runtime::block_on(scan_folder(
             root.to_string_lossy().into_owned(),
             None,
         ))
@@ -523,7 +534,7 @@ mod library_scan_tests {
         assert_eq!(playlist.tracks[0].file_name, "song.mp3");
 
         fs::remove_dir_all(&root).unwrap();
-        let error = tauri::async_runtime::block_on(library_scan_folder(
+        let error = tauri::async_runtime::block_on(scan_folder(
             root.to_string_lossy().into_owned(),
             None,
         ))

@@ -7,7 +7,7 @@ const blur = ['减少模糊','加深模糊'] as const
 const readability = note('有些皮肤可能调整该选项以提升文本的可读性')
 export const backgroundPages: Record<string,Preference[]> = {
   背景: [
-    toggle('主屏幕背景效果',undefined,true), toggle('列表背景',undefined,true), toggle('歌词背景',undefined,true),
+    toggle('主屏幕背景效果',undefined,true), toggle('列表背景','使用播放封面或主题渐变作为列表背景',false), toggle('歌词背景',undefined,true),
     hint('皮肤可能覆盖、变更或完全禁用背景\n\n将歌词和列表背景变暗以提升文本的可读性'),
     slider('渐变背景',4,10,'无','最大'),
     {...dialog('背景渐变色'), editor:'color', initial:'#000000'},

@@ -68,7 +68,19 @@ try {
     assert.match(filter, /blur\(.+brightness\(.+saturate\(/)
     assert.match(gradient, /linear-gradient.*linear-gradient/)
   }
+  const setListBackground = enabled => page.evaluate(async enabled => {
+    const { libraryPreferences, saveLibraryPreferences } = await import('/src/features/player/model/libraryPreferences.ts')
+    saveLibraryPreferences({ ...libraryPreferences(), '背景/列表背景': enabled })
+  }, enabled)
+  const hero = page.locator('.playlist-hero-image').first()
+  await hero.waitFor()
+  assert.equal(await hero.evaluate(el => getComputedStyle(el).objectFit), 'cover')
+  assert.equal(await page.locator('.list-background').count(), 0)
+  await setListBackground(true)
   await assertBackground('.library-navigation-background .list-background')
+  await setListBackground(false)
+  await page.locator('.list-background').waitFor({ state: 'detached' })
+  assert.notEqual(await page.locator('.playlist-panel').evaluate(el => getComputedStyle(el).backgroundColor), 'rgba(0, 0, 0, 0)')
   const sampleFrames = await page.evaluate(async () => {
     const frames = []
     const sample = () => {

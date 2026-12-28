@@ -1015,7 +1015,7 @@ export async function clearLibraryFolders(): Promise<void> {
   return invoke<void>('library_clear_folders')
 }
 
-export async function scanLibraryFolder(path: string, filters?: { minimumSeconds:number, ignoreVideo:boolean, parseCue?:boolean, keepImage?:boolean, encoding?:string }): Promise<AudioFolderPlaylist> {
+export async function scanLibraryFolder(path: string, filters?: { startup?:boolean, minimumSeconds:number, ignoreVideo:boolean, parseCue?:boolean, keepImage?:boolean, encoding?:string }): Promise<AudioFolderPlaylist> {
   return invoke<AudioFolderPlaylist>('library_scan_folder', { path, filters })
 }
 

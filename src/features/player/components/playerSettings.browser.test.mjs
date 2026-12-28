@@ -360,7 +360,7 @@ try {
     await activePane.getByRole('switch',{name:new RegExp('^'+name)}).click()
   }
   assert.equal(await page.locator('body').getAttribute('data-player-background'),'off')
-  assert.equal(await shell.getAttribute('data-list-background'),null)
+  assert.equal(await shell.getAttribute('data-list-background'),'true')
   assert.equal(await backgroundValue('--list-gradient'),'none')
   const savedBackground = () => page.evaluate(()=>JSON.parse(localStorage.getItem('spmusic.library.preferences.v1')))
   assert.equal((await savedBackground())['背景/歌词背景'],false)
@@ -368,6 +368,7 @@ try {
   await button('确定').click()
   assert.equal(await backgroundValue('--background-color-stop'),'#000000')
   assert.equal(await backgroundValue('--list-detail'),'1')
+  assert.equal(await shell.getAttribute('data-list-background'),null)
   assert.equal(await page.locator('body').getAttribute('data-player-background'),'cover-ambient')
   assert(!Object.keys(await savedBackground()).some(key=>key.startsWith('背景/')))
   assert.equal(await activePane.locator('.media-color').evaluate(el=>el.style.backgroundColor),'rgb(0, 0, 0)')

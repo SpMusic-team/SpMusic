@@ -18,6 +18,7 @@ import { appCopy } from '@/features/player/model/playerCopy'
 import type { TrackSummary } from '@/features/player/model/playerTypes'
 
 type QueuePanelProps = {
+  background?: React.ReactNode
   tracks: TrackSummary[]
   unavailableTrackIds?: ReadonlySet<string>
   currentTrackId: string
@@ -80,6 +81,7 @@ export const QueuePanel = memo(function QueuePanel({
   tracks,
   unavailableTrackIds,
   currentTrackId,
+  background,
   playlistName,
   onTrackSelect,
 }: QueuePanelProps) {
@@ -168,6 +170,7 @@ export const QueuePanel = memo(function QueuePanel({
       animate="animate"
       exit="exit"
     >
+      {background}
       <div ref={rowMeasureRef} className="queue-row-measure" aria-hidden="true" />
       {playlistName ? (
         <header>

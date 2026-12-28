@@ -17,7 +17,10 @@ export const backgroundPages: Record<string,Preference[]> = {
     slider('背景亮度',100,200,'','','%'), readability,
     slider('背景饱和度',100,200,'','','%'), readability,
     heading('列表'),hint('相对于皮肤定义的列表背景，100% - 不变'),
-    ...['虚化','细节','亮度','饱和度'].map(name=>slider('列表背景'+name,100,200,...blur,'%',50)),reset,
+    slider('列表背景虚化',100,200,...blur,'%',50),
+    slider('列表背景细节',100,200,'纯色，更少细节','更多细节','%',50),
+    slider('列表背景亮度',100,200,'更暗','更亮','%',50),
+    slider('列表背景饱和度',100,200,'灰度','更鲜艳','%',50),reset,
   ],
 }
 

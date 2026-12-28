@@ -1,4 +1,5 @@
 import { useSystemMedia } from '../hooks/useSystemMedia'
+import { activeBackgroundMode, backgroundPreferences } from '../model/backgroundPreferences'
 import { useArtPreferences, useDisplayedArt } from '../hooks/useDisplayedArt'
 import { Equalizer } from './Equalizer'
 import { ArtworkPicker } from './ArtworkPicker'
@@ -406,6 +407,18 @@ const AmbientArtwork = memo(function AmbientArtwork({ layer, role, progress, max
       />
     </motion.div>
   )
+})
+
+const PanelBackground = memo(function PanelBackground({ resource, lyrics = false }: {
+  resource?: ArtworkVisualLayer['resource']
+  lyrics?: boolean
+}) {
+  useArtworkResourceConsumer(resource)
+  return <div aria-hidden="true" className={lyrics ? 'lyrics-background' : 'list-background'}>
+    <div className="panel-background-art">
+      {resource?.view && <ArtworkCanvas source={resource.view} className="panel-background-image" hidden maxBackingEdge={512} />}
+    </div>
+  </div>
 })
 
 type ArtworkReadinessProbeProps = {
@@ -1324,6 +1337,12 @@ export function PlayerSurface({
     ?? artworkSlots.find((layer) => layer && layer.track.id === playback.track?.id && layer.phase === 'active')
     ?? artworkSlots.find((layer) => layer && layer.phase === 'active' && layer.resource.view)
     ?? null
+  const background = useMemo(() => backgroundPreferences(artPrefs), [artPrefs])
+  const panelMode = appearance.player.backgroundEffect === 'off'
+    ? activeBackgroundMode(artPrefs) : appearance.player.backgroundEffect
+  const panelResource = panelMode === 'cover-ambient' ? dockArtworkLayer?.resource : undefined
+  const listBackground = useMemo(() => background.lists
+    ? <PanelBackground resource={panelResource} /> : null, [background.lists, panelResource])
   const dockPreviewLayer = dockPreviewToken
     ? artworkSlots.find((layer) => layer?.previewTokenId === dockPreviewToken.id) ?? null
     : null
@@ -3692,7 +3711,9 @@ export function PlayerSurface({
       <main
         className="player-shell"
         data-startup-ready={firstSurfaceReady}
-        style={firstSurfaceReady ? undefined : { visibility: 'hidden' }}
+        data-list-background={background.lists || undefined}
+        data-panel-mode={panelMode}
+        style={{ ...background.style, visibility: firstSurfaceReady ? undefined : 'hidden' } as CSSProperties}
         aria-hidden={!firstSurfaceReady || undefined}
         data-library-open={playlist.isOpen || searchOpen || undefined}
         data-library-overview={searchOpen || playlist.isOpen && playlist.library?.route?.view === 'overview' || undefined}
@@ -3703,6 +3724,7 @@ export function PlayerSurface({
         aria-busy={contentState === 'loading'}
         aria-labelledby="app-title"
       >
+        {!playlistDetailOpaque && !dockArtworkLayer && <div className="ambient-cover" aria-hidden="true" />}
         {!playlistDetailOpaque ? artworkSlots.map((layer, slot) => (
           <AmbientArtwork
             key={`ambient-slot:${slot}`}
@@ -3882,6 +3904,7 @@ export function PlayerSurface({
                 <div className="track-meta-layout-spacer" aria-hidden="true" />
                 <div className="track-lyrics-region">
                   <LyricsPanel
+                    background={background.lyrics && <PanelBackground resource={panelResource} lyrics />}
                     track={track}
                     detailsPending={playback.detailsPending || deferredLyricsTrackId === track.id}
                     positionSeconds={timeline.positionSeconds}
@@ -3897,6 +3920,7 @@ export function PlayerSurface({
                 <AnimatePresence initial={false}>
                   {queue.isOpen ? (
                     <QueuePanel
+                      background={listBackground}
                       tracks={queue.tracks}
                       unavailableTrackIds={queue.unavailableTrackIds}
                       currentTrackId={track.id}
@@ -3981,7 +4005,7 @@ export function PlayerSurface({
                 the entering player throughout those page transitions. */}
             {playlist.isOpen ? <motion.div key="library-navigation-background" className="library-navigation-background" aria-hidden="true"
               variants={appearanceMotion.variants.backdrop} transition={appearanceMotion.layoutTransition}
-              initial="initial" animate="animate" exit="exit" /> : null}
+              initial="initial" animate="animate" exit="exit">{listBackground}</motion.div> : null}
             {playlist.isOpen && playlist.library?.route?.view === 'overview' ? <MediaLibraryPanel key="media-library-overview" playlist={playlist} onOpenPlayer={() => requestPlaylistOpenChange(false)} /> : null}
             {playlist.isOpen && playlist.library?.route?.view === 'category' && playlist.library.route.categoryId === 'bookmarks' ? <BookmarksPanel onOpenLibrarySettings={openLibrarySettings} key="bookmarks" playlist={playlist} allSongsCoverStore={allSongsCoverStore} librarySidebarOpen={librarySidebarOpen} onLibrarySidebarOpenChange={setCompactSidebarOpen} /> : null}
             {playlist.isOpen && playlist.library?.route?.view === 'category' && playlist.library.route.categoryId === 'album' ? <AlbumLibraryPanel onOpenLibrarySettings={openLibrarySettings} key="album" controllerMode={controllerMode} timelineInteraction={timeline.interaction} playlist={playlist} allSongsCoverStore={allSongsCoverStore} librarySidebarOpen={librarySidebarOpen} onLibrarySidebarOpenChange={setCompactSidebarOpen} searchRequestId={searchRequestId} /> : null}
@@ -4062,6 +4086,7 @@ export function PlayerSurface({
 
           </div>
           <div className="search-return-page" hidden={eqOpen} inert={eqOpen||undefined}>
+          {searchOpen && listBackground && <div className="library-navigation-background">{listBackground}</div>}
           {viewModel.search ? <MemoSearchPanel viewModel={viewModel} store={allSongsCoverStore} controllerMode={controllerMode} /> : null}
           </div>
           </div>

@@ -32,6 +32,7 @@ import { lazy, Suspense, useEffect, useRef, useState, type CSSProperties } from 
 import { PressFeedbackButton } from './PressFeedbackButton'
 import { Dialog } from '@base-ui/react/dialog'
 import { AudioLines, TriangleAlert, Disc, Folder, Guitar, Info, Mic, type LucideIcon } from 'lucide-react'
+import { activeBackgroundMode, savedModeKey } from '../model/backgroundPreferences'
 import { backgroundPages, coverPages, libraryPages } from './mediaSettingsPages'
 import { MediaEditor, MediaSummary } from './MediaSettingsControls'
 import { visualizationPages } from './visualizationPages'
@@ -291,7 +292,10 @@ export function SettingsPreview({ desktop, active, back, close, theme, page, val
         updatePrefs({ lyricsOffsetMs: Number(value) })
         return
       case '主屏幕背景效果':
-        updateAppearance(draft => { draft.player.backgroundEffect = value ? 'cover-ambient' : 'off' })
+        if (!value) update({ ...values, [savedModeKey]: appearance.player.backgroundEffect })
+        updateAppearance(draft => {
+          draft.player.backgroundEffect = value ? activeBackgroundMode(values) : 'off'
+        })
         return
       case '背景虚化':
         updateAppearance(draft => { draft.player.backgroundBlur = blurPercentFromSlider(Number(value)) })
@@ -360,6 +364,7 @@ export function SettingsPreview({ desktop, active, back, close, theme, page, val
         })
         updatePrefs({ lyricsOffsetMs: defaultPlayerSettingsPreferences.lyricsOffsetMs })
       } else if (page === '背景') {
+        delete next[savedModeKey]
         updateAppearance(draft => {
           draft.player.backgroundEffect = defaultAppearance.player.backgroundEffect
           draft.player.backgroundBlur = defaultAppearance.player.backgroundBlur

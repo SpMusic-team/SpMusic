@@ -58,6 +58,17 @@ try {
   await page.getByRole('button', { name: '打开播放列表 Playlist a', exact: true }).click()
   await page.locator('.playlist-playback-track[data-swipe-plane="current"]').waitFor()
   await page.waitForFunction(() => document.querySelector('.playlist-playback-track[data-swipe-plane="current"]')?.textContent.includes('Song a 0'))
+  const assertBackground = async selector => {
+    const panel = page.locator(selector).first()
+    await panel.locator('.panel-background-image').waitFor({timeout:5000})
+    const [filter, gradient] = await panel.evaluate(el => [
+      getComputedStyle(el.querySelector('.panel-background-art')).filter,
+      getComputedStyle(el, '::after').backgroundImage,
+    ])
+    assert.match(filter, /blur\(.+brightness\(.+saturate\(/)
+    assert.match(gradient, /linear-gradient.*linear-gradient/)
+  }
+  await assertBackground('.library-navigation-background .list-background')
   const sampleFrames = await page.evaluate(async () => {
     const frames = []
     const sample = () => {
@@ -184,6 +195,7 @@ try {
       firstMainMs: ambientMain.find(frame => frame.mainTarget)?.time ?? null }))
     assert(ambientMain.some(frame => frame.ambientTarget && frame.mainTarget), 'cold target eventually paints both ambient and main canvas')
     assert.equal(ambientAhead.length, 0, 'new ambient pixels never precede visible target cover pixels')
+    await assertBackground('.lyrics-background')
   }
   assert.deepEqual(errors, [])
 } finally {

@@ -37,7 +37,7 @@ import { useAlbumRenderWindow } from '../hooks/useAlbumRenderWindow'
 import { useIdlePlaylistCollection } from '../hooks/usePlaylistMemoryTarget'
 import { folderCoverRevisions, useAllSongsCoverPresentation, useCollectionCoverPresentation, useAllSongsCoverLease, useAllSongsWindow, type AllSongsCoverStore, type AllSongsCoverItem, type TrackCandidatesCoverItem } from '../hooks/useAllSongsWindow'
 import { reportCoverPresentation } from '../model/playlistCoverReadiness'
-import { flatFolderEntries, folderNavigationKey, folderEntries, folderRootSongs, folderName, folderPath, insideFolder, parentFolder, type FolderHierarchyEntry } from '../model/folderHierarchy'
+import { sortedFolderSongs, flatFolderEntries, folderNavigationKey, folderEntries, folderRootSongs, folderName, folderPath, insideFolder, parentFolder, type FolderHierarchyEntry } from '../model/folderHierarchy'
 import { FLAT_FOLDER_SORT_OPTIONS, readFolderRootListOptions, sortFlatFolderEntries, writeFolderRootListOptions, type FolderRootListOptions } from '../model/folderRootListOptions'
 import { PLAYLIST_SONG_LAYOUTS } from '../model/playlistSongLayouts'
 import { useLibraryPreferences } from '../hooks/useLibraryPreferences'
@@ -143,7 +143,7 @@ export function FolderHierarchyPanel(props: Props) {
       return menu?.getClientRects().length ? menu : false
     }} aria-describedby={undefined}><DialogTitle className="sr-only">媒体库</DialogTitle><PlaylistLibrarySidebar {...sidebar} library={overlayLibrary} onCurrentPlaylist={() => { onLibrarySidebarOpenChange(false); library.onOpen() }} overlay /></DialogContent></Dialog>
     <LibraryChromeTransitionContext.Provider value={chrome}>
-      <AnimatePresence mode="wait" propagate>
+      <AnimatePresence mode="sync" propagate>
         <FolderHierarchyScene key={route} {...props} categoryId={categoryId} coverRevisions={coverRevisions} scrollPositions={scrollPositions} outerPresent={outerPresent} />
       </AnimatePresence>
     </LibraryChromeTransitionContext.Provider>
@@ -213,7 +213,7 @@ function FolderHierarchyScene({ categoryId = 'folders', playlist, allSongsCoverS
   const visibleDirectories = useMemo(() => directories.filter(item => `${item.name} ${item.parentName}`.toLocaleLowerCase().includes(query)), [directories, query])
   const ownerSongs = useMemo(() => location && !flat ? folderRootSongs(root, songs) : songs, [flat, location, root, songs])
   const directSongs = useMemo(() => location ? ownerSongs.filter(item => parentFolder(item.sourcePath) === folderPath(location.directoryPath)) : EMPTY_SONGS, [ownerSongs, location])
-  const visibleSongs = useMemo(() => directSongs.filter(item => `${item.track.title} ${item.track.artist} ${item.track.album}`.toLocaleLowerCase().includes(query)).sort((a, b) => a.track.title.localeCompare(b.track.title, 'zh-CN', { numeric: true })), [directSongs, query])
+  const visibleSongs = useMemo(() => sortedFolderSongs(directSongs, query), [directSongs, query])
   const recursiveSongs = useMemo(() => flat ? directSongs : location ? ownerSongs.filter(item => insideFolder(item.sourcePath, location.directoryPath)) : ownerSongs, [flat, directSongs, location, ownerSongs])
   const { layout, announcement, selectLevel, flushTransition } = useCollectionLayout({ panelRef, gridRef, layouts: PLAYLIST_SONG_LAYOUTS, storageKey: flat || (location && !directories.length && prefs['列表/文件结构缩放级别']) ? 'spmusic.flat-folders.layout-level.v1' : 'spmusic.folder-hierarchy.layout-level.v1', defaultLevel: location ? flat ? defaultFlatDetailLevel : defaultHierarchyDetailLevel : defaultRootLevel, selectors: SELECTORS, gestureArea: 'panel', wheelGestureArea: 'panel', deferTransition: true, announce: next => `文件夹和歌曲视图已切换为${next.label}` })
   const folderLayout = FOLDER_CARD_LAYOUTS[layout.level]

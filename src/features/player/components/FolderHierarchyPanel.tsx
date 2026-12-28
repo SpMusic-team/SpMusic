@@ -144,13 +144,13 @@ export function FolderHierarchyPanel(props: Props) {
     }} aria-describedby={undefined}><DialogTitle className="sr-only">媒体库</DialogTitle><PlaylistLibrarySidebar {...sidebar} library={overlayLibrary} onCurrentPlaylist={() => { onLibrarySidebarOpenChange(false); library.onOpen() }} overlay /></DialogContent></Dialog>
     <LibraryChromeTransitionContext.Provider value={chrome}>
       <AnimatePresence mode="sync" propagate>
-        <FolderHierarchyScene key={route} {...props} categoryId={categoryId} coverRevisions={coverRevisions} scrollPositions={scrollPositions} outerPresent={outerPresent} />
+        {outerPresent ? <FolderHierarchyScene key={route} {...props} categoryId={categoryId} coverRevisions={coverRevisions} scrollPositions={scrollPositions} /> : null}
       </AnimatePresence>
     </LibraryChromeTransitionContext.Provider>
   </motion.div>
 }
 
-function FolderHierarchyScene({ categoryId = 'folders', playlist, allSongsCoverStore: store, searchRequestId = 0, controllerMode = 'movable', timelineInteraction, onOpenLibrarySettings, scrollPositions, outerPresent, coverRevisions }: Props & { scrollPositions: RefObject<Map<string, number>>; outerPresent: boolean; coverRevisions: ReadonlyMap<string, number> }) {
+function FolderHierarchyScene({ categoryId = 'folders', playlist, allSongsCoverStore: store, searchRequestId = 0, controllerMode = 'movable', timelineInteraction, onOpenLibrarySettings, scrollPositions, coverRevisions }: Props & { scrollPositions: RefObject<Map<string, number>>; coverRevisions: ReadonlyMap<string, number> }) {
   const library = playlist.library!
   const flat = categoryId === 'folder'
   const changeLocation = flat ? library.onFlatFolderLocationChange : library.onFolderLocationChange
@@ -158,8 +158,7 @@ function FolderHierarchyScene({ categoryId = 'folders', playlist, allSongsCoverS
   const icons = useSystemIcons()
   const dockContext = useContext(LibraryDockContext)
   const chrome = useContext(LibraryChromeTransitionContext)
-  const scenePresent = useIsPresent()
-  const present = scenePresent && outerPresent
+  const present = useIsPresent()
   const roots = library.folderRoots ?? EMPTY_ROOTS!
   const requestedLocation = flat ? library.flatFolderLocation : library.folderLocation
   const root = roots.find(item => folderPath(item.path) === folderPath(requestedLocation?.rootPath ?? ''))

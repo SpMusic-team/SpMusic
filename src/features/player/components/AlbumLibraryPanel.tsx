@@ -47,7 +47,7 @@ import { COLLECTION_ROOT_SORT_OPTIONS, readCollectionRootListOptions, sortCollec
 import type { PlaybackCategoryContext } from '../model/playbackQueue'
 import { formatDurationClock } from '../model/playlistDuration'
 import { artistEntries, artistAlbums, artistRoute, uniqueArtistSongs, CONTRIBUTOR_LABELS, type ContributorCategoryId } from '../model/artistLibrary'
-import { yearEntries, yearAlbums, yearRoute, sortYearAlbums, sortYearSongs, type YearSortScope } from '../model/yearLibrary'
+import { yearEntries, yearEffectiveYears, yearAlbums, yearRoute, sortYearAlbums, sortYearSongs, type YearSortScope } from '../model/yearLibrary'
 import yearIcon from '@/assets/year-library/1fed4.svg'
 import yearMusicNote from '@/assets/year-library/36e6f.svg'
 import { FOLDER_CARD_LAYOUTS } from '../model/folderCardLayouts'
@@ -212,7 +212,14 @@ const AlbumSong = memo(function AlbumSong({ item, store, current, canActivate, s
 export function AlbumLibraryPanel(props: Props) {
   const { playlist, librarySidebarOpen, onLibrarySidebarOpenChange, categoryId = 'album' } = props
   const library = playlist.library!
-  const albums = useMemo(() => categoryId === 'genre' ? genreEntries(library.allSongs ?? EMPTY) : categoryId === 'year' ? yearEntries(library.allSongs ?? EMPTY) : categoryId !== 'album' ? artistEntries(library.allSongs ?? EMPTY, categoryId) : albumEntries(library.allSongs ?? EMPTY), [library.allSongs, categoryId])
+  const songs = library.allSongs ?? EMPTY
+  const allAlbums = useMemo(() => categoryId === 'year' || categoryId === 'album' ? albumEntries(songs) : [], [categoryId, songs])
+  const albums = useMemo(() => {
+    if (categoryId === 'year') return yearEntries(songs, yearEffectiveYears(songs, allAlbums))
+    if (categoryId === 'album') return allAlbums
+    if (categoryId === 'genre') return genreEntries(songs)
+    return artistEntries(songs, categoryId)
+  }, [songs, categoryId, allAlbums])
   const outerChrome = useContext(LibraryChromeTransitionContext)
   const outerPresent = useIsPresent()
   const contributorLocation = contributorNavigation(library, categoryId).location
@@ -239,13 +246,13 @@ export function AlbumLibraryPanel(props: Props) {
       const menu = document.getElementById('playlist-library-menu')
       return menu?.getClientRects().length ? menu : false
     }} aria-describedby={undefined}><DialogTitle className="sr-only">媒体库</DialogTitle><PlaylistLibrarySidebar {...sidebar} library={overlayLibrary} onCurrentPlaylist={() => { onLibrarySidebarOpenChange(false); library.onOpen() }} overlay /></DialogContent></Dialog>
-    <LibraryChromeTransitionContext.Provider value={chrome}><AnimatePresence mode="wait" propagate>
-      <AlbumScene key={route} {...props} albums={albums} outerPresent={outerPresent} positions={positions} />
+    <LibraryChromeTransitionContext.Provider value={chrome}><AnimatePresence mode="sync" propagate>
+      {outerPresent ? <AlbumScene key={route} {...props} albums={albums} allAlbums={allAlbums} positions={positions} /> : null}
     </AnimatePresence></LibraryChromeTransitionContext.Provider>
   </motion.div>
 }
 
-function AlbumScene({ albums: rootEntries, categoryId = 'album', playlist, allSongsCoverStore: store, searchRequestId = 0, controllerMode = 'movable', timelineInteraction, onOpenLibrarySettings, outerPresent, positions }: Props & { albums: readonly AlbumEntry[]; outerPresent: boolean; positions: RefObject<Map<string, number>> }) {
+function AlbumScene({ albums: rootEntries, allAlbums, categoryId = 'album', playlist, allSongsCoverStore: store, searchRequestId = 0, controllerMode = 'movable', timelineInteraction, onOpenLibrarySettings, positions }: Props & { albums: readonly AlbumEntry[]; allAlbums: readonly AlbumEntry[]; positions: RefObject<Map<string, number>> }) {
   const library = playlist.library!
   const genreMode = categoryId === 'genre'
   const genreLocation = genreMode ? library.genreLocation : null
@@ -268,8 +275,12 @@ function AlbumScene({ albums: rootEntries, categoryId = 'album', playlist, allSo
   const artistSongs = artistMode && artistLocation?.view === 'songs'
   const currentYear = yearMode && yearLocation ? rootEntries.find(item => item.year === yearLocation.year) : undefined
   const currentArtist = artistMode ? rootEntries.find(item => item.key === artistLocation?.artistKey) : undefined
-  const allAlbums = useMemo(() => yearMode ? albumEntries(library.allSongs ?? EMPTY) : [], [yearMode, library.allSongs])
-  const albums = useMemo(() => genreMode && genreLocation ? genreAlbums(currentGenre) : yearMode && yearLocation ? yearAlbums(allAlbums, yearLocation.year) : artistMode && artistLocation ? artistAlbums(currentArtist) : rootEntries, [genreMode, genreLocation, currentGenre, yearMode, yearLocation, allAlbums, artistMode, artistLocation, currentArtist, rootEntries])
+  const albums = useMemo(() => {
+    if (genreLocation) return genreLocation.view === 'songs' ? [] : genreAlbums(currentGenre)
+    if (yearLocation) return yearLocation.view === 'songs' ? [] : yearAlbums(allAlbums, yearLocation.year)
+    if (artistLocation) return artistLocation.view === 'songs' ? [] : artistAlbums(currentArtist)
+    return rootEntries
+  }, [genreLocation, currentGenre, yearLocation, allAlbums, artistLocation, currentArtist, rootEntries])
   const location = genreMode ? genreLocation?.view === 'album' ? genreLocation.albumKey : null : yearMode ? yearLocation?.view === 'album' ? yearLocation.albumKey : null : artistMode ? artistLocation?.view === 'album' ? artistLocation.albumKey : null : library.albumLocation
   const changeLocation = library.onAlbumLocationChange
   const changeArtistLocation = contributor.change
@@ -298,8 +309,7 @@ function AlbumScene({ albums: rootEntries, categoryId = 'album', playlist, allSo
   const icons = useSystemIcons()
   const chrome = useContext(LibraryChromeTransitionContext)
   const dock = useContext(LibraryDockContext)
-  const scenePresent = useIsPresent()
-  const present = scenePresent && outerPresent
+  const present = useIsPresent()
   const panelRef = useRef<HTMLElement>(null)
   const gridRef = useRef<HTMLDivElement>(null)
   const songsRef = useRef<HTMLDivElement>(null)
@@ -325,16 +335,21 @@ function AlbumScene({ albums: rootEntries, categoryId = 'album', playlist, allSo
   const album = genreMode && genreLocation?.view !== 'album' ? currentGenre : yearMode && yearLocation?.view !== 'album' ? currentYear : artistMode && artistLocation?.view !== 'album' ? currentArtist : albums.find(item => item.key === location)
   const orderedAlbums = useMemo(() => !hasHero ? sortCollectionRoot(albums, categoryId, rootOptions) : albums, [albums, hasHero, categoryId, rootOptions])
   const visibleAlbums = useMemo(() => {
-    if (loading) return []
+    if (loading || detail) return []
     const term = query.trim().toLocaleLowerCase()
-    const matches = orderedAlbums.filter(item => `${item.name} ${item.artist}`.toLocaleLowerCase().includes(term))
+    const matches = term ? orderedAlbums.filter(item => `${item.name} ${item.artist}`.toLocaleLowerCase().includes(term)) : orderedAlbums
     if (!hasHero) return matches
     if (genreMode) return sortGenreAlbums(matches, genreSort)
     return yearMode ? sortYearAlbums(matches, { field: 'name', direction: 'asc' }) : matches
-  }, [orderedAlbums, query, loading, hasHero, yearMode, genreMode, genreSort])
+  }, [orderedAlbums, query, loading, detail, hasHero, yearMode, genreMode, genreSort])
   const indexNames = useMemo(() => visibleAlbums.map(item => item.name), [visibleAlbums])
   const songs = album?.songs ?? EMPTY
-  const visibleSongs = useMemo(() => { const matches = songs.filter(item => `${item.track.title} ${item.track.artist} ${item.track.album}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())); return genreMode ? sortGenreSongs(matches, genreSort) : yearMode ? sortYearSongs(matches, { field: 'title', direction: 'asc' }) : matches }, [songs, query, yearMode, genreMode, genreSort])
+  const visibleSongs = useMemo(() => {
+    if (!detail) return EMPTY
+    const term = query.trim().toLocaleLowerCase()
+    const matches = term ? songs.filter(item => `${item.track.title} ${item.track.artist} ${item.track.album}`.toLocaleLowerCase().includes(term)) : songs
+    return genreMode ? sortGenreSongs(matches, genreSort) : yearMode ? sortYearSongs(matches, { field: 'title', direction: 'asc' }) : matches
+  }, [detail, songs, query, yearMode, genreMode, genreSort])
   const songIndexNames = useMemo(() => visibleSongs.map(item => item.track.title), [visibleSongs])
   const prefs = useLibraryPreferences()
   const candidates = useMemo(() => uniqueArtistSongs(detail ? (selectionEnabled && selectMode ? songs : visibleSongs).filter(item => !selectMode || selected.has(item.key)) : (selectionEnabled && selectMode ? orderedAlbums : visibleAlbums).filter(item => !selectMode || selected.has(item.key)).flatMap(item => item.songs)).filter(item => item.available), [selectionEnabled, detail, songs, orderedAlbums, visibleSongs, visibleAlbums, selectMode, selected])

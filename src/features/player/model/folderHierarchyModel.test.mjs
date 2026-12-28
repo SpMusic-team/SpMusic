@@ -10,7 +10,7 @@ const moduleUrl = source => `data:text/javascript;base64,${Buffer.from(source).t
 const summary = moduleUrl(compile(await readFile(new URL('./playlistTrackSummary.ts', import.meta.url), 'utf8')))
 const selection = moduleUrl(compile(await readFile(new URL('./folderSelection.ts', import.meta.url), 'utf8')))
 const source = compile(await readFile(new URL('./folderHierarchy.ts', import.meta.url), 'utf8'))
-const { folderEntries, folderRootSongs, folderName, folderPath, insideFolder, parentFolder } = await import(moduleUrl(source.replace("'./playlistTrackSummary'", JSON.stringify(summary)).replace("'./folderSelection'", JSON.stringify(selection))))
+const { sortedFolderSongs, folderEntries, folderRootSongs, folderName, folderPath, insideFolder, parentFolder } = await import(moduleUrl(source.replace("'./playlistTrackSummary'", JSON.stringify(summary)).replace("'./folderSelection'", JSON.stringify(selection))))
 
 const { physicalTrackPath } = await import(moduleUrl(compile(await readFile(new URL('./playlistOccurrences.ts', import.meta.url), 'utf8'))))
 
@@ -102,4 +102,26 @@ test('only successful complete zero-audio sources are hidden; unknown and failed
   assert.deepEqual(rows.map(item => item.path).sort(), ['/legacy', '/loading', '/failed', '/audio'].sort())
   const children = folderEntries(roots, [], { rootPath: '/container', directoryPath: '/container' })
   assert.deepEqual(children, [])
+})
+
+test('folder titles retain Chinese numeric order and stable ties without changing playback input', () => {
+  const tracks = Object.freeze(['歌曲10', '歌曲2', 'A', '歌曲2', '中文'].map((title, i) =>
+    ({ ...song(String(i)), track: { title, artist: i === 2 ? 'Artist' : '', album: 'Album' } })))
+  const expected = [...tracks].sort((a, b) => a.track.title.localeCompare(b.track.title, 'zh-CN', { numeric: true }))
+  assert.deepEqual(sortedFolderSongs(tracks, ''), expected)
+  assert.deepEqual(sortedFolderSongs(tracks, '歌曲').map(item => item.key), ['1', '3', '0'])
+  assert.deepEqual(sortedFolderSongs(tracks, 'artist'), [tracks[2]])
+})
+
+test('many sibling folders partition descendants in one pass and deduplicate within each branch', () => {
+  let reads = 0
+  const songs = Array.from({ length: 200 }, (_, i) => {
+    const path = '/music/Disc' + i + '/sub/song.flac'
+    return { ...song(path), get sourcePath() { reads++; return path } }
+  })
+  const rows = folderEntries([root('/music')], [...songs, ...songs, song('/music/direct.flac')],
+    { rootPath: '/music', directoryPath: '/music' })
+  assert.equal(rows.length, songs.length)
+  assert.ok(reads <= songs.length * 10, 'child folders must not repeatedly scan the library')
+  rows.forEach((row, i) => assert.deepEqual(row.songs, [songs[i]]))
 })

@@ -109,7 +109,6 @@
 .more-action:disabled { opacity: 1; }
 .more-action > svg { width: calc(48 * var(--more-unit)); height: calc(48 * var(--more-unit)); flex: 0 0 auto; stroke-width: 1.75; }
 .more-action-wide { grid-column: 1 / -1; }
-.more-action-spacer { min-height: var(--more-row-height); }
 .more-action-copy { min-width: 0; display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 0; }
 .more-action-copy strong { max-width: 100%; overflow: hidden; font-size: calc(22 * var(--more-unit)); font-weight: 500; line-height: calc(28 * var(--more-unit)); text-overflow: ellipsis; white-space: nowrap; }
 .more-action-copy small { display: none; }
@@ -152,7 +151,6 @@ body:has(.responsive-player-layout[data-player-layout="compact"]) .more-actions-
 body:has(.responsive-player-layout[data-player-layout="compact"]) .more-track-details { gap: 8px; padding-left: 0; }
 body:has(.responsive-player-layout[data-player-layout="horizontal"]) .more-track-details { gap: 8px; }
 body:has(.responsive-player-layout[data-player-layout="compact"]) .more-action-wide { grid-column: auto; }
-body:has(.responsive-player-layout[data-player-layout="compact"]) .more-action-spacer { display: none; }
 
 /* Preserve readable controls in unsupported tiny windows. Content remains
    reachable by scrolling when both complete groups cannot fit on screen. */
@@ -174,7 +172,6 @@ body:has(.responsive-player-layout[data-player-layout="compact"]) .more-action-s
   .more-track-summary { grid-template-columns: var(--more-cover-size) minmax(0, 1fr); }
   .more-track-details { gap: 6px; padding-left: 0; }
   .more-action-wide { grid-column: auto; }
-  .more-action-spacer { display: none; }
 }
 
 /* Most views intentionally show the song summary and first action group.

@@ -1,4 +1,5 @@
 mod app_paths;
+mod audio_share;
 mod audio;
 mod desktop_lyrics;
 mod file_deletion;
@@ -180,6 +181,14 @@ fn library_add_stream(
     input: library_streams::AddStreamInput,
 ) -> Result<AudioFolderPlaylist, LibraryError> {
     state.add(input)
+}
+#[tauri::command]
+fn library_edit_stream(
+    state: State<'_, library_streams::LibraryStreamRegistry>,
+    previous: String,
+    url: String,
+) -> Result<AudioFolderPlaylist, LibraryError> {
+    state.edit(previous, url)
 }
 #[tauri::command]
 fn library_remove_streams(
@@ -712,6 +721,14 @@ async fn audio_seek(
 }
 
 #[tauri::command]
+async fn audio_set_equalizer(
+    app: tauri::AppHandle,
+    input: audio::dsp::Input,
+) -> Result<(), AudioCommandError> {
+    with_audio_controller(app, move |state| state.set_equalizer(input)).await?
+}
+
+#[tauri::command]
 async fn audio_set_volume(
     app: tauri::AppHandle,
     input: AudioSetVolumeInput,
@@ -1048,6 +1065,13 @@ pub fn run() {
             audio_import_playlist,
             library_get_streams,
             library_add_stream,
+            library_edit_stream,
+            audio_share::audio_share,
+            audio::info::audio_track_info,
+            audio::info::audio_folder_pictures,
+            audio::info::audio_search_pictures,
+            audio::info::audio_save_tags,
+            audio::info::audio_analyze_track,
             library_remove_streams,
             audio_load_file,
             audio_load_and_play,
@@ -1079,6 +1103,7 @@ pub fn run() {
             audio_transition_playback,
             audio_stop,
             audio_seek,
+            audio_set_equalizer,
             audio_set_volume,
             audio_get_state,
             audio_get_current_track,

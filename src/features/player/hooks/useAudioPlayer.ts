@@ -1,3 +1,4 @@
+import type { QueuePlacement } from '../model/selectionActions'
 import { appendLibraryQueue, markLibraryQueuePlayed, readLibraryQueue, writeLibraryQueue } from '../model/libraryQueue'
 import { readTrackRatings, writeTrackRatings, updateTrackRating } from '../model/trackRatingStorage'
 import { duplicateOccurrence, occurrenceSource, physicalTrackPath } from '../model/playlistOccurrences'
@@ -132,6 +133,7 @@ import {
   getLibraryPlaylists,
   getLibraryStreams,
   addLibraryStream,
+  editLibraryStream,
   removeLibraryStreams,
   getAudioState,
   getAudioOutputInfo,
@@ -727,6 +729,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
     playlist:AudioFolderPlaylist, index:number, context:PlaybackCategoryContext|null,
     shuffle:ShuffleMode, repeat:RepeatMode
   } | null>(null)
+  const startQueued = useRef<(id: string, autoplay: boolean) => Promise<boolean>>(async () => false)
   const libraryQueueClearEpochRef = useRef(0)
   const queueConfirmedPlaybackRef = useRef<Pick<AudioPlaybackState, 'phase' | 'currentTrackId' | 'generation'> | null>(null)
   const [currentQueueEntryId, setCurrentQueueEntryId] = useState<string | null>(null)
@@ -2239,12 +2242,12 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
     if (streamInfoRefreshQueuedRef.current) refreshStationInformation()
   }, [libraryImportPending, deletePending, refreshStationInformation])
   useEffect(() => { void refreshStreams(); return () => { streamsRunRef.current += 1 } }, [refreshStreams])
-  const addStream = useCallback(async (input: { url: string; title?: string }): Promise<boolean> => {
+  const addStream = useCallback(async (input: { url: string; title?: string }, previous?: string): Promise<boolean> => {
     if (streamMutationPendingRef.current || deletePendingRef.current || libraryImportPendingRef.current) return false
     streamMutationPendingRef.current = true
     const run = ++streamsRunRef.current
     try {
-      const source = await addLibraryStream(input)
+      const source = previous ? await editLibraryStream(previous, input.url) : await addLibraryStream(input)
       if (playlistSummaryDisposedRef.current || run !== streamsRunRef.current) return false
       commitStreams(source)
       return true
@@ -5632,6 +5635,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
         ? guard.positionMs / 1000
         : null
       const isNormalPlayingCalibration = !settleTransportIntent
+        && (previousAudioState?.playbackRate ?? 1) === (nextAudioState.playbackRate ?? 1)
         && !acceptSeekPosition
         && transportIntentRef.current === null
         && previousTrackId === nextTrackId
@@ -6330,7 +6334,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
     }
     if (direction === 1 && nextEntry.current && (!afterCategory.current || currentIndex === playlist.tracks.length - 1)) {
       const id = nextEntry.current
-      if (await playLibraryQueue(id)) return
+      if (await startQueued.current(id, automatic || latestAudioStateRef.current?.phase === 'playing')) return
       if (nextEntry.current === id) nextEntry.current = null
     }
     if (automatic && repeatMode === 'repeat-one') {
@@ -6962,7 +6966,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
         ? currentState.durationMs / 1000
         : Number.POSITIVE_INFINITY
       const positionSeconds = Math.min(
-        anchor.positionSeconds + Math.max(0, now - anchor.at) / 1000,
+        anchor.positionSeconds + Math.max(0, now - anchor.at) / 1000 * (currentState.playbackRate ?? 1),
         durationSeconds,
       )
       timelinePositionRef.current = positionSeconds
@@ -7189,7 +7193,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
     const anchor = timelineAnchorRef.current
     const positionSeconds = anchor.trackId === state.currentTrackId
       ? anchor.positionSeconds
-        + (state.phase === 'playing' ? Math.max(0, window.performance.now() - anchor.at) / 1000 : 0)
+        + (state.phase === 'playing' ? Math.max(0, window.performance.now() - anchor.at) / 1000 * (state.playbackRate ?? 1) : 0)
       : state.positionMs / 1000
     const clampedPosition = Math.min(Math.max(positionSeconds, 0), (state.durationMs ?? Number.POSITIVE_INFINITY) / 1000)
     timelineAnchorRef.current = {
@@ -7628,65 +7632,99 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
   const resolvePlaylistAddTracks = useCallback((snapshot: PlaylistAddSnapshot) => {
     const captured = playlistAddSnapshotsRef.current.get(snapshot)
     if (captured) return captured
-    const source = snapshot.scope ? findPlaylistForScope(snapshot.scope) : undefined
-    const tracks = snapshot.scope ? selectableSourceTracks(source) : selectedLibraryTracks()
-    const byKey = new Map(tracks.map(item => [snapshot.scope ? item.id : normalizeAudioSourcePath(item.sourcePath), item]))
+    const scope = snapshot.scope === 'playlists' ? null : snapshot.scope
+    const source = scope ? findPlaylistForScope(scope) : undefined
+    const tracks = scope ? selectableSourceTracks(source) : [
+      ...[...sessionPlaylistDescriptorsRef.current.values()].filter(item => !playbackQueueOrigin(item)).flatMap(selectableSourceTracks),
+      ...selectedLibraryTracks(),
+    ]
+    const byKey = new Map(tracks.map(item => [scope ? item.id : normalizeAudioSourcePath(item.sourcePath), item]))
     return new Map([...new Set(snapshot.songKeys)].flatMap(key => {
       const track = byKey.get(key)
       return track ? [[key, track] as const] : []
     }))
   }, [findPlaylistForScope, selectableSourceTracks, selectedLibraryTracks])
 
-  function appendToActiveLibraryQueue(entries: readonly import('../model/libraryQueue').LibraryQueueEntry[]) {
+  function commitQueue(entries: typeof libraryQueue, placement?: QueuePlacement, firstAdded?: string) {
+    if (libraryQueuePendingCursorRef.current) { toast.error('正在切换歌曲，请稍后重试'); return false }
+    if (!entries.length) return clearLibraryQueue()
+    try { writeLibraryQueue(entries) } catch { toast.error('队列保存失败，请重试'); return false }
+    libraryQueueRef.current = entries
+    setLibraryQueue(entries)
+    if (nextEntry.current && !entries.some(item => item.entryId === nextEntry.current)) nextEntry.current = null
     const active = folderPlaylistRef.current as PlaybackQueuePlaylist | null
-    if (!active?.tracks.length || playbackQueueOrigin(active)?.kind !== 'queue') return
-    const ids = new Set(active.libraryQueueEntryIds)
-    const added = entries.filter(e => !ids.has(e.entryId))
-    if (!added.length) return
-    activatePlaylistScope({ ...active, tracks: [...active.tracks, ...added.map(e => ({ ...e.descriptor }))], libraryQueueEntryIds: [...(active.libraryQueueEntryIds ?? []), ...added.map(e => e.entryId)] } as PlaybackQueuePlaylist)
+    const next = placement === 'next' || placement === 'next-random'
+    if (active?.libraryQueueEntryIds && active.playbackQueue?.kind === 'queue') {
+      const ids = active.libraryQueueEntryIds
+      const index = libraryQueueCursorRef.current?.index ?? active.selectedIndex
+      const current = entries.findIndex(entry => entry.entryId === ids[index])
+      const byId = new Map(ids.map((id, i) => [id, active.tracks[i]]))
+      const tracks = entries.map(entry => byId.get(entry.entryId) ?? { ...entry.descriptor })
+      const selectedIndex = current >= 0 ? current : Math.min(index, tracks.length - 1)
+      if (current < 0) {
+        setCurrentQueueEntryId(null)
+        nextEntry.current = entries[selectedIndex].entryId
+      }
+      trackCardPreviewIdRef.current += 1
+      preparedTrackCardPreviewRef.current = null
+      libraryQueueCursorRef.current = { scope: playlistScope(active), index: selectedIndex }
+      activatePlaylistScope({ ...active, tracks, selectedIndex, libraryQueueEntryIds: entries.map(entry => entry.entryId) } as PlaybackQueuePlaylist)
+    } else if (next && firstAdded) nextEntry.current = firstAdded
+    return true
   }
-  function addToLibraryQueue(snapshot: PlaylistAddSnapshot, placement: 'end' | 'random' = 'end') {
+
+  function removeQueueEntries(ids: readonly string[]) {
+    const removed = new Set(ids)
+    const remaining = libraryQueueRef.current.filter(item => !removed.has(item.entryId))
+    return remaining.length < libraryQueueRef.current.length && commitQueue(remaining)
+  }
+
+  function enqueueTracks(tracks: readonly AudioFolderTrackRef[], placement: QueuePlacement) {
+    const added = appendLibraryQueue([], tracks)
+    if (!added.length) { toast.error('没有可添加的歌曲'); return false }
+    const prefs = libraryPreferences()
+    const existing = libraryQueueRef.current
+    const clear = prefs['队列/添加时总是清空'] || (!prefs['队列/添加时从不清空'] && existing.every(item => item.playedAt !== null) && !currentQueueEntryId)
+    const next = clear ? [] : [...existing]
+    const current = playbackQueueOrigin(folderPlaylistRef.current)?.kind === 'queue' ? next.findIndex(entry => entry.entryId === currentQueueEntryId) : -1
+    const first = current >= 0 ? current + 1 : Math.max(0, next.findIndex(entry => entry.playedAt === null))
+    if (placement === 'random') {
+      for (const item of added) next.splice(first + Math.floor(Math.random() * (next.length - first + 1)), 0, item)
+    } else {
+      if (placement === 'next-random') for (let i = added.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1))
+        ;[added[i], added[j]] = [added[j], added[i]]
+      }
+      next.splice(placement === 'end' ? next.length : first, 0, ...added)
+    }
+    const forceNext = placement.startsWith('next') && prefs['队列/下一首播放：开始队列'] !== false
+    const start = forceNext ? '当前歌曲之后' : prefs['队列/开始播放队列'] ?? '当前歌曲之后'
+    const firstId = start === '立即' || forceNext ? added[0].entryId : next.find(entry=>entry.playedAt === null)?.entryId
+    if (!commitQueue(next, start === '立即' ? 'end' : 'next', firstId)) return false
+    afterCategory.current = start !== '当前歌曲之后' && start !== '立即'
+    if (start === '立即') void playLibraryQueue(added[0].entryId)
+    toast.success('已添加 ' + added.length + ' 首歌曲到队列')
+    return true
+  }
+
+  function addToLibraryQueue(snapshot: PlaylistAddSnapshot, placement: QueuePlacement = 'end') {
     if (libraryRestorePending || playlistRestorePending || deletePendingRef.current) return false
     const live = [...sessionPlaylistDescriptorsRef.current.values()].filter(source => !playbackQueueOrigin(source)).flatMap(selectableSourceTracks)
     const candidates = snapshot.scope ? selectableSourceTracks(findPlaylistForScope(snapshot.scope)) : [...selectedLibraryTracks(), ...live]
     const byKey = new Map(candidates.map(track => [snapshot.scope ? track.id : normalizeAudioSourcePath(track.sourcePath), track]))
     const tracks = [...new Set(snapshot.songKeys)].flatMap(key => { const track = byKey.get(key); return track ? [track] : [] })
     if (!tracks.length || tracks.length !== new Set(snapshot.songKeys).size) { toast.error('所选歌曲已变化，请重新选择'); return false }
-    const prefs = libraryPreferences()
-    const existing = libraryQueueRef.current
-    const clear = prefs['队列/添加时总是清空'] || (!prefs['队列/添加时从不清空'] && existing.every(item => item.playedAt !== null) && !currentQueueEntryId)
-    const next = appendLibraryQueue(clear ? [] : existing, tracks)
-    const added = next.length - (clear ? 0 : existing.length)
-    if (placement === 'random' && !currentQueueEntryId && added) {
-      const pending = next.splice(next.length - added)
-      const first = Math.max(0,next.findIndex(item=>item.playedAt === null))
-      for (const item of pending) next.splice(first + Math.floor(Math.random() * (next.length - first + 1)), 0, item)
-    }
-    if (!added) return false
-    try { writeLibraryQueue(next) } catch { toast.error('队列保存失败，请重试'); return false }
-    libraryQueueRef.current = next; setLibraryQueue(next); appendToActiveLibraryQueue(next)
-    const first = next.find(item=>item.playedAt===null)?.entryId
-    if (prefs['队列/开始播放队列'] === '立即') void playLibraryQueue(first)
-    else if (!currentQueueEntryId && first) {
-      nextEntry.current = first
-      afterCategory.current = String(prefs['队列/开始播放队列']).startsWith('当前分类')
-    }
-    toast.success('已添加 ' + added + ' 首歌曲到队列')
-    return true
+    return enqueueTracks(tracks, placement)
   }
-  function addCollectionsToLibraryQueue(scopes: readonly string[]) {
+  function addCollectionsToLibraryQueue(scopes: readonly string[], placement: QueuePlacement = 'end') {
     const sources = scopes.map(findPlaylistForScope)
     if (!sources.length || sources.some(source => !source)) return false
-    const tracks = sources.flatMap(source => selectableSourceTracks(source))
-    const next = appendLibraryQueue(libraryQueueRef.current, tracks)
-    const added = next.length - libraryQueueRef.current.length
-    if (!added) return false
-    try { writeLibraryQueue(next) } catch { toast.error('队列保存失败，请重试'); return false }
-    libraryQueueRef.current = next; setLibraryQueue(next); appendToActiveLibraryQueue(next); toast.success('已添加 ' + added + ' 首歌曲到队列'); return true
+    return enqueueTracks(sources.flatMap(source => selectableSourceTracks(source)), placement)
   }
   function clearLibraryQueue() {
     try { writeLibraryQueue([]) } catch { toast.error('队列清空失败，请检查本地存储后重试'); return false }
     libraryQueueClearEpochRef.current += 1
+    nextEntry.current = null
     libraryQueueRef.current = []; setLibraryQueue([])
     libraryQueuePendingCursorRef.current = null
     const active = folderPlaylistRef.current as PlaybackQueuePlaylist | null
@@ -7698,7 +7736,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
     }
     toast.success('已清空队列'); return true
   }
-  async function playLibraryQueue(entryId?: string, shuffle = false) {
+  async function playLibraryQueue(entryId?: string, shuffle = false, autoplay = true) {
     if (transportOperationInProgress() || timelineInteractionRef.current === 'seeking') return false
     const entries = [...libraryQueueRef.current]
     if (!entries.length) return false
@@ -7716,7 +7754,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
     const previous = folderPlaylistRef.current
     const previousIndex = playbackTrackIndex(audioTrackRef.current?.id ?? '') ?? previous?.selectedIndex ?? 0
     const context = categoryPlaybackContextRef.current
-    const loaded = await loadPlaylistTrackOrSkip(playlist, index, true, 1, false, false, false, 'queue')
+    const loaded = await loadPlaylistTrackOrSkip(playlist, index, autoplay, 1, false, false, false, 'queue')
     if (!loaded || request !== selectionRequestIdRef.current) { if (request === selectionRequestIdRef.current && clearEpoch === libraryQueueClearEpochRef.current) libraryQueueCursorRef.current = oldCursor; return false }
     if (previous?.tracks.length && playbackQueueOrigin(previous)?.kind !== 'queue')
       queueReturn.current = {playlist:previous,index:previousIndex,context,shuffle:shuffleMode,repeat:repeatMode}
@@ -7727,6 +7765,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
     return true
   }
 
+  useLayoutEffect(() => { startQueued.current = (id, autoplay) => playLibraryQueue(id, false, autoplay) })
   const preparePlaylistAdd = useCallback((snapshot: PlaylistAddSnapshot): PlaylistAddRequest | undefined => {
     if (deletePendingRef.current || libraryImportPendingRef.current || libraryRestorePending || playlistRestorePending
       || sessionRestorePendingRef.current || audioSelectionInProgressRef.current || libraryStatus === 'clearing' || !snapshot.songKeys.length) return undefined
@@ -7746,7 +7785,8 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
         const members = new Set(item.tracks.map(track => normalizeAudioSourcePath(occurrenceSource(track.sourcePath))))
         const containedCount = [...paths].filter(path => members.has(path)).length
         return { scope: playlistScope(item), sourceKind: item.sourceKind, name: playlistDisplayName(item), trackCount: item.tracks.length,
-          coverTrack: playlistTrackSummaries(item)[0], coverSourcePath: item.tracks[0]?.sourcePath,
+          libraryAddedAtMs: item.libraryAddedAtMs, fileModifiedAtMs: item.fileModifiedAtMs,
+          coverTrack: playlistSummaryRowsRef.current[playlistScope(item)]?.[item.tracks[0]?.id] ?? playlistTrackSummaries(item)[0], coverSourcePath: item.tracks[0]?.sourcePath,
           canRepeat, containedCount, containsAll: containedCount === paths.size }
       })
     return { snapshot: frozenSnapshot, targets, suggestedName }
@@ -7786,6 +7826,23 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
     }
     ensurePlaylistSummaries(targetScope, next)
   }, [activatePlaylistScope, clearSavedPlaybackSession, ensurePlaylistSummaries, persistCurrentSession])
+
+  function renamePlaylist(scope: string, input: string) {
+    const target = findPlaylistForScope(scope)
+    const name = input.trim()
+    if (!name || !target || playbackQueueOrigin(target) || deletePendingRef.current) return false
+    try {
+      const updated = { ...target, sourceName: name }
+      if (target.sourceKind === 'custom') {
+        saveCustomPlaylists(persistedCustomPlaylists().map(item => playlistScope(item) === scope ? updated : item))
+      } else if (target.sourceKind === 'm3u8') {
+        const key = 'spmusic.playlist.aliases.v1'
+        localStorage.setItem(key, JSON.stringify({ ...JSON.parse(localStorage.getItem(key) ?? '{}'), [scope]: name }))
+      } else return false
+      commitPlaylistRelationship(target, updated)
+      return true
+    } catch { return false }
+  }
 
   const addToPlaylist = useCallback<PlaylistAddAction>(async (snapshot, targetScope, position = 'end') => {
     const keys = [...new Set(snapshot.songKeys)]
@@ -8311,6 +8368,51 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
     streamsError,
     refreshStreams,
     addStream,
+    resetSongStats(path: string) {
+      const key = normalizeAudioSourcePath(path)
+      const counts = mostPlayedRef.current.filter(entry => entry.sourcePath !== key)
+      const recent = recentlyPlayedRef.current.filter(entry => entry.sourcePath !== key)
+      writeMostPlayed(counts)
+      mostPlayedRef.current = counts
+      setMostPlayed(counts)
+      writeRecentlyPlayed(recent)
+      recentlyPlayedRef.current = recent
+      setRecentlyPlayed(recent)
+    },
+    async refreshEditedTrack(path: string) {
+      await hydrationInFlightRef.current.get(path)?.catch(() => undefined)
+      hydratedAudioTrackCacheRef.current.delete(path)
+      const track = await hydrateAudioTrack(path)
+      if (playlistSummaryDisposedRef.current) return
+      // Update only this row across overlapping sources. A pass already reading
+      // the old file must be superseded before it can publish stale tags.
+      const format = track.metadata.audioFormat
+      const row = playlistTrackRowFromSummary(track, {
+        ...track.metadata, bitDepth: format?.bitDepth ?? null, sampleRateHz: format?.sampleRateHz ?? null,
+        bitrateKbps: format?.bitrateKbps ?? null, codec: format?.codec ?? null,
+      })
+      for (const [scope, run] of playlistSummaryRunRef.current) {
+        const source = findPlaylistForScope(scope)
+        if (!source?.tracks.some(item => item.id === track.id && item.sourcePath === path)) continue
+        if (playlistSummaryStatusRef.current[scope] === 'loading') {
+          ensurePlaylistSummaries(scope, source, true)
+        } else {
+          commitPlaylistSummaryRows(scope, run.runId, run.fingerprint, new Map([[track.id, path]]), { [track.id]: row })
+        }
+      }
+      hydratedCacheSet(hydratedAudioTrackCacheRef.current, path, track)
+      if (audioTrackRef.current?.id === track.id) {
+        audioTrackRef.current = track
+        setAudioTrack(track)
+      }
+      const metadata = { ...playlistTrackMetadataRef.current }
+      delete metadata[track.id]
+      playlistTrackMetadataRef.current = metadata
+      setPlaylistTrackMetadata(metadata)
+      commitPlaylistTrackMetadata(track)
+      const visual = playlistTrackVisualsRef.current[track.id]
+      if (visual) publishPlaylistVisuals({ ...playlistTrackVisualsRef.current, [track.id]: { ...visual, ...audioTrackToPlaylistVisual(track) } }, [track.id])
+    },
     deleteStreams,
     createPlaylist,
     createEmptyPlaylist,
@@ -8356,6 +8458,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
     playbackSourceScope: playbackQueueOrigin(folderPlaylist)?.sourceScope
       ?? (folderPlaylist && !playbackQueueOrigin(folderPlaylist) ? playlistScope(folderPlaylist) : null),
     playbackQueueKind: playbackQueueOrigin(folderPlaylist)?.kind,
+    renamePlaylist, removeQueueEntries,
     libraryQueue, currentQueueEntryId: playbackQueueOrigin(folderPlaylist)?.kind === 'queue' ? currentQueueEntryId : null, addToLibraryQueue, addCollectionsToLibraryQueue, clearLibraryQueue, playLibraryQueue,
     selectPlaybackQueueTrack,
     shufflePlaybackQueue,

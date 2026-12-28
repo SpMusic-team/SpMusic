@@ -59,6 +59,7 @@ pub(crate) fn unavailable_state(message: impl Into<String>) -> AudioPlaybackStat
         generation: None,
         current_track_id: None,
         position_ms: 0,
+        playback_rate: 1.0,
         duration_ms: None,
         volume: 1.0,
         transport_transition: None,

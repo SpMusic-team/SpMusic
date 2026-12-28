@@ -1,3 +1,4 @@
+import { fillRange } from '../model/selectionActions'
 import { useLibrarySearch } from '../hooks/useLibrarySearch'
 import { useHeroTier } from '@/features/player/hooks/useHeroTier'
 import { LibraryListOptionsDialog } from './LibraryListOptionsDialog'
@@ -332,10 +333,14 @@ function FolderHierarchyScene({ categoryId = 'folders', playlist, allSongsCoverS
     }
     return [...keys]
   }, [directSongs, directories, currentSelection.keys])
+  const infoSong = currentSelection.keys.size === 1 ? directSongs.find(song => song.available && currentSelection.keys.has(song.key)) : undefined
   useLibraryDockBinding(`category:${categoryId}`, {
     searchOpen: showSearch, onSearchToggle: toggleSearch,
     controllerOffsetY: controllerMotion.offsetY, controllerHidden: currentSelection.active ? false : controllerMotion.hidden,
     selection: {
+      shareTargets: candidates.length
+        ? () => candidates.map(song => ({ id: song.trackId, title: song.track.title, path: song.sourcePath })) : undefined,
+      infoTrack: infoSong ? { ...infoSong.track, path: infoSong.sourcePath } : undefined,
       scope: null, limitedActions: flat, active: currentSelection.active,
       count: currentSelection.keys.size, total: directories.length + directSongs.length,
       allSelected: selectableKeys.length > 0 && selectableKeys.every(key => currentSelection.keys.has(key)),
@@ -344,7 +349,8 @@ function FolderHierarchyScene({ categoryId = 'folders', playlist, allSongsCoverS
       canCreatePlaylist: false,
       canDelete: Boolean(selectedSongKeys.length && library.onDeleteSongs && !playlist.isOpenAudioDisabled && !library.isDeletePending),
       canAddToPlaylist: Boolean(selectedSongKeys.length && library.onPreparePlaylistAdd && library.onAddToPlaylist && !playlist.isOpenAudioDisabled && !library.isDeletePending),
-      onAddToQueue: () => library.onAddToQueue?.({ scope: null, songKeys: [...selectedSongKeys] }) ?? false,
+      onRange: () => setSelection(previous => ({ ...previous, keys: fillRange(selectableKeys, previous.keys) })),
+      onAddToQueue: placement => library.onAddToQueue?.({ scope: null, songKeys: [...selectedSongKeys] }, placement) ?? false,
       onPrepareAddToPlaylist: () => library.onPreparePlaylistAdd?.({ scope: null, songKeys: Object.freeze([...selectedSongKeys]) }),
       onRefreshAddToPlaylist: library.onPreparePlaylistAdd,
       onAddToPlaylist: library.onAddToPlaylist,

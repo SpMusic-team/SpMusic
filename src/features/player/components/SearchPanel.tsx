@@ -1,3 +1,7 @@
+import { STREAMS_SCOPE } from '../model/streams'
+import { normalizeAudioSourcePath } from '../model/playlistTrackSummary'
+import { fillRange, playlistActions } from '../model/selectionActions'
+import { ChosenArt } from './ArtworkPicker'
 import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from 'react'
 import { motion } from 'motion/react'
 import { Search48Regular } from '@fluentui/react-icons'
@@ -80,9 +84,9 @@ const SearchCollectionRow = memo(function SearchCollectionRow({ item, coverItem,
   return <Button variant="ghost" className="folder-row search-collection-row" data-search-key={`${category}:${item.key}`} data-cover-key={coverItem.key}
     data-folder-variant={layout.variant} data-folder-size={layout.size} style={layout.style} aria-label={`${selectMode ? '选择' : '打开'}${SEARCH_CATEGORIES.find(([id]) => id === category)?.[1]} ${item.name}`}
     aria-pressed={selectMode ? selected : undefined} onClick={() => onActivate(item)}>
-    {layout.coverWidth ? <span className="folder-cover">{cover ? <img className="folder-cover-image" src={cover.src} alt=""
+    {layout.coverWidth ? <span className="folder-cover"><ChosenArt artKey={category === 'playlists' ? 'playlist:' + item.scope : category + ':' + item.key}>{cover ? <img className="folder-cover-image" src={cover.src} alt=""
       onLoad={event => reportCoverPresentation(cover.token, event.currentTarget, 'loaded')}
-      onError={event => reportCoverPresentation(cover.token, event.currentTarget, 'failed')} /> : <img className="search-cover-placeholder" src={albumIcon} alt="" />}</span> : null}
+      onError={event => reportCoverPresentation(cover.token, event.currentTarget, 'failed')} /> : <img className="search-cover-placeholder" src={albumIcon} alt="" />}</ChosenArt></span> : null}
     <span className="folder-copy"><span className="folder-name">{item.name}</span>{item.subtitle && layout.showParent ? <span className="folder-parent-name">{item.subtitle}</span> : null}
       <span className="folder-meta"><span className="folder-music-icon" style={{ maskImage: `url("${musicIcon}")` }} aria-hidden="true" /><span>{item.songs.length}{clock ? ` | ${clock}` : ''}</span></span>
     </span>
@@ -261,6 +265,13 @@ export function SearchPanel({ viewModel, store, controllerMode = 'movable' }: { 
     setQuery(next)
     persistSearchQuery(next)
   }, [])
+  const [appliedQuery, setAppliedQuery] = useState<typeof search.queryRequest>()
+  if (appliedQuery !== search.queryRequest) {
+    setAppliedQuery(search.queryRequest)
+    if (search.queryRequest) {
+      setQuery(search.queryRequest.text)
+    }
+  }
   const [history, setHistory] = useState<readonly string[]>(() => readSearchHistory())
   const settings = useLibraryPreferences()
   const filters = useMemo(() => {
@@ -381,6 +392,8 @@ export function SearchPanel({ viewModel, store, controllerMode = 'movable' }: { 
     [selected, displaySections],
   )
   const folderSongKeys = useMemo(() => new Set(sourceLibrary?.allSongs?.map(song => song.key)), [sourceLibrary?.allSongs])
+  const streamsOnly = selectedSongs.length > 0 && selectedSongs.every(song => song.scope === STREAMS_SCOPE)
+  const paths = () => selectedSongs.map(song => normalizeAudioSourcePath(song.sourcePath))
   const canCreatePlaylist = Boolean(library?.onCreatePlaylist) && selectedSongs.length > 0 && selectedSongs.every(song => folderSongKeys.has(song.key))
   const playSongs = (songs: readonly AllSongsItem[], target?: AllSongsItem) => {
     commitHistory(queryRef.current)
@@ -398,9 +411,19 @@ export function SearchPanel({ viewModel, store, controllerMode = 'movable' }: { 
   useLibraryDockBinding('search', { searchOpen: true, onSearchToggle: () => search.onOpenChange(false),
     controllerOffsetY: controllerMotion.offsetY, controllerHidden: controllerMotion.hidden, selection: {
     active: selectMode, count: selected.size, total: visibleKeys.length, allSelected: visibleKeys.length > 0 && visibleKeys.every(key => selected.has(key)), canSelectAll: visibleKeys.length > 0,
-    onAddToQueue: () => library?.onAddToQueue?.({ scope: null, songKeys: selectedSongs.map(song => song.key) }) ?? false,
+    shareTargets: selectedSongs.length && selectedSongs.every(song => song.available)
+      ? () => selectedSongs.map(song => ({ id: song.trackId, title: song.track.title, path: song.sourcePath })) : undefined,
+    infoTrack: selected.size === 1 && selectedSongs[0]?.available && selected.has('songs:' + selectedSongs[0].key)
+      ? { ...selectedSongs[0].track, path: selectedSongs[0].sourcePath } : undefined,
+    scope: null,
+    ...playlistActions(library, paths),
+    canDelete: streamsOnly ? Boolean(library?.onDeleteStreams) : Boolean(library?.onDeleteSongs && selectedSongs.length && selectedSongs.every(song => folderSongKeys.has(song.key))),
+    onPrepareDelete: () => streamsOnly ? { scope: STREAMS_SCOPE, songKeys: selectedSongs.map(song => song.trackId), canRemoveFromList: true, canDeleteFiles: false } : { scope: null, songKeys: paths(), canRemoveFromList: false },
+    onDelete: streamsOnly ? library?.onDeleteStreams : library?.onDeleteSongs,
+    onRange: () => setSelected(fillRange(visibleKeys, selected)),
+    onAddToQueue: placement => library?.onAddToQueue?.({ scope: null, songKeys: paths() }, placement) ?? false,
     canPlay: selectedSongs.some(song => song.available) && !viewModel.playlist.isOpenAudioDisabled, canCreatePlaylist,
-    onSelectAll: () => setSelected(new Set(visibleKeys)), onClear: () => setSelected(new Set()), onExit: () => { setSelectMode(false); setSelected(new Set()) },
+    onSelectAll: () => setSelected(visibleKeys.every(key => selected.has(key)) ? new Set() : new Set(visibleKeys)), onClear: () => setSelected(new Set()), onExit: () => { setSelectMode(false); setSelected(new Set()) },
     onPlay: () => playSongs(selectedSongs), onCreatePlaylist: () => { if (canCreatePlaylist) library?.onCreatePlaylist?.('搜索结果', selectedSongs.map(song => song.key)) },
   } })
   const toggleSelected = useCallback((key: string) => {

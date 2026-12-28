@@ -6,7 +6,7 @@ import '../styles/player/settings-additional.css'
 // TODO: 正式发布时核对作者署名、版本号，并用实际发布内容替换下方示例更新日志。
 export function AboutNote({title}:{title:string}) {
   if (title==='MIT License') return <><h4>SPMusic</h4><pre>{license}</pre></>
-  if (title==='SPMusic') return <div className="spmusic-brand">SPMusic<small>© 2026 戴龙星</small></div>
+  if (title==='SPMusic') return <div className="spmusic-brand">SPMusic<small>SPMusic Team</small></div>
   return title
 }
 const backupOptions = ['设置','音乐文件夹的选择','均衡器预设','混响效果预设','其它音频处理设置','音频输出选项','主题','专辑封面','播放列表','流','评分与音频统计信息','书签','列表存储选项']

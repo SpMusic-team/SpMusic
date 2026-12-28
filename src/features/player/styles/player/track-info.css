@@ -1,0 +1,105 @@
+.track-info-shade[data-slot] {
+  background: rgb(0 0 0 / 58%);
+  backdrop-filter: none;
+  z-index: 2100;
+}
+.track-info[data-slot] {
+  --ti-edge: clamp(18px, 6vw, 36px);
+  --ti-rule: color-mix(in srgb, var(--player-blue) 36%, transparent);
+  z-index: 2101;
+  top: auto;
+  bottom: 10px;
+  translate: -50% 0;
+  width: min(615px, calc(100vw - 20px));
+  max-width: none;
+  max-height: calc(100dvh - 32px);
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  padding: 0;
+  border-radius: 34px;
+  overflow: hidden;
+  background: var(--app-surface);
+  color: var(--player-ink);
+  box-shadow: 0 12px 48px #0003;
+  font: 500 clamp(15px, 3.6vw, 19px)/1.2 var(--app-font-family);
+  overflow-wrap: anywhere;
+  animation: ti-in 220ms cubic-bezier(.12,.72,.25,1);
+}
+.track-info[data-ending-style] { animation: ti-out 165ms ease-in forwards }
+@keyframes ti-out { to { transform: translateY(100%); opacity:.4 } }
+@keyframes ti-in { from { transform: translateY(100%); opacity: .5 } }
+.track-info[data-slot][data-still] { animation:none }
+@media (prefers-reduced-motion: reduce) { .track-info[data-slot] { animation: none } }
+.track-info:is([data-mode="编辑 URL"], [data-mode="清除播放统计"]) {
+  bottom: 50%;
+  translate: -50% 50%;
+  width: min(545px, calc(100vw - 40px));
+}
+.track-info header, .track-info footer, .track-info [data-slot="dialog-title"] {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+}
+.track-info header { justify-content: space-between; padding: 17px 20px 10px var(--ti-edge); min-height: 63px }
+.track-info [data-slot="dialog-title"] { font-size: 1.32em; font-weight: 700 }
+.track-info button { cursor: pointer; color: inherit; font: inherit }
+.track-info button:disabled { opacity: .35; cursor: default }
+.track-info header button, .track-info section button, .ti-stats button {
+  border-radius: 99px;
+  border: 1.5px solid currentColor;
+  color: var(--player-blue);
+  padding: 6px 13px;
+}
+.track-info section button { margin: 6px 6px 12px 0; padding: 5px 14px; font-size: .88em }
+.track-info section button[aria-pressed=true], .track-info button:enabled:hover { background: var(--player-blue-soft); color: var(--player-blue-ink) }
+.track-info footer { justify-content: flex-end; padding: 12px 20px 15px; font-weight: 700; gap: 0 }
+.track-info footer button { border-radius: 99px; padding: 13px clamp(18px, 5.5vw, 32px); font-size: 1.06em }
+.track-info footer button:last-child:not(:only-child) { background: var(--player-secondary-container); color: var(--player-blue-ink) }
+.track-info footer button:last-child:enabled:hover { filter: brightness(.93) }
+.ti-scroll {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0 var(--ti-edge) 3px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--player-muted) transparent;
+  user-select: text;
+}
+.track-info small { display: block; font-size: .82em; line-height: 1.25; font-weight: 700; color: var(--player-blue); margin-bottom: 7px }
+.track-info .ti-link { text-decoration: underline; text-underline-offset: 2px; text-align: left; overflow-wrap: anywhere }
+.ti-path { white-space: pre-wrap }
+.track-info .ti-format { display: flex; align-items: center; gap: 12px; margin: 23px 0 20px }
+.ti-format b { font-size: .92em }
+.ti-field { min-height: 3.45em; white-space: pre-wrap; padding-bottom: .8em }
+.ti-field:last-child { padding-bottom: 0; min-height: 2.55em }
+.ti-three, .ti-stats, .ti-editor { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px }
+.ti-stats { grid-template-columns: 1fr 1fr auto }
+.ti-stats button { align-self: start; border: none; padding: 8px }
+.track-info[data-mode="信息/标签"] .ti-path:has(small) { margin-bottom: 3.2em }
+.ti-editor { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 15px }
+.ti-editor label:not([data-field="track"], [data-field="year"]) { grid-column: 1 / -1 }
+.track-info[data-mode="编辑标签"] .ti-scroll > small { margin: 10px 0 21px }
+.track-info input {
+  width: 100%;
+  font-size: 1.2em;
+  font-weight: 650;
+  color: inherit;
+  padding: 8px 4px;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  border-bottom: 1.5px solid;
+}
+.track-info input:focus { outline: none; border-color: var(--player-blue); box-shadow: 0 1px var(--player-blue) }
+.track-info .ti-error { margin: 14px var(--ti-edge) 0; color: var(--destructive); max-height: 20vh; overflow: auto }
+.ti-analysis section { border-top: 1px solid var(--ti-rule); margin-top: 15px; padding: 15px 0 0 }
+.ti-analysis .ti-three { row-gap: 16px }
+.ti-analysis section > .ti-three { margin-top: 16px }
+.ti-plot { display: grid; grid-template-columns: 2.7em 1fr 3.4em; font-size: .72em; gap: 6px }
+.ti-plot canvas { width: 100%; height: auto; aspect-ratio: 1.55; image-rendering: pixelated }
+.ti-plot div:first-child { position: relative }
+.ti-plot div:first-child span { position: absolute; right: 0; translate: 0 50% }
+.ti-plot div:nth-child(3) { display: flex; flex-direction: column; justify-content: space-between; padding-left: 1em; background: linear-gradient(#fff981,#f98713,#c8384e,#79176e,#2d0856,#050311) left / .7em 100% no-repeat }
+.ti-plot div:last-child { grid-column: 2; display: flex; justify-content: space-between }

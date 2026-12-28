@@ -1,3 +1,4 @@
+import { ChosenArt } from './ArtworkPicker'
 import { useContext, useId, useLayoutEffect, useMemo, useRef, type SyntheticEvent } from 'react'
 import { useCollectionRenderWindow } from '../hooks/useCollectionRenderWindow'
 import { motion, useIsPresent } from 'motion/react'
@@ -121,7 +122,7 @@ export function PlaylistLibrarySidebar({ playlistName, trackCount, totalClock, c
               aria-current={!library || (!library.isOpen && library.currentScope === item.scope) ? 'page' : undefined}
               onClick={() => library ? library.onSelect(item.scope) : onCurrentPlaylist()}>
               <span className="playlist-library-list-cover" aria-hidden="true" data-library-cover-source={item.coverSourcePath}>
-                <LibraryCover coverTrack={item.coverTrack} />
+                <ChosenArt artKey={'playlist:' + item.scope}><LibraryCover coverTrack={item.coverTrack} /></ChosenArt>
               </span>
               <span className="playlist-library-list-copy">
                 <span className="playlist-library-list-name">{item.name}</span>

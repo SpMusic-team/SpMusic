@@ -108,7 +108,7 @@ async function settleGeometry(page) {
 function isRestricted(m){return m.layout!=='full'&&!(m.layout==='compact'&&m.viewport.width>=800&&m.viewport.height>=720)}
 function assertFits(m,{scroll=false}={}) {
   assert(m.menu.x>=7&&m.menu.y>=7&&m.menu.right<=m.viewport.width-7&&m.menu.bottom<=m.viewport.height-7, 'menu stays inside viewport: '+JSON.stringify(m))
-  assert.equal(m.actions.length,11,'every existing action retained')
+  assert.equal(m.actions.length,12,'existing actions and system share retained')
   assert(m.actions.every(a=>a.disabled),'unimplemented actions stay unavailable')
   assert(m.fontSize>=13,'action copy stays readable')
   assert(m.feedback.every(r=>r.height>=32&&r.width>=32),'feedback targets stay usable')

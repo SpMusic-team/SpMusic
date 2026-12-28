@@ -5,6 +5,7 @@ mod cover_pixels;
 mod cue;
 pub(crate) mod virtual_track;
 mod device;
+pub(crate) mod dsp;
 mod duration;
 // Process-local duration cache for the authoritative playlist duration channel.
 // Read and written only by `playlist_duration.rs`; it never persists to disk.
@@ -22,10 +23,10 @@ mod playlist_summary;
 mod runtime;
 mod source;
 mod symphonia_source;
-// Tag mutation is intentionally opt-in. Write capability is reachable only
-// through the explicit `audio_embed_lyrics` command (controller.rs) and
-// tests; no read/load path imports this module.
+// Only explicit lyrics and tag save commands mutate audio files.
 mod tag_writer;
+pub(crate) mod info;
+mod analysis;
 mod types;
 mod visualization;
 

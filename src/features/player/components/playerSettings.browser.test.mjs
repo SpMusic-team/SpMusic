@@ -239,7 +239,7 @@ try {
   await back()
   await enter('关于')
   await mediaShot('about')
-  await activePane.getByText('© 2026 戴龙星').waitFor()
+  await activePane.getByText('SPMusic Team', { exact: true }).waitFor()
   await activePane.getByText('SPMusic 桌面版 · 0.1.0').waitFor()
   await button('版本 / 更新日志').click()
   await page.getByText('SPMusic 0.1.0',{exact:true}).waitFor()

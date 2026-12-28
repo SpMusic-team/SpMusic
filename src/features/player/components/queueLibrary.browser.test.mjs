@@ -155,14 +155,15 @@ try {
  await screenshot('queue-populated-'+page.viewportSize().width);
 
  for(let level=0;level<10;level++) {
-  await page.evaluate(level=>localStorage.setItem('spmusic.all-songs.layout-level.v1',String(level)),level);
+  await page.evaluate(level=>localStorage.setItem('spmusic.queue.layout-level.v1',String(level)),level);
   await page.reload();await page.waitForFunction(()=>window.vm?.playlist.library.allSongs?.length>0);await selectCategory('queue');
   await page.locator('.library-queue-count').waitFor();
+  if(level>=3)await page.locator('.playlist-card-queue-mark:visible').nth(3).waitFor()
   assert.equal(await page.locator('.playlist-card-queue-mark:visible').count(),level<3?0:4,'queue marker list-only level '+level);
   if(level===0||level===4) await screenshot('queue-level-'+level+'-'+page.viewportSize().width);
  }
  await selectCategory('songs');assert.equal(await page.locator('.playlist-card-queue-mark:visible').count(),0,'all songs has no queue markers');
- await page.evaluate(()=>localStorage.setItem('spmusic.all-songs.layout-level.v1','4'));await page.reload();await page.waitForFunction(()=>window.vm?.playlist.library.allSongs?.length>0);await selectCategory('queue');
+ await page.evaluate(()=>localStorage.setItem('spmusic.queue.layout-level.v1','4'));await page.reload();await page.waitForFunction(()=>window.vm?.playlist.library.allSongs?.length>0);await selectCategory('queue');
  const geometry=await page.locator('.library-queue-count').evaluate(el=>{let r=el.getBoundingClientRect();const more=document.querySelector('.playlist-management-selection-more .playlist-hero-more-button');let m=more.getBoundingClientRect();return {countCenter:r.x+r.width/2,iconCenter:m.x+m.width/2}});
  assert(Math.abs(geometry.countCenter-geometry.iconCenter)<1,JSON.stringify(geometry));
 
@@ -261,6 +262,19 @@ try {
  const lateId=await page.evaluate(()=>window.vm.playlist.library.queueSongs[0].key);
  await page.evaluate(()=>window.finishTrack());await ready();
  assert.deepEqual(await page.evaluate(()=>window.vm.playlist.library.queueSongs.map(e=>e.key)),[lateId],'ordinary playback cannot consume item added after playback start');
+ // Next uses the selected occurrence even when playback currently belongs to a different source.
+ await page.evaluate(()=>window.vm.playlist.library.onClearQueue())
+ await page.evaluate(e=>window.vm.playlist.library.onPlaySong(e.scope,e.trackId),ordinary);await ready()
+ assert(await page.evaluate(key=>window.vm.playlist.library.onAddToQueue({scope:null,songKeys:[key]},'next'),picked[1]))
+ await page.evaluate(()=>window.vm.playback.onNext())
+ await page.waitForFunction(()=>window.vm.playback.track?.id===window.vm.playlist.library.queueSongs[0]?.trackId)
+ await ready()
+ assert(await page.evaluate(key=>window.vm.playlist.library.onAddToQueue({scope:null,songKeys:[key]},'next'),picked[2]))
+ await page.evaluate(()=>window.vm.playback.onNext())
+ await page.waitForFunction(()=>window.vm.playback.track?.id===window.vm.playlist.library.queueSongs[1]?.trackId)
+ await ready()
+ assert(await page.evaluate(()=>window.vm.playlist.library.onRemoveQueueEntries([window.vm.playlist.library.queueSongs[0].key])))
+ await page.waitForFunction(()=>window.vm.playlist.library.queueSongs.length===1)
  console.log('QUEUE_PASS',JSON.stringify({width:page.viewportSize().width,geometry,queue,loadedPaths,errors,consoleErrors}));
  assert.deepEqual(errors,[]);
 } catch(error) {console.log('QUEUE_FAILURE',await page.locator('body').innerText(),await page.evaluate(()=>({route:window.vm?.playlist.library.route,composers:window.vm?.playlist.library.allSongs?.map(e=>[e.trackId,e.track.libraryComposerName])})));await screenshot('queue-failure-'+page.viewportSize().width);throw error} finally {await browser.close()}

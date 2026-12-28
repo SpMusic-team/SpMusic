@@ -1,3 +1,5 @@
+import { OpenArtwork, playlistArt } from '../hooks/artChoices'
+import { useContext } from 'react'
 import { useRef, useState, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
@@ -32,9 +34,10 @@ export type PlaylistHeroMoreAction = Readonly<{
   pressed?: boolean
   onSelect?: () => void
 }>
-type Props = { title: string; count: number; totalClock: string; durationDetail?: string; artwork: ReactNode; contextLabel?: string; actions?: readonly PlaylistHeroMoreAction[]; onRescan?: () => void; rescanDisabled?: boolean }
+type Props = { scope?: string | null; title: string; count: number; totalClock: string; durationDetail?: string; artwork: ReactNode; contextLabel?: string; actions?: readonly PlaylistHeroMoreAction[]; onRescan?: () => void; rescanDisabled?: boolean }
 
-export function PlaylistHeroMoreMenu({ title, count, totalClock, durationDetail, artwork, contextLabel = '播放列表', actions: menuActions, onRescan, rescanDisabled }: Props) {
+export function PlaylistHeroMoreMenu({ scope, title, count, totalClock, durationDetail, artwork, contextLabel = '播放列表', actions: menuActions, onRescan, rescanDisabled }: Props) {
+  const openArtwork = useContext(OpenArtwork)
   const resolvedActions: readonly PlaylistHeroMoreAction[] = menuActions ?? (onRescan ? [{ ...actions[0], onSelect: onRescan, disabled: rescanDisabled }, ...actions.slice(1)] : actions)
   const icons = useSystemIcons()
   const [open, setOpen] = useState(false)
@@ -61,6 +64,7 @@ export function PlaylistHeroMoreMenu({ title, count, totalClock, durationDetail,
         {resolvedActions.map(action => <Button key={action.label} variant="ghost" className="playlist-hero-more-action" disabled={action.disabled} aria-pressed={action.pressed}
           onClick={event => {
             lastAction.current = event.currentTarget
+            if (action.label === '专辑封面' && scope && openArtwork) { setOpen(false); openArtwork(playlistArt(scope, title)); return }
             if (!action.onSelect) { setNotice(action); return }
             // Suppress the old focus trap before another dialog takes ownership.
             trigger.current?.focus({ preventScroll: true })

@@ -360,6 +360,7 @@ export async function probeAudioPlaylistDurations(paths: string[]): Promise<Audi
 }
 
 export type AudioPlaybackState = {
+  playbackRate?: number
   phase: AudioPlaybackPhase
   generation: number | null
   currentTrackId: string | null
@@ -972,6 +973,28 @@ export async function addLibraryStream(input: { url: string; title?: string }): 
   return invoke<AudioFolderPlaylist>('library_add_stream', { input })
 }
 
+export async function editLibraryStream(previous: string, url: string): Promise<AudioFolderPlaylist> {
+  return invoke<AudioFolderPlaylist>('library_edit_stream', { previous, url })
+}
+
+export type TrackTags = Record<'title' | 'track' | 'disc' | 'year' | 'genre' | 'artist' | 'album' | 'albumArtist' | 'composer' | 'comment', string>
+export type TrackInfo = {
+  tags: TrackTags; version: string; size: number; duration: number; rate: number | null
+  bits: number | null; channels: number | null; bitrate: number | null; cover: string; gain: number | null
+}
+export type TrackAnalysis = {
+  frames: number; rate: number; channels: number; peak: number; peak_time: number; rms: number
+  dc: number; correlation: number; balance: number; side: number; start: number; end: number
+  true_peak: [number, number]; momentary: [number, number] | null; short: [number, number] | null
+  levels: [number, number, number][]; loudness: number | null; range: number | null; clipped: number
+  gap: number; bands: number[]; cutoff: number; spectra: number[][]
+}
+export const shareAudio = (paths: string[], title: string) => invoke<void>('audio_share', { paths, title })
+export const readTrackInfo = (path: string) => invoke<TrackInfo>('audio_track_info', { path })
+export const analyzeTrack = (path: string) => invoke<TrackAnalysis>('audio_analyze_track', { path })
+export const saveTrackTags = (path: string, version: string, changes: Partial<TrackTags>) =>
+  invoke<TrackInfo>('audio_save_tags', { path, version, changes })
+
 export async function removeLibraryStreams(ids: string[]): Promise<AudioFolderPlaylist> {
   return invoke<AudioFolderPlaylist>('library_remove_streams', { input: { ids } })
 }
@@ -1036,6 +1059,18 @@ export async function seekAudio(positionMs: number): Promise<AudioPlaybackState>
   return invoke<AudioPlaybackState>('audio_seek', { input: { positionMs } })
 }
 
+/** Only send DSP parameters, never playlist, preset or track identifiers. */
+export function setAudioEqualizer(state: typeof import('../model/equalizer').defaults) {
+  const { eq, tone, limiter, reverb, room, curve, mix } = state
+  const { graphic, gain, bass, treble } = curve
+  const { balance, stereo, mono, tempo, speed } = mix
+  const bands = curve.bands.map(({ hz, gain, q, channel, filter }) => ({ hz, gain, q, channel, filter }))
+  return invoke<void>('audio_set_equalizer', { input: {
+    eq, tone, limiter, reverb, room, curve: { graphic, gain, bass, treble, bands },
+    mix: { balance, stereo, mono, tempo, speed },
+  } })
+}
+
 export async function setAudioVolume(volume: number): Promise<AudioPlaybackState> {
   return invoke<AudioPlaybackState>('audio_set_volume', { input: { volume } })
 }
@@ -1074,3 +1109,6 @@ export function isAudioCommandError(error: unknown): error is AudioCommandError 
   const candidate = error as Partial<AudioCommandError>
   return typeof candidate.code === 'string' && typeof candidate.message === 'string'
 }
+
+export const folderPictures = (path: string) => invoke<string[]>('audio_folder_pictures', { path })
+export const searchPictures = (query: string, high: boolean) => invoke<string[]>('audio_search_pictures', { query, high })

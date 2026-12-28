@@ -162,6 +162,24 @@ async function check(name, options, run) {
 }
 
 try {
+  await check('selection positions support hold and right click without triggering insertion', {}, async context => {
+    const {page}=context
+    await choose(context,[0])
+    const list=dock(page).getByRole('button',{name:'播放列表',exact:true})
+    await list.hover()
+    await page.mouse.down()
+    await page.locator('.selection-options').waitFor()
+    await page.mouse.up()
+    await page.locator('.selection-options').getByText('添加到末尾').click()
+    assert.equal((await calls(page)).length,0)
+    const queue=dock(page).getByRole('button',{name:'队列',exact:true})
+    await queue.click({button:'right'})
+    assert.equal(await page.locator('.selection-options button').count(),2)
+    await page.locator('.selection-options').getByText('随机').click()
+    assert.equal(await page.evaluate(()=>window.viewModel.playlist.library.queueSongs.length),0)
+    await begin(context)
+    assert.equal(await page.locator('.playlist-add-dialog').getAttribute('data-insertion-position'),'end')
+  })
   await check('Figma bottom geometry, assets and membership states', {}, async context => {
     await choose(context)
     const dialog = await begin(context)

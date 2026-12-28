@@ -188,6 +188,7 @@ export type PlaylistTrackVisual = Pick<Track, 'id' | 'coverTone'> & Readonly<{
 }>
 
 export type PlaylistLibraryItem = {
+  shareMembers?: () => { id: string; path: string; title: string }[]
   libraryAddedAtMs?: number
   fileModifiedAtMs?: number
   scope: string
@@ -214,7 +215,9 @@ export type AllSongsItem = Readonly<{
 
 export type PlaylistDeleteSnapshot = Readonly<{
   /** Root management uses playlist scopes as keys; undefined targets songs. */
-  target?: 'playlists'
+  target?: 'playlists' | 'bookmarks' | 'queue'
+  /** Local song key at each queue entry or bookmark index. */
+  files?: readonly (string | undefined)[]
   scope: string | null
   songKeys: readonly string[]
   canRemoveFromList: boolean
@@ -248,8 +251,8 @@ export type PlaylistAddResult = Readonly<{
 export type PlaylistAddAction = (snapshot: PlaylistAddSnapshot, targetScope: string, position?: PlaylistInsertionPosition) => Promise<PlaylistAddResult>
 export type PlaylistRemoveAction = (snapshot: PlaylistAddSnapshot, targetScope: string) => Promise<PlaylistAddResult>
 export type PlaylistAddCallbacks = {
-  onAddToQueue?: (snapshot: PlaylistAddSnapshot) => boolean
-  onAddCollectionsToQueue?: (scopes: readonly string[]) => boolean
+  onAddToQueue?: (snapshot: PlaylistAddSnapshot, placement?: import('./selectionActions').QueuePlacement) => boolean
+  onAddCollectionsToQueue?: (scopes: readonly string[], placement?: import('./selectionActions').QueuePlacement) => boolean
   onPreparePlaylistAdd?: (snapshot: PlaylistAddSnapshot) => PlaylistAddRequest | undefined
   onAddToPlaylist?: PlaylistAddAction
   onRemoveFromPlaylist?: PlaylistRemoveAction
@@ -270,6 +273,8 @@ export type PlaylistLibraryViewModel = PlaylistAddCallbacks & {
   queueUnplayedEntryIds?: ReadonlySet<string>
   queuePlayedCount?: number
   queueTotalCount?: number
+  onRenamePlaylist?: (scope: string, name: string) => boolean
+  onRemoveQueueEntries?: (ids: readonly string[]) => boolean
   onClearQueue?: () => boolean
   onPlayQueueEntry?: (entryId?: string, shuffle?: boolean) => Promise<boolean>
   bookmarks?: readonly BookmarkEntry[]
@@ -432,6 +437,7 @@ export type FolderSelectionViewModel = {
 
 export type PlayerUiViewModel = {
   search?: {
+    queryRequest?: { text: string }
     allSongs?: readonly AllSongsItem[]
     metadataStatus?: 'loading' | 'ready'
     isOpen: boolean

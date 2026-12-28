@@ -19,6 +19,7 @@ function loadModule(relativePath: string) {
   }).outputText
   const module = { exports: {} as Record<string, ComponentType<Record<string, unknown>>> }
   const resolve = (id: string): unknown => {
+    if (id.endsWith('/artChoices')) return loadModule('../hooks/artChoices.ts')
     if (id.endsWith('.svg')) return '/test-icon.svg'
     if (id.endsWith('/useSongRating')) return loadModule('../hooks/useSongRating.ts')
     if (id.endsWith('/SongRating')) return loadModule('../components/SongRating.tsx')

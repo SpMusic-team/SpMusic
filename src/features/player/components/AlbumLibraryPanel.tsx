@@ -1,3 +1,7 @@
+import { fillRange } from '../model/selectionActions'
+import { collectionArt, OpenArtwork, shareSong } from '../hooks/artChoices'
+import { ChosenArt } from './ArtworkPicker'
+import { useContext as useArtContext } from 'react'
 import { useLibrarySearch } from '../hooks/useLibrarySearch'
 import type { AudioThumbnailPathMaxEdge } from '@/features/player/services/audioCommands'
 import { useHeroTier } from '@/features/player/hooks/useHeroTier'
@@ -182,7 +186,7 @@ const AlbumCard = memo(function AlbumCard({ album, coverItem, store, level, sele
     style={artist ? { ...layout.style, ...artistStyle } as React.CSSProperties : layout.style}
     aria-label={`${selectMode ? '选择' : '打开'}${genre ? '流派' : year ? '年份' : artist ? categoryLabel : '专辑'} ${album.name}`} aria-pressed={selectMode ? selected : undefined} onClick={event => { if (!longPress.consumeClick(event)) onActivate(album) }} onPointerDown={longPress.onPointerDown} onContextMenu={longPress.onContextMenu}>
     {layout.coverWidth ? <motion.span className="folder-cover" key={`cover:${projectionKey}`} layoutDependency={album.key} layoutId={sharedProjection ? `${identityPrefix}-cover:${album.key}` : undefined} layoutCrossfade={false} transition={{ layout: transition }}>
-      <AlbumCover song={coverItem} store={store} artist={artist} />
+      <ChosenArt artKey={(artist ? identityPrefix : 'album') + ':' + album.key}><AlbumCover song={coverItem} store={store} artist={artist} /></ChosenArt>
       {selectMode && onEnterSelectMode && !artist ? <SongCardCheckbox /> : null}
     </motion.span> : null}
     <span className="folder-copy">
@@ -467,6 +471,12 @@ function AlbumScene({ albums: rootEntries, categoryId = 'album', playlist, allSo
     () => detail ? visibleSongs.map(item => item.key) : visibleAlbums.map(item => item.key),
     [detail, visibleSongs, visibleAlbums],
   )
+  const picked = selected.size === 1 && !detail ? orderedAlbums.find(entry => selected.has(entry.key)) : undefined
+  const pickedSong = detail && selected.size === 1 ? candidates[0] : undefined
+  const imageAction = !detail && !yearRoot && !genreRoot
+  const openArtwork = useArtContext(OpenArtwork)
+  const heroEntry = albumDetail ? album : currentArtist
+  const heroArt = heroEntry ? collectionArt(heroEntry, albumDetail ? 'album' : categoryId) : undefined
   const selectedSongKeys = useMemo(() => {
     if (selected.size === 0) return []
     return uniqueArtistSongs(detail ? songs.filter(item => selected.has(item.key)) : orderedAlbums.filter(item => selected.has(item.key)).flatMap(item => item.songs)).map(item => item.key)
@@ -475,13 +485,17 @@ function AlbumScene({ albums: rootEntries, categoryId = 'album', playlist, allSo
     searchOpen: showSearch, onSearchToggle: toggleSearch,
     controllerOffsetY: controllerMotion.offsetY, controllerHidden: selectionEnabled && selectMode ? false : controllerMotion.hidden,
     selection: selectionEnabled ? {
-      scope: null, limitedActions: true, imageAction: !yearMode && !genreMode, active: selectMode,
+      scope: null, limitedActions: !detail, imageAction,
+      getArt: imageAction && picked ? () => collectionArt(picked, artistRoot ? categoryId : 'album') : undefined,
+      infoTrack: pickedSong ? { ...pickedSong.track, path: pickedSong.sourcePath } : undefined,
+      shareTargets: candidates.length ? () => candidates.map(shareSong) : undefined, active: selectMode,
       count: selected.size, total: detail ? songs.length : albums.length,
       allSelected: selectableKeys.length > 0 && selectableKeys.every(key => selected.has(key)), canSelectAll: selectableKeys.length > 0,
       canPlay: Boolean(candidates.length && library.onPlaySong && !playlist.isOpenAudioDisabled && !loading), canCreatePlaylist: false,
       canDelete: Boolean(selectedSongKeys.length && library.onDeleteSongs && !playlist.isOpenAudioDisabled && !library.isDeletePending),
       canAddToPlaylist: Boolean(selectedSongKeys.length && library.onPreparePlaylistAdd && library.onAddToPlaylist && !playlist.isOpenAudioDisabled && !library.isDeletePending),
-      onAddToQueue: () => library.onAddToQueue?.({ scope: null, songKeys: [...selectedSongKeys] }) ?? false,
+      onRange: () => setSelected(fillRange(selectableKeys, selected)),
+      onAddToQueue: placement => library.onAddToQueue?.({ scope: null, songKeys: [...selectedSongKeys] }, placement) ?? false,
       onPrepareAddToPlaylist: () => library.onPreparePlaylistAdd?.({ scope: null, songKeys: Object.freeze([...selectedSongKeys]) }),
       onRefreshAddToPlaylist: library.onPreparePlaylistAdd, onAddToPlaylist: library.onAddToPlaylist,
       onRemoveFromPlaylist: library.onRemoveFromPlaylist, onCreateAddPlaylist: library.onCreateAddPlaylist, onOpenPlaylistTarget: library.onSelect,
@@ -582,7 +596,7 @@ function AlbumScene({ albums: rootEntries, categoryId = 'album', playlist, allSo
     ...(genreMode ? [{ label: '重新排序', icon: sortIcon, onSelect: () => setOptionsOpen(true) }] : []),
     { label: '选择文件夹', icon: selectFoldersIcon, disabled: menuBusy || !library.onSelectFolders, onSelect: library.onSelectFolders },
     { label: '重新扫描', icon: rescanIcon, disabled: menuBusy || !library.onRescanFolders, onSelect: library.onRescanFolders },
-    { label: '封面', icon: coverIcon, description: `${categoryLabel}封面设置尚未接入，当前封面继续使用本地歌曲封面。` },
+    ...(heroArt && openArtwork ? [{ label: '封面', icon: coverIcon, onSelect: () => openArtwork(heroArt) }] : []),
     { label: menuPinned ? '取消侧栏置顶' : '在侧栏置顶', icon: pinIcon, disabled: !library.onToggleCategoryPin, pressed: menuPinned, onSelect: () => library.onToggleCategoryPin?.(menuCategoryId) },
     { label: '列表选项', icon: listOptionsIcon, flip: true, onSelect: genreMode ? () => setOptionsOpen(true) : undefined, description: '此分类的列表选项尚未接入，后续可在这里调整列表显示。' },
   ]
@@ -592,7 +606,7 @@ function AlbumScene({ albums: rootEntries, categoryId = 'album', playlist, allSo
   )
   const heroMore = hasHero ? <PlaylistHeroMoreMenu contextLabel={categoryLabel} title={genreMode ? albumDetail ? album?.name ?? '未知专辑' : currentGenre?.name ?? '未知流派' : yearMode ? albumDetail ? album?.name ?? '未知专辑' : currentYear?.name ?? '未知年份' : artistMode ? currentArtist?.name ?? `未知${categoryLabel}` : album?.name ?? '未知专辑'}
     count={menuSongs.length} totalClock={clock(menuSongs) ?? '读取中'} actions={artistMenuActions}
-    artwork={<ArtistMenuArtwork item={artistMode ? artistCoverItem : heroThumbItem} store={store} />} /> : renderMore()
+    artwork={<ChosenArt artKey={heroArt?.key}><ArtistMenuArtwork item={artistMode ? artistCoverItem : heroThumbItem} store={store} /></ChosenArt>} /> : renderMore()
   const renderActions = (compact = false) => <motion.div ref={compact ? compactRef : actionsRef}
     className={compact ? 'playlist-hero-actions playlist-controller-actions' : 'playlist-hero-actions'}
     role="group" aria-label={`${categoryLabel}歌曲操作`} data-selection-hidden={selectionEnabled && selectMode || undefined} aria-hidden={selectionEnabled && selectMode || compact && (!actionsPassed || !present) || undefined} inert={selectionEnabled && selectMode || compact && (!actionsPassed || !present) || undefined}
@@ -619,7 +633,7 @@ function AlbumScene({ albums: rootEntries, categoryId = 'album', playlist, allSo
       {hasHero ? <CollectionHero className="album-hero" artworkRef={artworkRef} offscreen={heroOffscreen} localProjection={heroOffscreen || !sharedProjection}
         artworkLayoutId={!sharedProjection || heroOffscreen ? undefined : `${heroPrefix}-cover:${heroIdentity}`}
         titleLayoutId={!sharedProjection || heroOffscreen ? undefined : `${heroPrefix}-name:${heroIdentity}`} transition={returnTransition}
-        songKey={heroCover?.key} coverKey={heroCoverItem?.key} artwork={<AlbumCover song={heroCoverItem} store={store} hero />}
+        songKey={heroCover?.key} coverKey={heroCoverItem?.key} artwork={<ChosenArt artKey={heroArt?.key}><AlbumCover song={heroCoverItem} store={store} hero /></ChosenArt>}
         category={<Button className="playlist-hero-category" size="sm" variant="ghost" aria-label={`返回${genreOverview ? '流派' : genreMode ? currentGenre?.name ?? '流派' : yearOverview ? '年份' : yearMode ? currentYear?.name ?? '年份' : artistOverview ? categoryLabel : artistMode ? currentArtist?.name ?? categoryLabel : '专辑'}`} onClick={goBack}><CollectionReturnIcon data-icon="inline-start" aria-hidden="true" />{genreOverview ? '流派' : genreMode ? currentGenre?.name ?? '流派' : yearOverview ? '年份' : yearMode ? currentYear?.name ?? '年份' : artistOverview ? categoryLabel : artistMode ? currentArtist?.name ?? categoryLabel : '专辑'}</Button>}
         title={genreSongs ? '所有流派歌曲' : yearSongs ? '所有年份歌曲' : artistSongs ? `所有${categoryLabel}歌曲` : album?.name ?? categoryLabel} extraMetadata={album?.artist ? <p className="playlist-hero-meta collection-hero-parent-meta">{album.artist}</p> : undefined}
         metadata={genreSongs ? <p className="playlist-hero-meta"><span className="artist-songs-meta-icon" style={{ maskImage: `url("${artistSongsMusicNote}")` }} aria-hidden="true" />{songs.length} 首歌曲</p> : yearSongs ? <p className="playlist-hero-meta">{currentYear?.name} · {songs.length} 首歌曲{clock(songs) ? ` | ${clock(songs)}` : ''}</p> : artistSongs ? <p className="playlist-hero-meta"><span className="artist-songs-meta-icon" style={{ maskImage: `url("${artistSongsMusicNote}")` }} aria-hidden="true" />{songs.length} 首歌曲</p>

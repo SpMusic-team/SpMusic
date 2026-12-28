@@ -6,7 +6,7 @@ status: "active"
 owner_agent: "lead"
 version_scope: "v0.1"
 created: "2026-08-13"
-updated: "2026-08-13"
+updated: "2026-12-27"
 source_documents:
   - "docs/changes/optimizations/OPT-0002.md"
   - "docs/architecture/real-audio-playback.md"
@@ -107,7 +107,7 @@ flowchart LR
 依赖方向规则：
 
 - `LyricsCache` 只被 `controller.rs`（持有）与 `metadata.rs`（调用 `get_or_load` / `invalidate`）依赖；它自己只依赖 `metadata.rs` 的 sidecar 解析函数与 `source.rs` 的 `track_id`。
-- `tag_writer` 只允许被 `controller.rs`（生产写入口）与测试（`source_tests.rs`）引用；`metadata`、`source`、`runtime`、`playlist`、`duration`、`cover_cache`、`symphonia_source`、`cue`、`chapters`、`device` 不得引用 `tag_writer`。
+- `tag_writer` 只允许被 `controller.rs`（歌词写入口）、`info.rs`（显式保存普通标签，禁止修改歌词）与测试（`source_tests.rs`）引用；`metadata`、`source`、`runtime`、`playlist`、`duration`、`cover_cache`、`symphonia_source`、`cue`、`chapters`、`device` 不得引用 `tag_writer`。
 - 前端只通过 command 边界访问写能力：`audio_embed_lyrics`；任何只读流程不得调用 `embedAudioLyrics`。
 
 ### 数据流：歌词解析（read_metadata）

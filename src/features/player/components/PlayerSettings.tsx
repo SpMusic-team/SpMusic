@@ -1,3 +1,5 @@
+import { EqualizerIcon } from '@/icons/material/EqualizerIcons'
+import { readHighResolution, setHighResolution } from '../hooks/artChoices'
 import type { RecentSetting } from './useRecentSettings'
 import { available, firstSetting, focusSetting, moveSettingsFocus, settingsTab } from './settingsFocus'
 import { behaviorPages } from './behaviorPages'
@@ -93,6 +95,8 @@ function route(label: string) {
 }
 
 export type SettingsMenuOptions = {
+  onEqualizer?: () => void
+  equalizerOpen?: boolean
   shortcuts: RecentSetting[]
   onOpen: (page:string,target?:string) => void
 }
@@ -111,7 +115,7 @@ function MenuPlayback({ render, dismiss }: { render: NonNullable<MenuProps['rend
   return render(dismiss)
 }
 
-export function PlayerSettingsMenu({ onQueue, shortcuts, onOpen, onHome, onSearch, searchOpen, player, renderPlaybackRow }: MenuProps) {
+export function PlayerSettingsMenu({ onQueue, onEqualizer, shortcuts, onOpen, onHome, onSearch, searchOpen, player, renderPlaybackRow }: MenuProps) {
   const { motion: { disabled } } = useAppearance()
   const [phase, setPhase] = useState<'closed' | 'open' | 'closing'>('closed')
   const body = useRef<HTMLDivElement>(null)
@@ -166,7 +170,7 @@ export function PlayerSettingsMenu({ onQueue, shortcuts, onOpen, onHome, onSearc
         {renderPlaybackRow && <MenuPlayback render={renderPlaybackRow} dismiss={() => setPhase('closing')} />}
         <div className="settings-popup-nav" onClick={() => setPhase('closing')}>
           <button aria-label={searchOpen ? '返回来源页面' : '打开媒体库'} disabled={!onHome} onClick={onHome}><Glyph name="menuGrid" size={48} /></button>
-          <button aria-label="播放统计" disabled><Glyph name="menuDataHistogram" size={48} /></button>
+          <button aria-label="均衡器" disabled={!onEqualizer} onClick={onEqualizer}><EqualizerIcon size={48} /></button>
           <button aria-label="搜索" disabled={!onSearch} onClick={onSearch}><Glyph name="menuSearch" size={48} /></button>
           <button aria-label="收起更多选项"><Glyph name="menuNavigation" size={48} /></button>
         </div>
@@ -205,8 +209,9 @@ export function PlayerSettings({ searchRef, desktop, direct, initial, sidebar, i
     }
     return ['设置', ...parents, initial]
   })
+  const highKey = '专辑封面/高分辨率'
   const [values, setValues] = useState<PreviewValues>(() => {
-    const initial: PreviewValues = { ...libraryPreferences() }
+    const initial: PreviewValues = { ...libraryPreferences(), [highKey]: readHighResolution() }
     for (const tool of ['播放列表','队列','下一首播放'] as const) {
       const position = readInsertion(tool)
       initial[(tool === '播放列表' ? '播放列表/' : '队列/') + tool + '插入位置'] =
@@ -215,6 +220,7 @@ export function PlayerSettings({ searchRef, desktop, direct, initial, sidebar, i
     return initial
   })
   const update = (next: PreviewValues) => {
+    if (Boolean(values[highKey]) !== Boolean(next[highKey])) setHighResolution(next[highKey] === true)
     try {
       for (const tool of ['播放列表','队列','下一首播放'] as const) {
         const key = (tool === '播放列表' ? '播放列表/' : '队列/') + tool + '插入位置'

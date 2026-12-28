@@ -1,5 +1,12 @@
+import { readPosition, type PositionTool } from '../model/selectionActions'
+import { useInsertionMenu } from '../hooks/useInsertionMenu'
+import { SelectionOptions } from './SelectionOptions'
+import { OpenArtwork } from '../hooks/artChoices'
+import { ShareTracks } from '../hooks/shareTracks'
+import { OpenTrackInfo } from '../hooks/openTrackInfo'
 import { PlaylistAddDialog, PlaylistDeleteDialog, SelectionIcon } from './PlaylistSongDialogs'
-import { DataHistogram24Filled, Grid24Filled } from '@fluentui/react-icons'
+import { EqualizerIcon } from '@/icons/material/EqualizerIcons'
+import { Grid24Filled } from '@fluentui/react-icons'
 import { PlayerSettingsMenu, type SettingsMenuOptions } from './PlayerSettings'
 import { Menu, Search, Play, ListPlus, ListX } from 'lucide-react'
 import { AnimatePresence, animate, motion, useIsPresent, usePresence, useMotionValue, type MotionValue, type MotionStyle } from 'motion/react'
@@ -34,6 +41,7 @@ import { usePlaylistControllerSwipe } from '@/features/player/hooks/usePlaylistC
 import type { Track, TrackArtwork } from '@/features/player/model/playerTypes'
 import { playerViewTransitionLayoutId } from '@/features/player/model/playerViewTransition'
 import { cn } from '@/lib/utils'
+import clearQueueIcon from '@/assets/library-root-menu/bbf7d.svg'
 import streamGlyph from '@/assets/media-library/streams-root.svg'
 
 type PlaylistPlaybackDockProps = {
@@ -66,6 +74,25 @@ type PlaylistPlaybackDockProps = {
 
 function SelectionPanel({ selection }: { selection: LibraryDockSelection }) {
   const [present, safeToRemove] = usePresence()
+  const share = useContext(ShareTracks)
+  const targets = selection.shareTargets
+  const openInfo = useContext(OpenTrackInfo)
+  const infoTrack = selection.infoTrack
+  const openArtwork = useContext(OpenArtwork)
+  const showArtwork = openArtwork && selection.count === 1 && (selection.getArt || infoTrack) ? () => {
+    const target = selection.getArt?.() ?? infoTrack
+    if (target) { openArtwork(target); selection.onExit() }
+  } : undefined
+  const showInfo = selection.count === 1 && infoTrack && openInfo
+    ? () => { openInfo(infoTrack); selection.onExit() } : undefined
+  const [rename, setRename] = useState<string>()
+  const [renameFailed, setRenameFailed] = useState(false)
+  const insertion = useInsertionMenu()
+  const enqueue = (tool: '队列' | '下一首播放') => {
+    const random = readPosition(tool) === 'random'
+    const placement = tool === '队列' ? random ? 'random' : 'end' : random ? 'next-random' : 'next'
+    if (selection.onAddToQueue?.(placement)) selection.onExit()
+  }
   const [helpOpen, setHelpOpen] = useState(false)
   const [deleteSnapshot, setDeleteSnapshot] = useState<PlaylistDeleteSnapshot | null>(null)
   const [deleteCanRemoveFromList, setDeleteCanRemoveFromList] = useState(false)
@@ -118,6 +145,30 @@ function SelectionPanel({ selection }: { selection: LibraryDockSelection }) {
   }
   const motionSettings = useAppearanceMotion()
   const panelRef = useRef<HTMLElement>(null)
+  const helpRef = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const panel = panelRef.current
+    if (!helpOpen || !panel) return
+    const update = () => {
+      const rect = panel.getBoundingClientRect()
+      const help = helpRef.current
+      if (!help) return
+      help.style.left = (rect.left + rect.width / 2) + 'px'
+      const top = rect.top < 240 ? window.innerHeight : rect.top
+      help.style.bottom = Math.max(12, window.innerHeight - top + 12) + 'px'
+      help.style.width = rect.width + 'px'
+      help.style.maxHeight = Math.max(120, top - 24) + 'px'
+    }
+    const observer = new ResizeObserver(update)
+    observer.observe(panel)
+    window.addEventListener('resize', update)
+    const frame = requestAnimationFrame(update)
+    return () => {
+      cancelAnimationFrame(frame)
+      observer.disconnect()
+      window.removeEventListener('resize', update)
+    }
+  }, [helpOpen])
   const y = useMotionValue(motionSettings.disabled ? '0%' : '100%')
   const opacity = useMotionValue(motionSettings.disabled ? 1 : 0)
   const [initialStyle] = useState(() => ({ transform: `translateY(${y.get()})`, opacity: opacity.get() }))
@@ -139,10 +190,16 @@ function SelectionPanel({ selection }: { selection: LibraryDockSelection }) {
       return
     }
     let cancelled = false
-    const travel = animate(y, targetY, present ? motionSettings.selection.dockEnter : motionSettings.selection.dockExit)
-    const fade = animate(opacity, targetOpacity, present ? motionSettings.selection.dockCrossfade : motionSettings.selection.dockExit)
-    if (!present) void Promise.all([travel, fade]).then(() => { if (!cancelled) safeToRemove?.() })
-    return () => { cancelled = true; travel.stop(); fade.stop() }
+    // Start on a fresh frame after the list has mounted its checkboxes.
+    // A slow React commit must not consume the first frames of the fade.
+    let stop: (() => void) | undefined
+    const frame = requestAnimationFrame(() => {
+      const travel = animate(y, targetY, present ? motionSettings.selection.dockEnter : motionSettings.selection.dockExit)
+      const fade = animate(opacity, targetOpacity, present ? motionSettings.selection.dockCrossfade : motionSettings.selection.dockExit)
+      stop = () => { travel.stop(); fade.stop() }
+      if (!present) void Promise.all([travel, fade]).then(() => { if (!cancelled) safeToRemove?.() })
+    })
+    return () => { cancelled = true; cancelAnimationFrame(frame); stop?.() }
   }, [present, safeToRemove, motionSettings.disabled, motionSettings.selection, y, opacity])
   // AnimatePresence records the exiting key in its parent layout effect.
   // Publish completion after that registration, while pixels already snapped
@@ -153,6 +210,7 @@ function SelectionPanel({ selection }: { selection: LibraryDockSelection }) {
   return <section ref={panelRef}
     className={cn('playlist-selection-panel', completed && 'playlist-selection-completed', deleteSnapshot && 'playlist-selection-confirming', addRequest && 'playlist-selection-picking')}
     aria-label="歌曲选择操作"
+    data-still={motionSettings.disabled || undefined}
     data-selection-phase={present ? 'active' : 'exiting'}
     inert={!present || undefined}
     aria-hidden={!present || undefined}
@@ -164,7 +222,7 @@ function SelectionPanel({ selection }: { selection: LibraryDockSelection }) {
         <Button variant="ghost" className="playlist-selection-all" disabled={!selection.canSelectAll} aria-pressed={selection.allSelected} onClick={selection.onSelectAll}>
           <span className="playlist-selection-all-icon" data-checked={selection.allSelected}><SelectionIcon source={selectionCheckbox} size={45} /><span className="playlist-selection-all-tick" /></span><span>全选</span>
         </Button>
-        <Button variant="ghost" className="playlist-selection-range" disabled title="暂不支持按范围选择"><SelectionIcon source={selectionRange} size={32} /><span>按范围选择</span></Button>
+        <Button variant="ghost" className="playlist-selection-range" disabled={!selection.onRange || selection.count < 2 || selection.allSelected} onClick={selection.onRange} title="选中首尾两项之间的全部条目"><SelectionIcon source={selectionRange} size={32} /><span>按范围选择</span></Button>
       </div>
       <span className="playlist-selection-count" role="status" aria-live="polite" aria-label={`已选 ${selection.count} 项，共 ${selection.total} 项`}>{selection.count}/{selection.total}</span>
       <div className="playlist-selection-utilities">
@@ -174,11 +232,23 @@ function SelectionPanel({ selection }: { selection: LibraryDockSelection }) {
     </div>
     <div className="playlist-selection-panel-actions">
       {[
-        [selectionPlaylist, '播放列表'], [selectionQueue, '队列'], [selectionNext, '下一首播放'],
-        [selectionDelete, '删除'], [selectionShare, '分享'],
-        ...(selection.imageAction ? [[selectionArtwork, '图像']] : []),
-        ...(selection.limitedActions ? [] : [[selectionInfo, '信息/标签'], [selectionArtwork, '专辑封面']]),
-      ].map(([source, label]) => <Button key={label} variant="ghost" className="playlist-selection-action" disabled={selection.count === 0 || deleteBusy || (label === '删除' ? !selection.onDelete || selection.canDelete === false : label === '队列' ? !selection.onAddToQueue : label === '播放列表' ? !selection.onAddToPlaylist || !selection.canAddToPlaylist : true)} onClick={label === '队列' ? () => { if (selection.onAddToQueue?.()) setCompleted(true) } : label === '删除' ? beginDelete : label === '播放列表' ? beginAdd : undefined} title={label === '删除' ? '从列表移除或删除文件' : label === '播放列表' ? '添加到播放列表' : label === '队列' ? '添加到队列' : '暂未支持此操作'}><SelectionIcon source={source} size={28} /><span>{label}</span></Button>)}
+        { icon: selectionPlaylist, label: '播放列表', title: '添加到播放列表', action: selection.onAddToPlaylist && selection.canAddToPlaylist ? beginAdd : undefined },
+        { icon: selectionQueue, label: '队列', title: '添加到队列', action: selection.onAddToQueue ? () => enqueue('队列') : undefined },
+        { icon: selectionNext, label: '下一首播放', action: selection.onAddToQueue ? () => enqueue('下一首播放') : undefined },
+        { icon: selectionDelete, label: '删除', title: '从列表移除或删除文件', action: selection.onDelete && selection.canDelete !== false ? beginDelete : undefined },
+        { icon: selectionShare, label: '分享', title: '通过 Windows 分享歌曲', action: share && targets ? () => share(targets()) : undefined },
+        ...(selection.imageAction ? [{ icon: selectionArtwork, label: '图像', action: showArtwork }] : []),
+        ...(!selection.limitedActions
+          ? [{ icon: selectionInfo, label: '信息/标签', title: '查看单首歌曲或流的信息', action: showInfo }] : []),
+        ...(selection.onClearQueue ? [{ icon: clearQueueIcon, label: '清空队列', action: () => { if (selection.onClearQueue?.()) selection.onExit() } }]
+          : selection.limitedActions ? [] : [{ icon: selectionArtwork, label: '专辑封面', action: showArtwork }]),
+        ...(selection.scope === 'playlists' ? [{ icon: '', label: '重命名', action: selection.renameName ? () => { setRenameFailed(false); setRename(selection.renameName) } : undefined }] : []),
+      ].map((item, index) => <Button key={item.label} variant="ghost" className="playlist-selection-action"
+        disabled={selection.count === 0 || deleteBusy || !('action' in item && item.action)}
+        {...(index < 3 ? insertion.handlers(item.label as PositionTool) : {})}
+        onClick={event => { if (index >= 3 || !insertion.consumed(event.detail)) item.action?.() }} title={item.title ?? item.label} aria-description={index < 3 ? '长按或右键选择插入位置' : undefined}>
+        {item.icon ? <SelectionIcon source={item.icon} size={28} /> : <span className="selection-rename-icon" aria-hidden="true">Ⅰᴀ</span>}<span>{item.label}</span>
+      </Button>)}
     </div>
     {deleteError && !deleteSnapshot ? <p className="playlist-selection-error" role="alert">{deleteError}</p> : null}
     </div>}
@@ -189,10 +259,30 @@ function SelectionPanel({ selection }: { selection: LibraryDockSelection }) {
         setAddRequest(null)
         if (outcome && outcome !== 'none') { setAddedTarget(outcome === 'added' ? targetScope ?? null : null); setCompleted(true) }
       }} /> : null}
+    <SelectionOptions menu={insertion.menu} close={insertion.close} still={motionSettings.disabled} />
+    <Dialog open={rename !== undefined && present} onOpenChange={open => { if (!open) setRename(undefined) }}>
+      <DialogContent data-still={motionSettings.disabled || undefined} className="selection-rename" showCloseButton={false} aria-describedby={undefined}>
+        <DialogTitle>重命名</DialogTitle>
+        <form onSubmit={event => {
+          event.preventDefault()
+          if (!rename?.trim() || rename.trim() === selection.renameName) return
+          if (selection.onRename?.(rename)) { setRename(undefined); selection.onExit() }
+          else setRenameFailed(true)
+        }}>
+          <input aria-label="播放列表名称" value={rename ?? ''} autoFocus onFocus={e => e.target.select()} onChange={e => setRename(e.target.value)} />
+          {renameFailed && <p role="alert">无法保存名称，请重试。</p>}
+          <footer><Button type="button" variant="ghost" onClick={() => setRename(undefined)}>取消</Button>
+          <Button type="submit" disabled={!rename?.trim() || rename.trim() === selection.renameName}>确定</Button></footer>
+        </form>
+      </DialogContent>
+    </Dialog>
     <Dialog open={helpOpen && present} onOpenChange={setHelpOpen}>
-      <DialogContent className="playlist-selection-help">
+      <DialogContent ref={helpRef} className="playlist-selection-help" data-still={motionSettings.disabled || undefined} overlayClassName="selection-help-backdrop">
         <DialogTitle>选择帮助</DialogTitle>
-        <DialogDescription>长按歌曲卡片进入选择，点击卡片切换选中状态。使用全选选择当前列表，点击关闭退出选择。按范围选择暂未支持。</DialogDescription>
+        <DialogDescription className="selection-hints">
+          <span>选中两项后，点「按范围选择」即可选中首尾之间的所有条目。</span>
+          <span>长按或右键点击「播放列表」「队列」或「下一首播放」，可设置插入位置。</span>
+        </DialogDescription>
         <section aria-label="其他选择操作" className="playlist-selection-help-actions">
           <h3>其他选择操作</h3>
           <Button variant="ghost" disabled={!selection.canPlay} onClick={() => { setHelpOpen(false); selection.onPlay() }}><Play data-icon="inline-start" />播放选中</Button>
@@ -597,9 +687,12 @@ export function PlaylistPlaybackDock({
         />
         <IconButton
           className="playlist-playback-nav-button playlist-playback-statistics-button"
-          icon={DataHistogram24Filled}
-          label="播放统计"
-          disabled
+          icon={EqualizerIcon}
+          label="均衡器"
+          disabled={!settingsMenu?.onEqualizer}
+          onClick={settingsMenu?.onEqualizer}
+          selected={settingsMenu?.equalizerOpen}
+          aria-current={settingsMenu?.equalizerOpen ? 'page' : undefined}
           pressFeedback
           pressFeedbackTone="surface-variant"
         />

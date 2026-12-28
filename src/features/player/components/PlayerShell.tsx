@@ -1,6 +1,12 @@
+import { ArtworkProvider } from './ArtworkPicker'
 import type { TrackRating, TrackFeedback } from '../model/playerTypes'
 import type { RatingMode } from '../model/trackRating'
 import { updateTrackRating } from '../model/trackRatingStorage'
+import { ShareTracks, type ShareTarget } from '../hooks/shareTracks'
+import { shareAudio } from '../services/audioCommands'
+import { OpenTrackInfo, type InfoTarget } from '../hooks/openTrackInfo'
+import { TrackInfoDialog, type InfoLink } from './TrackInfoDialog'
+import { genreEntries } from '../model/genreLibrary'
 import { flatFolderEntries, folderPath } from '../model/folderHierarchy'
 import { compareByQuickIndex } from '../model/quickIndex'
 import { highestRatedSongs, lowestRatedSongs } from '../model/highestRated'
@@ -114,6 +120,8 @@ export function PlayerShell() {
     try { const saved = localStorage.getItem('spmusic.streams.sort.v1'); return STREAM_SORTS.find(([key]) => key === saved)?.[0] ?? 'name' } catch { return 'name' }
   })
   useEffect(() => { try { localStorage.setItem('spmusic.streams.sort.v1', streamSort) } catch { /* Retain session order. */ } }, [streamSort])
+  const [info, setInfo] = useState<(InfoTarget & { path: string }) | null>(null)
+  const [queryRequest, setQueryRequest] = useState<{ text: string }>()
   const [isSearchOpen, setIsSearchOpen] = useState(false)
   const [moreNavigationTrackId, setMoreNavigationTrackId] = useState<string | null>(null)
   const [pendingArtistSongs, setPendingArtistSongs] = useState<{ trackId: string; sourcePath: string } | null>(null)
@@ -872,8 +880,59 @@ export function PlayerShell() {
     }
     return player.libraryQueue.map(entry => ({ ...(byPath.get(normalizeAudioSourcePath(entry.sourcePath)) ?? { scope: 'library-queue', trackId: entry.descriptor.id, sourcePath: entry.sourcePath, available: false, track: pendingPlaylistTrackRow(entry.descriptor) }), key: entry.entryId }))
   }, [allSongs, streamSongs, librarySources, summariesByScope, player.libraryQueue])
+  const artPaths = useMemo(() => {
+    const paths = new Map<string, string>()
+    for (const source of librarySources) for (const track of source.tracks) paths.set(track.id, track.sourcePath)
+    for (const track of player.playlistDurationTracks ?? []) paths.set(track.id, track.sourcePath)
+    if (player.track?.sourcePath) paths.set(player.track.id, player.track.sourcePath)
+    return paths
+  }, [librarySources, player.playlistDurationTracks, player.track])
+  const share = useCallback((tracks: readonly ShareTarget[]) => {
+    if (!tracks.length) { toast.error('没有可分享的歌曲'); return }
+    const byId = artPaths
+    const paths = new Set<string>()
+    for (const item of tracks) {
+      const path = item.path ?? byId.get(item.id)
+      if (!path) { toast.error('找不到所选歌曲，请重新选择。'); return }
+      paths.add(path)
+    }
+    const title = tracks.length === 1 ? tracks[0].title : '分享 ' + paths.size + ' 首歌曲'
+    void shareAudio([...paths], title).catch(error => toast.error(typeof error === 'string' ? error : '无法打开 Windows 分享面板'))
+  }, [artPaths])
+  const openInfo = useCallback((target: InfoTarget) => {
+    const path = target.path ?? player.playlistDurationTracks?.find(item => item.id === target.id)?.sourcePath
+      ?? librarySources.map(source => source.tracks.find(item => item.id === target.id)).find(Boolean)?.sourcePath
+    if (path) setInfo({ ...target, path })
+  }, [librarySources, player.playlistDurationTracks])
+  const infoKey = info && normalizeAudioSourcePath(info.path)
+  const stats = infoKey ? player.mostPlayed.find(item => item.sourcePath === infoKey) : undefined
+  const navigateInfo = (link: InfoLink, text: string) => {
+    setInfo(null)
+    const songs = allSongs.filter(song => song.key === infoKey).map(song => ({
+      ...song, track: summariesByScope[song.scope]?.[song.trackId] ?? song.track,
+    }))
+    if (link === 'search' || !songs.length) {
+      setQueryRequest({ text })
+      setIsSearchOpen(true)
+      return
+    }
+    openCurrentCategory(link)
+    if (link === 'album') setAlbumLocation(albumEntries(songs)[0]?.key ?? null)
+    else if (link === 'year') setYearLocation({ year: Number.parseInt(text, 10), view: 'albums' })
+    else if (link === 'genre') {
+      const entry = genreEntries(songs)[0]
+      if (entry) setGenreLocation({ genreKey: entry.key, view: 'albums' })
+    } else if (link === 'folders') {
+      const rootPath = [...player.activeFolderPaths].filter(root => insideFolder(songs[0].sourcePath, root)).sort((a,b) => b.length - a.length)[0]
+      if (rootPath) setFolderLocation({ rootPath, directoryPath: parentFolder(songs[0].sourcePath) })
+    } else {
+      const entry = artistEntries(songs, link)[0]
+      const setLocation = link === 'artist' ? setArtistLocation : link === 'composer' ? setComposerLocation : setAlbumArtistLocation
+      if (entry) setLocation({ artistKey: entry.key, view: 'albums' })
+    }
+  }
   const viewModel: PlayerUiViewModel = {
-    search: { isOpen: isSearchOpen, onOpenChange: setIsSearchOpen, allSongs: searchSongs, metadataStatus: searchRowsReady ? 'ready' : 'loading',
+    search: { queryRequest, isOpen: isSearchOpen, onOpenChange: open => { setIsSearchOpen(open); if (!open) setQueryRequest(undefined) }, allSongs: searchSongs, metadataStatus: searchRowsReady ? 'ready' : 'loading',
       onPlaySong: (scope, trackId, entries) => { void player.selectPlaybackQueueTrack({ kind: 'all-songs', entries: entries ?? [{ scope, trackId }] }, trackId) },
       onShufflePlay: entries => libraryPrefs['队列/忽略随机播放'] && entries.length
         ? player.selectPlaybackQueueTrack({kind:'all-songs',entries},entries[0].trackId)
@@ -995,6 +1054,7 @@ export function PlayerShell() {
             ?? summariesByScope[scope]?.[first.id] ?? pendingPlaylistTrackRow(first) : undefined
           const artwork = first ? libraryArtwork.get(normalizeAudioSourcePath(first.sourcePath)) : undefined
           return {
+          shareMembers: () => item.tracks.filter(track => track.available).map(track => ({ id: track.id, path: track.sourcePath, title: track.fileName })),
           scope, name: playlistDisplayName(item), trackCount: item.tracks.length, sourceKind: item.sourceKind,
           libraryAddedAtMs: item.libraryAddedAtMs, fileModifiedAtMs: item.fileModifiedAtMs,
           // The library owns sidebar previews across active-playlist changes.
@@ -1036,6 +1096,8 @@ export function PlayerShell() {
         queueUnplayedEntryIds: new Set(player.libraryQueue.filter(e => e.playedAt === null).map(e => e.entryId)),
         queuePlayedCount: player.libraryQueue.filter(e => e.playedAt !== null).length,
         queueTotalCount: player.libraryQueue.length,
+        onRenamePlaylist: player.renamePlaylist,
+        onRemoveQueueEntries: player.removeQueueEntries,
         onClearQueue: player.clearLibraryQueue,
         onPlayQueueEntry: player.playLibraryQueue,
         bookmarks: player.bookmarks,
@@ -1195,6 +1257,14 @@ export function PlayerShell() {
   }
 
   return (
+    <ArtworkProvider paths={artPaths}>
+    <ShareTracks.Provider value={share}>
+    <OpenTrackInfo.Provider value={openInfo}>
+    {info && <TrackInfoDialog key={info.path} target={info} onClose={() => setInfo(null)}
+      count={stats?.playCount ?? 0} lastPlayed={player.recentlyPlayed.find(item => item.sourcePath === infoKey)?.lastPlayedAt ?? stats?.lastPlayedAt}
+      onReset={() => player.resetSongStats(info.path)} onNavigate={navigateInfo}
+      onEditUrl={url => player.addStream({ url }, info.path)}
+      onSaved={() => player.refreshEditedTrack(info.path)} />}
     <DevAudioToolsAvailability>
       {(isAvailable) => (
         <PlayerSurface
@@ -1232,6 +1302,9 @@ export function PlayerShell() {
         />
       )}
     </DevAudioToolsAvailability>
+    </OpenTrackInfo.Provider>
+    </ShareTracks.Provider>
+    </ArtworkProvider>
   )
 }
 

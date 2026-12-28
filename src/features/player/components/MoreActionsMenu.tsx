@@ -1,4 +1,7 @@
-import { useCallback, useLayoutEffect, useRef, useState } from 'react'
+import { OpenArtwork } from '../hooks/artChoices'
+import { ShareTracks } from '../hooks/shareTracks'
+import { OpenTrackInfo } from '../hooks/openTrackInfo'
+import { useContext, useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { PlaylistAddDialog, PlaylistDeleteDialog } from './PlaylistSongDialogs'
 import type { PlayerMoreActions, PlaylistAddRequest, PlaylistDeleteAction, PlaylistDeleteSnapshot } from '../model/playerUiViewModel'
 import {
@@ -15,6 +18,7 @@ import {
   Image48Regular,
   Mic48Regular,
   MusicNote124Regular,
+  Share48Regular,
 } from '@fluentui/react-icons'
 import { PingPongText } from '@/components/PingPongText'
 import { buttonVariants } from '@/components/ui/button'
@@ -110,6 +114,9 @@ export function MoreActionsMenu({
   onOpenChange,
   open,
 }: MoreActionsMenuProps) {
+  const share = useContext(ShareTracks)
+  const openArtwork = useContext(OpenArtwork)
+  const openInfo = useContext(OpenTrackInfo)
   const actions = suppliedActions?.trackId === track.id ? suppliedActions : undefined
   const [deletion, setDeletion] = useState<{ snapshot: PlaylistDeleteSnapshot; action: PlaylistDeleteAction } | null>(null)
   const [deleteMode, setDeleteMode] = useState<'list' | 'files'>('list')
@@ -267,8 +274,8 @@ export function MoreActionsMenu({
               <MenuAction icon={Delete48Regular} label={appCopy.moreMenu.delete} wide onClick={actions?.deleteSnapshot && actions.onDeleteSongs && !actions.disabled ? beginDelete : undefined} />
               <MenuAction icon={containsTrack ? CheckmarkCircle48Regular : AddCircle48Regular} label={appCopy.moreMenu.playlist} containsTrack={containsTrack} onClick={actions?.addSnapshot && actions.onPreparePlaylistAdd && !actions.disabled ? beginAdd : undefined} />
               <MenuAction icon={Bookmark24Regular} label={appCopy.moreMenu.bookmark} onClick={actions?.onBookmark && !actions.disabled ? () => { if (actions.onBookmark?.()) onOpenChange?.(false) } : undefined} />
-              <UnavailableAction icon={Image48Regular} label={appCopy.moreMenu.cover} wide />
-              <UnavailableAction icon={ErrorCircle48Regular} label={appCopy.moreMenu.info} />
+              <MenuAction icon={Image48Regular} label={appCopy.moreMenu.cover} wide onClick={openArtwork && track.sourcePath ? navigate(() => openArtwork({ ...track, path: track.sourcePath })) : undefined} />
+              <MenuAction icon={ErrorCircle48Regular} label={appCopy.moreMenu.info} onClick={openInfo && track.sourcePath ? () => { onOpenChange?.(false); openInfo({ ...track, path: track.sourcePath }) } : undefined} />
               <UnavailableAction icon={ClosedCaption48Regular} label={appCopy.moreMenu.lyrics} />
             </section>
 
@@ -279,7 +286,8 @@ export function MoreActionsMenu({
             <MenuAction icon={Mic48Regular} label={appCopy.moreMenu.artist} onClick={navigate(actions?.onArtist)} reason={actions?.navigationUnavailableReason} />
             <MenuAction icon={Cd16Regular} label={appCopy.moreMenu.album} onClick={navigate(actions?.onAlbum)} reason={actions?.navigationUnavailableReason} />
             <UnavailableAction icon={Guitar24Regular} label={appCopy.moreMenu.genre} />
-            <div className="more-action-spacer" aria-hidden="true" />
+            <MenuAction icon={Share48Regular} label={appCopy.moreMenu.share}
+              onClick={share && track.sourcePath ? navigate(() => share([{ id: track.id, title: track.title, path: track.sourcePath }])) : undefined} />
             <MenuAction icon={Folder48Regular} label={appCopy.moreMenu.folder} onClick={navigate(actions?.onFolder)} reason={actions?.navigationUnavailableReason} />
             <UnavailableAction icon={DataHistogram24Regular} label={appCopy.moreMenu.listeningHistory} />
           </section>

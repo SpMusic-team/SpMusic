@@ -1,3 +1,6 @@
+import { removalActions } from '../model/selectionRemoval'
+import { fillRange, playlistActions } from '../model/selectionActions'
+import { shareSong } from '../hooks/artChoices'
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { motion, useIsPresent } from 'motion/react'
 import { Button } from '@/components/ui/button'
@@ -147,12 +150,19 @@ export function BookmarksPanel({ playlist, allSongsCoverStore, librarySidebarOpe
   }, [])
   const remove = () => { if (library.onDeleteBookmarks?.([...selected])) { setSelected(new Set()); setSelecting(false) } }
   const toggle = useCallback((id: string) => setSelected(previous => { const next = new Set(previous); if (next.has(id)) next.delete(id); else next.add(id); return next }), [])
+  const bookmarkFiles = useMemo(() => new Map(rows.map(row => [row.bookmark.id, row.item?.key])), [rows])
   useLibraryDockBinding('category:bookmarks', { searchOpen: search, onSearchToggle: () => { setSearch(!search); setQuery('') }, selection: {
-    active: selecting, limitedActions: true, count: selected.size, total: rows.length,
+    shareTargets: selected.size === candidates.length ? () => candidates.map(row => shareSong(row.item!)) : undefined,
+    infoTrack: selected.size === 1 && candidates[0]?.item ? { ...candidates[0].item.track, path: candidates[0].item.sourcePath } : undefined,
+    active: selecting, count: selected.size, total: rows.length,
     allSelected: visible.length > 0 && visible.every(row => selected.has(row.bookmark.id)), canSelectAll: visible.length > 0,
-    onAddToQueue: () => library.onAddToQueue?.({ scope: null, songKeys: rows.filter(row => selected.has(row.bookmark.id) && row.item).map(row => row.item!.key) }) ?? false,
+    scope: null,
+    ...playlistActions(library, () => candidates.map(row => row.item!.key)),
+    ...removalActions(library, 'bookmarks', selected, id => bookmarkFiles.get(id)),
+    onRange: () => setSelected(fillRange(visible.map(row => row.bookmark.id), selected)),
+    onAddToQueue: placement => library.onAddToQueue?.({ scope: null, songKeys: rows.filter(row => selected.has(row.bookmark.id) && row.item).map(row => row.item!.key) }, placement) ?? false,
     canPlay: !busy && candidates.length > 0, canCreatePlaylist: false,
-    onSelectAll: () => setSelected(new Set(visible.map(row => row.bookmark.id))), onClear: () => setSelected(new Set()),
+    onSelectAll: () => setSelected(visible.every(row => selected.has(row.bookmark.id)) ? new Set() : new Set(visible.map(row => row.bookmark.id))), onClear: () => setSelected(new Set()),
     onExit: () => { setSelecting(false); setSelected(new Set()) }, onPlay: () => { if (candidates[0]) void play(candidates[0]) },
   } })
   return <motion.div className="playlist-management bookmarks-management" inert={!present || undefined} aria-hidden={!present || undefined}>

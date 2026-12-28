@@ -214,7 +214,7 @@ export function PlayerSettings({ searchRef, desktop, direct, initial, sidebar, i
   const revision = useRef(0)
   const highKey = '专辑封面/高分辨率'
   const [values, setValues] = useState<PreviewValues>(() => {
-    const initial: PreviewValues = { ...libraryPreferences(), [highKey]: readHighResolution(), ...readNetworkValues() }
+    const initial: PreviewValues = { ...libraryPreferences(), ...readNetworkValues(), [highKey]: readHighResolution() }
     for (const tool of ['播放列表','队列','下一首播放'] as const) {
       const position = readInsertion(tool)
       initial[(tool === '播放列表' ? '播放列表/' : '队列/') + tool + '插入位置'] =

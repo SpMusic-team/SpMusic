@@ -1,3 +1,5 @@
+import { useAutomaticArt } from '../hooks/useOnlinePlayback'
+import type { Track } from '../model/playerTypes'
 import { useAppearanceMotion } from '@/features/appearance/hooks/useAppearance'
 import { useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { AudioLines, LoaderCircle, RotateCcw, Settings, Search } from 'lucide-react'
@@ -12,7 +14,7 @@ export function ChosenArt({ artKey, children }: { artKey?: string; children: Rea
   return url === undefined ? children : url ? <img className="chosen-art" src={url} alt="" /> : <AudioLines className="chosen-empty" />
 }
 
-export function ArtworkProvider({ paths, children }: { paths: Map<string, string>; children: ReactNode }) {
+export function ArtworkProvider({ paths, track, playing, children }: { track?: Track | null; playing: boolean; paths: Map<string, string>; children: ReactNode }) {
   const [target, setTarget] = useState<ArtTarget>()
   const [urls, setUrls] = useState(new Map<string, string | null>())
   const publish = useCallback((saved: Choice[]) => {
@@ -39,6 +41,7 @@ export function ArtworkProvider({ paths, children }: { paths: Map<string, string
     }
     return map
   }, [paths, urls])
+  const withDownloads = useAutomaticArt(track, playing, values)
   const open = useCallback((request: ArtRequest) => {
     if ('key' in request) { setTarget(request); return }
     const path = request.path ?? paths.get(request.id)
@@ -46,7 +49,7 @@ export function ArtworkProvider({ paths, children }: { paths: Map<string, string
     setTarget({ key: 'song:' + path, title: request.title, path,
       query: /^https?:/i.test(path) ? undefined : (request.artist + ' ' + request.title).trim() })
   }, [paths])
-  return <OpenArtwork.Provider value={open}><Choices.Provider value={values}>
+  return <OpenArtwork.Provider value={open}><Choices.Provider value={withDownloads}>
     <ArtPickerContext.Provider value={target ? {
       target, close: () => setTarget(undefined),
       save: async image => publish(await choices(image === undefined ? target.key : { key: target.key, members: target.members, image })),

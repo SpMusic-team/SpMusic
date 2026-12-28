@@ -27,7 +27,11 @@ CUE 分轨和播放列表重复条目沿用路径型描述符。只读虚拟路�
 
 主窗口在 localStorage 的 spmusic.network.v1 保存网络页偏好及专辑封面下载、歌词搜索的关联选项。启动时和参数变化时通过 network_configure 的 input 传入 timeoutSeconds（0–60，默认 30，0 不限）、bufferHundredths（50–400，默认 100，单位 0.01 MB）和 userAgent（最多 256 个可打印 ASCII 字符，空值使用 SpMusic/0.1）。Rust 校验后在下次打开 HTTP(S) 流时取快照。超时限制首帧准备和单次读取等待，取消始终有效，探测上限仍是 256 KiB。缓冲区限制解码 PCM 队列，按完整块取整，首块即可播放。
 
-封面和歌词入口共享各自页面的设置。保存偏好本身不发起图片请求或浏览器搜索。播放记录同步仅在本地保存服务与门槛，默认关闭，不连接账户或上传记录。
+自动下载和播放记录同步默认关闭。当前本地歌曲完成标签读取并播放后，online_artwork 按已开启的开关查询 iTunes 专辑或歌曲封面、Deezer 艺人图，严格匹配元数据。只向服务发送所需标签，不发送路径。Windows 从系统读取连接计量状态，状态未知不进行仅非计量下载。图片与短期未命中记录放入独立的 online-art-v1 缓存，最多 256 MiB 或 2048 项，未命中记录有效期 24 小时。online_clear_artwork 只清理自动结果，手选图片始终优先。
+
+本地歌词为空时，用户点击搜索按钮才经 online_search_lyrics 打开系统浏览器。默认 Google 搜索，或使用自定义 HTTPS 模板，按 URL 组件编码 %ARTIST% 和 %TITLE%。不抓取、下载或改写歌词。
+
+scrobble_account 支持 status、register、begin、finish、disconnect。Last.fm 需配置应用 API Key 和 Shared Secret，Libre.fm 使用独立客户端标识。Rust 按服务隔离授权，在系统浏览器确认后换取会话。Windows 使用凭据管理器保存，其他系统仅在本次运行持有。返回界面的只有账户名和授权状态。关闭同步停止提交，断开账户清除本机凭据。scrobble_submit 仅在授权后提交歌曲、艺人、专辑、时长和开始时间。只计入实际连续播放的时间，排除跳转和暂停，同一播放只提交一次，服务拒绝或网络失败时提示，不自动重发。
 
 ## 桌面歌词
 

@@ -1,3 +1,5 @@
+import { ScrobbleAccount } from './ScrobbleAccount'
+import { onlineEvents } from '../hooks/useOnlinePlayback'
 import { moveSettingsFocus } from './settingsFocus'
 import { GlobalShortcutSettings } from '@/features/shortcuts/components/GlobalShortcutSettings'
 import { toast } from 'sonner'
@@ -106,6 +108,16 @@ export function Sheet({ item, value, change, dismiss, still, theme, values, navi
   const [open, setOpen] = useState(true)
   const [draft, setDraft] = useState(String(value ?? defaultButtons))
   function confirm(value: string) {
+    if (title==='自定义网址') {
+      value = value.trim()
+      try {
+        const url = new URL(value)
+        if (url.protocol !== 'https:' || url.username || url.password || !/^https:\/\/[^/?%\\]+[/?].*%TITLE%/.test(value) || value.includes('\\')) throw Error()
+      } catch {
+        toast.error('请输入不含登录信息的 HTTPS 网址，并在路径或查询中包含 %TITLE%')
+        return
+      }
+    }
     change(value)
     setOpen(false)
   }
@@ -226,6 +238,14 @@ export function SettingsPreview({ desktop, active, back, close, theme, page, val
   }
   function change(item: Preference, value: Value) {
     const {title} = item
+    if (page==='专辑封面' && (title==='重设负状态' || title==='清除缓存')) {
+      const missesOnly = title==='重设负状态'
+      void invoke('online_clear_artwork',{missesOnly}).then(() => {
+        if (!missesOnly) onlineEvents.dispatchEvent(new Event('clear'))
+        toast.success(missesOnly ? '已清除未找到图片的记录' : '已清除自动下载的图片缓存')
+      }, error => toast.error(String(error)))
+      return
+    }
     if (title==='清空歌曲选择') {
       void desktop.librarySettings?.onClear().then(cleared=>{
         if (cleared) desktop.record(page,'音乐文件夹')
@@ -458,6 +478,7 @@ export function SettingsPreview({ desktop, active, back, close, theme, page, val
           </RowButton>
         })}
       </div>}
+      {title==='播放记录同步' && (value==='Last.fm' || value==='Libre.fm') && <ScrobbleAccount key={value} service={value}/>}
       {kind === 'range' && <Slider item={{...item, disabled}} value={Number(value)} change={v => change(item, v)} />}
       {extra && <div className="appearance-extra">
         {title.startsWith('融合') && <span className="appearance-diagram" data-layout="blend" />}

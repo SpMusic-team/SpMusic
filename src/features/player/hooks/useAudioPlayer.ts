@@ -1,3 +1,4 @@
+import { useOnlinePlayback } from './useOnlinePlayback'
 import type { QueuePlacement } from '../model/selectionActions'
 import { appendLibraryQueue, markLibraryQueuePlayed, readLibraryQueue, writeLibraryQueue } from '../model/libraryQueue'
 import { readTrackRatings, writeTrackRatings, updateTrackRating } from '../model/trackRatingStorage'
@@ -720,6 +721,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
   const sessionRestoreStartedRef = useRef(false)
   const startupRestoreTimedOutRef = useRef(false)
   const [startupRestoreReady, setStartupRestoreReady] = useState(savedSession === null)
+  const scrobbleRef = useOnlinePlayback()
   const recentTrackerRef = useRef(new RecentlyPlayedTracker())
   const [libraryQueue, setLibraryQueue] = useState(readLibraryQueue)
   const libraryQueueRef = useRef(libraryQueue)
@@ -5502,7 +5504,9 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
       && nextAudioState.durationMs && !nextAudioState.transportTransition && ['playing','paused','ended'].includes(nextAudioState.phase)) {
       rememberTime(normalizeAudioSourcePath(playingTrack.sourcePath), nextAudioState.durationMs, nextAudioState.positionMs, nextAudioState.phase === 'ended')
     }
-    if (recentTrackerRef.current.sample(nextAudioState, performance.now(), acceptSeekPosition || timelineInteractionRef.current === 'seeking' || Boolean(seekTargetGuardRef.current && seekTargetGuardRef.current.trackId === nextAudioState.currentTrackId && performance.now() < seekTargetGuardRef.current.expiresAt), audioTrackRef.current?.id === nextAudioState.currentTrackId, Boolean(audioTrackRef.current && isStreamSource(audioTrackRef.current)), Number(libraryPreferences()['媒体库/计入播放次数'] ?? 50))) {
+    const blocked = acceptSeekPosition || timelineInteractionRef.current === 'seeking' || Boolean(seekTargetGuardRef.current && seekTargetGuardRef.current.trackId === nextAudioState.currentTrackId && performance.now() < seekTargetGuardRef.current.expiresAt)
+    scrobbleRef.current(nextAudioState, playingTrack, blocked)
+    if (recentTrackerRef.current.sample(nextAudioState, performance.now(), blocked, audioTrackRef.current?.id === nextAudioState.currentTrackId, Boolean(audioTrackRef.current && isStreamSource(audioTrackRef.current)), Number(libraryPreferences()['媒体库/计入播放次数'] ?? 50))) {
       const track = audioTrackRef.current
       if (track && track.id === nextAudioState.currentTrackId) {
         const sourcePath = normalizeAudioSourcePath(track.sourcePath)
@@ -5707,7 +5711,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
       && audioTrackRef.current?.id !== nextAudioState.currentTrackId
       && !audioSelectionInProgressRef.current
     ) hydrateCurrentAudioTrack(nextAudioState.currentTrackId)
-  }, [playbackTrackIndex,
+  }, [playbackTrackIndex, scrobbleRef,
     canUseGlobalFlatShuffle,
     clearPresentationTrack,
     commitAudioError,

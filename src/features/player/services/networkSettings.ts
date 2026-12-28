@@ -1,6 +1,8 @@
 import { invoke, isTauri } from '@tauri-apps/api/core'
+import { useSyncExternalStore } from 'react'
 import type { PreviewValues } from '../components/settingsPreferences'
 
+export const defaultLyricsSearch = 'https://www.google.com/search?q=lyrics %ARTIST% %TITLE%'
 const storageKey = 'spmusic.network.v1'
 const timeout = '网络与串流/网络串流超时'
 const buffer = '网络与串流/网络流缓冲区'
@@ -28,7 +30,7 @@ function selectNetworkValues(input: PreviewValues) {
     const value = input[key]
     if (typeof value === 'string' && options.includes(value)) values[key] = value
   }
-  for (const key of ['专辑封面/下载专辑封面', '专辑封面/下载艺术家图像', '专辑封面/高分辨率']) {
+  for (const key of ['专辑封面/下载专辑封面', '专辑封面/下载艺术家图像', '专辑封面/优先使用已下载的专辑封面', '专辑封面/可按标题/文件名搜索']) {
     if (typeof input[key] === 'boolean') values[key] = input[key]
   }
   const url = input['歌词/自定义网址']
@@ -42,6 +44,16 @@ export function readNetworkValues(): PreviewValues {
   } catch {
     return {}
   }
+}
+
+const changes = new EventTarget()
+let snapshot: PreviewValues | undefined
+function subscribe(listener: () => void) {
+  changes.addEventListener('change', listener)
+  return () => changes.removeEventListener('change', listener)
+}
+export function useNetworkValues() {
+  return useSyncExternalStore(subscribe, () => snapshot ??= readNetworkValues())
 }
 
 let lastApplied = ''
@@ -65,5 +77,12 @@ export function applyNetworkValues(values: PreviewValues) {
 export function saveNetworkValues(values: PreviewValues) {
   const selected = selectNetworkValues(values)
   localStorage.setItem(storageKey, JSON.stringify(selected))
+  snapshot = selected
+  changes.dispatchEvent(new Event('change'))
   return applyNetworkValues(selected)
+}
+
+export type Account = {name: string | null; pending: boolean}
+export function scrobbleAccount(service: string, action: string, key?: string, secret?: string) {
+  return invoke<Account>('scrobble_account', {service, action, key, secret})
 }

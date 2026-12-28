@@ -1,3 +1,6 @@
+import { invoke } from '@tauri-apps/api/core'
+import { toast } from 'sonner'
+import { defaultLyricsSearch, useNetworkValues } from '../services/networkSettings'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react'
 import { SettingsIcon } from 'lucide-react'
 import { motion } from 'motion/react'
@@ -20,6 +23,7 @@ import type { PlayerVisualTimelineClock } from '@/features/player/model/visualTi
 import { cn } from '@/lib/utils'
 
 type LyricsPanelProps = {
+  onSettings?: (trigger: HTMLElement) => void
   track: Track
   detailsPending?: boolean
   positionSeconds: number
@@ -94,6 +98,7 @@ function visualLinesEqual(left: LyricVisualLinesById, right: LyricVisualLinesByI
 }
 
 export function LyricsPanel({
+  onSettings,
   track,
   detailsPending = false,
   positionSeconds,
@@ -104,6 +109,14 @@ export function LyricsPanel({
   timeOffsetSeconds = 0,
   onLineSelect,
 }: LyricsPanelProps) {
+  const settings = useNetworkValues()
+  const mode = settings['歌词/未找到歌词时'] ?? '不处理'
+  const canSearch = mode !== '不处理' && !track.stream && !!track.title
+  const search = () => {
+    const template = mode === '自定义搜索网址' ? settings['歌词/自定义网址'] ?? defaultLyricsSearch : defaultLyricsSearch
+    void invoke('online_search_lyrics', { template, artist: track.artist === '本地音频' ? '' : track.artist, title: track.title })
+      .catch(error => toast.error(String(error)))
+  }
   const appearanceMotion = useAppearanceMotion()
   const lyricListRef = useRef<HTMLOListElement>(null)
   const [visualLinesById, setVisualLinesById] = useState<LyricVisualLinesById>({})
@@ -409,33 +422,24 @@ export function LyricsPanel({
         <Empty className="empty-lyrics-state track-lyrics-empty-state">
           <EmptyHeader>
             <EmptyTitle>{appCopy.lyrics.emptyTitle}</EmptyTitle>
-            <EmptyDescription>{appCopy.lyrics.emptyDescription}</EmptyDescription>
+            <EmptyDescription>{track.stream ? '网络电台不支持歌词搜索' : canSearch ? '点击后将在浏览器中搜索艺人和歌名' : '可在歌词设置中开启浏览器搜索'}</EmptyDescription>
           </EmptyHeader>
           <EmptyContent>
             <div className="track-lyrics-empty-actions">
-              <Button
-                type="button"
-                variant="outline"
-                disabled
-                aria-describedby="lyrics-external-app-unavailable"
-              >
-                {appCopy.lyrics.openExternalApp}
+              <Button type="button" variant="outline" disabled={!canSearch} onClick={search}>
+                搜索歌词
               </Button>
               <Button
                 className="track-lyrics-settings-button"
                 type="button"
                 variant="ghost"
                 size="icon"
-                disabled
-                aria-label={appCopy.lyrics.settingsUnavailable}
-                aria-describedby="lyrics-settings-unavailable"
+                disabled={!onSettings}
+                aria-label="歌词设置"
+                onClick={event => onSettings?.(event.currentTarget)}
               >
                 <SettingsIcon data-icon="inline-start" aria-hidden="true" />
               </Button>
-            </div>
-            <div className="sr-only">
-              <p id="lyrics-external-app-unavailable">{appCopy.lyrics.openExternalAppUnavailable}</p>
-              <p id="lyrics-settings-unavailable">{appCopy.lyrics.settingsUnavailable}</p>
             </div>
           </EmptyContent>
         </Empty>

@@ -3865,6 +3865,7 @@ export function PlayerSurface({
                 <div className="track-meta-layout-spacer" aria-hidden="true" />
                 <div className="track-lyrics-region">
                   <LyricsPanel
+                    onSettings={trigger => setSettingsEntry({label:'歌词',target:'未找到歌词时',trigger,direct:true})}
                     track={track}
                     detailsPending={playback.detailsPending || deferredLyricsTrackId === track.id}
                     positionSeconds={timeline.positionSeconds}

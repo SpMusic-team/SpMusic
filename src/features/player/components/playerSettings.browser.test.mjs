@@ -37,6 +37,11 @@ try {
     window.settingsInvoke=async(command,args={})=>{
       const state=window.desktopState
       switch(command) {
+        case 'scrobble_account':
+          if (args.action==='begin') state.account={name:null,pending:true}
+          if (args.action==='finish') state.account={name:'测试用户',pending:false}
+          if (args.action==='disconnect') state.account=undefined
+          return state.account??{name:null,pending:false}
         case 'network_configure':
           state.network=args.input
           return
@@ -238,6 +243,17 @@ try {
   await buffer.press('ArrowRight')
   assert.equal(await buffer.getAttribute('aria-valuetext'),'1.01 MB')
   await button('Last.fm').click()
+  assert.equal(await button('连接 Last.fm').isDisabled(),true)
+  await activePane.getByLabel('API Key').fill('a'.repeat(32))
+  await activePane.getByLabel('Shared Secret').fill('b'.repeat(32))
+  await button('连接 Last.fm').click()
+  await button('完成授权').click()
+  await activePane.getByText('已连接 测试用户').waitFor()
+  await button('断开账户').click()
+  await button('Libre.fm').click()
+  await button('连接 Libre.fm').click()
+  await button('取消授权').click()
+  assert.ok(!(await page.evaluate(()=>localStorage.getItem('spmusic.network.v1'))).includes('b'.repeat(32)))
   await button('播放一半').click()
   await button('封面自动下载').click()
   await activePane.locator('[data-page="专辑封面"]').waitFor()
@@ -253,6 +269,12 @@ try {
   await button('取消').click()
   assert.deepEqual(await page.evaluate(()=>window.desktopState.network),{timeoutSeconds:0,bufferHundredths:101,userAgent:'test'})
   await button('未找到歌词时').click()
+  await button('自定义搜索网址').click()
+  await button('自定义网址').click()
+  await modal.getByRole('textbox').fill('file:///bad/%TITLE%')
+  await button('确定').click()
+  assert.ok(await modal.getByRole('textbox').isVisible())
+  await button('取消').click()
   await button('用默认浏览器搜索').click()
   await back()
   await button('恢复默认值').click()

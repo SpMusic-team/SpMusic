@@ -1257,7 +1257,7 @@ export function PlayerShell() {
   }
 
   return (
-    <ArtworkProvider paths={artPaths}>
+    <ArtworkProvider paths={artPaths} track={player.track} playing={player.playing && !player.detailsPending && player.audioState?.currentTrackId === player.track?.id}>
     <ShareTracks.Provider value={share}>
     <OpenTrackInfo.Provider value={openInfo}>
     {info && <TrackInfoDialog key={info.path} target={info} onClose={() => setInfo(null)}

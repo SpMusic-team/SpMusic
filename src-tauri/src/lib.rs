@@ -1,4 +1,6 @@
 mod app_paths;
+mod online;
+mod scrobble;
 mod audio_share;
 mod audio;
 mod desktop_lyrics;
@@ -1051,6 +1053,11 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             audio::network::network_configure,
+            online::online_artwork,
+            online::online_clear_artwork,
+            online::online_search_lyrics,
+            scrobble::scrobble_account,
+            scrobble::scrobble_submit,
             window_show_when_ready,
             desktop_lyrics::desktop_lyrics_set_visible,
             system_tray::window_close_behavior_get,

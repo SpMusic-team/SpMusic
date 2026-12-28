@@ -68,7 +68,8 @@ jpeg-decoder = { version = "0.3.2", default-features = false }
 # Use image's existing PNG decoder directly for row-wise playlist reduction.
 png = "0.18.1"
 tokio = { version = "1", features = ["time"] }
-reqwest = { version = "=0.13.4", default-features = false, features = ["blocking", "rustls"] }
+md5 = "0.8"
+reqwest = { version = "=0.13.4", default-features = false, features = ["blocking", "rustls", "form"] }
 image = { version = "0.25.10", default-features = false, features = [
   "bmp",
   "gif",
@@ -79,6 +80,9 @@ image = { version = "0.25.10", default-features = false, features = [
 windows = { version = "0.54.0", features = [
   "implement",
   "ApplicationModel_DataTransfer",
+  "Networking_Connectivity",
+  "System",
+  "Win32_Security_Credentials",
   "Foundation_Collections",
   "Storage",
   "Win32_System_WinRT",

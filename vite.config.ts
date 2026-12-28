@@ -8,6 +8,28 @@ export default defineConfig({
   plugins: [react(), tailwindcss()],
   build: {
     rolldownOptions: {
+      output: {
+        codeSplitting: {
+          // Higher-priority groups claim shared dependencies first. Keep the
+          // runtime below the UI and feature layers to avoid chunk cycles.
+          groups: [
+            { name: 'react-runtime', priority: 30, test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/ },
+            { name: 'ui', priority: 20, test: /node_modules[\\/](@base-ui|@floating-ui)[\\/]/ },
+            { name: 'motion', priority: 10, test: /node_modules[\\/](framer-motion|motion[^\\/]*)[\\/]/ },
+            {
+              name: 'player-core',
+              priority: 5,
+              test: /src[\\/]features[\\/]player[\\/](hooks|model|services)[\\/]/,
+              minShareCount: 2,
+            },
+            { name: 'settings', priority: 4, test: /[\\/]PlayerSettings\.tsx$/ },
+            {
+              name: 'library',
+              test: /[\\/](PlaylistPanel|PlaylistLibraryPanel|AlbumLibraryPanel|SearchPanel)\.tsx$/,
+            },
+          ],
+        },
+      },
       input: {
         app: path.resolve(__dirname, './index.html'),
         demoPlayer: path.resolve(__dirname, './demo-player.html'),

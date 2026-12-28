@@ -54,7 +54,7 @@ pub(crate) fn selected_folder_track_paths(settings: &LibraryFolderSettings) -> V
     paths
 }
 
-fn track_is_selected(root: &RootSelection, scan_root: &Path, track: &Path) -> bool {
+pub(crate) fn track_is_selected(root: &RootSelection, scan_root: &Path, track: &Path) -> bool {
     let Some(directory) = track.parent() else {
         return false;
     };

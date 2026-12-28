@@ -25,16 +25,15 @@ function knownForScope(knownDurationsByScope: ReadonlyMap<string, ReadonlyMap<st
 }
 
 function mergeKnownDurations(sources: readonly DurationSource[], result: PlaylistDurationScanResult, known: ReadonlyMap<string, number>): PlaylistDurationScanResult {
-  const durations = new Map(result.durationsByPath)
-  let changed = false
+  let durations: Map<string, number> | undefined
   for (const source of sources) {
     const value = known.get(source.sourcePath)
-    if (source.available !== false && value != null && Number.isFinite(value) && value >= 0 && durations.get(source.sourcePath) !== value) {
+    if (source.available !== false && value != null && Number.isFinite(value) && value >= 0 && result.durationsByPath.get(source.sourcePath) !== value) {
+      durations ??= new Map(result.durationsByPath)
       durations.set(source.sourcePath, value)
-      changed = true
     }
   }
-  return changed ? { ...result, durationsByPath: durations } : result
+  return durations ? { ...result, durationsByPath: durations } : result
 }
 
 // One session owner prepares every list, including lists outside the current

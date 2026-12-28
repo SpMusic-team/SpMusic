@@ -36,6 +36,14 @@ pub(super) fn safe_update_tag(
     path: &Path,
     update: impl FnOnce(&mut Tag, TagType),
 ) -> Result<(), String> {
+    checked_update_tag(path, update, |_| Ok(()))
+}
+
+pub(super) fn checked_update_tag(
+    path: &Path,
+    update: impl FnOnce(&mut Tag, TagType),
+    verify: impl FnOnce(&Path) -> Result<(), String>,
+) -> Result<(), String> {
     let parent = path
         .parent()
         .ok_or_else(|| "audio path has no parent directory".to_string())?;
@@ -83,6 +91,7 @@ pub(super) fn safe_update_tag(
         SymphoniaAudioSource::open_path(&temporary)
             .map_err(|error| format!("rewritten audio failed validation: {error}"))?;
 
+        verify(&temporary)?;
         fs::rename(path, &backup)
             .map_err(|error| format!("failed to stage original audio file: {error}"))?;
         if let Err(error) = fs::rename(&temporary, path) {

@@ -158,7 +158,12 @@ fn parse_timestamp(value: &str) -> Result<u64, String> {
     if fields.next().is_some() {
         return Err(format!("invalid CUE timestamp: {value}"));
     }
-    Ok((minutes * 60 + seconds) * CUE_FRAMES_PER_SECOND + frames)
+    minutes
+        .checked_mul(60)
+        .and_then(|m| m.checked_add(seconds))
+        .and_then(|s| s.checked_mul(CUE_FRAMES_PER_SECOND))
+        .and_then(|n| n.checked_add(frames))
+        .ok_or_else(|| format!("invalid CUE timestamp: {value}"))
 }
 
 #[cfg(test)]

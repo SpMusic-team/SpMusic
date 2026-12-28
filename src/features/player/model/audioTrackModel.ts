@@ -24,6 +24,13 @@ import {
 export { coverToneForTrackId, fileExtension, fileNameTitle, normalizeAudioSourcePath }
 
 export function playlistDisplayName(playlist: AudioFolderPlaylist): string {
+  if (playlist.sourceKind === 'm3u8') {
+    try {
+      const aliases = JSON.parse(localStorage.getItem('spmusic.playlist.aliases.v1') ?? '{}')
+      const alias = aliases['m3u8\0' + normalizeAudioSourcePath(playlist.sourcePath)]
+      if (typeof alias === 'string' && alias.trim()) return alias
+    } catch { /* The file name remains available without local storage. */ }
+  }
   return playlist.sourceKind === 'folder' ? playlist.directoryName : playlist.sourceName
 }
 

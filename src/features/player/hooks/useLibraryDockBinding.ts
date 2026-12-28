@@ -1,3 +1,4 @@
+import type { ShareTarget } from './shareTracks'
 import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, type RefObject } from 'react'
 import { useIsPresent, type MotionValue } from 'motion/react'
 import type { PlaylistDeleteAction, PlaylistDeleteSnapshot, PlaylistAddAction, PlaylistAddSnapshot, PlaylistAddRequest, PlaylistAddCallbacks, PlaylistRemoveAction } from '../model/playerUiViewModel'
@@ -5,8 +6,12 @@ import type { PlaylistDeleteAction, PlaylistDeleteSnapshot, PlaylistAddAction, P
 export type LibraryDockSelection = {
   identity?: string
   scope?: string | null
+  shareTargets?: () => readonly ShareTarget[]
+  infoTrack?: { id: string; title: string; artist: string; path?: string }
   limitedActions?: boolean
+  onClearQueue?: () => boolean
   imageAction?: boolean
+  getArt?: () => import('./artChoices').ArtTarget | undefined
   active: boolean
   count: number
   total: number
@@ -18,7 +23,10 @@ export type LibraryDockSelection = {
   onPrepareDelete?: () => PlaylistDeleteSnapshot | undefined
   onDelete?: PlaylistDeleteAction
   canAddToPlaylist?: boolean
-  onAddToQueue?: () => boolean
+  onRange?: () => void
+  renameName?: string
+  onRename?: (name: string) => boolean
+  onAddToQueue?: (placement?: import('../model/selectionActions').QueuePlacement) => boolean
   onPrepareAddToPlaylist?: () => PlaylistAddRequest | undefined
   onRefreshAddToPlaylist?: (snapshot: PlaylistAddSnapshot) => PlaylistAddRequest | undefined
   onAddToPlaylist?: PlaylistAddAction
@@ -67,7 +75,12 @@ export function useLibraryDockBinding(routeKey: string, binding: LibraryDockBind
   const play = useCallback(() => selectionRef.current?.onPlay(), [])
   const create = useCallback(() => selectionRef.current?.onCreatePlaylist?.(), [])
   const prepareDelete = useCallback(() => selectionRef.current?.onPrepareDelete?.(), [])
-  const addQueue = useCallback(() => selectionRef.current?.onAddToQueue?.() ?? false, [])
+  const shareTargets = useCallback(() => selectionRef.current?.shareTargets?.() ?? [], [])
+  const onRange = useCallback(() => selectionRef.current?.onRange?.(), [])
+  const onRename = useCallback((name: string) => selectionRef.current?.onRename?.(name) ?? false, [])
+  const renameName = binding.selection?.renameName
+  const hasRange = Boolean(binding.selection?.onRange)
+  const addQueue = useCallback<NonNullable<LibraryDockSelection['onAddToQueue']>>(placement => selectionRef.current?.onAddToQueue?.(placement) ?? false, [])
   const prepareAdd = useCallback(() => selectionRef.current?.onPrepareAddToPlaylist?.(), [])
   const refreshAdd = useCallback((snapshot: PlaylistAddSnapshot) => {
     const current = selectionRef.current
@@ -109,16 +122,30 @@ export function useLibraryDockBinding(routeKey: string, binding: LibraryDockBind
   const canCreatePlaylist = binding.selection?.canCreatePlaylist ?? false
   const canDelete = binding.selection?.canDelete ?? false
   const canAddToPlaylist = binding.selection?.canAddToPlaylist ?? false
+  const infoId = binding.selection?.infoTrack?.id
+  const infoTitle = binding.selection?.infoTrack?.title
+  const infoArtist = binding.selection?.infoTrack?.artist
+  const infoPath = binding.selection?.infoTrack?.path
+  const getArt = useCallback(() => selectionRef.current?.getArt?.(), [])
+  const hasArt = Boolean(binding.selection?.getArt)
+  const clearQueue = useCallback(() => selectionRef.current?.onClearQueue?.() ?? false, [])
+  const onClearQueue = binding.selection?.onClearQueue ? clearQueue : undefined
+  const canShare = Boolean(binding.selection?.shareTargets)
   const hasAddQueue = Boolean(binding.selection?.onAddToQueue)
   const hasSelection = Boolean(binding.selection)
   const selection = useMemo(() => hasSelection ? {
+    onRange: hasRange ? onRange : undefined, onRename, renameName,
+    onClearQueue,
+    getArt: hasArt ? getArt : undefined,
+    shareTargets: canShare ? shareTargets : undefined,
+    infoTrack: infoId ? { id: infoId, title: infoTitle ?? "", artist: infoArtist ?? "", path: infoPath } : undefined,
     identity: routeKey, scope: selectionScope, limitedActions, imageAction, active: selectionActive, count, total, allSelected, canSelectAll, canPlay, canCreatePlaylist, canDelete, canAddToPlaylist,
     onPrepareDelete: prepareDelete, onDelete: deleteSongs,
     onAddToQueue: hasAddQueue ? addQueue : undefined,
     onPrepareAddToPlaylist: prepareAdd, onRefreshAddToPlaylist: refreshAdd, onAddToPlaylist: addSongs, onRemoveFromPlaylist: removeSongs,
     onCreateAddPlaylist: createAdd, onOpenPlaylistTarget: openTarget,
     onSelectAll: selectAll, onClear: clear, onExit: exit, onPlay: play, onCreatePlaylist: create,
-  } : undefined, [routeKey, hasSelection, selectionScope, limitedActions, imageAction, selectionActive, count, total, allSelected, canSelectAll, canPlay, canCreatePlaylist, canDelete, canAddToPlaylist, prepareDelete, deleteSongs, addQueue, hasAddQueue, prepareAdd, refreshAdd, addSongs, removeSongs, createAdd, openTarget, selectAll, clear, exit, play, create])
+  } : undefined, [hasRange, onRange, onRename, renameName, onClearQueue, getArt, hasArt, canShare, shareTargets, infoId, infoTitle, infoArtist, infoPath, routeKey, hasSelection, selectionScope, limitedActions, imageAction, selectionActive, count, total, allSelected, canSelectAll, canPlay, canCreatePlaylist, canDelete, canAddToPlaylist, prepareDelete, deleteSongs, addQueue, hasAddQueue, prepareAdd, refreshAdd, addSongs, removeSongs, createAdd, openTarget, selectAll, clear, exit, play, create])
   const hasSearch = Boolean(binding.onSearchToggle)
   const stableBinding = useMemo(() => ({
     searchOpen: binding.searchOpen,

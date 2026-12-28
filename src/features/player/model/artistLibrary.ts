@@ -1,4 +1,4 @@
-import { albumEntries, splitArtists, type AlbumEntry } from './albumLibrary'
+import { albumEntries, splitCredits, contributorSortName, type AlbumEntry } from './albumLibrary'
 import { compareByQuickIndex } from './quickIndex'
 import type { AllSongsItem } from './playerUiViewModel'
 
@@ -29,7 +29,7 @@ export function artistEntries(songs: readonly AllSongsItem[], categoryId: Contri
     const raw = categoryId === 'artist' ? song.track.libraryArtistName
       : categoryId === 'album-artist' ? song.track.albumArtist : song.track.libraryComposerName
     if (raw === undefined) continue
-    const names = raw ? splitArtists(raw) : []
+    const names = raw ? splitCredits(raw,categoryId === 'composer' ? 'composer' : 'artist',song.track.grouping) : []
     for (const name of names.length ? names : [null]) {
       const key = JSON.stringify([categoryId, name])
       const group = groups.get(key) ?? { name: name ?? `未知${CONTRIBUTOR_LABELS[categoryId]}`, songs: [] }
@@ -40,7 +40,7 @@ export function artistEntries(songs: readonly AllSongsItem[], categoryId: Contri
   return [...groups].map(([key, group]) => ({ key, name: group.name, artist: '', year: null,
     songs: group.songs.sort((a, b) => compareByQuickIndex(a.track.title, b.track.title) || a.key.localeCompare(b.key)),
     coverSong: group.songs.find(song => song.available) ?? group.songs[0],
-  })).sort((a, b) => compareByQuickIndex(a.name, b.name) || a.key.localeCompare(b.key))
+  })).sort((a, b) => compareByQuickIndex(contributorSortName(a.name,a.songs[0]?.track.grouping), contributorSortName(b.name,b.songs[0]?.track.grouping)) || a.key.localeCompare(b.key))
 }
 
 export function artistAlbums(artist: ArtistEntry | undefined): AlbumEntry[] {

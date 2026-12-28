@@ -18,17 +18,17 @@ import {
   showPlaybackModeToast,
   type PlaybackModePresentation,
 } from './playbackModePresentation'
-import { ListMusic } from 'lucide-react'
 import { VolumeControl } from './VolumeControl'
 
 export type VisualizationMode = 'off' | 'fade' | 'fullscreen'
 
-type ControlDockProps = Pick<PlayerUiViewModel, 'playback' | 'timeline' | 'volume' | 'queue'> & {
+type ControlDockProps = Pick<PlayerUiViewModel, 'playback' | 'timeline' | 'volume'> & {
   visualIsPlaying: boolean
   playbackTransitionPending: boolean
   playbackVisualReady: boolean
   onPlayToggle: () => void
-  settingsMenu?: ReactNode
+  settingsMenu: ReactNode
+  desktopLyrics: { enabled: boolean; busy: boolean; toggle: () => void }
   visualizationMode: VisualizationMode
   onVisualizationModeChange: (mode: VisualizationMode) => void
   volumeStep?: number
@@ -297,7 +297,9 @@ export const ProgressControl = memo(function ProgressControl({
       progressThumbWidthRef.current = thumb.getBoundingClientRect().width
       lastVisualPixelRef.current = null
       if (switchVisualOwnerRef.current) {
-        paintVisualRatio(switchVisualRatioRef.current ?? trackSwitchMotion?.startRatio ?? 0)
+        // The switch owner initializes this ratio before starting motion.
+        // A new start position does not change the slider's geometry.
+        paintVisualRatio(switchVisualRatioRef.current ?? 0)
         startSwitchAnimationRef.current?.()
       } else updateVisualProgress()
     }
@@ -313,7 +315,7 @@ export const ProgressControl = memo(function ProgressControl({
       progressThumbWidthRef.current = 0
       lastVisualPixelRef.current = null
     }
-  }, [paintVisualRatio, trackSwitchMotion?.startRatio, updateVisualProgress])
+  }, [paintVisualRatio, updateVisualProgress])
 
   useLayoutEffect(() => {
     const switchKey = trackSwitchMotion?.key
@@ -487,11 +489,15 @@ export const ProgressControl = memo(function ProgressControl({
   )
 })
 
+import { RotateCcw, RotateCw } from 'lucide-react'
+import { useLibraryPreferences } from '../hooks/useLibraryPreferences'
+import { longEnough } from '../model/libraryPreferences'
+
 export function ControlDock({
   playback,
   timeline,
   volume,
-  queue,
+  desktopLyrics,
   settingsMenu,
   visualIsPlaying,
   playbackTransitionPending,
@@ -527,6 +533,8 @@ export function ControlDock({
       suppressedSelectionKey: bookmarkMotion ? selectionKey : bookmarkSwitch.suppressedSelectionKey })
   }
   const activeBookmarkMotion = bookmarkSwitch.active === bookmarkMotion?.key ? bookmarkMotion : null
+  const settings = useLibraryPreferences()
+  const jump = settings['媒体库/长音轨前后跳转 10 秒'] !== false && longEnough(timeline.durationSeconds * 1000)
   const disabled = !playback.track
   const playbackCommandBusy = playback.isAudioBusy
     || playback.isTransportBusy
@@ -610,15 +618,15 @@ export function ControlDock({
           <div className="control-transport">
             <IconButton
               className="previous-button"
-              icon={systemIcons.previous}
-              label={appCopy.controls.previous}
+              icon={jump ? RotateCcw : systemIcons.previous}
+              label={jump ? '快退 10 秒' : appCopy.controls.previous}
               disabled={disabled || navigationBusy}
               pressFeedback
               pressFeedbackTone="surface-variant"
               onPointerEnter={() => playback.onPrimeTrackArtwork?.(-1)}
               onFocus={() => playback.onPrimeTrackArtwork?.(-1)}
               onPointerDown={() => playback.onPrimeTrackArtwork?.(-1)}
-              onClick={playback.onPrevious}
+              onClick={jump ? () => timeline.onCommit(Math.max(0,timeline.positionSeconds-10)) : playback.onPrevious}
             />
             <Button className="play-button" aria-busy={playback.isTransportBusy || playback.isSelectionPending || playbackTransitionPending} aria-label={visualIsPlaying ? appCopy.controls.pause : appCopy.controls.play} aria-pressed={visualIsPlaying} disabled={playToggleBusy || disabled} size="icon-lg" onClick={onPlayToggle}>
               <span className="player-control-icon-swap">
@@ -639,29 +647,28 @@ export function ControlDock({
             </Button>
             <IconButton
               className="next-button"
-              icon={systemIcons.next}
-              label={appCopy.controls.next}
+              icon={jump ? RotateCw : systemIcons.next}
+              label={jump ? '快进 10 秒' : appCopy.controls.next}
               disabled={disabled || navigationBusy}
               pressFeedback
               pressFeedbackTone="surface-variant"
               onPointerEnter={() => playback.onPrimeTrackArtwork?.(1)}
               onFocus={() => playback.onPrimeTrackArtwork?.(1)}
               onPointerDown={() => playback.onPrimeTrackArtwork?.(1)}
-              onClick={playback.onNext}
+              onClick={jump ? () => timeline.onCommit(Math.min(timeline.durationSeconds,timeline.positionSeconds+10)) : playback.onNext}
             />
           </div>
           <IconButton className="control-optional" icon={repeatPresentation.icon} label={repeatPresentation.label} selected={repeatPresentation.pressed} disabled={disabled} onClick={handleRepeatCycle} />
         </div>
         <div className="control-auxiliary control-auxiliary-end">
-          {settingsMenu ? <IconButton className="control-optional" icon={ListMusic} label={appCopy.controls.queue} selected={queue.isOpen} onClick={queue.onToggle} /> : <IconButton
-            animated
+          <IconButton
             className="control-optional"
-            icon={systemIcons.captions}
-            label={appCopy.controls.captionsUnavailable}
-            selected={false}
-            disabled
-            onClick={() => undefined}
-          />}
+            icon={desktopLyrics.enabled ? systemIcons.captionsSelected : systemIcons.captions}
+            label={appCopy.controls.desktopLyrics}
+            selected={desktopLyrics.enabled}
+            disabled={desktopLyrics.busy}
+            onClick={desktopLyrics.toggle}
+          />
           <VolumeControl
             volume={volume.valuePercent}
             step={volumeStep}
@@ -669,7 +676,7 @@ export function ControlDock({
             disabled={volumeControlDisabled}
             onVolumeChange={volume.onChange}
           />
-          {settingsMenu ?? <IconButton className="control-optional" icon={systemIcons.queue} label={appCopy.controls.queue} selected={queue.isOpen} onClick={queue.onToggle} />}
+          {settingsMenu}
         </div>
       </div>
     </motion.footer>

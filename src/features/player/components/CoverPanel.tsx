@@ -87,6 +87,7 @@ export const CoverPanel = memo(function CoverPanel({
           <div hidden={!coverSource}>
             <ArtworkCanvas
               className="cover-image"
+              standby={layer?.phase === 'preview'}
               source={coverSource}
               label={artwork && track && artwork.id === track.id ? `${track.title} 封面` : undefined}
               onReady={onReady}

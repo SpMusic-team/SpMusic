@@ -1,4 +1,4 @@
-import { albumEntries, type AlbumEntry } from './albumLibrary'
+import { albumEntries, splitCredits, type AlbumEntry } from './albumLibrary'
 import { uniqueArtistSongs } from './artistLibrary'
 import { compareByQuickIndex } from './quickIndex'
 import type { AllSongsItem } from './playerUiViewModel'
@@ -26,7 +26,7 @@ export function genreEntries(songs: readonly AllSongsItem[]): GenreEntry[] {
   for (const song of uniqueArtistSongs(songs)) {
     const raw = song.track.libraryGenreName
     if (raw === undefined) continue
-    const names = raw ? splitGenres(raw) : []
+    const names = raw ? splitCredits(raw,'genre',song.track.grouping) : []
     for (const name of names.length ? names : [null]) {
       const key = JSON.stringify(['genre', name])
       const group = groups.get(key) ?? { name: name ?? '未知流派', songs: [] }

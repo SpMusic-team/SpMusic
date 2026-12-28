@@ -93,13 +93,13 @@ test('function easing input has the same tail as the corresponding tuple', () =>
 })
 
 for (const curve of curves) {
-  test(`${curve.name}: overshoot returns use the distance remaining on the full timeline`, () => {
-    for (const fraction of [.01, .03, .07]) for (const direction of [-1, 1]) {
+  test(`${curve.name}: overshoot returns preserve the theme tail with a minimum recoil time`, () => {
+    for (const fraction of [.005, .01, .03, .07]) for (const direction of [-1, 1]) {
       const start = 1 - fraction
       const startTime = timeAtProgress(start, curve.bezier)
       for (const duration of [.5, .6, 1.5, 1.8]) {
         const result = createTrackCardOvershootReturn(direction * fraction * 400, 400, duration, curve.ease)
-        assert(Math.abs(result.durationSeconds - duration * (1 - startTime)) < .001)
+        assert(Math.abs(result.durationSeconds - duration * Math.max(.26, 1 - startTime)) < .001)
         const ease = easingDefinitionToFunction(result.ease)
         let previous = 0
         for (const time of [0, .1, .25, .5, .75, .9, 1]) {

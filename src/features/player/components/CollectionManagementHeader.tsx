@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import { motion, type Transition } from 'motion/react'
 import { Button } from '@/components/ui/button'
 import type { useCollectionManagementChrome } from '../hooks/useCollectionManagementChrome'
+import { useLibraryPreferences } from '../hooks/useLibraryPreferences'
 import type { mediaLibraryCategories } from '../model/mediaLibraryCategories'
 import parentIcon from '@/assets/playlist-library/2d425.svg'
 import shuffleIcon from '@/assets/playlist-library/ce103.svg'
@@ -55,6 +56,7 @@ type Props = {
 
 export function CollectionManagementHeader({ chrome, category, title = category.label, sharedProjection,
   onOverview, actions, more, actionsScope, trailing, hideActions = false, returnTransition }: Props) {
+  const prefs = useLibraryPreferences()
   const { headingRef, toolbarRef, toolbarControls, toolbarOffset, navigationMotion, atomicOverview } = chrome
   const projectionKey = sharedProjection ? 'shared' : 'local'
   return <>
@@ -68,11 +70,11 @@ export function CollectionManagementHeader({ chrome, category, title = category.
         transition={{ layout: navigationMotion.transition }}><span className="media-library-category-glyph" style={{ width: category.glyphWidth, height: category.glyphHeight, maskImage: `url("${category.overviewIcon}")`, WebkitMaskImage: `url("${category.overviewIcon}")` }} /></motion.span>
       <motion.h2 key={`category-label:${projectionKey}`} layoutId={sharedProjection ? `library-category-label:${category.id}` : undefined} layoutCrossfade={false}
         transition={{ layout: navigationMotion.transition }}>{title}</motion.h2>
-      {trailing}
+      {prefs['列表/顶部显示信息'] !== false && trailing}
     </header>
     <motion.div ref={toolbarRef} className="playlist-management-toolbar" custom={toolbarOffset} variants={navigationMotion.toolbar}
       initial={false} animate={toolbarControls} exit={atomicOverview ? 'exit' : 'animate'} transition={navigationMotion.transition}>
-      {actions ? <motion.div key={`actions:${projectionKey}`} className="playlist-management-actions"
+      {actions && prefs['列表/头部按钮'] !== '已禁用' ? <motion.div key={`actions:${projectionKey}`} className="playlist-management-actions"
         data-selection-hidden={hideActions || undefined} inert={hideActions || undefined} aria-hidden={hideActions || undefined}
         layout={sharedProjection ? 'position' : undefined} layoutId={sharedProjection && actionsScope ? `playlist-library-actions:${actionsScope}` : undefined}
         transition={{ layout: returnTransition }}><ManagementActionButtons {...actions} /></motion.div> : <div />}

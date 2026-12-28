@@ -37,12 +37,15 @@ function Harness(){
  const candidates=React.useMemo(()=>[1,-1,2,-2,3,-3].map(offset=>({afterTrackId:tracks[center].id,direction:offset>0?1:-1,track:tracks[center+offset],artwork:artworks[center+offset]})),[center]);
  const visual=useArtworkVisualResource(artworks[center],tracks[center],false,candidates,0,null,token);
  window.api={hold:()=>setHeld(window.artworkPoolResource('T0')),advance:()=>setCenter(4),drop:()=>setHeld(null),begin:()=>setToken({id:100,originTrackId:'T4',targetTrackId:'T8',direction:1,track:tracks[8],artwork:artworks[8]}),snapshot:()=>({...window.artworkPoolSnapshot(),held:Boolean(held),ready:visual.previewArtworkReady})};
- return React.createElement('main',null,held?React.createElement(OldConsumer,{resource:held}):null,visual.slots.filter(Boolean).map(layer=>React.createElement(ArtworkCanvas,{key:layer.id,className:'display',source:layer.resource.view,label:layer.track.id,onReady:()=>visual.markReady(layer.id)})));
+ return React.createElement('main',null,held?React.createElement(OldConsumer,{resource:held}):null,visual.slots.filter(Boolean).map(layer=>{
+   const standby=layer.phase==='preview'
+   return React.createElement(ArtworkCanvas,{key:layer.id,className:standby?'display standby':'display',standby,source:layer.resource.view,label:layer.track.id,onReady:()=>visual.markReady(layer.id)})
+ }));
 }
 ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(Harness));
 `
 if(process.env.SPMUSIC_POOL_ADJACENT==='1'){
- fixture=fixture.replace('length:10','length:64').replace('window.api={hold:',"window.adjacent={move:direction=>setCenter(value=>value+direction),begin:direction=>setToken({id:performance.now(),originTrackId:tracks[center].id,targetTrackId:tracks[center+direction].id,direction,track:tracks[center+direction],artwork:artworks[center+direction]}),commit:()=>{setCenter(value=>value+token.direction);setToken(null)},state:()=>({center,token:token?.id,ready:visual.previewArtworkReady})}; window.api={hold:")
+ fixture=fixture.replace('length:10','length:64').replace('window.api={hold:',"window.adjacent={move:direction=>setCenter(value=>value+direction),begin:direction=>{const next={id:performance.now(),originTrackId:tracks[center].id,targetTrackId:tracks[center+direction].id,direction,track:tracks[center+direction],artwork:artworks[center+direction]};setToken(next);return Boolean(visual.bindPaintedPreview(next))},commit:()=>{setCenter(value=>value+token.direction);setToken(null)},state:()=>({center,token:token?.id,ready:visual.previewArtworkReady})}; window.api={hold:")
 }
 const html=(await(await fetch(origin)).text()).replace(/src="\/src\/[^\"]+"/,'src="/__pool_cleanup.js"').replace('</head>','<style>.display{display:block;width:128px;height:128px}</style></head>')
 const browser=await chromium.launch({headless:true,channel:process.env.SPMUSIC_BROWSER_CHANNEL||'msedge'})
@@ -53,6 +56,14 @@ try{
   const page=await browser.newPage({viewport:{width:800,height:600}}),errors=[],result={delayed,skipCachedPrepare:process.env.SPMUSIC_POOL_SKIP_CACHED_PREPARE==='1'}
   page.on('pageerror',error=>errors.push(error.message))
   page.setDefaultTimeout(15000)
+  await page.addInitScript(()=>{
+   window.standbyReads=0
+   const width=Object.getOwnPropertyDescriptor(Element.prototype,'clientWidth').get
+   Object.defineProperty(HTMLCanvasElement.prototype,'clientWidth',{get(){
+     if(this.classList.contains('standby'))window.standbyReads++
+     return width.call(this)
+   }})
+  })
   try{
    await page.route('**/src/features/player/hooks/useArtworkVisualResource.ts*',route=>route.fulfill({contentType:'text/javascript',body:hook}))
    await page.route('**/__pool_cleanup.js',route=>route.fulfill({contentType:'text/javascript',body:fixture}))
@@ -60,14 +71,16 @@ try{
    await page.goto(origin+'/__pool_cleanup_test')
    await page.waitForFunction(()=>window.api?.snapshot().registry.length===7&&!window.api.snapshot().active)
    if(process.env.SPMUSIC_POOL_ADJACENT==='1'){
+    await page.waitForFunction(()=>[...document.querySelectorAll('canvas.standby')].some(canvas=>canvas.width===Math.round(128*devicePixelRatio) && canvas.height===canvas.width))
+    assert.equal(await page.evaluate(()=>window.standbyReads),0,'standby painting uses observed dimensions without forcing layout')
     result.adjacent=[]
     for(const direction of [...Array(28).fill(1),...Array(16).fill(-1),...Array(15).fill(1)]){
      const before=await page.evaluate(()=>({state:window.adjacent.state(),pool:window.api.snapshot()}))
-     await page.evaluate(direction=>window.adjacent.begin(direction),direction)
+     const warm=await page.evaluate(direction=>window.adjacent.begin(direction),direction)
      let ready=false
      try{await page.waitForFunction(()=>window.adjacent.state().ready,null,{timeout:1500});ready=true}catch{}
      const preview=await page.evaluate(()=>({state:window.adjacent.state(),pool:window.api.snapshot()}))
-     result.adjacent.push({direction,before,preview,ready})
+     result.adjacent.push({direction,before,preview,ready,warm})
      if(!ready){result.completed=false;break}
      await page.evaluate(()=>window.adjacent.commit())
      await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
@@ -78,6 +91,8 @@ try{
     mkdirSync(output,{recursive:true})
     writeFileSync(join(output,'pool-adjacent-'+(process.env.SPMUSIC_POOL_LABEL||'candidate')+'.json'),JSON.stringify(result,null,2))
     console.log('POOL_ADJACENT_RESULT',JSON.stringify({completed:result.completed,rounds:result.adjacent.length,final:result.final}))
+    assert.ok(result.adjacent.some(step=>step.warm),'already painted neighbours bind in the gesture update')
+    assert.equal(await page.evaluate(()=>window.standbyReads),0)
     assert.deepEqual(errors,[])
     assert.equal(result.completed,true,'actual adjacent artwork must remain ready through 28 forward and repeated reversal')
     passed++;break

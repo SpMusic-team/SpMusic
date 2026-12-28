@@ -49,7 +49,7 @@ function compile(input, delay) {
   }
   const animateTrackCardProgress = useCallback`)
   source = source.replaceAll('animate(trackCardOvershootX,', 'coverRecordOvershoot(trackCardOvershootX,')
-  source = source.replace('const hardResetTrackCardInteraction = useCallback', `window.coverReadMotion = () => ({progress:trackCardProgress.get(),offset:trackCardOvershootX.get()})
+  source = source.replace('const hardResetTrackCardInteraction = useCallback', `window.coverReadMotion = () => ({progress:trackCardProgress.get(),offset:trackCardOvershootX.get(),width:coverDragRef.current?.coverWidth})
   window.coverResumeDragContext = () => {
     stopTrackCardAnimation(false)
     const context = trackCardSettleRef.current
@@ -121,22 +121,39 @@ const noop=()=>{};
 window.coverEvents=[];window.coverCommits=[];window.coverConfig={refresh:true,reject:false,staged:false};
 const tracks=Array.from({length:6},(_,i)=>({id:'track-'+i,title:'Song '+i,artist:'Artist',album:'Album',durationSeconds:180,coverTone:'lagoon',lyrics:[],coverImage:'data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128"><rect width="128" height="128" fill="'+['#d34','#3a6','#46e','#da3','#a5c','#2ab'][i]+'"/></svg>')}));
 const artworks=tracks.map(t=>({id:t.id,coverTone:t.coverTone,coverImage:t.coverImage,resourceKey:t.id}));
+window.removeNextCover=()=>{delete tracks[1].coverImage;delete artworks[1].coverImage};
 let tokenId=0,requestId=0,currentIndex=0,pending=null;
 function Fixture(){
  const [state,setState]=React.useState({index:0,intent:null,sequence:0,mounted:true,detailsPending:false,revision:0,artVariant:null});
  currentIndex=state.index;
- const select=(index,token)=>{const request=++requestId;setState(s=>({...s,index,detailsPending:window.coverConfig.staged,sequence:request,intent:{requestId:request,sequence:request,targetTrackId:tracks[index].id,direction:index>s.index?1:-1,source:index>s.index?'next':'previous',previewTokenId:token}}));};
+ const select=(index,token,direction)=>{const request=++requestId;setState(s=>({...s,index,detailsPending:window.coverConfig.staged,sequence:request,intent:{requestId:request,sequence:request,targetTrackId:tracks[index].id,direction:direction??(index>s.index?1:-1),source:(direction??(index>s.index?1:-1))>0?'next':'previous',previewTokenId:token}}));};
  window.coverUpdate=patch=>setState(s=>({...s,...patch}));
  window.coverRefresh=()=>setState(s=>({...s,intent:s.intent&&{...s.intent}}));
  window.coverDetailRefresh=()=>setState(s=>({...s,detailsPending:false,revision:s.revision+1}));
  window.coverNewRequest=()=>setState(s=>({...s,sequence:s.sequence+100,intent:{...s.intent,requestId:s.intent.requestId+100,sequence:s.sequence+100}}));
  window.coverNewArtwork=kind=>setState(s=>({...s,artVariant:kind,revision:s.revision+1}));
  window.coverSelect=(index)=>select(index);
- const prepare=React.useCallback(async direction=>{const index=(currentIndex+direction+tracks.length)%tracks.length;pending={id:++tokenId,originTrackId:tracks[currentIndex].id,targetTrackId:tracks[index].id,direction,track:tracks[index],artwork:artworks[index]};return pending},[]);
- const commit=React.useCallback(id=>{window.coverCommits.push(id);window.coverEvents.push({type:'commit',time:performance.now()});if(window.coverConfig.reject)return false;const p=pending;assertToken(p,id);select(tracks.findIndex(t=>t.id===p.targetTrackId),id);if(window.coverConfig.refresh){setTimeout(()=>window.coverRefresh(),90);setTimeout(()=>window.coverRefresh(),135)}return true},[]);
+ const prepare=React.useCallback(direction=>{
+   const index=(currentIndex+direction+tracks.length)%tracks.length;
+   const token={id:++tokenId,originTrackId:tracks[currentIndex].id,targetTrackId:tracks[index].id,direction,track:tracks[index],artwork:artworks[index]};
+   pending=token;
+   if(window.coverConfig.holdPreview)return new Promise(resolve=>{window.releasePreview=()=>resolve(token)});
+   return window.coverConfig.warm ? token : Promise.resolve(token);
+ },[]);
+ const commit=React.useCallback((id,onSelected)=>{window.coverCommits.push(id);window.coverEvents.push({type:'commit',time:performance.now()});if(window.coverConfig.reject)return false;const p=pending;assertToken(p,id);const index=tracks.findIndex(t=>t.id===p.targetTrackId);
+   window.coverEvents.push({type:'selected',index})
+   select(index,id,p.direction);
+   if(window.coverConfig.warm)onSelected?.({requestId,sequence:requestId,targetTrackId:p.targetTrackId,direction:p.direction,source:p.direction>0?'next':'previous',previewTokenId:id});
+   if(window.coverConfig.refresh){setTimeout(()=>window.coverRefresh(),90);setTimeout(()=>window.coverRefresh(),135)}return true},[]);
  const currentTrack=React.useMemo(()=>({...tracks[state.index]}),[state.index,state.revision]);
  const currentArtwork=React.useMemo(()=>({...artworks[state.index],...(state.artVariant?{coverImage:state.artVariant==='error'?'data:image/png;base64,aW52YWxpZA==':artworks[state.index].coverImage.replace('%231a1','%232b2')+'#changed'}:{})}),[state.index,state.revision,state.artVariant]);
- const candidates=React.useMemo(()=>window.coverConfig.staged?[{afterTrackId:tracks[(state.index+5)%6].id,direction:1,track:currentTrack,artwork:currentArtwork}]:[],[currentTrack,currentArtwork]);
+ const candidates=React.useMemo(()=>{
+   if(window.coverConfig.warm) return [1,2].map(distance=>{
+     const index=(state.index+distance)%tracks.length
+     return {afterTrackId:currentTrack.id,direction:1,distance,track:tracks[index],artwork:artworks[index]}
+   })
+   return window.coverConfig.staged?[{afterTrackId:tracks[(state.index+5)%6].id,direction:1,track:currentTrack,artwork:currentArtwork}]:[]
+ },[currentTrack,currentArtwork,state.index]);
  const playback={track:currentTrack,artwork:currentArtwork,detailsPending:state.detailsPending,artworkPrefetchCandidates:candidates,selectionActivitySequence:state.sequence,selectionVisualIntent:state.intent,isPlaying:false,shuffleMode:'none',repeatMode:'list-loop',isAudioBusy:false,isTransportBusy:false,statusText:'',onOpenAudio:noop,onPrevious:()=>select((state.index+5)%6),onNext:()=>select((state.index+1)%6),onPrepareTrackPreview:prepare,onPrimeTrackArtwork:noop,onCommitTrackPreview:commit,onDiscardTrackPreview:noop,onPlayToggle:async r=>({requestId:r.requestId,completed:true}),onShuffleCycle:noop,onRepeatCycle:noop};
  const viewModel={playback,timeline:{positionSeconds:0,durationSeconds:180,interaction:'following',onPreviewStart:noop,onPreview:noop,onCommit:noop,onCancelPreview:noop},volume:{valuePercent:50,isBusy:false,isDisabled:false,onChange:noop},queue:{tracks,isOpen:false,onToggle:noop},playlist:{isOpen:false,onOpenChange:noop,tracks,shuffleMode:'none',onShuffleCycle:noop},feedback:{onToggle:noop}};
  return React.createElement(AppearanceProvider,null,React.createElement(ThemeBridge),state.mounted&&React.createElement(PlayerSurface,{viewModel}));
@@ -199,7 +216,220 @@ async function assertRest(page, track, delay = 1100) {
   assert.equal(state.incoming, 0, JSON.stringify(state))
   assert(state.transforms.every(Boolean), JSON.stringify(state))
 }
+async function referenceGestures() {
+  const { page, errors } = await open(compile(currentText, 0), 1, false)
+  await page.evaluate(() => { window.coverConfig.warm = true; window.coverSelect(2) })
+  await assertRest(page, 2)
+  const box = await page.locator('.cover-input-region').boundingBox()
+  const y = box.y + box.height * .4
+  let track = 2
+  for (const [origin, direction, distances, commits] of [
+    [.32, 1, [260], true], [.54, 1, [230], false], [.9, 1, [260], true],
+    [.16, -1, [260], true], [.16, -1, [640, 130], false],
+    [.84, 1, [160, 330, 510, 730, 990, 290], true],
+    [.46, 1, [420, 0, -290], true],
+  ]) {
+    const x = box.x + box.width * origin
+    const count = await page.evaluate(() => window.coverCommits.length)
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    for (const distance of distances) {
+      await page.mouse.move(x - direction * box.width * distance / 1360, y, { steps: 5 })
+      await page.waitForTimeout(125)
+      const { progress } = await page.evaluate(() => window.coverReadMotion())
+      assert(Math.abs(progress - Math.abs(distance) / (1360 * .94)) < .012, JSON.stringify({ origin, direction, distance, progress }))
+    }
+    await page.mouse.up()
+    if (commits) track += direction * Math.sign(distances.at(-1))
+    await assertRest(page, track, 800)
+    assert.equal(await page.evaluate(() => window.coverCommits.length), count + Number(commits))
+  }
+  // Alternate before the last cover has settled, including a second flick
+  // in the same direction. A net-zero result alone could hide dropped input.
+  const beforeBurst = await page.evaluate(() => window.coverCommits.length)
+  const burst = [1, -1, 1, 1, -1, -1]
+  for (const [index, direction] of burst.entries()) {
+    const x = box.x + box.width * (direction > 0 ? .78 : .22)
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    await page.mouse.move(x - direction * box.width * .29, y, { steps: 6 })
+    await page.mouse.up()
+    await page.waitForTimeout(90)
+    assert.equal(await page.evaluate(() => window.coverCommits.length), beforeBurst + index + 1)
+  }
+  await assertRest(page, track)
+  // Tablet replay: start the second swipe at different points of the first
+  // settle. Check every release, including when the pair returns to origin.
+  for (const gap of [35, 95, 180, 270]) {
+    for (const second of [1, -1]) {
+      await page.evaluate(() => window.coverSelect(2))
+      await assertRest(page, 2, 750)
+      const count = await page.evaluate(() => window.coverCommits.length)
+      for (const [step, direction] of [1, second].entries()) {
+        const x = box.x + box.width * (direction > 0 ? .8 : .28)
+        await page.mouse.move(x, y)
+        await page.mouse.down()
+        await page.mouse.move(x - direction * box.width * .29, y, { steps: 8 })
+        await page.mouse.up()
+        if (!step) await page.waitForTimeout(gap)
+        assert.equal(await page.evaluate(() => window.coverCommits.length), count + step + 1,
+          JSON.stringify({ gap, second, step }))
+      }
+      await assertRest(page, 3 + second, 850)
+    }
+  }
+  // Replay two left flicks followed by two right flicks. A skipped pair
+  // could leave the expected final song, so verify the full route as well.
+  for (const gap of [20, 55, 90, 135]) {
+    await page.evaluate(() => { window.coverSelect(2); window.coverEvents = [] })
+    await assertRest(page, 2, 750)
+    for (const [step, direction] of [1, 1, -1, -1].entries()) {
+      const x = box.x + box.width * (direction > 0 ? .8 : .3)
+      await page.mouse.move(x, y)
+      await page.mouse.down()
+      await page.mouse.move(x - direction * box.width * .29, y, { steps: 7 })
+      await page.mouse.up()
+      if (step !== 3) await page.waitForTimeout(step === 1 ? gap : 115)
+    }
+    await assertRest(page, 2, 900)
+    assert.deepEqual(await page.evaluate(() => window.coverEvents
+      .filter(e => e.type === 'selected').map(e => e.index)), [3, 4, 3, 2])
+  }
+  // Catch a known half-completed A -> B. Reversing reuses both visible
+  // cards but a short pull must not inherit the previous commit distance.
+  for (const direction of [-1, 1]) {
+    await page.evaluate(() => window.coverSelect(2))
+    await assertRest(page, 2, 800)
+    await drag(page, 1, .29)
+    await page.waitForTimeout(45)
+    const exitingId = await page.evaluate(() => {
+      window.coverFreezeAt(.45)
+      window.coverEvents = []
+      return document.querySelector('.track-card-plane[data-track-card-phase="exiting"]')?.dataset.trackCardLayerId
+    })
+    assert(exitingId)
+    const x = box.x + box.width * (direction > 0 ? .78 : .22)
+    const count = await page.evaluate(() => window.coverCommits.length)
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    await page.mouse.move(x - direction * box.width * .045, y)
+    const pose = await page.evaluate(() => ({
+      ...window.coverReadMotion(),
+      planes: [...document.querySelectorAll('.track-card-plane')].map(el => ({
+        phase: el.dataset.trackCardPhase,
+        x: new DOMMatrixReadOnly(getComputedStyle(el).transform).m41,
+        opacity: Number(getComputedStyle(el.querySelector('.track-card-content')).opacity),
+      })),
+    }))
+    if (direction < 0) {
+      assert(pose.progress > .55 && pose.progress < .61, JSON.stringify(pose))
+      assert.equal(await page.locator('.track-card-plane[data-track-card-phase="preview"][data-track-card-layer-id="' + exitingId + '"]').count(), 1)
+      assert.equal(await page.evaluate(() => window.coverEvents.some(e => e.type === 'retiring-start')), false,
+        'an exiting card caught in reverse is never animated away from the pointer')
+    } else {
+      assert(pose.planes.some(p => p.phase === 'active' && p.x > 0), JSON.stringify(pose))
+    }
+    await page.waitForTimeout(100)
+    await page.mouse.up()
+    await assertRest(page, 3)
+    assert.equal(await page.evaluate(() => window.coverCommits.length), count)
+  }
+  assert.deepEqual(errors, [])
+  await page.close()
+}
+
+async function coverlessLocalDrag() {
+  const delayedPaint=currentText.replace('!previewArtworkReady', '(!previewArtworkReady || window.coverConfig.blockPaint)')
+  assert.notEqual(delayedPaint,currentText)
+  const {page,errors}=await open(compile(delayedPaint,0),1,false)
+  await page.evaluate(() => window.removeNextCover())
+  await drag(page)
+  await assertRest(page,1)
+  assert.equal(await page.locator('.track-card-plane[data-track-card-phase="active"] .cover-art').getAttribute('data-has-image'),'false')
+  await drag(page,-1)
+  await assertRest(page,0)
+  assert.equal(await page.evaluate(() => window.coverCommits.length),2)
+  const box=await page.locator('.cover-input-region').boundingBox()
+  const x=box.x+box.width*.75,y=box.y+box.height*.4
+  async function flick() {
+    await page.evaluate(()=>{window.coverConfig.holdPreview=true;window.releasePreview=null})
+    await page.mouse.move(x,y)
+    await page.mouse.down()
+    await page.mouse.move(x-box.width*.25,y,{steps:4})
+    await page.mouse.up()
+    assert.equal(await page.evaluate(()=>typeof window.releasePreview),'function')
+  }
+  await flick()
+  await page.evaluate(()=>window.releasePreview())
+  await assertRest(page,1)
+  assert.equal(await page.evaluate(()=>window.coverCommits.length),3,'a short flick survives late preview readiness')
+  await flick()
+  await page.waitForTimeout(220)
+  await page.evaluate(()=>window.releasePreview())
+  await assertRest(page,1)
+  await flick()
+  await page.keyboard.press('Escape')
+  await page.evaluate(()=>window.releasePreview())
+  await assertRest(page,1)
+  assert.equal(await page.evaluate(()=>window.coverCommits.length),3,'expired and cancelled flicks cannot commit')
+  await flick()
+  await page.mouse.move(x,y)
+  await page.mouse.down()
+  await page.mouse.move(x-box.width*.08,y)
+  await page.evaluate(()=>{window.coverConfig.holdPreview=false;window.releasePreview()})
+  await page.waitForFunction(()=>window.coverCommits.length===4,null,{timeout:2000})
+  await page.mouse.move(x-box.width*.28,y,{steps:5})
+  await page.mouse.up()
+  await assertRest(page,3)
+  assert.equal(await page.evaluate(()=>window.coverCommits.length),5,'the next press keeps both qualifying flicks in order')
+  await page.evaluate(()=>{window.coverConfig.blockPaint=true})
+  for (let i=0;i<3;i++) {
+    await page.mouse.move(x,y)
+    await page.mouse.down()
+    await page.mouse.move(x-box.width*.28,y,{steps:5})
+    await page.mouse.up()
+    assert.equal(await page.evaluate(()=>window.coverCommits.length),6+i,'a resolved track commits without a preview paint')
+    await page.waitForTimeout(90)
+  }
+  await assertRest(page,0)
+  // A moving plane can intercept the next press above the resting cover.
+  const gapStyle=await page.addStyleTag({content:'.track-card-plane[data-track-card-phase="active"] .track-card-content { pointer-events:auto!important } .track-card-content * { pointer-events:none!important }'})
+  await page.evaluate(()=>{window.coverConfig.blockPaint=false;window.coverConfig.warm=true})
+  await page.mouse.move(x,y)
+  assert(await page.evaluate(({x,y})=>document.elementFromPoint(x,y)?.matches('.track-card-content,.track-card-plane'),{x,y}))
+  await page.mouse.down()
+  await page.mouse.move(x-box.width*.28,y,{steps:5})
+  await page.mouse.up()
+  await assertRest(page,1)
+  assert.equal(await page.evaluate(()=>window.coverCommits.length),9)
+  await gapStyle.evaluate(style=>style.remove())
+  await drag(page,1,.5)
+  assert.equal(await page.evaluate(()=>window.coverCommits.length),10)
+  await assertRest(page,2)
+  assert(await page.evaluate(()=>window.coverEvents.some(event=>event.type==='slots'
+    && event.slots.some(layer=>layer?.phase==='exiting' && layer.track==='track-1')
+    && event.slots.some(layer=>layer?.phase==='active' && layer.track==='track-2')
+    && event.slots.some(layer=>layer?.phase==='preview' && layer.track==='track-3'))),
+  'the next cover uses the spare slot before the previous cover finishes exiting')
+  // Start the next flick during the preceding settle. One move must be
+  // enough to displace the new pair, even when the mouse stops until up.
+  for (let step=1;step<=4;step++) {
+    await page.mouse.move(x,y)
+    await page.mouse.down()
+    await page.mouse.move(x-box.width*.26,y)
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
+    const {progress,width}=await page.evaluate(()=>window.coverReadMotion())
+    assert(Math.abs(progress*width*.94-box.width*.26)<2,`flick ${step} lost its initial displacement (${progress}, ${width}, ${box.width})`)
+    await page.mouse.up()
+    assert.equal(await page.evaluate(()=>window.coverCommits.length),10+step)
+    await page.waitForTimeout(85)
+  }
+  await assertRest(page,0)
+  assert.deepEqual(errors,[])
+  await page.close()
+}
 async function regress() {
+  await coverlessLocalDrag()
   const {page,errors}=await open(compile(currentText,180),2,true)
   await drag(page);await assertRest(page,1)
   await drag(page,-1);await assertRest(page,0)
@@ -581,13 +811,13 @@ function dragTiming(events, tail, fullDurationMs = 500) {
   const completion = samples.find(e => e.value >= .999)
   assert(completion, 'committed release reaches the final pose')
   const startTime = switchTimeAtProgress(start.from)
-  const expectedMs = tail ? fullDurationMs * (1 - startTime) : fullDurationMs * Math.max(.15, 1 - start.from)
+  const expectedMs = tail ? fullDurationMs * 1.68 * (1 - startTime) : fullDurationMs * Math.max(.15, 1 - start.from)
   assert(Math.abs(start.durationSeconds * 1000 - expectedMs) < .5, 'settle duration follows its respective baseline or tail timeline')
   let maxError = 0, worst = null, previous = start.from
   for (const sample of samples.filter(s => s.time <= completion.time)) {
     if (tail) assert(Number.isFinite(sample.animationTime), 'sample captures the real Motion controller clock')
     const elapsed = sample.animationTime * 1000
-    const expected = tail ? switchProgressAtTime(startTime + elapsed / fullDurationMs)
+    const expected = tail ? switchProgressAtTime(startTime + elapsed / (fullDurationMs * 1.68))
       : start.from + (1 - start.from) * switchProgressAtTime(elapsed / expectedMs)
     if (Math.abs(sample.value - expected) > maxError) {
       maxError = Math.abs(sample.value - expected)
@@ -609,7 +839,7 @@ async function dragRegression() {
       await page.evaluate(() => window.coverSelect(2))
       await assertRest(page, 2, 800)
       await page.evaluate(() => { window.coverEvents = [] })
-      await drag(page, direction, progress * .55, false)
+      await drag(page, direction, progress * .94, false)
       const held = await page.evaluate(() => {
         const value = window.coverEvents.filter(e => e.type === 'progress').at(-1)?.value
         window.coverEvents.push({ type: 'release-marker', value, time: performance.now() })
@@ -661,7 +891,7 @@ async function dragInteractionRegression() {
   await page.mouse.down()
   await page.mouse.move(x - 18, y, { steps: 2 })
   await page.waitForSelector('.track-card-plane[data-track-card-phase="preview"]')
-  await page.mouse.move(x - region.width * .7 * .55, y, { steps: 8 })
+  await page.mouse.move(x - region.width * .7 * .94, y, { steps: 8 })
   await page.waitForTimeout(550)
   await page.mouse.up()
   await assertRest(page, 4, 1300)
@@ -683,17 +913,24 @@ async function dragInteractionRegression() {
   await page.mouse.down()
   await page.mouse.move(x - 18, y, { steps: 2 })
   await page.waitForSelector('.track-card-plane[data-track-card-phase="preview"]')
-  await page.mouse.move(x - region.width * .1 * .55, y, { steps: 8 })
+  await page.mouse.move(x - region.width * .1 * .94, y, { steps: 8 })
   await page.waitForTimeout(550)
   await page.mouse.up()
   await assertRest(page, 3, 1600)
   const canceled = await page.evaluate(() => window.coverEvents)
-  assert(canceled.some(e => e.type === 'session' && e.session?.outgoingReturnToCenter), 'canceling the caught card exercises recenter')
-  assert(canceled.some(e => e.type === 'animation-start' && e.target === 1 && Math.abs(e.durationSeconds - .19) < .00001), 'recenter retains its 190ms local timeline')
+  assertJoinedRollback(canceled, 1)
   assert.deepEqual(errors, [])
   await page.close()
   console.log('PASS interrupted button / retiring card uses its remaining curve tail')
   await regress()
+}
+function assertJoinedRollback(events, scale) {
+  const rollbacks = events.filter(e => e.type === 'animation-start' && e.target === 0)
+  assert.equal(rollbacks.length, 1, 'the second drag rolls back once')
+  assert(Math.abs(rollbacks[0].from - .1) < .005, 'the held card has passed through centre')
+  assert(Math.abs(rollbacks[0].durationSeconds - .51 * scale) < .00001)
+  assert(!events.some(e => e.type === 'session' && e.session?.outgoingReturnToCenter),
+    'a joined drag must not replay the interrupted incoming pose after rollback')
 }
 async function fling(page, direction = 1, fraction = .6) {
   const box = await page.locator('.track-card-plane[data-track-card-phase="active"] .cover-frame').first().boundingBox()
@@ -708,7 +945,7 @@ async function fling(page, direction = 1, fraction = .6) {
   // One fresh physical move followed immediately by pointerup retains velocity;
   // the normal drag helper deliberately waits 90ms and cannot cover this path.
   // Queue these ordered CDP input commands in the same client turn: waiting
-  // for a separate roundtrip can exhaust the product's 70ms freshness window.
+  // for a separate roundtrip can exhaust the 60ms velocity window.
   const move = page.mouse.move(x - direction * box.width * fraction, y)
   const release = page.mouse.up()
   await Promise.all([move, release])
@@ -718,14 +955,14 @@ function overshootTiming(events, before = false, fullSeconds = .5, scale = 1) {
   assert(commit, 'real pointer velocity actually triggers overshoot: ' + JSON.stringify(events.filter(e => e.type === 'fling-release')))
   const outward = events.find(e => e.type === 'overshoot-start' && e.target !== 0)
   assert(outward, 'fast release runs the outward offset animation')
-  assert(Math.abs(Math.abs(outward.target) / outward.width - .07) < .00001, 'overshoot amplitude remains seven percent of captured cover width: ' + JSON.stringify(outward))
+  assert(Math.abs(Math.abs(outward.target) / outward.width - (before ? .07 : .005)) < .00001, 'overshoot amplitude matches the captured cover width ratio: ' + JSON.stringify(outward))
   const start = events.find(e => e.type === 'overshoot-start' && e.target === 0 && e.from !== 0)
   assert(start, 'the painted nonzero offset enters a return animation')
   const complete = events.find(e => e.type === 'overshoot-complete' && e.run === start.run)
   assert(complete, 'return completes through its own Motion callback')
   const fraction = Math.abs(start.from) / start.width
   const t0 = switchTimeAtProgress(1 - fraction)
-  const expectedMs = before ? 90 * scale : fullSeconds * 1000 * (1 - t0)
+  const expectedMs = before ? 90 * scale : fullSeconds * 1000 * Math.max(.26, 1 - t0)
   assert(Math.abs(start.durationSeconds * 1000 - expectedMs) < 1, 'return uses the expected old or theme-tail duration')
   const samples = events.filter(e => e.type === 'overshoot' && e.run === start.run && e.time >= start.time && e.time <= complete.time)
   assert(samples.length >= 5, 'return has independently sampled moving frames')
@@ -734,7 +971,7 @@ function overshootTiming(events, before = false, fullSeconds = .5, scale = 1) {
     assert(Number.isFinite(sample.animationTime), 'return samples use its real Motion controller clock')
     assert(Math.abs(sample.value) <= previous + .00001 && sample.value * start.from >= -.00001, 'offset continuously approaches zero without reversal')
     if (!before) {
-      const expected = Math.sign(start.from) * start.width * (1 - switchProgressAtTime(t0 + sample.animationTime / fullSeconds))
+      const expected = Math.sign(start.from) * start.width * (1 - switchProgressAtTime(t0 + sample.animationTime / start.durationSeconds * (1 - t0)))
       maxError = Math.max(maxError, Math.abs(sample.value - expected) / start.width)
     }
     previous = Math.abs(sample.value)
@@ -915,7 +1152,7 @@ async function speedRegression() {
   await page.evaluate(() => window.coverSelect(2))
   await assertRest(page, 2, 800)
   await page.evaluate(() => { window.coverEvents = [] })
-  await drag(page, 1, .7 * .55, false)
+  await drag(page, 1, .7 * .94, false)
   await page.evaluate(() => window.coverEvents.push({ type: 'release-marker', value: window.coverEvents.filter(e => e.type === 'progress').at(-1).value, time: performance.now() }))
   await page.mouse.up()
   await assertRest(page, 3, 800)
@@ -923,21 +1160,24 @@ async function speedRegression() {
   await page.evaluate(() => { window.coverEvents = [] })
   await fling(page, -1)
   await assertRest(page, 2)
-  const returned = overshootTiming(await page.evaluate(() => window.coverEvents), false, baseDurationMs / 1000)
+  const flingEvents = await page.evaluate(() => window.coverEvents)
+  const returned = overshootTiming(flingEvents, false, baseDurationMs / 1000)
+  const fast = flingEvents.find(e => e.type === 'animation-start' && e.target === 1)
+  assert(fast.durationSeconds * 1000 < committed.durationMs, 'a fast flick finishes sooner even with more distance left')
   await page.evaluate(() => { window.coverEvents = [] })
-  await drag(page, 1, .1 * .55)
+  await drag(page, 1, .1 * .94)
   await assertRest(page, 2)
   const cancel = await page.evaluate(() => window.coverEvents.find(e => e.type === 'animation-start' && e.target === 0))
-  assert(Math.abs(cancel.durationSeconds - .38 * dragScale) < .00001)
+  assert(Math.abs(cancel.durationSeconds - .51 * dragScale) < .00001)
   await page.evaluate(() => { window.coverEvents = [] })
-  await drag(page, 1, .35 * .55)
+  await drag(page, 1, .35 * .94)
   const resumed = await page.evaluate(() => window.coverResumeDragContext())
   await assertRest(page, 3)
   assert.equal(resumed.kind, 'drag')
   assert.equal(resumed.seconds, .5)
   assert.equal(resumed.resumedSeconds, .5, 'resuming keeps the original context base duration')
   const resumedStart = await page.evaluate(() => window.coverEvents.filter(e => e.type === 'animation-start' && e.target === 1).at(-1))
-  assert(Math.abs(resumedStart.durationSeconds * 1000 - baseDurationMs * (1 - switchTimeAtProgress(resumed.progress))) < .5, 'resuming applies the drag multiplier once')
+  assert(Math.abs(resumedStart.durationSeconds * 1000 - baseDurationMs * 1.68 * (1 - switchTimeAtProgress(resumed.progress))) < .5, 'resuming applies the drag multiplier once')
   await page.evaluate(() => window.coverSelect(2))
   await assertRest(page, 2, 800)
   await page.evaluate(() => { window.coverEvents = []; window.coverSelect(3) })
@@ -949,14 +1189,12 @@ async function speedRegression() {
   await page.mouse.down()
   await page.mouse.move(x - 18, y, { steps: 2 })
   await page.waitForSelector('.track-card-plane[data-track-card-phase="preview"]')
-  await page.mouse.move(x - region.width * .1 * .55, y, { steps: 8 })
+  await page.mouse.move(x - region.width * .1 * .94, y, { steps: 8 })
   await page.waitForTimeout(550)
   await page.mouse.up()
   await assertRest(page, 3)
   const recentered = await page.evaluate(() => window.coverEvents)
-  const recenter = recentered.find(e => e.type === 'session' && e.session?.outgoingReturnToCenter)
-  assert(recenter, 'the real interrupted gesture exercises recenter')
-  assert(recentered.some(e => e.type === 'animation-start' && e.time >= recenter.time && Math.abs(e.durationSeconds - .19 * dragScale) < .00001))
+  assertJoinedRollback(recentered, dragScale)
   const retiringStart = recentered.find(e => e.type === 'retiring-start')
   const retiringEnd = recentered.findLast(e => e.type === 'retiring-progress' && e.value >= .999)
   assert(retiringStart && retiringEnd)
@@ -968,19 +1206,24 @@ async function speedRegression() {
   await assertRest(reduced.page, 2)
   assert.equal(await reduced.page.evaluate(() => window.coverEvents.find(e => e.type === 'animation-start' && e.target === 1).durationSeconds), .08)
   await reduced.page.evaluate(() => { window.coverEvents = [] })
-  await drag(reduced.page, 1, .7 * .55)
+  await drag(reduced.page, 1, .7 * .94)
   await assertRest(reduced.page, 3)
   const reducedCommit = await reduced.page.evaluate(() => window.coverEvents.find(e => e.type === 'animation-start' && e.target === 1))
   assert(Math.abs(reducedCommit.durationSeconds - .08 * Math.max(.15, 1 - reducedCommit.from)) < .00001, 'reduced drag keeps the original 80ms base without the new multiplier')
   assert.deepEqual(reduced.errors, [])
   await reduced.page.close()
-  const report = { dragScale, baseDurationMs, buttonMs: button.declaredDurationMs, committed, returned, cancelMs: cancel.durationSeconds * 1000, recenterMs: 190 * dragScale, resumed, reducedDragMs: reducedCommit.durationSeconds * 1000, codec }
+  const report = { dragScale, baseDurationMs, buttonMs: button.declaredDurationMs, committed, returned, cancelMs: cancel.durationSeconds * 1000, resumed, reducedDragMs: reducedCommit.durationSeconds * 1000, codec }
   console.log('DRAG_SPEED', JSON.stringify(report))
   const outputDir = process.env.SPMUSIC_COVER_MOTION_OUTPUT_DIR
   if (outputDir) { mkdirSync(outputDir, { recursive: true }); writeFileSync(resolve(outputDir, 'drag-speed.json'), JSON.stringify(report, null, 2) + '\n') }
 }
 try {
-  if (process.env.SPMUSIC_COVER_SPEED_ONLY) {
+  if (process.env.SPMUSIC_COVER_REFERENCE_ONLY) {
+    await referenceGestures()
+    console.log('COVER_REFERENCE_PASS')
+  } else if (process.env.SPMUSIC_COVER_EMPTY_ONLY) {
+    await coverlessLocalDrag()
+  } else if (process.env.SPMUSIC_COVER_SPEED_ONLY) {
     await speedRegression()
     console.log('COVER_DRAG_SPEED_PASS')
   } else if (process.env.SPMUSIC_COVER_OVERSHOOT_ONLY) {

@@ -1,0 +1,13 @@
+{
+  "identifier": "desktop-lyrics",
+  "description": "Receive the active line, signal readiness and move or close the overlay",
+  "windows": ["desktop-lyrics"],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "core:event:allow-emit-to",
+    "core:window:allow-show",
+    "core:window:allow-start-dragging",
+    "core:window:allow-close"
+  ]
+}

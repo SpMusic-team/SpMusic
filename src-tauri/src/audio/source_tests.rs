@@ -26,11 +26,15 @@ use super::{
 };
 
 fn write_silent_wav(path: &Path) {
+    write_pcm_fixture(path, &[0_i16; 8]);
+}
+
+fn write_pcm_fixture(path: &Path, samples: &[i16]) {
     let sample_rate = 8_000_u32;
     let channels = 1_u16;
     let bits_per_sample = 16_u16;
-    let samples = [0_i16; 8];
-    let data_len = (samples.len() * size_of::<i16>()) as u32;
+
+    let data_len = std::mem::size_of_val(samples) as u32;
     let byte_rate = sample_rate * u32::from(channels) * u32::from(bits_per_sample) / 8;
     let block_align = channels * bits_per_sample / 8;
     let mut wav = Vec::with_capacity(44 + data_len as usize);
@@ -1246,6 +1250,40 @@ fn embedded_lyrics_take_precedence_over_sidecar_lyrics() {
 }
 
 #[test]
+fn track_info_measures_signal_and_silence() {
+    let path = std::env::temp_dir().join(format!("spmusic-analysis-{}.wav", std::process::id()));
+    let mut samples = vec![0; 32_000];
+    for (i, sample) in samples[800..31_200].iter_mut().enumerate() {
+        *sample = ((i as f32 * std::f32::consts::TAU / 8.).sin() * 16384.) as i16;
+    }
+    write_pcm_fixture(&path, &samples);
+    let result = serde_json::to_value(super::analysis::analyze(&path).unwrap()).unwrap();
+    assert_eq!(result["frames"], 32000);
+    assert_eq!(result["start"], 0.100125);
+    assert_eq!(result["end"], 0.1);
+    assert!((result["peak"].as_f64().unwrap() + 6.02).abs() < 0.01);
+    assert!(result["loudness"].is_number());
+    assert!(result["short"].is_array());
+    assert!(!result["spectra"][0].as_array().unwrap().is_empty());
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn track_info_saves_only_changed_tags_and_rejects_stale_edits() {
+    let path = std::env::temp_dir().join(format!("spmusic-info-{}.wav", std::process::id()));
+    write_silent_wav(&path);
+    let before = super::info::read(&path).unwrap();
+    let changes = [("title".to_owned(), "测试标题".to_owned())].into_iter().collect();
+    let after = super::info::save(&path, &before.version, changes).unwrap();
+    assert_eq!(after.tags["title"], "测试标题");
+    let changes = [("title".to_owned(), "stale".to_owned())].into_iter().collect();
+    assert!(super::info::save(&path, &before.version, changes).is_err());
+    assert_eq!(super::info::read(&path).unwrap().tags["title"], "测试标题");
+    assert!(super::analysis::analyze(&path).is_ok());
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
 fn supported_music_tags_cover_and_lyrics_write_back_without_audio_damage() {
     use lofty::picture::MimeType;
 
@@ -1291,6 +1329,23 @@ fn supported_music_tags_cover_and_lyrics_write_back_without_audio_damage() {
             );
         })
         .unwrap_or_else(|error| panic!("{file_name} metadata write failed: {error}"));
+
+        // The info editor must preserve the title, artist, lyrics and cover
+        // while changing other fields on actual compressed containers.
+        let original = super::info::read(&path).unwrap();
+        let changes = [
+            ("genre", "Pop"),
+            ("composer", "测试作曲家"),
+            ("albumArtist", "Various Artists"),
+            ("track", "5"),
+            ("year", "2021"),
+            ("comment", "标签测试"),
+        ].map(|(name, value)| (name.to_owned(), value.to_owned())).into_iter().collect();
+        let updated = super::info::save(&path, &original.version, changes)
+            .unwrap_or_else(|error| panic!("{file_name} tag edit failed: {error}"));
+        assert_eq!(updated.tags["comment"], "标签测试");
+        assert_eq!(updated.tags["year"], "2021");
+        assert_eq!(updated.tags["track"], "5");
 
         let metadata = read_embedded_metadata(&path, None)
             .unwrap_or_else(|error| panic!("{file_name} metadata read failed: {error}"));

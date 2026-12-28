@@ -106,6 +106,12 @@ fn prepare_known_tracks(
             // Relationships may refer to a temporarily unavailable known song;
             // availability is derived when restoring, not fabricated here.
             accepted.push(path.clone());
+        } else if {
+            let requested = Path::new(&source_path);
+            let file = crate::audio::virtual_track::physical(requested);
+            file != requested && known.contains_key(&path_key(&file.to_string_lossy()))
+        } {
+            accepted.push(source_path);
         } else {
             failures.push(AddPlaylistTrackFailure {
                 source_path,

@@ -54,6 +54,8 @@ function splitTextByRenderedLines(element: HTMLElement, text: string): string[] 
   if (!(textNode instanceof Text) || !text) return text ? [text] : []
 
   const range = document.createRange()
+  range.selectNodeContents(textNode)
+  if (range.getClientRects().length === 1) return [text]
   const segments: string[] = []
   let lineStart = 0
   let currentLineTop: number | null = null
@@ -152,7 +154,15 @@ export function LyricsPanel({
     // reports the final usable width.
     if (measurementWidth < MIN_STABLE_LYRIC_MEASUREMENT_WIDTH) return
 
-    const nextVisualLines: LyricVisualLinesById = {}
+    // Attach all active-style samples together. Interleaving insertion and
+    // Range reads forces a fresh layout for every lyric in the song.
+    const fragment = document.createDocumentFragment()
+    const samples: {
+      line: Track['lyrics'][number]
+      measurementLine: HTMLLIElement
+      originalElement: HTMLElement
+      translationElement: HTMLElement | null
+    }[] = []
     track.lyrics.forEach((line, index) => {
       const renderedLine = lyricList.children.item(index)
       if (!(renderedLine instanceof HTMLLIElement)) return
@@ -175,17 +185,24 @@ export function LyricsPanel({
       if (!originalElement) return
       originalElement.textContent = line.original
       if (translationElement) translationElement.textContent = line.translation ?? ''
-      lyricList.append(measurementLine)
-
-      nextVisualLines[line.id] = {
-        original: splitTextByRenderedLines(originalElement, line.original),
-        translation: line.translation && translationElement
-          ? splitTextByRenderedLines(translationElement, line.translation)
-          : undefined,
-      }
-      measurementLine.remove()
+      fragment.append(measurementLine)
+      samples.push({ line, measurementLine, originalElement, translationElement })
     })
 
+    const nextVisualLines: LyricVisualLinesById = {}
+    lyricList.append(fragment)
+    try {
+      for (const { line, originalElement, translationElement } of samples) {
+        nextVisualLines[line.id] = {
+          original: splitTextByRenderedLines(originalElement, line.original),
+          translation: line.translation && translationElement
+            ? splitTextByRenderedLines(translationElement, line.translation)
+            : undefined,
+        }
+      }
+    } finally {
+      for (const { measurementLine } of samples) measurementLine.remove()
+    }
     setVisualLinesById((current) => visualLinesEqual(current, nextVisualLines) ? current : nextVisualLines)
   }, [track.lyrics])
 
@@ -195,6 +212,25 @@ export function LyricsPanel({
     let disposed = false
     let measurementFrame: number | null = null
     let measurementDeferredUntilMotionEnd = false
+    // The first ResizeObserver delivery and the newly wrapped rows both
+    // report size changes. Neither requires a second pass at identical
+    // width and typography. A newly loaded font can change glyph metrics
+    // even when its computed CSS is unchanged.
+    let lastMeasurement = ''
+    const measureIfChanged = () => {
+      const sample = lyricList.querySelector('li[data-active="true"]') ?? lyricList.firstElementChild
+      if (!sample) return
+      const style = getComputedStyle(sample)
+      const translation = lyricList.querySelector('.translation-line')
+      const key = [
+        lyricList.clientWidth, style.font, style.letterSpacing, style.wordSpacing,
+        translation && getComputedStyle(translation).font,
+        lyricList.closest('[data-player-layout]')?.getAttribute('data-player-layout'),
+      ].join('|')
+      if (key === lastMeasurement) return
+      lastMeasurement = key
+      measureStableVisualLines()
+    }
     const scheduleMeasurement = () => {
       if (disposed) return
       if (lyricList.dataset.followingStep === 'true') {
@@ -205,7 +241,7 @@ export function LyricsPanel({
       measurementFrame = window.requestAnimationFrame(() => {
         if (disposed) return
         measurementFrame = null
-        measureStableVisualLines()
+        measureIfChanged()
       })
     }
     const handleLyricMotionEnd = () => {
@@ -214,7 +250,11 @@ export function LyricsPanel({
       scheduleMeasurement()
     }
 
-    measureStableVisualLines()
+    const handleFontLoad = () => {
+      lastMeasurement = ''
+      scheduleMeasurement()
+    }
+    measureIfChanged()
     const observer = new ResizeObserver(scheduleMeasurement)
     observer.observe(lyricList)
     const lyricsPanel = lyricList.closest<HTMLElement>('.lyrics-panel')
@@ -226,16 +266,13 @@ export function LyricsPanel({
     const appearanceObserver = new MutationObserver(scheduleMeasurement)
     appearanceObserver.observe(appearanceRoot, { attributes: true })
     lyricList.addEventListener('spmusic:lyric-motion-end', handleLyricMotionEnd)
-    document.fonts?.addEventListener('loadingdone', scheduleMeasurement)
-    void document.fonts?.ready.then(() => {
-      if (!disposed) scheduleMeasurement()
-    })
+    document.fonts?.addEventListener('loadingdone', handleFontLoad)
     return () => {
       disposed = true
       observer.disconnect()
       appearanceObserver.disconnect()
       lyricList.removeEventListener('spmusic:lyric-motion-end', handleLyricMotionEnd)
-      document.fonts?.removeEventListener('loadingdone', scheduleMeasurement)
+      document.fonts?.removeEventListener('loadingdone', handleFontLoad)
       if (measurementFrame !== null) window.cancelAnimationFrame(measurementFrame)
     }
   }, [detailsPending, lyricLayoutKey, measureStableVisualLines])

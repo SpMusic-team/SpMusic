@@ -581,6 +581,13 @@ impl AudioController {
                             |runtime| runtime.seek(input),
                         );
                     }
+                    AudioRuntimeRequest::SetEqualizer { input, reply } => {
+                        let result = runtime.set_equalizer(*input);
+                        if matches!(result, Ok(true)) {
+                            emit_state_changed(&app_handle, runtime.get_state());
+                        }
+                        let _ = reply.send(result.map(|_| ()));
+                    }
                     AudioRuntimeRequest::SetVolume { input, reply } => {
                         tracing::info!(
                             operation = "audio.set_volume",
@@ -668,6 +675,10 @@ impl AudioController {
     /// as long as the controller and is dropped with it.
     pub(crate) fn duration_cache(&self) -> Arc<DurationCache> {
         Arc::clone(&self.duration_cache)
+    }
+
+    pub(super) fn lock_tag_write(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.file_mutation_lock.lock().unwrap_or_else(|p| p.into_inner())
     }
 
     pub(crate) fn known_track_paths(&self) -> Vec<String> {
@@ -813,7 +824,7 @@ impl AudioController {
     }
 
     /// Explicitly embeds `lyrics` into the audio file's primary tag — the
-    /// single production write entry point (via `tag_writer::embed_lyrics`).
+    /// single production lyrics write entry point (via `tag_writer::embed_lyrics`).
     /// Runs synchronously on the command thread and never enters the runtime
     /// state machine. On success the lyrics cache is invalidated and the
     /// track is re-hydrated so the returned `AudioTrackRef` carries the new
@@ -922,6 +933,12 @@ impl AudioController {
         self.request_state("audio.controller.seek_round_trip", |reply| {
             AudioRuntimeRequest::Seek { input, reply }
         })
+    }
+
+    pub(crate) fn set_equalizer(&self, input: super::dsp::Input) -> Result<(), AudioCommandError> {
+        let (reply, rx) = mpsc::channel();
+        self.send(AudioRuntimeRequest::SetEqualizer { input: Box::new(input), reply })?;
+        rx.recv().map_err(|_| audio_error(AudioErrorCode::InternalError, "音效线程不可用", true))?
     }
 
     pub fn set_volume(

@@ -33,6 +33,15 @@ window.folderSettings={revision:0,roots:[{path:'/audio/a',selected:true,director
 const nativeInvoke=window.backendInvoke;
 window.backendInvoke=async(command,args)=>{
  const input=args?.input;
+ if(command==='audio_set_equalizer'){window.calls.push({command,input});return;}
+ if(command==='audio_folder_pictures'||command==='audio_track_info')window.calls.push({command,args});
+ if(command==='audio_folder_pictures')return [];
+ if(command==='audio_track_info')return {version:'1',size:1024,duration:60,rate:44100,bits:16,channels:2,bitrate:320,cover:'JPEG',tags:{title:'A Song',artist:'Artist'}};
+ if(command==='audio_share'){
+  window.calls.push({command,args});
+  if(window.shareError)throw '无法打开 Windows 分享面板';
+  return;
+ }
  if(command==='library_get_playlists')return structuredClone(window.persistedPlaylists);
  if(command==='library_get_folders')return structuredClone(window.folderSettings);
  if(command==='library_add_playlist_tracks'){
@@ -66,11 +75,11 @@ const service = (await (await fetch(origin + '/src/features/player/services/audi
 assert(service.includes('window.backendInvoke'))
 const surface = `import React from '${dependency('react.js')}';import {PlayerSurface as Surface} from '/__more_integration_surface.js';export function PlayerSurface(props){window.viewModel=props.viewModel;return React.createElement(Surface,props)}`
 const html = (await (await fetch(origin)).text()).replace(/src="\/src\/[^\"]+"/, 'src="/__more_integration_fixture.js"')
-const browser = await chromium.launch({ headless: true, channel: process.env.SPMUSIC_BROWSER_CHANNEL || 'msedge' })
+const browser = await chromium.launch({ headless: true, ignoreDefaultArgs:['--hide-scrollbars'], channel: process.env.SPMUSIC_BROWSER_CHANNEL || 'msedge' })
 let passed = 0
 
-async function open(width = 1440, unknown = false) {
-  const page = await browser.newPage({ viewport: { width, height: 1000 }, reducedMotion: 'reduce' })
+async function open(width = 1440, unknown = false, touch = false) {
+  const page = await browser.newPage({ viewport: { width, height: 1000 }, hasTouch:touch, reducedMotion: touch?'no-preference':'reduce' })
   page.setDefaultTimeout(12000)
   const errors = []
   page.on('pageerror', error => errors.push(error.message))
@@ -84,6 +93,7 @@ async function open(width = 1440, unknown = false) {
   await page.waitForFunction(() => window.viewModel?.folderSelection?.committed && !window.viewModel.playlist.library.isPlaylistRestorePending && window.viewModel.playlist.library.items.some(item => item.scope.includes('/audio/a')))
   await page.evaluate(() => window.viewModel.playlist.library.onPlay(window.viewModel.playlist.library.items.find(item => item.scope.includes('/lists/a.m3u8')).scope))
   await page.waitForFunction(() => window.viewModel.playback.track?.id === 'a-0' && !window.viewModel.playback.isSelectionPending && !window.viewModel.playback.detailsPending)
+  await page.evaluate(() => window.viewModel.playlist.onOpenChange(false))
   return { page, errors }
 }
 async function begin(page, label) {
@@ -105,26 +115,205 @@ async function assertEntryIcon(page,checked) {
   assert.equal(await entry.getAttribute('data-contains-track'),String(checked))
   assert.equal(await entry.locator('svg').getAttribute('viewBox'),'0 0 48 48')
 }
-async function check(name, run, width, unknown = false) {
+async function check(name, run, width, unknown = false, touch = false) {
   if (process.env.SPMUSIC_MORE_FILTER && !name.includes(process.env.SPMUSIC_MORE_FILTER)) return
-  const context = await open(width, unknown)
+  const context = await open(width, unknown, touch)
   try { await run(context.page); assert.deepEqual(context.errors, []); passed++; console.log('PASS', name) }
   finally { await context.page.close() }
 }
 
 try {
-  await check('player controls omit search while captions volume queue and library search remain',async page=>{
+  await check('equalizer tab geometry',async page=>{
+    await page.setViewportSize({width:1440,height:960})
+    await page.evaluate(()=>window.viewModel.playlist.onOpenChange(true))
+    await page.locator('.playlist-playback-nav').getByRole('button',{name:'均衡器'}).click()
+    const eq=page.locator('.eq-page')
+    const bounds = () => eq.evaluate(el => {
+      const stage = el.querySelector('.eq-stage')
+      const box = el.querySelector('.eq-main,.eq-mix,.eq-rooms').getBoundingClientRect()
+      return { overflow: stage.scrollWidth - stage.clientWidth, height: stage.clientHeight,
+        left: box.left, top: box.top, bottom: box.bottom, width: box.width }
+    })
+    for (const [width,height] of [[1440,960],[1100,720],[1280,850]]) {
+      await page.setViewportSize({width,height})
+      const first = await bounds()
+      assert.equal(first.overflow,0)
+      if (width===1440 && process.env.SPMUSIC_TEST_SCREENSHOTS)
+        await page.screenshot({path:process.env.SPMUSIC_TEST_SCREENSHOTS+'/eq-stable.png'})
+      for (const name of ['音调','混响','均衡器']) {
+        await eq.getByRole('button',{name,exact:true}).click()
+        assert.deepEqual(await bounds(),first, name+' at '+width)
+      }
+    }
+  })
+  await check('equalizer touch, wheel and overflow',async page=>{
+    await page.setViewportSize({width:1100,height:720})
+    await page.evaluate(()=>window.viewModel.playlist.onOpenChange(true))
+    const eq=page.locator('.eq-page')
+    await page.locator('.playlist-playback-nav').getByRole('button',{name:'均衡器'}).tap()
+    await eq.getByRole('button',{name:'添加频段'}).tap()
+    const knob=eq.getByRole('slider',{name:'高音'})
+    const box=await knob.boundingBox()
+    const x=box.x+box.width/2, y=box.y+box.height/2
+    const client=await page.context().newCDPSession(page)
+    const send=(type,offset)=>client.send('Input.dispatchTouchEvent',{type,touchPoints:type==='touchEnd'?[]:[{x,y:y+offset}]})
+    await send('touchStart',0)
+    await send('touchMove',-50)
+    await send('touchEnd',0)
+    await page.waitForFunction(()=>Number(document.querySelector('[aria-label="高音"][role=slider]').getAttribute('aria-valuenow'))>0)
+    // Keep the same input source when switching from the knob to the band strip.
+    await eq.getByRole('button',{name:'预设',exact:true}).tap()
+    await page.locator('.eq-dialog').getByRole('button',{name:/图形均衡器 默认预设/}).tap()
+    await eq.getByRole('button',{name:'10 段'}).tap()
+    await page.locator('.eq-dialog').getByRole('button',{name:'32 段'}).tap()
+    const strip=eq.locator('.eq-strip')
+    assert.equal(await strip.locator('.eq-fader').count(),32)
+    await knob.focus()
+    const before=Number(await knob.getAttribute('aria-valuenow'))
+    await knob.hover()
+    await page.mouse.wheel(0,-80)
+    await page.waitForFunction(before=>Number(document.querySelector('[aria-label="高音"][role=slider]').getAttribute('aria-valuenow'))>before,before)
+    const slider=strip.locator('[role=slider]').nth(6)
+    const f=await slider.boundingBox()
+    const touch=(type,delta)=>client.send('Input.dispatchTouchEvent',{type,touchPoints:type==='touchEnd'?[]:[{x:f.x+25-delta,y:f.y+40}]})
+    await touch('touchStart',0)
+    for (const delta of [12,24,48,72,96,120]) await touch('touchMove',delta)
+    await touch('touchEnd',0)
+    await page.waitForFunction(()=>document.querySelector('.eq-strip').scrollLeft>0)
+    assert.equal(await slider.getAttribute('aria-valuenow'),'0')
+    await client.detach()
+    await strip.evaluate(el=>el.scrollLeft=0)
+    await strip.hover()
+    await page.mouse.wheel(0,400)
+    await page.waitForFunction(()=>document.querySelector('.eq-strip').scrollLeft>0)
+    assert(await eq.evaluate(el=>el.scrollWidth<=el.clientWidth))
+    if(process.env.SPMUSIC_TEST_SCREENSHOTS) await page.screenshot({path:process.env.SPMUSIC_TEST_SCREENSHOTS+'/eq-touch.png'})
+    await eq.getByRole('button',{name:'返回'}).tap()
+    await eq.waitFor({state:'hidden'})
+  },1100,false,true)
+  await check('equalizer controls and local presets',async page=>{
+    await page.evaluate(()=>window.viewModel.playlist.onOpenChange(true))
+    const nav=page.locator('.playlist-playback-nav')
+    const trigger=nav.getByRole('button',{name:'均衡器'})
+    await trigger.click()
+    const eq=page.locator('.eq-page')
+    const click=name=>eq.getByRole('button',{name,exact:true}).click()
+    const dialog=page.locator('.eq-dialog')
+    const option=name=>dialog.getByRole('button',{name,exact:true}).click()
+    await click('添加频段')
+    await eq.getByRole('slider',{name:'Q'}).press('ArrowUp')
+    assert.equal(await eq.getByRole('slider',{name:'Q'}).getAttribute('aria-valuenow'),'1.51')
+    const freq=eq.getByRole('textbox',{name:'频率数值'})
+    await freq.fill('400')
+    await freq.press('Enter')
+    assert.equal(await freq.inputValue(),'400')
+    await page.waitForFunction(()=>window.calls.some(c=>c.command==='audio_set_equalizer'&&c.input.curve.bands[0]?.hz===400))
+    const dsp=(await calls(page,'audio_set_equalizer')).at(-1).input
+    assert.equal(dsp.curve.bands[0].q,1.51)
+    assert.equal('volume' in dsp.mix,false)
+    assert.equal('name' in dsp.curve,false)
+    await click('滤波器 带通')
+    await option('高通')
+    await click('添加频段')
+    if(process.env.SPMUSIC_TEST_SCREENSHOTS) await page.screenshot({path:process.env.SPMUSIC_TEST_SCREENSHOTS+'/eq-wide.png'})
+    await click('预设选项')
+    await option('保存/分配')
+    await dialog.getByLabel('预设名称').fill('Test')
+    await option('确定')
+    await click('选择')
+    await click('全选')
+    await click('删除')
+    await option('确定')
+    assert.equal(await eq.locator('.eq-band').count(),0)
+    await click('预设')
+    await dialog.getByRole('button',{name:/图形均衡器 默认预设/}).click()
+    assert.equal(await eq.locator('.eq-strip .eq-fader').count(),10)
+    const fader=eq.locator('.eq-fader [role=slider]').first()
+    const rect=await fader.boundingBox()
+    await page.mouse.move(rect.x+rect.width/2,rect.y+rect.height/2)
+    await page.mouse.down()
+    await page.mouse.move(rect.x+rect.width/2,rect.y+rect.height/3,{steps:6})
+    await page.mouse.up()
+    assert(Number(await fader.getAttribute('aria-valuenow'))>0)
+    await click('音调')
+    await eq.getByRole('switch',{name:'变速'}).click()
+    await eq.getByRole('slider',{name:'变速'}).press('End')
+    await click('混响')
+    await click('预设')
+    await option('录音室')
+    await page.waitForFunction(()=>window.calls.some(c=>c.command==='audio_set_equalizer'&&c.input.mix.tempo&&c.input.mix.speed===2&&c.input.reverb&&c.input.room[6]===.15))
+    await page.setViewportSize({width:640,height:800})
+    if(process.env.SPMUSIC_TEST_SCREENSHOTS) await page.screenshot({path:process.env.SPMUSIC_TEST_SCREENSHOTS+'/eq-small.png'})
+    await page.keyboard.press('Escape')
+    await eq.waitFor({state:'hidden'})
+    await trigger.click()
+    assert.equal(await eq.locator('.eq-strip .eq-fader').count(),10)
+    await click('返回')
+    await eq.waitFor({state:'hidden'})
+  })
+  await check('art and tags use the displayed track',async page=>{
+    await begin(page,'专辑封面')
+    const picker=page.locator('.art-picker')
+    await picker.getByText('无专辑封面').waitFor()
+    assert.equal((await calls(page,'audio_folder_pictures')).at(-1).args.path,'/audio/a/0.flac')
+    await picker.getByRole('button',{name:'封面设置'}).click()
+    const cover = page.locator('.settings-pane[data-active=true] [data-page="专辑封面"]')
+    await cover.waitFor()
+    await picker.waitFor({state:'hidden'})
+    await cover.getByRole('switch',{name:/^高分辨率/}).click()
+    await page.keyboard.press('Escape')
+    await cover.waitFor({state:'hidden'})
+    await picker.waitFor()
+    assert.equal(await picker.getByRole('checkbox',{name:'高分辨率'}).isChecked(),true)
+    await picker.getByRole('button',{name:'封面设置'}).click()
+    await cover.waitFor()
+    await picker.waitFor({state:'hidden'})
+    assert.equal(await cover.getByRole('switch',{name:/^高分辨率/}).getAttribute('aria-checked'),'true')
+    await page.locator('.settings-pane[data-active=true]').getByRole('button',{name:'返回',exact:true}).click()
+    await picker.waitFor()
+    assert.equal((await calls(page,'audio_folder_pictures')).length,1)
+    await picker.getByText('无专辑封面').click()
+    await picker.waitFor({state:'hidden'})
+    await begin(page,'信息 / 标签')
+    await page.locator('.track-info').waitFor()
+    assert.equal((await calls(page,'audio_track_info')).at(-1).args.path,'/audio/a/0.flac')
+    assert.deepEqual(await page.evaluate(()=>window.deletedPaths),[])
+  })
+  await check('share opens the system picker for the displayed track',async page=>{
+    await begin(page,'分享')
+    assert.deepEqual(await calls(page,'audio_share'),[{command:'audio_share',args:{paths:['/audio/a/0.flac'],title:'A Song'}}])
+    assert.equal(await page.evaluate(()=>window.viewModel.playback.track.id),'a-0')
+    await page.evaluate(()=>{window.shareError=true})
+    await begin(page,'分享')
+    assert.equal((await calls(page,'audio_share')).length,2)
+    assert.deepEqual(await page.evaluate(()=>window.deletedPaths),[])
+  })
+  await check('player controls show captions, volume and menu with queue inside',async page=>{
     await page.setViewportSize({width:2560,height:1440})
     const dock=page.locator('.control-dock')
     await dock.waitFor()
     assert.equal(await dock.getByRole('button',{name:'搜索',exact:true}).count(),0)
-    assert.equal(await dock.getByRole('button',{name:'桌面字幕暂未接入',exact:true}).isVisible(),true)
+    await dock.locator('.settings-trigger').waitFor()
+    const controls=dock.locator('.control-auxiliary-end')
+    const captions = controls.getByRole('button',{name:'桌面歌词',exact:true})
+    await captions.waitFor()
+    await page.setViewportSize({width:1440,height:960})
+    await captions.waitFor({state:'hidden'})
+    assert.equal(await dock.locator('.settings-trigger').isVisible(),false)
+    assert.equal(await controls.locator('.volume-control > button').isVisible(),true)
+    await page.setViewportSize({width:2560,height:1440})
+    await captions.waitFor()
+    assert.deepEqual(await controls.locator('button').evaluateAll(nodes=>nodes.map(node=>node.getAttribute('aria-label') || '')), ['桌面歌词',await controls.locator('.volume-control > button').getAttribute('aria-label'),'更多选项'])
     await dock.locator('.volume-control > button').click()
     assert.equal(await dock.getByRole('group',{name:'音量控制',exact:true}).isVisible(),true)
     await dock.locator('.volume-control > button').click()
-    await dock.getByRole('button',{name:'播放列表',exact:true}).click()
+    await dock.locator('.settings-trigger').click()
+    await page.getByRole('button',{name:'播放队列',exact:true}).click()
+    await page.locator('.settings-popup').waitFor({state:'hidden'})
     await page.getByRole('region',{name:'播放队列',exact:true}).waitFor()
-    await dock.getByRole('button',{name:'播放列表',exact:true}).click()
+    await dock.locator('.settings-trigger').click()
+    await page.getByRole('button',{name:'播放队列',exact:true}).click()
+    await page.locator('.settings-popup').waitFor({state:'hidden'})
     await page.getByRole('region',{name:'播放队列',exact:true}).waitFor({state:'hidden'})
     await page.evaluate(()=>window.viewModel.playlist.library.onSelectCategory('songs'))
     const libraryDock=page.locator('.playlist-playback-dock:not([data-dock-superseded])')

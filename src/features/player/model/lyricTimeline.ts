@@ -34,3 +34,17 @@ export function locateLyricTimeline(
 
   return { currentIndex, nextIndex, intervalProgress }
 }
+
+export function desktopLyricLine(
+  track: Pick<import('./playerTypes').Track, 'title' | 'artist' | 'lyrics'> | null,
+  positionSeconds: number,
+  offsetMs: number,
+) {
+  if (!track) return { original: '暂无播放', translation: '' }
+  const time = Math.max(0, positionSeconds + offsetMs / 1000)
+  const timeline = locateLyricTimeline(track.lyrics, time)
+  const line = timeline && track.lyrics[timeline.currentIndex]
+  return line?.original
+    ? { original: line.original, translation: line.translation }
+    : { original: track.title, translation: track.artist }
+}

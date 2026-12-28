@@ -1,3 +1,4 @@
+import { fillRange } from '../model/selectionActions'
 import { useLibrarySearch } from '../hooks/useLibrarySearch'
 import { useHeroTier } from '@/features/player/hooks/useHeroTier'
 import { LibraryListOptionsDialog } from './LibraryListOptionsDialog'
@@ -39,6 +40,7 @@ import { reportCoverPresentation } from '../model/playlistCoverReadiness'
 import { flatFolderEntries, folderNavigationKey, folderEntries, folderRootSongs, folderName, folderPath, insideFolder, parentFolder, type FolderHierarchyEntry } from '../model/folderHierarchy'
 import { FLAT_FOLDER_SORT_OPTIONS, readFolderRootListOptions, sortFlatFolderEntries, writeFolderRootListOptions, type FolderRootListOptions } from '../model/folderRootListOptions'
 import { PLAYLIST_SONG_LAYOUTS } from '../model/playlistSongLayouts'
+import { useLibraryPreferences } from '../hooks/useLibraryPreferences'
 import { mediaLibraryCategories, type MediaLibraryCategoryId } from '../model/mediaLibraryCategories'
 import type { PlaybackCategoryContext } from '../model/playbackQueue'
 import type { AllSongsItem, PlayerPlaylistViewModel } from '../model/playerUiViewModel'
@@ -202,6 +204,7 @@ function FolderHierarchyScene({ categoryId = 'folders', playlist, allSongsCoverS
   const showSearch = currentSearch.open || searchRequestId > currentSearch.dismissedRequest
   const globalSearch = useLibrarySearch()
   const toggleSearch = useCallback(() => globalSearch ? globalSearch() : setSearch(previous => ({ ...previous, open: !showSearch, dismissedRequest: searchRequestId })), [showSearch, searchRequestId, globalSearch])
+  const prefs = useLibraryPreferences()
   const songs = library.allSongs ?? EMPTY_SONGS
   const directories = useMemo(() => flat
     ? location ? [] : sortFlatFolderEntries(flatFolderEntries(songs), folderOptions.sort, folderOptions.reverse, library.directoryModifiedAtMs)
@@ -212,7 +215,7 @@ function FolderHierarchyScene({ categoryId = 'folders', playlist, allSongsCoverS
   const directSongs = useMemo(() => location ? ownerSongs.filter(item => parentFolder(item.sourcePath) === folderPath(location.directoryPath)) : EMPTY_SONGS, [ownerSongs, location])
   const visibleSongs = useMemo(() => directSongs.filter(item => `${item.track.title} ${item.track.artist} ${item.track.album}`.toLocaleLowerCase().includes(query)).sort((a, b) => a.track.title.localeCompare(b.track.title, 'zh-CN', { numeric: true })), [directSongs, query])
   const recursiveSongs = useMemo(() => flat ? directSongs : location ? ownerSongs.filter(item => insideFolder(item.sourcePath, location.directoryPath)) : ownerSongs, [flat, directSongs, location, ownerSongs])
-  const { layout, announcement, selectLevel, flushTransition } = useCollectionLayout({ panelRef, gridRef, layouts: PLAYLIST_SONG_LAYOUTS, storageKey: flat ? 'spmusic.flat-folders.layout-level.v1' : 'spmusic.folder-hierarchy.layout-level.v1', defaultLevel: location ? flat ? defaultFlatDetailLevel : defaultHierarchyDetailLevel : defaultRootLevel, selectors: SELECTORS, gestureArea: 'panel', wheelGestureArea: 'panel', deferTransition: true, announce: next => `文件夹和歌曲视图已切换为${next.label}` })
+  const { layout, announcement, selectLevel, flushTransition } = useCollectionLayout({ panelRef, gridRef, layouts: PLAYLIST_SONG_LAYOUTS, storageKey: flat || (location && !directories.length && prefs['列表/文件结构缩放级别']) ? 'spmusic.flat-folders.layout-level.v1' : 'spmusic.folder-hierarchy.layout-level.v1', defaultLevel: location ? flat ? defaultFlatDetailLevel : defaultHierarchyDetailLevel : defaultRootLevel, selectors: SELECTORS, gestureArea: 'panel', wheelGestureArea: 'panel', deferTransition: true, announce: next => `文件夹和歌曲视图已切换为${next.label}` })
   const folderLayout = FOLDER_CARD_LAYOUTS[layout.level]
   useEffect(() => {
     if (present && flat && requestedLocation && !library.isFolderRestorePending && !library.isFolderRescanPending && !library.isImportPending && !songs.some(item => parentFolder(item.sourcePath) === folderPath(requestedLocation.directoryPath))) changeLocation?.(null)
@@ -315,6 +318,8 @@ function FolderHierarchyScene({ categoryId = 'folders', playlist, allSongsCoverS
       seen.add(item.key); return true
     })
   }, [location, directSongs, visibleSongs, directories, visibleDirectories, currentSelection])
+  const shuffleCandidates = !flat && location && !currentSelection.active && prefs['随机播放/随机播放文件夹层次结构中的所有歌曲'] === false
+    ? visibleSongs.filter(song=>song.available) : candidates
   const selectableKeys = useMemo(() => [
     ...visibleDirectories.map(directory => `folder:${directory.path}`),
     ...visibleSongs.map(item => item.key),
@@ -328,10 +333,14 @@ function FolderHierarchyScene({ categoryId = 'folders', playlist, allSongsCoverS
     }
     return [...keys]
   }, [directSongs, directories, currentSelection.keys])
+  const infoSong = currentSelection.keys.size === 1 ? directSongs.find(song => song.available && currentSelection.keys.has(song.key)) : undefined
   useLibraryDockBinding(`category:${categoryId}`, {
     searchOpen: showSearch, onSearchToggle: toggleSearch,
     controllerOffsetY: controllerMotion.offsetY, controllerHidden: currentSelection.active ? false : controllerMotion.hidden,
     selection: {
+      shareTargets: candidates.length
+        ? () => candidates.map(song => ({ id: song.trackId, title: song.track.title, path: song.sourcePath })) : undefined,
+      infoTrack: infoSong ? { ...infoSong.track, path: infoSong.sourcePath } : undefined,
       scope: null, limitedActions: flat, active: currentSelection.active,
       count: currentSelection.keys.size, total: directories.length + directSongs.length,
       allSelected: selectableKeys.length > 0 && selectableKeys.every(key => currentSelection.keys.has(key)),
@@ -340,7 +349,8 @@ function FolderHierarchyScene({ categoryId = 'folders', playlist, allSongsCoverS
       canCreatePlaylist: false,
       canDelete: Boolean(selectedSongKeys.length && library.onDeleteSongs && !playlist.isOpenAudioDisabled && !library.isDeletePending),
       canAddToPlaylist: Boolean(selectedSongKeys.length && library.onPreparePlaylistAdd && library.onAddToPlaylist && !playlist.isOpenAudioDisabled && !library.isDeletePending),
-      onAddToQueue: () => library.onAddToQueue?.({ scope: null, songKeys: [...selectedSongKeys] }) ?? false,
+      onRange: () => setSelection(previous => ({ ...previous, keys: fillRange(selectableKeys, previous.keys) })),
+      onAddToQueue: placement => library.onAddToQueue?.({ scope: null, songKeys: [...selectedSongKeys] }, placement) ?? false,
       onPrepareAddToPlaylist: () => library.onPreparePlaylistAdd?.({ scope: null, songKeys: Object.freeze([...selectedSongKeys]) }),
       onRefreshAddToPlaylist: library.onPreparePlaylistAdd,
       onAddToPlaylist: library.onAddToPlaylist,
@@ -376,7 +386,7 @@ function FolderHierarchyScene({ categoryId = 'folders', playlist, allSongsCoverS
     const target = key ? entries.find(item => item.key === key) : entries[0]
     if (!target || playlist.isOpenAudioDisabled) return
     let categoryContext: PlaybackCategoryContext | undefined
-    if (location && !query && !currentSelection.active) {
+    if (location && !query && !currentSelection.active && (flat || key || !prefs['列表/没有“播放所有类别”的层级文件夹'])) {
       const currentKey = folderPath(location.directoryPath)
       const siblingFolders = flat
         ? sortFlatFolderEntries(flatFolderEntries(songs), folderOptions.sort, folderOptions.reverse, library.directoryModifiedAtMs)
@@ -462,8 +472,8 @@ function FolderHierarchyScene({ categoryId = 'folders', playlist, allSongsCoverS
     style={compact ? { y: controllerMotion.offsetY } : undefined}>
     <PlaylistActionButtons compact={compact} onBack={compact ? goUp : undefined}
       shuffle={{ ...getShuffleModePresentation('shuffle-all', icons), label: '随机播放文件夹歌曲' }}
-      onShuffle={() => { void library.onShufflePlay?.(candidates.map(({ scope, trackId }) => ({ scope, trackId }))) }}
-      shuffleDisabled={playlist.isOpenAudioDisabled || metadataLoading || !candidates.length || !library.onShufflePlay}
+      onShuffle={() => { void library.onShufflePlay?.(shuffleCandidates.map(({ scope, trackId }) => ({ scope, trackId }))) }}
+      shuffleDisabled={playlist.isOpenAudioDisabled || metadataLoading || !shuffleCandidates.length || !library.onShufflePlay}
       onPlay={() => play()} playDisabled={playlist.isOpenAudioDisabled || metadataLoading || !candidates.length || !library.onPlaySong}
       playbackLocked={playlist.isOpenAudioDisabled} searchOpen={showSearch} onSearch={toggleSearch}
       selectMode={currentSelection.active} selectDisabled={!location && !visibleDirectories.length} onSelect={() => setSelection(previous => ({ ...previous, active: !previous.active, keys: new Set() }))}
@@ -498,8 +508,8 @@ function FolderHierarchyScene({ categoryId = 'folders', playlist, allSongsCoverS
         {!location ? <CollectionManagementHeader chrome={managementChrome} category={category}
           sharedProjection={sharedProjection} onOverview={goUp} returnTransition={returnTransition} more={renderRootMore(true)} hideActions={currentSelection.active}
           actions={{
-            shuffleLabel: '随机播放文件夹歌曲', shuffleDisabled: playlist.isOpenAudioDisabled || metadataLoading || !candidates.length || !library.onShufflePlay,
-            onShuffle: () => { void library.onShufflePlay?.(candidates.map(({ scope, trackId }) => ({ scope, trackId }))) },
+            shuffleLabel: '随机播放文件夹歌曲', shuffleDisabled: playlist.isOpenAudioDisabled || metadataLoading || !shuffleCandidates.length || !library.onShufflePlay,
+            onShuffle: () => { void library.onShufflePlay?.(shuffleCandidates.map(({ scope, trackId }) => ({ scope, trackId }))) },
             playLabel: '播放文件夹歌曲', playDisabled: playlist.isOpenAudioDisabled || metadataLoading || !candidates.length || !library.onPlaySong,
             onPlay: () => play(), playbackLocked: playlist.isOpenAudioDisabled,
             searchLabel: '搜索文件夹和歌曲', searchOpen: showSearch,

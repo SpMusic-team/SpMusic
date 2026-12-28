@@ -1,11 +1,14 @@
 mod app_paths;
+mod audio_share;
 mod audio;
+mod desktop_lyrics;
 mod file_deletion;
 mod global_shortcuts;
 mod library_cover_warmup;
 mod library_deletion;
 mod library_folder_directories;
 mod library_folders;
+mod library_settings;
 mod library_playlist_addition;
 mod library_playlist_resolution;
 mod library_playlists;
@@ -22,7 +25,7 @@ use std::sync::Once;
 
 use app_paths::AppPaths;
 use audio::{
-    audio_error, current_output_info, import_m3u8_playlist, load_library_folder, AudioErrorCode,
+    audio_error, current_output_info, import_configured_playlist, AudioErrorCode,
 };
 use audio::{
     begin_playlist_cover_window, load_cover_pixels, load_folder_thumbnail,
@@ -127,12 +130,21 @@ async fn pick_audio_file(
         })
 }
 
+#[derive(serde::Serialize)]
+struct ImportedPlaylist {
+    #[serde(flatten)]
+    playlist: AudioFolderPlaylist,
+    ratings: std::collections::BTreeMap<String, u8>,
+}
+
 #[tauri::command]
 fn audio_import_playlist(
+    encoding: Option<String>,
+    allow_repeats: Option<bool>,
     registry: State<'_, LibraryPlaylistRegistry>,
     streams: State<'_, library_streams::LibraryStreamRegistry>,
     audio: State<'_, AudioController>,
-) -> Result<Option<AudioFolderPlaylist>, AudioCommandError> {
+) -> Result<Option<ImportedPlaylist>, AudioCommandError> {
     let Some(path) = rfd::FileDialog::new()
         .set_title("导入 M3U 播放列表")
         .add_filter("M3U 播放列表", &["m3u", "m3u8"])
@@ -140,7 +152,8 @@ fn audio_import_playlist(
     else {
         return Ok(None);
     };
-    let mut playlist = import_m3u8_playlist(&path)?;
+    let mut ratings = std::collections::BTreeMap::new();
+    let mut playlist = import_configured_playlist(&path, encoding.as_deref(), &mut ratings, allow_repeats.unwrap_or(false))?;
     let library_added_at_ms = registry
         .upsert(&playlist)
         .map_err(|error| AudioCommandError {
@@ -153,7 +166,7 @@ fn audio_import_playlist(
     streams
         .import(&playlist)
         .map_err(|e| audio_error(AudioErrorCode::InternalError, e.message, true))?;
-    Ok(Some(playlist))
+    Ok(Some(ImportedPlaylist { playlist, ratings }))
 }
 
 #[tauri::command]
@@ -168,6 +181,14 @@ fn library_add_stream(
     input: library_streams::AddStreamInput,
 ) -> Result<AudioFolderPlaylist, LibraryError> {
     state.add(input)
+}
+#[tauri::command]
+fn library_edit_stream(
+    state: State<'_, library_streams::LibraryStreamRegistry>,
+    previous: String,
+    url: String,
+) -> Result<AudioFolderPlaylist, LibraryError> {
+    state.edit(previous, url)
 }
 #[tauri::command]
 fn library_remove_streams(
@@ -440,8 +461,13 @@ fn library_clear_folders(state: State<'_, LibraryFolderRegistry>) -> Result<(), 
 }
 
 #[tauri::command]
-async fn library_scan_folder(path: String) -> Result<AudioFolderPlaylist, AudioCommandError> {
-    scan_library_folder_in_worker(move || load_library_folder(std::path::Path::new(&path))).await
+async fn library_scan_folder(
+    path: String,
+    filters: Option<library_settings::Filters>,
+) -> Result<AudioFolderPlaylist, AudioCommandError> {
+    scan_library_folder_in_worker(move || {
+        audio::scan_library_tree(std::path::Path::new(&path), filters)
+    }).await
 }
 
 async fn scan_library_folder_in_worker<F>(work: F) -> Result<AudioFolderPlaylist, AudioCommandError>
@@ -489,6 +515,7 @@ mod library_scan_tests {
 
         let playlist = tauri::async_runtime::block_on(library_scan_folder(
             root.to_string_lossy().into_owned(),
+            None,
         ))
         .unwrap();
         assert_eq!(playlist.tracks.len(), 1);
@@ -497,6 +524,7 @@ mod library_scan_tests {
         fs::remove_dir_all(&root).unwrap();
         let error = tauri::async_runtime::block_on(library_scan_folder(
             root.to_string_lossy().into_owned(),
+            None,
         ))
         .unwrap_err();
         assert_eq!(error.code, AudioErrorCode::FileNotFound);
@@ -690,6 +718,14 @@ async fn audio_seek(
     let result = with_audio_controller(app, move |state| state.seek(input)).await?;
     log_state_command_result("audio_seek", &result);
     result
+}
+
+#[tauri::command]
+async fn audio_set_equalizer(
+    app: tauri::AppHandle,
+    input: audio::dsp::Input,
+) -> Result<(), AudioCommandError> {
+    with_audio_controller(app, move |state| state.set_equalizer(input)).await?
 }
 
 #[tauri::command]
@@ -1015,6 +1051,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             window_show_when_ready,
+            desktop_lyrics::desktop_lyrics_set_visible,
             system_tray::window_close_behavior_get,
             system_tray::window_close_behavior_set,
             webview_memory_mode::get_webview_memory_mode,
@@ -1028,6 +1065,13 @@ pub fn run() {
             audio_import_playlist,
             library_get_streams,
             library_add_stream,
+            library_edit_stream,
+            audio_share::audio_share,
+            audio::info::audio_track_info,
+            audio::info::audio_folder_pictures,
+            audio::info::audio_search_pictures,
+            audio::info::audio_save_tags,
+            audio::info::audio_analyze_track,
             library_remove_streams,
             audio_load_file,
             audio_load_and_play,
@@ -1047,6 +1091,8 @@ pub fn run() {
             library_add_folder,
             library_clear_folders,
             library_scan_folder,
+            library_settings::library_export_playlists,
+            library_settings::library_folder_versions,
             library_warm_cover_thumbnails,
             library_cancel_cover_warmup,
             audio_probe_playlist_durations,
@@ -1057,6 +1103,7 @@ pub fn run() {
             audio_transition_playback,
             audio_stop,
             audio_seek,
+            audio_set_equalizer,
             audio_set_volume,
             audio_get_state,
             audio_get_current_track,

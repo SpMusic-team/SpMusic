@@ -1895,6 +1895,7 @@ fn load_track_thumbnail_blocking_with_mode(
     is_current: impl FnOnce() -> bool + Copy,
     skip_invalid_tags: bool,
 ) -> Result<Vec<u8>, CoverPixelsError> {
+    let source_path = super::virtual_track::physical(Path::new(source_path)).to_str().unwrap_or(source_path);
     let fingerprint = source_fingerprint(source_path)?;
     let cache_dir = app_cache_dir
         .join(AUDIO_CACHE_DIRECTORY)
@@ -2139,6 +2140,7 @@ fn load_track_thumbnail_path_step(
     slot: &DecodeSlot,
     release_slot_when_following: bool,
 ) -> Result<TrackPathBlockingStep, CoverPixelsError> {
+    let source_path = super::virtual_track::physical(Path::new(source_path)).to_str().unwrap_or(source_path);
     let fingerprint = source_fingerprint(source_path)?;
     let cache_dir = app_cache_dir
         .join(AUDIO_CACHE_DIRECTORY)
@@ -2691,6 +2693,7 @@ fn thumbnail_cache_root(cache_dir: &Path) -> Option<()> {
 /// The order is therefore enqueue -> wait for this path to leave the pending set
 /// -> re-stat and re-validate -> only then return (decision 3.4). Any failure
 /// becomes `Err`, which the frontend answers by falling back to the pixel lane.
+#[cfg(test)]
 fn publish_playlist_thumbnail_path(
     cache_dir: PathBuf,
     filename: String,
@@ -4097,6 +4100,7 @@ fn decode_image_with_order(
 }
 
 /// Playlist-lane variant of [`decode_image`] with the documented tuple shape.
+#[cfg(test)]
 #[allow(clippy::type_complexity)]
 fn decode_playlist_image(
     bytes: &[u8],
@@ -4164,6 +4168,7 @@ fn decode_image(
 /// `into_rgb8()` reuses RGB8 storage and converts other formats to RGB8. Decode
 /// already applied EXIF orientation, and neither lane applies the embedded ICC
 /// profile. The JPEG is encoded without either metadata block.
+#[cfg(test)]
 fn encode_playlist_jpeg(image: DynamicImage) -> Result<Vec<u8>, CoverPixelsError> {
     encode_playlist_jpeg_with_order(image, false)
 }
@@ -7340,17 +7345,6 @@ mod tests {
     }
 
     // --- round-05: production-chain coverage for the widened path tiers ---------
-
-    /// Generate a decodable PNG and publish it through the real path-chain seam.
-    ///
-    /// How the synthetic fixture reaches the real checks: the PNG goes through
-    /// `decode_playlist_image` (real decode), then `encode_playlist_jpeg` (real
-    /// encoder), then the per-edge cap is applied before enqueue and again when the
-    /// published file is re-read. Nothing here bypasses production code.
-    fn publish_png_at_edge(dir: &Path, width: u32, height: u32, edge: u32) -> Option<PlaylistThumbnailPath> {
-        let bytes = png_bytes(width, height);
-        playlist_thumbnail_path_from_bytes(dir, &bytes, blake3::hash(&bytes), edge, || true).ok()
-    }
 
     /// Pad a real JPEG with trailing bytes up to `target_len`, keeping SOI/EOI valid.
     ///

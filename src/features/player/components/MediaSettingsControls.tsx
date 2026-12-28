@@ -12,7 +12,7 @@ export function MediaSummary({item,value}:Pick<EditorProps,'item'|'value'>) {
   return null
 }
 
-const categories = ['所有歌曲','文件夹','文件夹层次结构','专辑','艺术家','专辑艺术家','艺术家专辑','流派','年份','作曲家','播放列表','流','队列','书签','最常播放','最高星级','最低评级','最近播放','最近添加','长']
+const categories = ['所有歌曲','文件夹','文件夹层次结构','专辑','艺术家','专辑艺术家','艺术家专辑','流派','年份','作曲家','播放列表','流','队列','书签','最常播放','最高评级','最低评级','最近播放','最近添加','长']
 const descriptions:Record<string,string> = {
   专辑艺术家:'按专辑艺术家标签分类',
   艺术家专辑:'以每个艺术家专辑的组合作条件分类成独立的专辑列表',
@@ -71,17 +71,14 @@ function Categories({item,value,confirm}:EditorProps) {
   </>
 }
 
-function ExportList({value,confirm,close}:EditorProps) {
-  const [options,setOptions] = useState<{folder:string,include:boolean}>(()=>value?JSON.parse(value):{folder:'SPMusic/Playlists',include:false})
-  const [editing,setEditing]=useState(false)
+function ExportList({confirm,close}:EditorProps) {
+  const [include,setInclude] = useState(false)
   return <>
     <div className="media-scroll media-export">
-      <p>SPMusic 导出的播放列表为 M3U8 格式。<br/><br/>播放列表将被导出到文件夹：<br/>{options.folder}<br/><br/>M3U8 格式播放列表不支持 CUE 曲目 - 所以它们会被导出为源（大）文件。<br/><br/>如果目标文件夹在音乐文件夹中，那么导出的 .m3u8 播放列表可能显示在播放列表分类中</p>
-      <button role="checkbox" aria-checked={options.include} onClick={()=>setOptions({...options,include:!options.include})}>同时导出以文件形式存储的播放列表</button>
+      <p>将自建播放列表导出为 UTF-8 编码的 M3U8 文件，包含歌曲路径和评分。点击导出后选择目标文件夹，同名文件将自动编号。</p>
+      <button role="checkbox" aria-checked={include} onClick={()=>setInclude(!include)}>同时导出以文件形式存储的播放列表</button>
     </div>
-    {editing && <input aria-label="目标文件夹" autoFocus value={options.folder} onChange={e=>setOptions({...options,folder:e.target.value})}/>}
-    <button className="media-action" disabled={!options.folder.trim()} onClick={()=>confirm(JSON.stringify(options))}>导出</button>
-    <button className="media-action" onClick={()=>setEditing(!editing)}>{editing?'确定':'目标文件夹'}</button>
+    <button className="media-action" onClick={()=>confirm(include?'include':'custom')}>导出</button>
     <button className="media-action" onClick={close}>取消</button>
   </>
 }

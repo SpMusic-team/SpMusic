@@ -1,6 +1,12 @@
+import { ArtworkProvider } from './ArtworkPicker'
 import type { TrackRating, TrackFeedback } from '../model/playerTypes'
 import type { RatingMode } from '../model/trackRating'
 import { updateTrackRating } from '../model/trackRatingStorage'
+import { ShareTracks, type ShareTarget } from '../hooks/shareTracks'
+import { shareAudio } from '../services/audioCommands'
+import { OpenTrackInfo, type InfoTarget } from '../hooks/openTrackInfo'
+import { TrackInfoDialog, type InfoLink } from './TrackInfoDialog'
+import { genreEntries } from '../model/genreLibrary'
 import { flatFolderEntries, folderPath } from '../model/folderHierarchy'
 import { compareByQuickIndex } from '../model/quickIndex'
 import { highestRatedSongs, lowestRatedSongs } from '../model/highestRated'
@@ -9,10 +15,15 @@ import { isStreamSource, sortStreamSongs, STREAM_SORTS, STREAMS_SCOPE, type Stre
 import { longTracksSongs, readLongTracksMinDurationMs, writeLongTracksMinDurationMs, isLongTracksMinDurationMs } from '../model/longTracks'
 import { albumEntries } from '../model/albumLibrary'
 import { artistEntries } from '../model/artistLibrary'
+import { physicalTrackPath } from '../model/playlistOccurrences'
 import { insideFolder, parentFolder } from '../model/folderHierarchy'
 import { resolveLibraryReturnLocation } from '../model/libraryReturnLocation'
 import { recentlyAddedSongs } from '../model/recentlyAdded'
 import { recentlyPlayedSongs } from '../model/recentlyPlayed'
+import { useFolderMonitor } from '../hooks/useFolderMonitor'
+import { useLibraryPreferences } from '../hooks/useLibraryPreferences'
+import { categoryOptions } from '../model/libraryPreferences'
+import { mediaLibraryCategories } from '../model/mediaLibraryCategories'
 import type { MediaLibraryCategoryId, MediaLibraryRoute } from '@/features/player/model/mediaLibraryCategories'
 import type { ArtistLocation } from '@/features/player/model/artistLibrary'
 import type { GenreLocation } from '@/features/player/model/genreLibrary'
@@ -66,13 +77,32 @@ function streamPresentationRow(row: PlaylistTrackItemViewModel, descriptor?: Aud
     hasLocalArtwork: Boolean(row.coverImage || row.coverImageFallback || row.coverThumbnail) }
 }
 
+// Hidden lists still expose the full queue to navigation, but only the first
+// row and the playing row supply visible artwork.
+function projectPlaylistRows(
+  rows: readonly PlaylistTrackItemViewModel[],
+  indexes: readonly number[] | null,
+  project: (row: PlaylistTrackItemViewModel) => PlaylistTrackItemViewModel,
+) {
+  if (!indexes) return rows.map(project)
+  const result = rows.slice()
+  for (const index of indexes) result[index] = project(rows[index])
+  return result
+}
+
 // Merge layers can create new objects for every row even though only one cover
 // changed. Preserve the final values by identity so PlaylistCard.memo can skip
 // the other songs. State adjustment keeps this cache local to React renders.
-function useStablePlaylistTrackRows(input: PlaylistTrackItemViewModel[]): PlaylistTrackItemViewModel[] {
-  const [snapshot, setSnapshot] = useState(() => ({ input, rows: input }))
-  if (snapshot.input !== input) {
-    const rows = sharePlaylistTrackRows(snapshot.rows, input)
+function useStablePlaylistTrackRows(input: PlaylistTrackItemViewModel[], visible: boolean): PlaylistTrackItemViewModel[] {
+  const [snapshot, setSnapshot] = useState<{ input: PlaylistTrackItemViewModel[]; rows: PlaylistTrackItemViewModel[] } | null>(null)
+  // No mounted cards can benefit from row sharing while the full player
+  // is open. Avoid a second render of the shell on every track change.
+  if (!visible) {
+    if (snapshot) setSnapshot(null)
+    return input
+  }
+  if (snapshot?.input !== input) {
+    const rows = snapshot ? sharePlaylistTrackRows(snapshot.rows, input) : input
     setSnapshot({ input, rows })
     return rows
   }
@@ -90,6 +120,8 @@ export function PlayerShell() {
     try { const saved = localStorage.getItem('spmusic.streams.sort.v1'); return STREAM_SORTS.find(([key]) => key === saved)?.[0] ?? 'name' } catch { return 'name' }
   })
   useEffect(() => { try { localStorage.setItem('spmusic.streams.sort.v1', streamSort) } catch { /* Retain session order. */ } }, [streamSort])
+  const [info, setInfo] = useState<(InfoTarget & { path: string }) | null>(null)
+  const [queryRequest, setQueryRequest] = useState<{ text: string }>()
   const [isSearchOpen, setIsSearchOpen] = useState(false)
   const [moreNavigationTrackId, setMoreNavigationTrackId] = useState<string | null>(null)
   const [pendingArtistSongs, setPendingArtistSongs] = useState<{ trackId: string; sourcePath: string } | null>(null)
@@ -132,7 +164,10 @@ export function PlayerShell() {
   const [playlistArtworkSettled, setPlaylistArtworkSettled] = useState(false)
   // While the player is in front, prepare its source list for the cover's
   // return path. The existing artwork lane keeps this work optional and bounded.
+  const libraryPrefs = useLibraryPreferences()
   const player = useAudioPlayer(isPlaylistOpen && libraryRoute.view === 'tracks', playlistArtworkSettled, !isPlaylistOpen)
+  useFolderMonitor(player.activeFolderPaths,player.libraryRestorePending || player.libraryImportPending || player.playlistRescanPending,
+    player.rescanSelectedLibraryFolders,player.rescanPlaylists)
   const memoryTargetVisible = player.startupRestoreReady
     && (isSearchOpen || (isPlaylistOpen && (libraryRoute.view === 'tracks' || libraryRoute.view === 'category')))
   const memoryTargetRouteKey = isSearchOpen
@@ -213,7 +248,21 @@ export function PlayerShell() {
     setPlaylistArtworkSettled(false)
     setIsPlaylistOpen(true)
     setLibraryRoute({ view: 'category', categoryId })
-    if (categoryId === 'folders') setFolderLocation(null)
+    if (categoryId === 'folders') {
+      const rootPath = player.activeFolderPaths[0]
+      const source = player.libraryFolderPlaylists.find(item => folderPath(item.sourcePath) === folderPath(rootPath ?? ''))
+      if (libraryPrefs['列表/文件夹层次结构直接显示根目录'] && player.activeFolderPaths.length === 1 && source) {
+        let directoryPath = folderPath(rootPath)
+        const parents = new Set(source.tracks.map(track => parentFolder(track.sourcePath)))
+        const paths = source.directoryPaths?.map(folderPath) ?? []
+        while (!parents.has(directoryPath)) {
+          const children = paths.filter(path => path !== directoryPath && parentFolder(path) === directoryPath)
+          if (children.length !== 1) break
+          directoryPath = children[0]
+        }
+        setFolderLocation({rootPath,directoryPath})
+      } else setFolderLocation(null)
+    }
     if (categoryId === 'folder') setFlatFolderLocation(null)
     if (categoryId === 'album') setAlbumLocation(null)
     if (categoryId === 'artist') setArtistLocation(null)
@@ -224,7 +273,14 @@ export function PlayerShell() {
     if (categoryId === 'songs' || categoryId === 'streams') setPlaylistEntryPosition((previous) => ({ requestId: previous.requestId + 1, target: 'top' }))
   }
   const openLibrary = () => selectLibraryCategory('playlists')
-  const openLibraryOverview = () => { setPlaylistArtworkSettled(false); setIsPlaylistOpen(true); setLibraryRoute({ view: 'overview' }) }
+  const openLibraryOverview = () => {
+    const home = categoryOptions()?.home
+    const target = mediaLibraryCategories.find(item => item.label === home)
+    if (target) return selectLibraryCategory(target.id)
+    setPlaylistArtworkSettled(false)
+    setIsPlaylistOpen(true)
+    setLibraryRoute({ view: 'overview' })
+  }
   const browsePlaylist = (scope: string) => {
     const target = librarySources.find(item => playlistScope(item) === scope)
     if (target && (target.sourceKind === 'folder' || scope !== player.activePlaylistScope)) {
@@ -249,7 +305,30 @@ export function PlayerShell() {
     for (const source of librarySources) ensurePlaylistSummaries(playlistScope(source))
   }, [pendingArtistSongs, isSearchOpen, libraryRoute, librarySources, ensurePlaylistSummaries])
   const currentTrackId = player.track?.id ?? null
+  const needsListRows = isPlaylistOpen || isSearchOpen || player.queueOpen
+  const queueIndex = useMemo(() => {
+    const indexes = new Map<string, number[]>()
+    player.queueTracks.forEach((row, index) => {
+      const existing = indexes.get(row.id)
+      if (existing) existing.push(index)
+      else indexes.set(row.id, [index])
+    })
+    return indexes
+  }, [player.queueTracks])
+  const playingIndexes = currentTrackId === null ? undefined : queueIndex.get(currentTrackId)
+  const playingIndex = playingIndexes?.[0]
+  const shellIndexes = useMemo(() => {
+    if (!player.queueTracks.length) return []
+    if (!playingIndexes) return [0]
+    return playingIndexes[0] === 0 ? playingIndexes : [0, ...playingIndexes]
+  }, [playingIndexes, player.queueTracks.length])
   const summariesByScope = player.playlistTrackSummariesByScope
+  const queueDescriptors = useMemo(() => {
+    const byId = new Map(player.playlistDurationTracks?.map(item => [item.id, item]))
+    const sourcePathById = new Map<string, string>()
+    for (const [id, item] of byId) sourcePathById.set(id, normalizeAudioSourcePath(item.sourcePath))
+    return { byId, sourcePathById }
+  }, [player.playlistDurationTracks])
   // Layering order: queue row < read-only tag summary < hydrated metadata <
   // windowed visual. The hydration pump stays authoritative for lyrics, cover
   // file paths, `hasLocalArtwork` and the exact duration.
@@ -257,9 +336,9 @@ export function PlayerShell() {
     // `queueTracks` always describes the active scope, so its summaries come
     // from the active scope key and never from the list being browsed.
     const summaries = player.activePlaylistScope ? summariesByScope[player.activePlaylistScope] : undefined
-    const descriptors = new Map(player.playlistDurationTracks?.map(item => [item.id, item]))
+    const descriptors = queueDescriptors.byId
     const streams = new Map(player.streamPlaylist?.tracks.map(item => [item.id, item]))
-    return player.queueTracks.map((queueTrack) => {
+    return projectPlaylistRows(player.queueTracks, needsListRows ? null : shellIndexes, (queueTrack) => {
       const summaryRow = summaries?.[queueTrack.id]
       const metadata = player.playlistTrackMetadata[queueTrack.id]
       const windowedVisual = player.playlistTrackVisuals[queueTrack.id]
@@ -278,7 +357,7 @@ export function PlayerShell() {
         audioFormat: currentTrack.audioFormat,
       }
     })
-  }, [player.activePlaylistScope, player.playlistTrackMetadata, player.playlistTrackVisuals, player.queueTracks, player.track, player.playlistDurationTracks, player.streamPlaylist, summariesByScope])
+  }, [needsListRows, shellIndexes, player.activePlaylistScope, player.playlistTrackMetadata, player.playlistTrackVisuals, player.queueTracks, player.track, queueDescriptors, player.streamPlaylist, summariesByScope])
   // Browsing another session list reuses that scope's summary rows; until they
   // land, rows keep the filename title with an explicitly unknown artist/album
   // instead of the fabricated `本地音频` / playlist-name placeholder.
@@ -296,10 +375,13 @@ export function PlayerShell() {
   // unknown because the presentation mapper uses zero for "not hydrated".
   const activeKnownDurations = useMemo(() => {
     const known = new Map<string, number>()
-    const tracksById = new Map(rawPlaylistTracks.map((item) => [item.id, item]))
+    // Tag summaries have no duration, and artwork updates cannot change it.
+    // Read the two authoritative lanes without indexing the entire row list.
     for (const source of durationSources) {
-      if (source.available === false) continue
-      const duration = source.id ? tracksById.get(source.id)?.durationSeconds : undefined
+      if (source.available === false || !source.id) continue
+      const duration = source.id === currentTrackId
+        ? player.track?.durationSeconds
+        : player.playlistTrackMetadata[source.id]?.durationSeconds
       // The presentation mapper uses zero for unknown raw durations. Positive
       // hydrated values are unambiguous; genuine zero needs the raw DTO below.
       if (duration != null && Number.isFinite(duration) && duration > 0) known.set(source.sourcePath, duration * 1000)
@@ -307,7 +389,7 @@ export function PlayerShell() {
     if (singleTrackSource && currentDurationMs != null && Number.isFinite(currentDurationMs) && currentDurationMs >= 0
       && !durationSources.some((source) => source.sourcePath === singleTrackSource && source.available === false)) known.set(singleTrackSource, currentDurationMs)
     return known
-  }, [durationSources, rawPlaylistTracks, singleTrackSource, currentDurationMs])
+  }, [durationSources, currentTrackId, player.track?.durationSeconds, player.playlistTrackMetadata, singleTrackSource, currentDurationMs])
   // Known durations stay per scope and survive a scope switch. While a scope is
   // active, its rows hydrate exact durations; an inactive scope's tag summary
   // rows carry no duration by contract (`playlistTrackRowFromSummary` is always
@@ -348,12 +430,10 @@ export function PlayerShell() {
   // selection the newly active scope has to re-read its own artwork, and the
   // browsed list's real covers bridge that gap instead of dropping to empty.
   const playlistPresentation = useMemo(() => {
-    const descriptors = new Map(player.playlistDurationTracks?.map((item) => [item.id, item]))
+    const { byId: descriptors, sourcePathById } = queueDescriptors
     const durations = durationData.durationsByScope.get(player.activePlaylistScope ?? '')
-    const sourcePathById = new Map<string, string>()
-    const timedTracks = rawPlaylistTracks.map((item) => {
+    const timedTracks = projectPlaylistRows(rawPlaylistTracks, needsListRows ? null : shellIndexes, (item) => {
       const descriptor = descriptors.get(item.id)
-      if (descriptor) sourcePathById.set(item.id, normalizeAudioSourcePath(descriptor.sourcePath))
       const durationMs = durations?.get(descriptor?.sourcePath ?? '')
       return (item.durationSeconds ?? 0) > 0 || durationMs == null ? item : { ...item, durationSeconds: durationMs / 1000 }
     })
@@ -362,17 +442,15 @@ export function PlayerShell() {
     // persistent first/current shell rows need row-level fallback pinning.
     const fallbackRows = player.queueOpen
       ? timedTracks
-      : timedTracks.filter((row, index) => index === 0 || row.id === player.track?.id)
+      : shellIndexes.map(index => timedTracks[index])
     const fallbackSourcePaths = readOnlyArtworkFallbackPaths(fallbackRows, sourcePathById, libraryArtwork)
-    const fallbackRowIds = player.queueOpen ? null : new Set(fallbackRows.map((row) => row.id))
-    const tracks = timedTracks.map((row) => {
-      if (fallbackRowIds && !fallbackRowIds.has(row.id)) return row
+    const tracks = projectPlaylistRows(timedTracks, player.queueOpen ? null : shellIndexes, (row) => {
       const sourcePath = sourcePathById.get(row.id)
       return withReadOnlyArtworkFallback(row, sourcePath ? libraryArtwork.get(sourcePath) : undefined)
     })
     return { tracks, fallbackSourcePaths }
-  }, [rawPlaylistTracks, player.playlistDurationTracks, player.activePlaylistScope, player.queueOpen, player.track?.id, durationData.durationsByScope, libraryArtwork])
-  const playlistTracks = useStablePlaylistTrackRows(playlistPresentation.tracks)
+  }, [needsListRows, rawPlaylistTracks, queueDescriptors, player.activePlaylistScope, player.queueOpen, shellIndexes, durationData.durationsByScope, libraryArtwork])
+  const playlistTracks = useStablePlaylistTrackRows(playlistPresentation.tracks, needsListRows)
   const libraryFallbackSourcePaths = playlistPresentation.fallbackSourcePaths
   const isSongsCategoryOpen = isSearchOpen || isPlaylistOpen && libraryRoute.view === 'category' && ['queue', 'streams', 'songs', 'recent-played', 'recent-added', 'lowest-rated', 'highest-rated', 'most-played', 'long-tracks', 'bookmarks', 'folders', 'folder', 'album', 'artist', 'album-artist', 'composer', 'year', 'genre'].includes(libraryRoute.categoryId)
   const browsedTrackRows = useMemo<PlaylistTrackItemViewModel[]>(() => {
@@ -388,7 +466,7 @@ export function PlayerShell() {
       return durationMs == null ? covered : { ...covered, durationSeconds: durationMs / 1000 }
     })
   }, [isBrowsingActive, playlistTracks, browsedPlaylist, browsedScope, summariesByScope, durationData.durationsByScope, libraryArtwork, player.streamPlaylist, player.track])
-  const browsedTracks = useStablePlaylistTrackRows(browsedTrackRows)
+  const browsedTracks = useStablePlaylistTrackRows(browsedTrackRows, needsListRows && !isBrowsingActive)
   const selectPlaybackQueueTrack = player.selectPlaybackQueueTrack
   const selectQueueTrack = player.selectQueueTrack
   const buildPlaylistCategoryContext = useCallback((currentScope: string, currentOrderedTrackIds?: readonly string[]): PlaybackCategoryContext | undefined => {
@@ -437,6 +515,12 @@ export function PlayerShell() {
     }
     return rows
   }, [player.libraryFolderPlaylists, player.libraryAddedTimes])
+  const libraryCounts = useMemo(() => ({
+    folders: new Set(allSongDescriptors.map(song => parentFolder(physicalTrackPath(song.sourcePath)))).size,
+    playlists: new Set(player.sessionPlaylists.filter(source => source.sourceKind === 'm3u8'
+      || source.sourceKind === 'custom' && source.sourcePath.startsWith('custom:')).map(playlistScope)).size,
+    songs: allSongDescriptors.length,
+  }), [allSongDescriptors,player.sessionPlaylists])
   const allSongsActiveRows = isSongsCategoryOpen ? playlistTracks : null
   const allSongsDurations = isSongsCategoryOpen ? durationData.durationsByScope : null
   // The aggregated rows deliberately carry no artwork. `libraryArtwork` is a Map
@@ -490,9 +574,26 @@ export function PlayerShell() {
   const allSongsManualPaths = player.allSongsManualPaths
   // Without a manual order the derived array *is* the presentation array, so keep
   // that reference instead of copying it on every render.
+  const displaySongs = useMemo<AllSongsItem[]>(() => allSongsRows.map(song => {
+    const row = song.track
+    const number = libraryPrefs['列表/显示音轨号']
+    const file = song.sourcePath.split(/[\\/]/).pop()
+    let title = libraryPrefs['列表/将文件名作为标题'] && file ? file : row.title
+    let artist = libraryPrefs['列表/音轨使用专辑艺术家标签'] && row.albumArtist ? row.albumArtist : row.artist
+    if (libraryRoute.view === 'category' && libraryRoute.categoryId === 'album-artist'
+      && libraryPrefs['列表/专辑艺术家曲目显示专辑艺术家标签'] !== false && row.albumArtist) artist = row.albumArtist
+    if (libraryPrefs['列表/隐藏未知艺术家'] && row.libraryArtistName === null && !row.albumArtist) artist = ''
+    let album = libraryPrefs['列表/隐藏未知专辑'] !== false && row.libraryAlbumName === null ? '' : row.album
+    if (number === '分开数字（相关分类）' && row.libraryTrackNumber && libraryRoute.view === 'category'
+      && ['album','artist','album-artist','composer'].includes(libraryRoute.categoryId)) title = String(row.libraryTrackNumber).padStart(2,'0') + '　' + title
+    if (number === '在标题中（每一处）' && row.libraryTrackNumber) title = row.libraryTrackNumber + '. ' + title
+    if (number === '在元数据（相关分类）' && row.libraryTrackNumber) album = [album,'#' + row.libraryTrackNumber].filter(Boolean).join(' · ')
+    if (libraryPrefs['列表/显示碟片编号'] && row.libraryDiscNumber) album = [album, 'CD ' + row.libraryDiscNumber].filter(Boolean).join(' · ')
+    return {...song,track:{...row,title,artist,album,grouping:libraryPrefs}}
+  }),[allSongsRows,libraryPrefs,libraryRoute])
   const allSongs = useMemo(() => allSongsManualPaths
-    ? applyManualSongOrder(allSongsRows, allSongsManualPaths, item => item.sourcePath)
-    : allSongsRows, [allSongsRows, allSongsManualPaths])
+    ? applyManualSongOrder(displaySongs, allSongsManualPaths, item => item.sourcePath)
+    : displaySongs, [displaySongs, allSongsManualPaths])
   const decoratePlaylistAddRequest = useCallback((request: PlaylistAddRequest | undefined): PlaylistAddRequest | undefined => {
     if (!request) return undefined
     const targets = request.targets.map(target => {
@@ -595,9 +696,9 @@ export function PlayerShell() {
       const durationMs = durationData.durationsByScope.get(scope)?.get(descriptor.sourcePath)
       return { key: normalizeAudioSourcePath(descriptor.sourcePath), scope, trackId: descriptor.id, sourcePath: descriptor.sourcePath,
         available: descriptor.available, artworkRevision: playlistArtworkRevision(source),
-        track: durationMs == null ? row : { ...row, durationSeconds: durationMs / 1000 } }
+        track: { ...row, grouping:libraryPrefs, durationSeconds:durationMs == null ? row.durationSeconds : durationMs / 1000 } }
     })
-  }) : [], [isSearchOpen, librarySources, summariesByScope, durationData.durationsByScope])
+  }) : [], [isSearchOpen, librarySources, summariesByScope, durationData.durationsByScope,libraryPrefs])
   const searchRowsReady = !player.libraryRestorePending && !player.playlistRestorePending && librarySources.filter(source => source.sourceKind !== 'streams').every(source => player.playlistSummaryStatusByScope[playlistScope(source)] === 'ready' && durationData.settledByScope.get(playlistScope(source)) === true)
   const lowestSongs = useMemo(() => lowestRatedSongs(allSongs, player.ratingsByTrackId), [allSongs, player.ratingsByTrackId])
   const ratedSongs = useMemo(() => highestRatedSongs(allSongs, player.ratingsByTrackId), [allSongs, player.ratingsByTrackId])
@@ -768,6 +869,7 @@ export function PlayerShell() {
   useEffect(() => () => { toast.dismiss('player-artist-songs') }, [])
 
   const queueSongs = useMemo(() => {
+    if (!player.libraryQueue.length) return []
     const byPath = new Map([...allSongs, ...streamSongs].map(song => [normalizeAudioSourcePath(song.sourcePath), song]))
     for (const source of librarySources) for (const descriptor of source.tracks) {
       const path = normalizeAudioSourcePath(descriptor.sourcePath)
@@ -778,10 +880,63 @@ export function PlayerShell() {
     }
     return player.libraryQueue.map(entry => ({ ...(byPath.get(normalizeAudioSourcePath(entry.sourcePath)) ?? { scope: 'library-queue', trackId: entry.descriptor.id, sourcePath: entry.sourcePath, available: false, track: pendingPlaylistTrackRow(entry.descriptor) }), key: entry.entryId }))
   }, [allSongs, streamSongs, librarySources, summariesByScope, player.libraryQueue])
+  const artPaths = useMemo(() => {
+    const paths = new Map<string, string>()
+    for (const source of librarySources) for (const track of source.tracks) paths.set(track.id, track.sourcePath)
+    for (const track of player.playlistDurationTracks ?? []) paths.set(track.id, track.sourcePath)
+    if (player.track?.sourcePath) paths.set(player.track.id, player.track.sourcePath)
+    return paths
+  }, [librarySources, player.playlistDurationTracks, player.track])
+  const share = useCallback((tracks: readonly ShareTarget[]) => {
+    if (!tracks.length) { toast.error('没有可分享的歌曲'); return }
+    const byId = artPaths
+    const paths = new Set<string>()
+    for (const item of tracks) {
+      const path = item.path ?? byId.get(item.id)
+      if (!path) { toast.error('找不到所选歌曲，请重新选择。'); return }
+      paths.add(path)
+    }
+    const title = tracks.length === 1 ? tracks[0].title : '分享 ' + paths.size + ' 首歌曲'
+    void shareAudio([...paths], title).catch(error => toast.error(typeof error === 'string' ? error : '无法打开 Windows 分享面板'))
+  }, [artPaths])
+  const openInfo = useCallback((target: InfoTarget) => {
+    const path = target.path ?? player.playlistDurationTracks?.find(item => item.id === target.id)?.sourcePath
+      ?? librarySources.map(source => source.tracks.find(item => item.id === target.id)).find(Boolean)?.sourcePath
+    if (path) setInfo({ ...target, path })
+  }, [librarySources, player.playlistDurationTracks])
+  const infoKey = info && normalizeAudioSourcePath(info.path)
+  const stats = infoKey ? player.mostPlayed.find(item => item.sourcePath === infoKey) : undefined
+  const navigateInfo = (link: InfoLink, text: string) => {
+    setInfo(null)
+    const songs = allSongs.filter(song => song.key === infoKey).map(song => ({
+      ...song, track: summariesByScope[song.scope]?.[song.trackId] ?? song.track,
+    }))
+    if (link === 'search' || !songs.length) {
+      setQueryRequest({ text })
+      setIsSearchOpen(true)
+      return
+    }
+    openCurrentCategory(link)
+    if (link === 'album') setAlbumLocation(albumEntries(songs)[0]?.key ?? null)
+    else if (link === 'year') setYearLocation({ year: Number.parseInt(text, 10), view: 'albums' })
+    else if (link === 'genre') {
+      const entry = genreEntries(songs)[0]
+      if (entry) setGenreLocation({ genreKey: entry.key, view: 'albums' })
+    } else if (link === 'folders') {
+      const rootPath = [...player.activeFolderPaths].filter(root => insideFolder(songs[0].sourcePath, root)).sort((a,b) => b.length - a.length)[0]
+      if (rootPath) setFolderLocation({ rootPath, directoryPath: parentFolder(songs[0].sourcePath) })
+    } else {
+      const entry = artistEntries(songs, link)[0]
+      const setLocation = link === 'artist' ? setArtistLocation : link === 'composer' ? setComposerLocation : setAlbumArtistLocation
+      if (entry) setLocation({ artistKey: entry.key, view: 'albums' })
+    }
+  }
   const viewModel: PlayerUiViewModel = {
-    search: { isOpen: isSearchOpen, onOpenChange: setIsSearchOpen, allSongs: searchSongs, metadataStatus: searchRowsReady ? 'ready' : 'loading',
+    search: { queryRequest, isOpen: isSearchOpen, onOpenChange: open => { setIsSearchOpen(open); if (!open) setQueryRequest(undefined) }, allSongs: searchSongs, metadataStatus: searchRowsReady ? 'ready' : 'loading',
       onPlaySong: (scope, trackId, entries) => { void player.selectPlaybackQueueTrack({ kind: 'all-songs', entries: entries ?? [{ scope, trackId }] }, trackId) },
-      onShufflePlay: entries => player.shufflePlaybackQueue({ kind: 'all-songs', entries }),
+      onShufflePlay: entries => libraryPrefs['队列/忽略随机播放'] && entries.length
+        ? player.selectPlaybackQueueTrack({kind:'all-songs',entries},entries[0].trackId)
+        : player.shufflePlaybackQueue({ kind: 'all-songs', entries }),
     },
     folderSelection: player.folderSelection,
     playback: {
@@ -791,7 +946,7 @@ export function PlayerShell() {
         disabled: (player.audioBusy || player.bookmarkRestoring) || player.transportBusy || player.selectionPending || player.deletePending || player.timelineInteraction === 'seeking',
         deleteSnapshot: actionSnapshot && !isStreamSource(player.track) ? { ...actionSnapshot, canRemoveFromList: canRemoveCurrent } : undefined,
         addSnapshot: isStreamSource(player.track) ? undefined : actionSnapshot,
-        onDeleteSongs: player.deleteSongs,
+        onDeleteSongs: libraryPrefs['列表/删除操作'] === false ? undefined : player.deleteSongs,
         onAddToQueue: player.addToLibraryQueue,
         onAddCollectionsToQueue: player.addCollectionsToLibraryQueue,
         onPreparePlaylistAdd: preparePlaylistAdd,
@@ -820,7 +975,9 @@ export function PlayerShell() {
         onFolder: currentRoot && currentPath && librarySong ? () => { openCurrentCategory('folder'); setFlatFolderLocation({ rootPath: currentRoot, directoryPath: parentFolder(currentPath) }) } : undefined,
         navigationUnavailableReason: !navigationReady ? '正在读取歌曲的媒体库标签，请稍后重试' : '此歌曲不在所选音乐文件夹中，暂无对应媒体库页面',
       } : undefined,
-      track: player.track,
+      track: player.track?.stream?.stationName && player.track.title !== player.track.stream.stationName
+        && libraryPrefs['列表/在标题中显示流名称'] !== false && !player.track.title.startsWith(player.track.stream.stationName + ' - ')
+        ? {...player.track,title:player.track.stream.stationName + ' - ' + player.track.title} : player.track,
       audioOutputInfo: player.audioOutputInfo,
       artwork: player.artwork,
       artworkPrefetchCandidate: player.artworkPrefetchCandidate,
@@ -882,7 +1039,7 @@ export function PlayerShell() {
     },
     playlist: {
       entryPosition: playlistEntryPosition,
-      playbackDockTrack: playlistTracks.find((item) => item.id === currentTrackId),
+      playbackDockTrack: playingIndex === undefined ? undefined : playlistTracks[playingIndex],
       isOpen: isPlaylistOpen,
       onOpenChange: handlePlaylistOpenChange,
       library: {
@@ -897,6 +1054,7 @@ export function PlayerShell() {
             ?? summariesByScope[scope]?.[first.id] ?? pendingPlaylistTrackRow(first) : undefined
           const artwork = first ? libraryArtwork.get(normalizeAudioSourcePath(first.sourcePath)) : undefined
           return {
+          shareMembers: () => item.tracks.filter(track => track.available).map(track => ({ id: track.id, path: track.sourcePath, title: track.fileName })),
           scope, name: playlistDisplayName(item), trackCount: item.tracks.length, sourceKind: item.sourceKind,
           libraryAddedAtMs: item.libraryAddedAtMs, fileModifiedAtMs: item.fileModifiedAtMs,
           // The library owns sidebar previews across active-playlist changes.
@@ -938,6 +1096,8 @@ export function PlayerShell() {
         queueUnplayedEntryIds: new Set(player.libraryQueue.filter(e => e.playedAt === null).map(e => e.entryId)),
         queuePlayedCount: player.libraryQueue.filter(e => e.playedAt !== null).length,
         queueTotalCount: player.libraryQueue.length,
+        onRenamePlaylist: player.renamePlaylist,
+        onRemoveQueueEntries: player.removeQueueEntries,
         onClearQueue: player.clearLibraryQueue,
         onPlayQueueEntry: player.playLibraryQueue,
         bookmarks: player.bookmarks,
@@ -981,6 +1141,16 @@ export function PlayerShell() {
             { categoryContext: buildPlaylistCategoryContext(scope) })
         },
         onPlaySong: (scope, trackId, orderedSongs, sort, reverse, categoryContext) => {
+          const action = libraryPrefs['列表/列表项目单击操作']
+          if (action === '加入队列并停留在列表') {
+            player.addToLibraryQueue({scope, songKeys:[trackId]}, libraryPrefs['队列/队列插入位置'] === '随机' ? 'random' : 'end')
+            return
+          }
+          if (action === '播放并回到主界面') handlePlaylistOpenChange(false)
+          if (libraryPrefs['列表/点击重播'] === false && currentTrackId === trackId) {
+            if (!player.playing) player.togglePlayback()
+            return
+          }
           const allSongsSort = hasSongSortOptions(libraryQueueKind) && (sort === 'last-played' || sort === 'play-count' || sort === 'random') ? sort : undefined
           void player.selectPlaybackQueueTrack({ kind: libraryQueueKind, allSongsSort, allSongsShuffleReverse: allSongsSort === 'random' ? reverse : undefined,
             entries: orderedSongs ?? [{ scope, trackId }] }, trackId, categoryContext ? { categoryContext } : undefined)
@@ -1013,7 +1183,7 @@ export function PlayerShell() {
         onAddToPlaylist: player.addToPlaylist,
         onRemoveFromPlaylist: player.removeFromPlaylist,
         onCreateAddPlaylist: createAddPlaylist,
-        onDeleteSongs: player.deleteSongs,
+        onDeleteSongs: libraryPrefs['列表/删除操作'] === false ? undefined : player.deleteSongs,
         isDeletePending: player.deletePending,
         onDeletePlaylists: player.deletePlaylists,
       },
@@ -1024,7 +1194,7 @@ export function PlayerShell() {
       deleteScope: pageOrigin.kind !== 'playlist' ? player.activePlaylistScope : displayScope,
       canRemoveFromList: Boolean(browsedPlaylist && (browsedPlaylist.sourceKind === 'm3u8' || browsedPlaylist.sourceKind === 'custom')
         && !playbackQueueOrigin(browsedPlaylist)),
-      onDeleteSongs: player.deleteSongs,
+      onDeleteSongs: libraryPrefs['列表/删除操作'] === false ? undefined : player.deleteSongs,
       onReorderSongs: player.reorderSongs,
       onAddToQueue: player.addToLibraryQueue,
       onPreparePlaylistAdd: preparePlaylistAdd,
@@ -1087,6 +1257,14 @@ export function PlayerShell() {
   }
 
   return (
+    <ArtworkProvider paths={artPaths}>
+    <ShareTracks.Provider value={share}>
+    <OpenTrackInfo.Provider value={openInfo}>
+    {info && <TrackInfoDialog key={info.path} target={info} onClose={() => setInfo(null)}
+      count={stats?.playCount ?? 0} lastPlayed={player.recentlyPlayed.find(item => item.sourcePath === infoKey)?.lastPlayedAt ?? stats?.lastPlayedAt}
+      onReset={() => player.resetSongStats(info.path)} onNavigate={navigateInfo}
+      onEditUrl={url => player.addStream({ url }, info.path)}
+      onSaved={() => player.refreshEditedTrack(info.path)} />}
     <DevAudioToolsAvailability>
       {(isAvailable) => (
         <PlayerSurface
@@ -1096,6 +1274,15 @@ export function PlayerShell() {
           startupReady={player.startupRestoreReady && (startupRowsReady || startupRowsTimedOut)}
           startupError={startupRowsTimedOut}
           librarySettings={{
+            scanning: player.libraryRescanPending || player.playlistRescanPending,
+            scan: player.libraryRestorePending || player.libraryImportPending || player.libraryStatus === 'clearing'
+              ? undefined : async full => {
+                if (player.activeFolderPaths.length) await player.rescanSelectedLibraryFolders()
+                if (full) await player.rescanPlaylists()
+              },
+            exportLists: player.exportLists,
+            resetStatistics: player.resetStatistics,
+            counts: libraryCounts,
             selectedFolderCount: player.selectedFolderPaths.length,
             status: player.libraryStatus,
             errors: player.libraryFolderErrors,
@@ -1115,6 +1302,9 @@ export function PlayerShell() {
         />
       )}
     </DevAudioToolsAvailability>
+    </OpenTrackInfo.Provider>
+    </ShareTracks.Provider>
+    </ArtworkProvider>
   )
 }
 

@@ -312,7 +312,7 @@ fn native_scaled_jpeg_inner(
 
 /// Encode an RGB8 or BGR8 playlist thumbnail with the Windows native WIC JPEG encoder.
 /// Falls back to `None` if COM/WIC fails so the caller can use `image`'s encoder.
-#[cfg(windows)]
+#[cfg(all(windows, test))]
 pub(super) fn native_encode_jpeg(rgb: &RgbImage, quality: u8) -> Option<Vec<u8>> {
     native_encode_jpeg_with_order(rgb, quality, false)
 }

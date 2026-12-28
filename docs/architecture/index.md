@@ -6,14 +6,52 @@ status: "active"
 owner_agent: "lead"
 version_scope: "project"
 created: "2026-11-20"
-updated: "2026-12-22"
+updated: "2026-12-28"
 source_documents:
   - "docs/README.md"
 ---
 
 # 架构文档索引
 
+## 媒体库设置
+
+重新扫描行显示可见目录、播放列表和本地歌曲数量，按含歌曲的父目录、列表来源、歌曲路径分别去重。扫描期间保留已发布的数据，目录扫描完成后随快照更新。
+
+CUE 分轨和播放列表重复条目沿用路径型描述符。只读虚拟路径由已扫描音频路径及保留的子项组成，分轨保存起止帧、音轨号和标签，播放列表重复项使用独立的条目标识。解码、时长、封面和标签读取使用实际文件，播放位置相对于分轨起点。写标签和回收文件不把虚拟路径转换成物理文件。M3U8 导出还原源文件路径，重复条目保留顺序。目录选择、手动移除、重排仍使用各自的条目身份。
+
+桌面 WebView 按页保存媒体库偏好（spmusic.library.preferences.v1），插入位置沿用选择菜单存储。长音轨按规范化本地路径记录进度（spmusic.library.positions.v1），显式书签优先。统计沿用最近播放和播放最多两个存储。目录扫描只更新已选来源，完整扫描额外解析已登记播放列表。扫描时长未知时保留条目。library_export_playlists 通过原生目录选择器导出前端提交的自建列表及可选文件列表快照，文件名限于目标目录且不覆盖已有文件。取消不写入。目录快照缓存于 IndexedDB 的 spmusic.library.scans.v1，禁用启动扫描时优先读取。library_folder_versions 在工作线程中只遍历注册目录并返回文件树版本，用于合并目录变化及离线后重新接入。导出评分行使用 #EXT-X-SPMUSIC-RATING，选中导入评分时按曲目 ID 合并。library_delete_tracks 可选 keepPlaylistEntries 默认关闭，仅影响删除文件后是否保留不可用的播放列表关系。
+
 这里记录模块边界、数据契约和跨层约定；新增能力及不兼容契约变化先在这里记录。
+
+## 桌面歌词
+
+播放页的 CC 按钮调用 desktop_lyrics_set_visible，Rust 在主窗口所在屏幕创建或销毁唯一的 desktop-lyrics 透明置顶窗口。浮窗订阅 desktop-lyrics-line 后向主窗口发送 desktop-lyrics-ready，主窗口按播放时间与歌词偏移发送当前原文、译文，无歌词时发送曲名与艺人。浮窗销毁时 Rust 发送 desktop-lyrics-closed 重置按钮。浮窗不创建音频会话，不读取文件，开关和位置仅在本次打开期间有效。
+
+## 选择操作与队列
+
+选择栏按当前可见顺序补齐首尾选项，按对象保留快照。播放列表、队列、下一首的长按插入偏好存入 spmusic.selection.position.*。队列插入与删除按 entryId 处理，下一首优先在当前项之后插入，未在队列中播放时在下次前进切入队列。移除队列项或书签默认只改对应列表。自建列表重命名沿用原存储，导入列表在 spmusic.playlist.aliases.v1 中按 scope 保存本地显示名，外部文件路径保持不变。
+
+## 均衡器与实时音效
+
+播放控制器的第二个入口打开均衡器。WebView 沿用 spmusic.equalizer.v1 保存图形或参数曲线、音调、混响及用户预设。导入导出为 SPMusic JSON，分享只复制预设。播放器挂载和选曲时解析当前歌曲分配，面板关闭后仍应用。音量沿用 audio_set_volume，忽略旧预览的音量字段。
+
+audio_set_equalizer 发送当前生效的 curve（graphic、gain、bass、treble 和最多 32 个频段的 hz、gain、q、channel、filter）、eq、tone、limiter、mix（balance、stereo、mono、tempo、speed）、reverb 和七项 room 值。命令串行提交，校验失败保留上一份参数。运行时独立保存最新快照，音频线程按块尝试读取，不等待界面。解码和 ReplayGain 后接变速、双声道滤波、声场、混响和压限，再进入可视化与既有播放音量包络。每条新音源独立维护滤波和延迟状态，定位时清空。播放状态增加 playbackRate，进度与歌词时钟按实际启用的速度累计，旧版状态缺省为 1。不会改写源文件或系统设备音量。
+
+## 选择栏图像与集合分享
+
+歌曲、专辑、贡献者和播放列表共用选图器。通过已有 audio_probe_playlist_cover 读取内嵌图，audio_folder_pictures 仅枚举已授权音频同目录的普通图片。用户可用系统文件选择器导入图片。主动联网搜图时仅将显示的搜索词交给 iTunes Search 查询专辑图片。选图经缩放后在 WebView 的 IndexedDB（spmusic-artwork，choices）保存 Blob、明确无图状态和适用歌曲路径，按对象键替换。歌曲单独设置优先于专辑设置。恢复默认移除覆盖，不改写原始音频或图像。集合分享在点击时展开可用成员，去重后沿用系统分享。
+
+## Windows 系统分享
+
+播放器更多操作和歌曲选择栏通过 audio_share 调用当前窗口的 Windows 分享面板。前端在点击时固定歌曲标题和来源。后端仅接受已加载的本地音频或有效 HTTP(S) 流，后台准备只读文件集合或链接，在窗口线程上调用 IDataTransferManagerInterop。只向系统交付本次内容，用户自行选择接收应用。命令成功表示面板已调用，不代表已发送。取消不修改播放、统计或媒体库。
+
+## 选中曲目的信息与标签
+
+选择栏冻结选中的曲目来源。audio_track_info 按本地路径只读返回标签、封面描述、文件版本与音频属性。audio_analyze_track 按需在后台解码计算统计和分声道频谱，独立于播放状态。audio_save_tags 在文件变更锁内校验来源和版本，仅在用户保存时对副本更新指定字段，验证后替换并刷新摘要。歌词写入仍由 audio_embed_lyrics 单独负责。
+
+分析复用 Symphonia 的 16 位 PCM 输出，按需计算采样峰值、静音区间与左右声道频谱。ebur128 负责响度、响度范围与真峰值，建议增益以 −18 LUFS 为目标，仅展示。DR 使用能量最高的 20% 三秒片段估算。多声道文件的频谱与声道明细展示前两个声道。
+
+流使用现有注册表。library_edit_stream 按旧 URL 定位，校验新 URL 并拒绝冲突，一次写入后返回完整快照。手动标题和添加时间保留，电台缓存失效。播放统计沿用现有来源路径键。
 
 ## 当前有效
 

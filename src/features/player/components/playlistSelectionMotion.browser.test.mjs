@@ -25,6 +25,8 @@ const literal = shared.match(/const fixture = (`[\s\S]*?`)\r?\nconst html/)
 assert(literal, 'reuse deterministic native transport without executing the other suite')
 let fixture = runInNewContext(literal[1], { dependency })
 fixture = fixture.replace('length:50', 'length:1000')
+  .replace("window.choice='a'", "window.choice='many'")
+  .replace('{folders:window.savedLibraryFolders??[]}',"{revision:0,roots:[{path:'/audio/many',selected:true,directoryRules:[]}]}")
 const oldArtwork = 'coverArt:null}}};'
 assert(fixture.includes(oldArtwork), 'give the player a real owned canvas resource')
 fixture = fixture.replace(oldArtwork, "coverArt:row.sourcePath.startsWith('/audio/many/')?{mimeType:'image/png',filePath:'/covers/'+row.id+'.png',dataUrl:null,byteLen:64}:null}}};")
@@ -78,8 +80,7 @@ async function open(kind = 'playlist', { reducedMotion = 'no-preference', width 
   await page.route('**/__selection_motion_test', route => route.fulfill({ contentType: 'text/html', body: html }))
   await page.goto(origin + '/__selection_motion_test')
   await page.waitForFunction(() => Boolean(window.viewModel && window.themeApi))
-  await page.evaluate(() => { window.choice = 'many'; window.viewModel.playlist.library.onSelectFolders() })
-  await page.waitForFunction(() => !window.viewModel.playlist.library.isImportPending && window.viewModel.playlist.library.allSongsMetadataStatus !== 'loading')
+  await page.waitForFunction(() => window.viewModel.playlist.library.items.length > 0 && !window.viewModel.playlist.library.isImportPending && window.viewModel.playlist.library.allSongsMetadataStatus !== 'loading')
   await page.evaluate(() => window.viewModel.playlist.library.onPlay(window.viewModel.playlist.library.items[0].scope))
   await page.waitForFunction(() => window.viewModel.playback.track?.id === 'many-0' && !window.viewModel.playback.isSelectionPending && !window.viewModel.playback.isAudioBusy)
   await page.evaluate(kind => {
@@ -88,7 +89,7 @@ async function open(kind = 'playlist', { reducedMotion = 'no-preference', width 
   }, kind)
   const grid = page.locator(kind === 'songs' ? '.all-songs-list' : '.playlist-grid:not(.all-songs-list)')
   const panel = page.locator(kind === 'songs' ? '.playlist-management-content' : '.playlist-panel')
-  await grid.locator('.playlist-card').first().waitFor()
+  await grid.locator('.playlist-card[data-playlist-track-id]').first().waitFor()
   await page.waitForFunction(() => {
     const dock = document.querySelector('.playlist-playback-dock:not([data-dock-superseded])')
     const canvas = dock?.querySelector('canvas')
@@ -103,6 +104,12 @@ async function open(kind = 'playlist', { reducedMotion = 'no-preference', width 
   })
   await page.evaluate(() => document.fonts.ready)
   await page.waitForFunction(() => !document.querySelector('.playlist-playback-dock:not([data-dock-superseded])')?.getAnimations({ subtree: false }).some(animation => animation.playState === 'running'))
+  // Initial player -> library navigation releases the outgoing artwork after its exit animation.
+  await page.waitForFunction(() => {
+    const key = JSON.stringify(window.dockMeter)
+    if (key !== window.lastOwnerKey) { window.lastOwnerKey = key; window.ownerChanged = performance.now() }
+    return performance.now() - window.ownerChanged > 800
+  })
   return { page, errors, grid, panel, kind }
 }
 async function checkpoint(context) {
@@ -110,7 +117,7 @@ async function checkpoint(context) {
     const dock = document.querySelector('.playlist-playback-dock:not([data-dock-superseded])')
     const panel = document.querySelector('.playlist-grid')?.closest('.playlist-panel,.playlist-management-content')
     const grid = panel?.querySelector('.playlist-grid')
-    const card = grid?.querySelector('.playlist-card')
+    const card = grid?.querySelector('.playlist-card[data-playlist-track-id]')
     const canvas = dock?.querySelector('canvas')
     const pixel = canvas?.width && canvas.height ? [...canvas.getContext('2d').getImageData(0, 0, 1, 1).data] : null
     return { ownerCount: document.querySelectorAll('.playlist-playback-dock:not([data-dock-superseded])').length,
@@ -169,6 +176,8 @@ async function checkThemeContract() {
         .map(key => [key, document.documentElement.style.getPropertyValue(key)])
       cleanup()
       return { defaults: defaultAppearance.motion.selection, deepClone,
+        defaultOutlineLight: defaultAppearance.colorSchemes.light.playerOutlineVariant,
+        defaultOutlineDark: defaultAppearance.colorSchemes.dark.playerOutlineVariant,
         roundtrip: { ok: roundtrip.ok, selection: roundtrip.appearance.motion.selection },
         legacy: { ok: legacy.ok, selection: legacy.appearance.motion.selection, outlineLight: legacy.appearance.colorSchemes.light.playerOutlineVariant,
           outlineDark: legacy.appearance.colorSchemes.dark.playerOutlineVariant },
@@ -177,8 +186,8 @@ async function checkThemeContract() {
     })
     const expected = { controlsDurationMs: 240, controlsEasing: 'cubic-bezier(.2, 0, 0, 1)', backgroundDurationMs: 180,
       checkFillDurationMs: 80, checkDrawDelayMs: 100, checkDrawDurationMs: 160, checkEasing: 'ease-out',
-      dockEnterDurationMs: 480, dockEnterEasing: 'cubic-bezier(.25, 1, .5, 1)', dockCrossfadeDurationMs: 200,
-      dockExitDurationMs: 220, dockExitEasing: 'ease-in' }
+      dockEnterDurationMs: 280, dockEnterEasing: 'cubic-bezier(.25, 1, .5, 1)', dockCrossfadeDurationMs: 200,
+      dockExitDurationMs: 165, dockExitEasing: 'ease-in' }
     assert.deepEqual(result.defaults, expected)
     assert(result.deepClone, 'selection motion is deep-cloned, not shared with a built-in theme')
     assert(result.roundtrip.ok && result.legacy.ok && result.invalid.ok)
@@ -186,8 +195,8 @@ async function checkThemeContract() {
     assert.equal(result.roundtrip.selection.dockEnterDurationMs, 620)
     assert.equal(result.roundtrip.selection.checkDrawDelayMs, 222, 'import preserves a configured custom delay')
     assert.equal(result.roundtrip.selection.checkDrawDurationMs, 777, 'import preserves a configured custom duration')
-    assert.equal(result.legacy.outlineLight, '#c1c7ce')
-    assert.equal(result.legacy.outlineDark, '#41474d')
+    assert.equal(result.legacy.outlineLight, result.defaultOutlineLight)
+    assert.equal(result.legacy.outlineDark, result.defaultOutlineDark)
     assert.deepEqual(result.legacy.selection, expected, 'old themes missing selection receive safe defaults')
     assert.equal(result.invalid.selection.controlsDurationMs, expected.controlsDurationMs)
     assert.equal(result.invalid.selection.checkDrawDelayMs, expected.checkDrawDelayMs)
@@ -195,7 +204,7 @@ async function checkThemeContract() {
     assert(result.invalid.warnings.some(warning => warning.includes('surprise')))
     assert.equal(result.normalCss['--selection-check-draw-delay'], '100ms')
     assert.equal(result.normalCss['--selection-check-draw-duration'], '160ms')
-    assert.equal(result.normalMotion.dockEnter.duration, 0.48)
+    assert.equal(result.normalMotion.dockEnter.duration, 0.28)
     assert.deepEqual(result.normalMotion.dockEnter.ease, [0.25, 1, 0.5, 1])
     for (const runtime of [result.offMotion, result.reducedMotion]) {
       for (const transition of Object.values(runtime)) assert.equal(transition.duration, 0)
@@ -212,6 +221,14 @@ async function selectionHelp(page) {
   await activeDock(page).getByRole('button', { name: '选择帮助', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: '选择帮助', exact: true })
   await dialog.waitFor()
+  assert.equal(await dialog.locator('.selection-hints span:visible').count(), 2)
+  await page.waitForFunction(() => {
+    const panel = document.querySelector('.playlist-selection-panel[data-selection-phase="active"]')
+    const help = document.querySelector('.playlist-selection-help')
+    if (!panel || !help) return false
+    const top = panel.getBoundingClientRect().top
+    return top < 240 || help.getBoundingClientRect().bottom <= top
+  })
   return dialog
 }
 async function enterSelection(context) {
@@ -257,7 +274,7 @@ async function assertZeroMotion(context, systemReduced) {
   const panel = await panelMetrics(context)
   assert(panel && Math.abs(panel.y) < 0.2 && panel.opacity > 0.999, `${systemReduced ? 'system reduced' : 'off'} immediately finishes a running panel`)
   assert.equal(await activeDock(context.page).locator('.playlist-selection-playback-layer').getAttribute('inert'), '')
-  const checkState = await context.grid.locator('.playlist-card').nth(1).evaluate(card => {
+  const checkState = await context.grid.locator('.playlist-card[data-playlist-track-id]').nth(1).evaluate(card => {
     const fill = card.querySelector('.playlist-card-checkbox-fill')
     const path = card.querySelector('.playlist-card-checkbox-check path')
     return { fill: Number(getComputedStyle(fill).opacity), dash: parseFloat(getComputedStyle(path).strokeDashoffset) }
@@ -272,14 +289,15 @@ async function checkSelectionMotion(kind) {
     await installOwnerGuard(page)
     await page.evaluate(() => {
       window.selectionTrajectory = []
-      const start = performance.now()
+      let start
       const sample = () => {
         const panel = document.querySelector('.playlist-selection-panel')
         if (panel) {
+          start ??= performance.now()
           const style = getComputedStyle(panel)
           window.selectionTrajectory.push({ elapsed: performance.now() - start, y: new DOMMatrixReadOnly(style.transform).m42, opacity: Number(style.opacity) })
         }
-        if (performance.now() - start < 900) requestAnimationFrame(sample)
+        if (!start || performance.now() - start < 900) requestAnimationFrame(sample)
       }
       requestAnimationFrame(sample)
     })
@@ -295,12 +313,12 @@ async function checkSelectionMotion(kind) {
     assert.equal(after.scrollTop, baseline.scrollTop)
     await assertOwner(context, baseline)
     const trace = await page.evaluate(() => window.selectionTrajectory)
+    writeFileSync(join(evidenceDirectory, kind + '-entry-trajectory.json'), JSON.stringify(trace, null, 2))
     assert(trace.some(sample => sample.y > 5), 'panel actually travels up from below, rather than appearing immediately')
     assert(trace.some(sample => sample.opacity > 0 && sample.opacity < 0.99), 'crossfade has observable intermediate frames')
-    writeFileSync(join(evidenceDirectory, kind + '-entry-trajectory.json'), JSON.stringify(trace, null, 2))
     await page.evaluate(() => { window.retainedSelectionPanel = document.querySelector('.playlist-selection-panel') })
-    await grid.locator('.playlist-card').nth(1).click()
-    assert.equal(await grid.locator('.playlist-card').nth(1).getAttribute('aria-pressed'), 'true')
+    await grid.locator('.playlist-card[data-playlist-track-id]').nth(1).click()
+    assert.equal(await grid.locator('.playlist-card[data-playlist-track-id]').nth(1).getAttribute('aria-pressed'), 'true')
     assert.equal(await activeDock(page).locator('.playlist-selection-count').textContent(), '1/1000')
     assert(await page.evaluate(() => document.querySelector('.playlist-selection-panel') === window.retainedSelectionPanel), 'single check does not remount/replay the dock entry')
     assert(Math.abs((await panelMetrics(context)).y) < 0.2)
@@ -319,7 +337,7 @@ async function checkSelectionMotion(kind) {
       window.selectionExitObserver.observe(document.body, { attributes: true, childList: true, subtree: true })
     })
     await activeDock(page).getByRole('button', { name: '退出选择', exact: true }).click()
-    await grid.locator('.playlist-card:not([data-select-mode])').first().waitFor()
+    await grid.locator('.playlist-card[data-playlist-track-id]:not([data-select-mode])').first().waitFor()
     await page.waitForFunction(() => !document.querySelector('.playlist-selection-panel'))
     const exitEvidence = await page.evaluate(() => { window.selectionExitObserver.disconnect(); return window.selectionExitEvidence })
     assert(exitEvidence.some(sample => sample.phase === 'exiting' && sample.inert && sample.hidden === 'true' && sample.connected), 'exit keeps only a visual inert copy')
@@ -345,7 +363,7 @@ async function checkSelectionMotion(kind) {
     let help = await selectionHelp(page)
     assert.equal(await help.getByRole('button', { name: '播放选中', exact: true }).isDisabled(), true)
     await page.keyboard.press('Escape')
-    const target = grid.locator('.playlist-card').nth(2)
+    const target = grid.locator('.playlist-card[data-playlist-track-id]').nth(2)
     await target.evaluate(async card => {
       card.click()
       await new Promise(requestAnimationFrame)
@@ -389,7 +407,7 @@ async function checkSelectionMotion(kind) {
     await activeDock(page).getByRole('button', { name: '全选', exact: true }).click()
     assert.equal(await activeDock(page).locator('.playlist-selection-count').textContent(), '0/1000')
     if (kind === 'songs') {
-      await grid.locator('.playlist-card').nth(1).click()
+      await grid.locator('.playlist-card[data-playlist-track-id]').nth(1).click()
       help = await selectionHelp(page)
       await help.getByRole('button', { name: '新建播放列表', exact: true }).click()
       await page.getByRole('dialog', { name: '新建播放列表', exact: true }).waitFor()
@@ -412,7 +430,7 @@ try {
     for (const kind of ['playlist', 'songs']) await checkSelectionMotion(kind)
     for (const systemReduced of [false, true]) await check('running animation responds immediately to ' + (systemReduced ? 'system reduce' : 'motion off'), 'playlist', async context => {
       await enterSelection(context)
-      await context.grid.locator('.playlist-card').nth(1).click()
+      await context.grid.locator('.playlist-card[data-playlist-track-id]').nth(1).click()
       if (systemReduced) await context.page.emulateMedia({ reducedMotion: 'reduce' })
       else await context.page.evaluate(() => { const theme = structuredClone(window.themeApi.appearance); theme.motion.level = 'off'; window.themeApi.previewAppearance(theme) })
       await assertZeroMotion(context, systemReduced)

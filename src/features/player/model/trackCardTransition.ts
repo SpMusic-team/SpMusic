@@ -27,15 +27,18 @@ const nextOutgoing: readonly PoseKeyframe[] = [
   { progress: 0, xWidth: 0, yWidth: 0, zWidth: 0, rotateX: 0, rotateY: 0, rotateZ: 0, scale: 1 },
   { progress: 0.1, xWidth: -0.04, yWidth: 0, zWidth: 0.02, rotateX: -1, rotateY: 9, rotateZ: -0.2, scale: 0.995 },
   { progress: 0.5, xWidth: -0.34, yWidth: 0, zWidth: 0, rotateX: -5.5, rotateY: 36, rotateZ: -1.3, scale: 0.93 },
-  { progress: 0.9, xWidth: -0.78, yWidth: 0, zWidth: -0.04, rotateX: -2, rotateY: 45, rotateZ: -2, scale: 0.82 },
+  { progress: 0.78, xWidth: -0.74, yWidth: 0, zWidth: -0.03, rotateX: -3, rotateY: 43, rotateZ: -1.8, scale: 0.85 },
+  { progress: 0.9, xWidth: -0.85, yWidth: 0, zWidth: -0.04, rotateX: -2, rotateY: 45, rotateZ: -2, scale: 0.82 },
   { progress: 1, xWidth: -0.94, yWidth: 0, zWidth: -0.07, rotateX: 0, rotateY: 48, rotateZ: -2.2, scale: 0.78 },
 ]
 
 const nextIncoming: readonly PoseKeyframe[] = [
   { progress: 0, xWidth: 0.94, yWidth: 0, zWidth: -0.07, rotateX: 0, rotateY: -48, rotateZ: 2.2, scale: 0.78 },
-  { progress: 0.1, xWidth: 0.78, yWidth: 0.006, zWidth: -0.04, rotateX: 2, rotateY: -45, rotateZ: 2, scale: 0.8 },
+  { progress: 0.1, xWidth: 0.89, yWidth: 0.006, zWidth: -0.04, rotateX: 2, rotateY: -50, rotateZ: 2, scale: 0.72 },
+  { progress: 0.25, xWidth: 0.69, yWidth: 0.014, zWidth: -0.025, rotateX: 3, rotateY: -48, rotateZ: 1.8, scale: 0.74 },
   { progress: 0.5, xWidth: 0.34, yWidth: 0.024, zWidth: 0, rotateX: 5.5, rotateY: -36, rotateZ: 1.3, scale: 0.86 },
-  { progress: 0.9, xWidth: 0.04, yWidth: 0.006, zWidth: 0.02, rotateX: 1, rotateY: -9, rotateZ: 0.2, scale: 0.995 },
+  { progress: 0.78, xWidth: 0.06, yWidth: 0.01, zWidth: 0.015, rotateX: 2, rotateY: -16, rotateZ: 0.5, scale: 0.96 },
+  { progress: 0.9, xWidth: 0.015, yWidth: 0.006, zWidth: 0.02, rotateX: 1, rotateY: -9, rotateZ: 0.2, scale: 0.995 },
   { progress: 1, xWidth: 0, yWidth: 0, zWidth: 0, rotateX: 0, rotateY: 0, rotateZ: 0, scale: 1 },
 ]
 

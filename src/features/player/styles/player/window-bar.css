@@ -29,6 +29,7 @@
 .window-bar[data-playlist-open="true"] { background: var(--app-bg); }
 .window-bar:active { cursor: grabbing; }
 .window-bar[data-fullscreen="true"] { cursor: default; -webkit-app-region: no-drag; }
+.window-bar[data-fullscreen="true"][data-hide-in-fullscreen="true"] { opacity: 0; pointer-events: none; }
 .window-bar button {
   flex: 0 0 40px;
   width: 40px;

@@ -27,6 +27,7 @@ type LyricsPanelProps = {
   visualClock?: PlayerVisualTimelineClock
   lyricLayoutKey: string
   tightThresholdSeconds: number
+  timeOffsetSeconds?: number
   onLineSelect: (timeSeconds: number) => void
 }
 
@@ -98,20 +99,22 @@ export function LyricsPanel({
   visualClock,
   lyricLayoutKey,
   tightThresholdSeconds,
+  timeOffsetSeconds = 0,
   onLineSelect,
 }: LyricsPanelProps) {
   const appearanceMotion = useAppearanceMotion()
   const lyricListRef = useRef<HTMLOListElement>(null)
   const [visualLinesById, setVisualLinesById] = useState<LyricVisualLinesById>({})
   const visualLinesLayoutKey = useMemo(() => JSON.stringify(visualLinesById), [visualLinesById])
+  const shiftedPositionSeconds = Math.max(0, positionSeconds + timeOffsetSeconds)
   const semanticTimeline = useMemo(
-    () => locateLyricTimeline(track.lyrics, positionSeconds),
-    [positionSeconds, track.lyrics],
+    () => locateLyricTimeline(track.lyrics, shiftedPositionSeconds),
+    [shiftedPositionSeconds, track.lyrics],
   )
   const [followingTimeline, setFollowingTimeline] = useState(() => ({
     lyrics: track.lyrics,
     activeIndex: semanticTimeline?.currentIndex ?? -1,
-    positionSeconds: visualClock?.getPositionSeconds() ?? positionSeconds,
+    positionSeconds: Math.max(0, (visualClock?.getPositionSeconds() ?? positionSeconds) + timeOffsetSeconds),
   }))
   const followingTimelineIdentityRef = useRef({
     lyrics: track.lyrics,
@@ -125,7 +128,7 @@ export function LyricsPanel({
     : semanticTimeline?.currentIndex ?? -1
   const activePositionSeconds = useFollowingTimeline
     ? followingTimeline.positionSeconds
-    : positionSeconds
+    : shiftedPositionSeconds
   const activeLyricId = activeLyricIndex >= 0 ? track.lyrics[activeLyricIndex]?.id : undefined
 
   const { navigateToLyric, prepareFollowingStep } = useActiveLyricScroll(
@@ -242,7 +245,7 @@ export function LyricsPanel({
     let disposed = false
     const updateActiveLyric = () => {
       if (disposed || (interaction !== 'following' && interaction !== 'previewing')) return
-      const nextPositionSeconds = visualClock.getPositionSeconds()
+      const nextPositionSeconds = Math.max(0, visualClock.getPositionSeconds() + timeOffsetSeconds)
       const nextTimeline = locateLyricTimeline(track.lyrics, nextPositionSeconds)
       const nextActiveIndex = nextTimeline?.currentIndex ?? -1
       const previousIdentity = followingTimelineIdentityRef.current
@@ -261,7 +264,7 @@ export function LyricsPanel({
       disposed = true
       unsubscribe()
     }
-  }, [interaction, prepareFollowingStep, track.lyrics, visualClock])
+  }, [interaction, prepareFollowingStep, timeOffsetSeconds, track.lyrics, visualClock])
 
   function lyricLineFromEventTarget(
     list: HTMLOListElement,
@@ -289,13 +292,13 @@ export function LyricsPanel({
     const target = lyricForEventTarget(event.currentTarget, event.target)
     if (!target) return
     event.preventDefault()
-    navigateToLyric(target.index, () => onLineSelect(target.lyric.timeSeconds))
+    navigateToLyric(target.index, () => onLineSelect(Math.max(0, target.lyric.timeSeconds - timeOffsetSeconds)))
   }
 
   function handleListClick(event: MouseEvent<HTMLOListElement>) {
     const target = lyricForEventTarget(event.currentTarget, event.target)
     if (!target) return
-    navigateToLyric(target.index, () => onLineSelect(target.lyric.timeSeconds))
+    navigateToLyric(target.index, () => onLineSelect(Math.max(0, target.lyric.timeSeconds - timeOffsetSeconds)))
     if (event.detail > 0) target.line.blur()
   }
 

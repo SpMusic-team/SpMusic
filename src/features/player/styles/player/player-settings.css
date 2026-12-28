@@ -74,7 +74,7 @@
 .settings-popup-body p { margin: 10px 0 22px; color: var(--app-text); font: var(--dialog-detail); text-align: center; }
 .settings-popup button, .player-settings .settings-content button { cursor: pointer; }
 .settings-popup button:disabled { cursor: default; }
-.settings-popup button:enabled:hover, .settings-content button:hover { background-color: color-mix(in srgb, var(--player-blue) 9%, transparent); }
+.settings-popup button:enabled:hover, .settings-content button:not(.theme-studio-page *, .theme-preset-card):hover { background-color: color-mix(in srgb, var(--player-blue) 9%, transparent); }
 .settings-popup-body > button { display: flex; align-items: center; gap: 32px; padding-inline: 36px; height: 64px; width: 100%; font-size: var(--settings-label); font-weight: 500; }
 .settings-tags { display: flex; gap: 10px; padding: 16px 33px; overflow-x: auto; scrollbar-width: thin; }
 .settings-tags button { flex: none; max-width: 100%; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; padding: 7px 18px; line-height: 32px; background: var(--player-blue); color: var(--app-surface); border-radius: 30px; font-size: var(--settings-body); font-weight: 500; }
@@ -83,9 +83,6 @@
 .settings-popup-nav button:last-child { position: relative; isolation: isolate; }
 
 .player-shell:has(.player-settings) .window-bar { background: transparent; }
-.player-settings[data-scheme="dark"] > .playlist-library-sidebar {
-  --player-surface-variant: color-mix(in srgb, var(--player-outline-variant) 60%, var(--player-dock));
-}
 .player-settings {
   position: absolute;
   inset: 0;
@@ -114,7 +111,7 @@
 .settings-toolbar button, .settings-search button:has(.settings-glyph) { flex: none; display: grid; place-items: center; width: 68px; height: 68px; border-radius: 50%; }
 .settings-toolbar h2 { flex: 1; margin-left: 33px; font-size: var(--settings-heading); font-weight: 400; line-height: 40px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .settings-scroll { flex: 1; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--player-outline-variant) transparent; }
-.settings-scroll h3 { padding: 27px 28px 0; margin-bottom: -4px; color: var(--player-blue); font-weight: 400; }
+.settings-scroll h3 { padding: 27px 28px 0; color: var(--player-blue); font-weight: 400; }
 .settings-row { display: flex; align-items: center; text-align: left; width: 100%; gap: 44px; padding: 18px 16px; min-height: 129px; }
 .settings-row img { flex: none; }
 .player-settings[data-scheme="dark"] .settings-row img[data-layered] { filter: brightness(1.35); }

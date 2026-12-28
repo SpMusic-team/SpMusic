@@ -419,7 +419,7 @@ function parsePlayer(input: JsonObject, fallback: AppearancePlayer, warnings: st
     backgroundVignette: boundedNumber(input.backgroundVignette, fallback.backgroundVignette, 0, 100, 'theme.player.backgroundVignette', warnings),
     coverRadius: boundedPlayerNumber(input.coverRadius, legacyPlayerCoverRadii, fallback.coverRadius, 'theme.player.coverRadius', warnings),
     coverShadow: boundedPlayerNumber(input.coverShadow, legacyPlayerCoverShadows, fallback.coverShadow, 'theme.player.coverShadow', warnings),
-    lyricsFontScale: boundedNumber(input.lyricsFontScale, fallback.lyricsFontScale, 0.75, 1.5, 'theme.player.lyricsFontScale', warnings),
+    lyricsFontScale: boundedNumber(input.lyricsFontScale, fallback.lyricsFontScale, 0.75, 1.8, 'theme.player.lyricsFontScale', warnings),
     lyricsTightSpacing,
     lyricsNormalSpacing,
     lyricsTightThresholdSeconds: boundedNumber(input.lyricsTightThresholdSeconds, fallback.lyricsTightThresholdSeconds, 0, 30, 'theme.player.lyricsTightThresholdSeconds', warnings),
@@ -493,11 +493,11 @@ function parseMetadata(input: JsonObject, fallback: AppearanceThemeMetadata, war
   }
 }
 
-function addProgressColors(colors: JsonObject) {
+function addProgressColors(colors: JsonObject, dark = false) {
   return {
     ...colors,
     playerProgressPlayed: colors.playerProgressPlayed ?? colors.playerBlue,
-    playerProgressUnplayed: colors.playerProgressUnplayed ?? '#c1c7ce',
+    playerProgressUnplayed: colors.playerProgressUnplayed ?? (dark ? '#2b3545' : '#c1c7ce'),
   }
 }
 
@@ -507,8 +507,8 @@ function migrateV4ToV5(input: JsonObject): JsonObject | null {
   if (isObject(theme.colors)) theme.colors = addProgressColors(theme.colors)
   if (isObject(theme.colorSchemes)) {
     const schemes = { ...theme.colorSchemes }
-    if (isObject(schemes.light)) schemes.light = addProgressColors(schemes.light)
-    if (isObject(schemes.dark)) schemes.dark = addProgressColors(schemes.dark)
+    if (isObject(schemes.light)) schemes.light = addProgressColors(schemes.light, false)
+    if (isObject(schemes.dark)) schemes.dark = addProgressColors(schemes.dark, true)
     theme.colorSchemes = schemes
   }
 

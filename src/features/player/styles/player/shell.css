@@ -72,6 +72,9 @@
   background: var(--player-overlay);
   opacity: var(--player-background-mask-opacity);
 }
+body[data-color-scheme="dark"] .player-shell::after {
+  opacity: max(0.52, var(--player-background-mask-opacity));
+}
 
 body[data-player-background="cover-ambient"] .ambient-cover {
   inset: calc(0px - var(--player-background-blur));

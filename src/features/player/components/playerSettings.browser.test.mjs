@@ -163,8 +163,8 @@ try {
   await page.mouse.move(0,0)
   await shot('settings')
   async function checkSheetText(dark = false) {
-    const ink = dark ? 'rgb(245, 249, 251)' : 'rgb(23, 33, 43)'
-    const body = dark ? 'rgb(212, 221, 218)' : 'rgb(79, 86, 97)'
+    const ink = dark ? 'rgb(240, 245, 250)' : 'rgb(23, 33, 43)'
+    const body = dark ? 'rgb(200, 211, 223)' : 'rgb(79, 86, 97)'
     const primary = dark ? 'rgb(120, 189, 231)' : 'rgb(39, 99, 137)'
     const sheet = page.locator('.appearance-sheet,.folder-selection-dialog')
     for (const [selector, size, line, weight, color] of [
@@ -250,6 +250,16 @@ try {
   await back()
   await back()
   await enter('技术支持')
+  await button('常见问题').click()
+  await activePane.locator('[data-page="常见问题"]').waitFor()
+  const faqSelectionGap = await activePane.locator('[data-setting="音乐文件夹"]').evaluate(node => {
+    const line = node.querySelector('.appearance-line').getBoundingClientRect()
+    const selection = node.querySelector('.desktop-selection').getBoundingClientRect()
+    const clear = node.querySelector('.desktop-selection button').getBoundingClientRect()
+    return { selectionGap: selection.top - line.bottom, buttonGap: clear.top - line.bottom }
+  })
+  assert.ok(faqSelectionGap.selectionGap >= 0 && faqSelectionGap.buttonGap > 0, `expected 常见问题 音乐文件夹 button below row hover box, got ${JSON.stringify(faqSelectionGap)}`)
+  await back()
   await button('导出诊断日志').click()
   await mediaShot('logs')
   await button('确定').click()
@@ -327,6 +337,21 @@ try {
   await back()
   await enter('媒体库')
   await mediaShot('library')
+  const libraryOverlap = await activePane.evaluate(pane => {
+    const folder = pane.querySelector('[data-setting="音乐文件夹"]')
+    const line = folder.querySelector('.appearance-line').getBoundingClientRect()
+    const selection = folder.querySelector('.desktop-selection').getBoundingClientRect()
+    const clear = folder.querySelector('.desktop-selection button').getBoundingClientRect()
+    const heading = pane.querySelector('.appearance-heading h3').getBoundingClientRect()
+    const afterHeading = pane.querySelector('.appearance-heading + *').getBoundingClientRect()
+    return {
+      selectionGap: selection.top - line.bottom,
+      buttonGap: clear.top - line.bottom,
+      headingGap: afterHeading.top - heading.bottom,
+    }
+  })
+  assert.ok(libraryOverlap.selectionGap >= 0 && libraryOverlap.buttonGap > 0, `expected 媒体库 音乐文件夹 button below row hover box, got ${JSON.stringify(libraryOverlap)}`)
+  assert.ok(libraryOverlap.headingGap >= 0, `expected section heading not to overlap following row, got ${JSON.stringify(libraryOverlap)}`)
   await enter('重新扫描')
   await activePane.locator('.library-spinner').waitFor()
   await mediaShot('scanning')
@@ -396,6 +421,12 @@ try {
   await back()
   await settings.getByText('可视化',{exact:true}).click()
   const visualization = activePane.locator('[data-page="可视化"]')
+  const extraGap = await visualization.locator('[data-setting="主屏幕显示可视化"]').evaluate(node => {
+    const line = node.querySelector('.appearance-line').getBoundingClientRect()
+    const extra = node.querySelector('.appearance-extra').getBoundingClientRect()
+    return extra.top - line.bottom
+  })
+  assert.ok(extraGap >= 0, `expected toggle extra below row hover box, got ${extraGap}`)
   const interval = visualization.getByRole('slider',{name:'预设间隔'})
   await page.mouse.move(0,0)
   await shot('visualization')
@@ -609,13 +640,10 @@ try {
   await shot('appearance')
   await button('皮肤').click()
   await page.mouse.move(0,0)
-  const skinIcons = settings.getByRole('radiogroup', {name:'内置皮肤'}).locator('img')
-  assert.equal(await skinIcons.count(), 2)
-  await skinIcons.evaluateAll(images => Promise.all(images.map(image => image.decode())))
   await shot('skins')
   await button('主题管理').click()
-  await page.getByText('主题工作室',{exact:true}).waitFor()
-  await button('关闭主题工作室').click()
+  await activePane.locator('[data-page="主题管理"]').waitFor()
+  await button('取消').click()
   await activePane.locator('[data-page="皮肤"]').waitFor()
   await settings.getByRole('radio', {name: /完整封面/}).click()
   await button('返回').click()
@@ -657,10 +685,8 @@ try {
   await shot('appearance-reset')
   await button('取消').click()
   await shot('appearance-bottom')
-  const follow = settings.getByRole('switch', {name:/跟随日间/})
   await page.emulateMedia({colorScheme:'light'})
-  await follow.click()
-  await follow.click()
+  await button('跟随系统').click()
   await button('语言').click()
   assert.equal(await sheetColor(), 'rgb(247, 249, 255)')
   await shot('language-light')
@@ -672,8 +698,8 @@ try {
   await button('关闭').click()
   await page.emulateMedia({colorScheme:'dark'})
   await button('语言').click()
-  assert.equal(await settings.getAttribute('data-scheme'), 'light')
-  assert.equal(await sheetColor(), 'rgb(21, 32, 31)')
+  assert.equal(await settings.getAttribute('data-scheme'), 'dark')
+  assert.equal(await sheetColor(), 'rgb(19, 24, 32)')
   await shot('language-default-dark')
   await button('关闭').click()
   await button('亮色').click()
@@ -684,7 +710,7 @@ try {
   await button('暗色').click()
   assert.equal(await settings.getAttribute('data-scheme'), 'dark')
   await button('语言').click()
-  assert.equal(await sheetColor(), 'rgb(21, 32, 31)')
+  assert.equal(await sheetColor(), 'rgb(19, 24, 32)')
   await checkSheetText(true)
   await shot('language-dark')
   await button('关闭').click()

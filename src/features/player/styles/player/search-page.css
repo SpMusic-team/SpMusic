@@ -1,7 +1,7 @@
 .search-return-page { display: contents; }
 .search-return-page[hidden] { display: contents !important; visibility: hidden; pointer-events: none; }
 .search-return-page[hidden] > * { visibility: hidden; pointer-events: none; }
-.search-page { position: absolute; inset: 40px 0 0; z-index: 30; overflow: auto; overscroll-behavior: contain; padding: 0 20px 250px; color: var(--player-ink); background: var(--player-dock); --folder-shadow: 0 4px 4px color-mix(in srgb, var(--player-ink) 25%, transparent); }
+.search-page { position: absolute; inset: 40px 0 0; z-index: 30; overflow: auto; overscroll-behavior: contain; padding: 0 20px 250px; color: var(--player-ink); background: var(--player-dock); --folder-shadow: 0 4px 4px rgb(0 0 0 / 25%); }
 .search-page[hidden] { display: none; }
 .search-page-header { display: flex; flex-direction: column; gap: 12px; }
 .search-page-input { display: flex; align-items: center; gap: 16px; padding: 10px 20px; min-height: 68px; border-radius: var(--app-radius-pill); background: var(--player-surface-variant); }

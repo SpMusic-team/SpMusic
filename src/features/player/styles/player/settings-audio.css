@@ -1,9 +1,12 @@
 .settings-appearance[data-audio] .appearance-line { gap: 24px; }
 .settings-appearance[data-audio] button:disabled[role=switch] { opacity: 1; }
 .settings-appearance[data-audio] button:disabled i { opacity: .42; }
+.settings-appearance[data-audio] :is(.appearance-dialog,.appearance-knob):has(> .appearance-extra) > .appearance-line {
+  padding-bottom: 14px;
+}
 .settings-appearance[data-audio] :is(.appearance-dialog,.appearance-knob) .appearance-extra {
-  padding: 0 var(--gutter) 28px;
-  margin-top: -10px;
+  padding: 6px var(--gutter) 28px;
+  margin-top: 0;
   color: var(--player-muted);
   font-size: var(--settings-label);
 }

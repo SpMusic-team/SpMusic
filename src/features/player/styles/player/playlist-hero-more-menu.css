@@ -1,5 +1,5 @@
 .playlist-hero-more-overlay[data-slot='dialog-overlay'] {
-  background: color-mix(in srgb, var(--player-ink) 36%, transparent);
+  background: rgb(0 0 0 / 38%);
   backdrop-filter: blur(6px) saturate(.75);
   animation-duration: var(--app-motion-prototype-smart);
   animation-timing-function: var(--app-motion-easing);

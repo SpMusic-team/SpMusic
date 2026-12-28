@@ -13,6 +13,7 @@ import { IconButton } from './IconButton'
 
 type VolumeControlProps = {
   volume: number
+  step?: number
   disabled?: boolean
   busy?: boolean
   onVolumeChange: (volume: number) => void
@@ -24,6 +25,7 @@ type VolumeOverscroll = 'above' | 'below' | null
 
 export function VolumeControl({
   volume,
+  step = VOLUME_WHEEL_STEP,
   disabled = false,
   busy = false,
   onVolumeChange,
@@ -33,6 +35,7 @@ export function VolumeControl({
   const controlRef = useRef<HTMLDivElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
   const latestVolumeRef = useRef(volume)
+  const stepRef = useRef(step)
   const disabledRef = useRef(disabled)
   const onVolumeChangeRef = useRef(onVolumeChange)
   const activeSliderPointerRef = useRef<number | null>(null)
@@ -64,9 +67,10 @@ export function VolumeControl({
 
   useEffect(() => {
     latestVolumeRef.current = volume
+    stepRef.current = step
     disabledRef.current = disabled
     onVolumeChangeRef.current = onVolumeChange
-  }, [disabled, onVolumeChange, volume])
+  }, [disabled, onVolumeChange, step, volume])
 
   useEffect(() => {
     if (!panelOpen) return undefined
@@ -151,7 +155,7 @@ export function VolumeControl({
       : 0
     const nextVolume = Math.min(
       100,
-      Math.max(0, currentVolume + (delta < 0 ? VOLUME_WHEEL_STEP : -VOLUME_WHEEL_STEP)),
+      Math.max(0, currentVolume + (delta < 0 ? stepRef.current : -stepRef.current)),
     )
     if (nextVolume === currentVolume) return
 

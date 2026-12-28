@@ -96,7 +96,8 @@
 .appearance-title { display: block; color: var(--app-text-strong); font-size: var(--settings-title); line-height: 1.286; font-weight: 500; }
 .appearance-label small { margin-top: 3px; }
 .appearance-extra { white-space: pre-line; display: flex; margin-top: 32px; gap: 24px; }
-.appearance-toggle > .appearance-extra { padding: 0 var(--gutter) 30px; margin-top: -6px; color: var(--muted); }
+.appearance-toggle:has(> .appearance-extra) > .appearance-line { padding-bottom: 18px; }
+.appearance-toggle > .appearance-extra { padding: 6px var(--gutter) 30px; margin-top: 0; color: var(--muted); }
 .appearance-hint aside { position: relative; padding-left: 48px; }
 .appearance-hint aside::before { content: ''; position: absolute; inset: 2px auto 2px 8px; width: 10px; border-radius: 6px; background: currentColor; opacity: .85; }
 .appearance-note button, .appearance-extra button { color: var(--ink); text-decoration: underline; text-align: left; }
@@ -173,7 +174,7 @@
 }
 .appearance-slider input::-webkit-slider-thumb { appearance: none; width: 20px; height: 20px; background: var(--ink); border-radius: 50%; transition: box-shadow .15s; }
 .appearance-slider input:active::-webkit-slider-thumb { box-shadow: 0 0 0 18px color-mix(in srgb, var(--ink) 18%, transparent); }
-.settings-appearance button[role=radio] { display: block; width: 100%; padding: 12px 26px; text-align: left; }
+.settings-appearance .appearance-radio button[role=radio] { display: block; width: 100%; padding: 12px 26px; text-align: left; }
 .appearance-option { font-size: var(--settings-title); gap: 18px; color: var(--app-text-strong); }
 .appearance-option small { color: var(--app-text); font-size: var(--settings-label); }
 .appearance-option::before, .appearance-sheet-list button::before {
@@ -190,18 +191,9 @@
   color: var(--player-blue);
   background: radial-gradient(currentColor 48%, transparent 52%);
 }
-[data-page="皮肤"] .appearance-radio:first-child button > small { margin: 12px 0 0 68px; color: var(--muted); font-size: var(--settings-label); line-height: 29px; }
-[data-page="皮肤"] .appearance-radio:first-child button:first-of-type { border-bottom: 1px solid var(--line); }
-[data-page="皮肤"] > :nth-child(n+2):not(.appearance-heading, .appearance-heading ~ *) {
-  margin-inline: 11% var(--gutter);
-  width: auto;
-  padding-inline: 0;
-  border-top: 1px solid var(--line);
-}
-[data-page="皮肤"] .appearance-line { padding-inline: 0; }
-[data-page="皮肤"] .appearance-extra { padding-inline: 0; font-size: var(--settings-label); line-height: 29px; color: var(--muted); }
-[data-setting="布局"] .appearance-title { padding-top: 30px; }
-[data-setting="布局"] button[role=radio] { padding: 28px 16px; border-bottom: 1px solid var(--line); }
+[data-page="皮肤"] .appearance-extra { font-size: var(--settings-label); line-height: 29px; color: var(--muted); }
+[data-setting="布局"] .appearance-title { padding: 30px var(--gutter) 0; }
+[data-setting="布局"] button[role=radio] { padding: 28px var(--gutter); border-bottom: 1px solid var(--line); }
 [data-setting="布局"] button:last-child { border: none; }
 [data-setting="布局"] button > small { display: flex; gap: 18px; margin-top: 20px; color: var(--muted); font-size: var(--settings-label); line-height: 29px; }
 .appearance-diagram {
@@ -214,7 +206,7 @@
   background: linear-gradient(currentColor 0 0) 4px 17px / 28px 5px no-repeat;
   position: relative;
 }
-.appearance-diagram::after { content: '◦●◦'; position: absolute; top: 30px; width: 100%; text-align: center; font-size: 14px; }
+.appearance-diagram::after { content: '◦●◦'; position: absolute; left: 0; top: 30px; width: 100%; text-align: center; font-size: 14px; line-height: 1; white-space: nowrap; }
 .appearance-diagram[data-layout="1"] { background-position-y: 28px; }
 .appearance-diagram[data-layout="2"] { background: none; }
 .appearance-diagram[data-layout="2"]::after { top: 42px; border-top: 5px solid; }

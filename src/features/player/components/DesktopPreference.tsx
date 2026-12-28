@@ -1,15 +1,14 @@
-import { lazy, Suspense, useState } from 'react'
-import { Palette } from 'lucide-react'
 import { appCopy } from '../model/playerCopy'
+import { ThemePresetGallery } from './ThemePresetGallery'
 import { WebviewMemorySettingsField } from './WebviewMemorySettingsField'
 import { WindowCloseBehaviorSettingsField } from './WindowCloseBehaviorSettingsField'
 import { startupPageItems } from './behaviorPages'
 import type { RatingMode } from '../model/trackRating'
 import type { PlaylistControllerMode } from '../model/playlistControllerMode'
 import type { StartupPage } from '../model/startupPageStorage'
+import type { PlayerSettingsPreferences } from '../model/playerSettingsPreferences'
 import '../styles/player/settings-desktop.css'
 
-const ThemeManager = lazy(() => import('@/features/appearance/components/ThemeManager').then(m => ({default:m.ThemeManager})))
 export type DesktopSettings = {
   record: (page:string,title:string,limit?:number)=>void
   onSelectFolders?: () => void
@@ -21,6 +20,8 @@ export type DesktopSettings = {
   onControllerModeChange: (mode: PlaylistControllerMode) => void
   startupPage: StartupPage
   onStartupPageChange: (page:StartupPage) => void
+  preferences: PlayerSettingsPreferences
+  onPreferencesChange: (next: PlayerSettingsPreferences) => void
   debugToolsEnabled: boolean
   debugToolsOpen?: boolean
   onDebugToolsOpenChange?: (open:boolean) => void
@@ -33,7 +34,6 @@ export type DesktopSettings = {
 }
 
 export function DesktopPreference({title,desktop,close}:{title:string,desktop:DesktopSettings,close:()=>void}) {
-  const [themes,setThemes] = useState(false)
   const copy = appCopy.settings
   switch(title) {
     case '从文件导入播放列表': return <button className="appearance-line" disabled={!desktop.onImportPlaylist} onClick={desktop.onImportPlaylist}><span className="appearance-title">{title}</span></button>
@@ -51,13 +51,7 @@ export function DesktopPreference({title,desktop,close}:{title:string,desktop:De
       </div>
     case '关闭窗口时': return <WindowCloseBehaviorSettingsField onSaved={()=>desktop.record('行为',title)}/>
     case '低内存模式': return <WebviewMemorySettingsField onSaved={()=>desktop.record('行为',title)}/>
-    case '主题管理': return <>
-      <button className="appearance-line" aria-label={title} onClick={()=>setThemes(true)}>
-        <span className="appearance-label"><span className="appearance-title">{title}</span><small>{copy.theme.description}</small></span>
-        <Palette className="desktop-palette"/>
-      </button>
-      {themes && <Suspense fallback={null}><ThemeManager open onOpenChange={setThemes} onApplied={()=>desktop.record('皮肤',title)}/></Suspense>}
-    </>
+    case '主题预设': return <ThemePresetGallery onSelect={()=>desktop.record('皮肤',title)}/>
     case '开发音频控制台':
       return import.meta.env.DEV && desktop.debugToolsEnabled ? <button className="appearance-line" role="switch" aria-checked={desktop.debugToolsOpen} onClick={()=>{
         desktop.onDebugToolsOpenChange?.(!desktop.debugToolsOpen)

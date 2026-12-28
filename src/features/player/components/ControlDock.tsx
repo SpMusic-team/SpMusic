@@ -31,6 +31,7 @@ type ControlDockProps = Pick<PlayerUiViewModel, 'playback' | 'timeline' | 'volum
   settingsMenu?: ReactNode
   visualizationMode: VisualizationMode
   onVisualizationModeChange: (mode: VisualizationMode) => void
+  volumeStep?: number
 }
 type ProgressPressEndReason = 'pointerup' | 'pointercancel' | 'blur'
 
@@ -498,6 +499,7 @@ export function ControlDock({
   onPlayToggle,
   visualizationMode,
   onVisualizationModeChange,
+  volumeStep,
 }: ControlDockProps) {
   const systemIcons = useSystemIcons()
   const { appearance } = useAppearance()
@@ -662,6 +664,7 @@ export function ControlDock({
           />}
           <VolumeControl
             volume={volume.valuePercent}
+            step={volumeStep}
             busy={volume.isBusy}
             disabled={volumeControlDisabled}
             onVolumeChange={volume.onChange}

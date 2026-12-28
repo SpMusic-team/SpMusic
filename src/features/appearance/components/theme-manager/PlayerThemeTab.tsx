@@ -142,7 +142,7 @@ export function PlayerThemeTab({ draft, resolvedColorScheme, updateDraft, update
             <AccordionContent>
               <p className="text-muted-foreground">控制播放器中的歌词可读性，不改变真实播放状态。</p>
             <FieldGroup>
-              <SliderField id="player-lyrics-font-scale" label="歌词字号" description="按 75–150% 同步缩放原文、翻译、当前歌词与稳定行高。" min={75} max={150} step={5} value={draft.player.lyricsFontScale * 100} onChange={(value) => updateDraft((next) => { next.player.lyricsFontScale = value / 100 })} />
+              <SliderField id="player-lyrics-font-scale" label="歌词字号" description="按 75–180% 同步缩放原文、翻译、当前歌词与稳定行高。" min={75} max={180} step={5} value={draft.player.lyricsFontScale * 100} onChange={(value) => updateDraft((next) => { next.player.lyricsFontScale = value / 100 })} />
               <ColorField
                 id="player-lyrics-color"
                 label={`歌词颜色（当前${resolvedColorScheme === 'dark' ? '深色' : '浅色'}）`}

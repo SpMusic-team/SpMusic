@@ -1,4 +1,4 @@
-import { builtinAppearanceIds } from './builtinAppearances'
+import { builtinAppearanceIds, findBuiltinAppearance } from './builtinAppearances'
 import { createAppearanceThemeDocument, deserializeAppearanceTheme } from './appearanceThemeCodec'
 import { defaultAppearance } from './defaultAppearance'
 import type { AppearancePreset, ColorSchemePreference } from './appearanceTypes'
@@ -50,6 +50,34 @@ export function parseAppearanceStorage(source: string): AppearanceStorageLoadRes
         || ((record.schemaVersion === 1 || record.schemaVersion === 2)
           && appearance.player.lyricsOverscrollDistance === 20))) {
       appearance.player.lyricsOverscrollDistance = defaultAppearance.player.lyricsOverscrollDistance
+    }
+    // Upgrade legacy built-in palettes (copied light containers or old 午夜蓝/樱雾 defaults).
+    const builtin = findBuiltinAppearance(appearance.id)
+    if (builtin) {
+      if (
+        appearance.colorSchemes.dark.playerSurfaceVariant === '#dde3ea'
+        && appearance.colorSchemes.dark.playerSecondaryContainer === '#d3e5f5'
+        && appearance.colorSchemes.dark.playerProgressUnplayed === '#c1c7ce'
+      ) {
+        appearance.colorSchemes.dark = { ...builtin.colorSchemes.dark }
+      }
+      if (
+        (appearance.id === 'midnight-blue' && appearance.name === '午夜蓝' && appearance.colorSchemes.light.accent === '#356fc4')
+        || (appearance.id === 'blossom-mist' && appearance.name === '樱雾' && appearance.colorSchemes.light.accent === '#b64f78')
+      ) {
+        appearance.name = builtin.name
+        appearance.colorSchemes = {
+          light: { ...builtin.colorSchemes.light },
+          dark: { ...builtin.colorSchemes.dark },
+        }
+        appearance.radii = { ...builtin.radii }
+        appearance.typography = { ...builtin.typography }
+        appearance.components = { ...builtin.components }
+        appearance.metadata = { ...builtin.metadata }
+      }
+      if (appearance.id === 'blossom-mist' && appearance.components.windowControls === 'traffic-lights') {
+        appearance.components = { ...appearance.components, windowControls: 'standard' }
+      }
     }
     return [appearance]
   })

@@ -2,10 +2,11 @@ import type { RecentSetting } from './useRecentSettings'
 import { available, firstSetting, focusSetting, moveSettingsFocus, settingsTab } from './settingsFocus'
 import { behaviorPages } from './behaviorPages'
 import type { DesktopSettings } from './DesktopPreference'
-import { useImperativeHandle, type Ref, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { useImperativeHandle, type Ref, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Dialog } from '@base-ui/react/dialog'
 import { EllipsisVertical, Menu } from 'lucide-react'
-import { useAppearanceMotion } from '@/features/appearance/hooks/useAppearance'
+import { useAppearance } from '@/features/appearance/hooks/useAppearance'
+import { animationChoiceFromMotion } from '../model/playerSettingsPreferences'
 import { backgroundPages, coverPages, libraryPages } from './mediaSettingsPages'
 import { visualizationPages } from './visualizationPages'
 import { appearancePages } from './appearancePages'
@@ -53,6 +54,9 @@ const groups:Record<string,Record<string,Preference[]>> = {
 const allPages:Record<string,Preference[]> = Object.assign({},...Object.values(groups))
 const aliases:Record<string,string> = {
   评价类型:'评分模式 五星评分 赞 踩',固定播放控制器:'播放控制器 可移动 固定 静态导航栏',
+  主题模式:'暗色 亮色 夜间 跟随系统 内置皮肤 设置主题',
+  主题管理:'主题工作室 自定义主题 导入主题 导出主题 Nord Rosé Pine Catppuccin',
+  主题预设:'内置主题 配色方案 Nord 北境 Rosé Pine 松雾 Catppuccin 摩卡',
   音乐文件夹:'歌曲文件夹 清空歌曲选择',关闭窗口时:'托盘 退出应用',启动页面:'所有歌曲 播放列表 媒体库 播放界面',
   系统媒体控制:'锁屏 媒体键 SMTC MPRIS',播放器界面:'播放界面',技术支持:'帮助',
   防止显示器休眠:'保持屏幕常亮',从文件导入播放列表:'M3U M3U8',主菜单中显示设置:'最近更改 快捷方式',
@@ -104,7 +108,7 @@ function MenuPlayback({ render, dismiss }: { render: NonNullable<MenuProps['rend
 }
 
 export function PlayerSettingsMenu({ shortcuts, onOpen, onHome, onSearch, searchOpen, player, renderPlaybackRow }: MenuProps) {
-  const { disabled } = useAppearanceMotion()
+  const { motion: { disabled } } = useAppearance()
   const [phase, setPhase] = useState<'closed' | 'open' | 'closing'>('closed')
   const body = useRef<HTMLDivElement>(null)
   const [menuShortcuts, setMenuShortcuts] = useState(shortcuts)
@@ -178,17 +182,8 @@ type PageProps = {
   onClose: () => void
 }
 
-const systemTheme = window.matchMedia('(prefers-color-scheme: dark)')
-function subscribeTheme(listener: () => void) {
-  systemTheme.addEventListener('change', listener)
-  return () => systemTheme.removeEventListener('change', listener)
-}
-function readTheme() {
-  return systemTheme.matches ? '暗色' : '亮色'
-}
-
 export function PlayerSettings({ searchRef, desktop, direct, initial, sidebar, initialTarget, history, onHistory, onClose }: PageProps) {
-  const { disabled } = useAppearanceMotion()
+  const { appearance, resolvedColorScheme, motion: { disabled } } = useAppearance()
   const [path, setPath] = useState(() => {
     if (initial === '更新日志') return ['设置','关于']
     if (initial === '帮助') return ['设置','技术支持']
@@ -206,9 +201,8 @@ export function PlayerSettings({ searchRef, desktop, direct, initial, sidebar, i
     return ['设置', ...parents, initial]
   })
   const [values, update] = useState<PreviewValues>({})
-  const system = useSyncExternalStore(subscribeTheme, readTheme)
-  const theme = values['外观/设置主题'] === '跟随日间/夜间模式' ? system : String(values['外观/设置主题'] ?? '默认')
-  const palette = useSettingsPalette(theme === '默认' ? '亮色' : theme)
+  const theme = resolvedColorScheme === 'dark' ? '暗色' : '亮色'
+  const palette = useSettingsPalette(theme)
   const [rootSheet,setRootSheet] = useState<Preference | undefined>(initial==='更新日志'?changelog:undefined)
   const [commandsMenu,setCommandsMenu] = useState(false)
   const [query, setQuery] = useState('')
@@ -216,7 +210,8 @@ export function PlayerSettings({ searchRef, desktop, direct, initial, sidebar, i
   const input = useRef<HTMLInputElement>(null)
   const current = path.at(-1)!
   const showingSearch = current === searchPage
-  const still = disabled || values['外观/动画'] === '已禁用'
+  const animationChoice = animationChoiceFromMotion(appearance.motion)
+  const still = disabled || animationChoice === '已禁用'
   // Keep the outgoing pane mounted through its final frame, including its scroll offset.
   const [leaving, setLeaving] = useState('')
   const [reverse, setReverse] = useState(false)
@@ -386,7 +381,7 @@ export function PlayerSettings({ searchRef, desktop, direct, initial, sidebar, i
     if (panel.isConnected) onClose()
   }
   useImperativeHandle(searchRef,()=>search)
-  return <section ref={page} className="player-settings" style={palette} data-scheme={palette.colorScheme} data-still={still || undefined} data-fast={values['外观/动画'] === '快' || undefined}
+  return <section ref={page} className="player-settings" style={palette} data-scheme={palette.colorScheme} data-still={still || undefined} data-fast={animationChoice === '快' || undefined}
     onPointerDownCapture={event => {
       if (event.pointerType === 'mouse' || !event.isPrimary || event.button !== 0) return
       const right = event.clientX >= event.currentTarget.clientWidth - 24
@@ -470,10 +465,10 @@ export function PlayerSettings({ searchRef, desktop, direct, initial, sidebar, i
       event.preventDefault()
     }}>
     {rootSheet && <Sheet item={rootSheet} values={values} value={values[rootSheet.title] ?? ''} still={still}
-      theme={theme==='默认'?String(values['皮肤/内置皮肤'] ?? '默认'):theme} navigate={navigate} dismiss={()=>setRootSheet(undefined)}
+      theme={theme} navigate={navigate} dismiss={()=>setRootSheet(undefined)}
       change={v=>update({...values,[rootSheet.title]:v})}/>}
     {sidebar}
-    <div className="settings-content" data-font={values['外观/设置字体']}>
+    <div className="settings-content" data-font={desktop.preferences.settingsFont}>
       {(leaving ? [...path, leaving] : path).map((label, index) => {
         if (label === searchPage) return null
         const name = route(label)
@@ -493,7 +488,7 @@ export function PlayerSettings({ searchRef, desktop, direct, initial, sidebar, i
           </div>
           {name==='最近处理的命令' && commandsMenu && <button className="settings-command-clear" onClick={closeCommands}>清空</button>}
           <div className="settings-scroll" onPointerDown={()=>{if(commandsMenu)setCommandsMenu(false)}}>
-            {targets.has(label) ? <SettingsPreview desktop={desktop} active={active} close={close} theme={theme} page={name} values={values} update={update} navigate={navigate} still={still} />
+            {targets.has(label) ? <SettingsPreview desktop={desktop} active={active} back={back} close={close} theme={theme} page={name} values={values} update={update} navigate={navigate} still={still} />
               : <>
                 <h3>设置</h3>
                 {mainSections.map(item => row(item))}

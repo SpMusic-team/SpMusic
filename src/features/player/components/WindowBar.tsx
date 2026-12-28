@@ -22,6 +22,7 @@ type WindowBarProps = {
   compactPlaylist?: boolean
   librarySidebarOpen?: boolean
   onOpenLibrarySidebar?: () => void
+  hideInFullscreen?: boolean
 }
 
 function getTauriWindow(): TauriWindow | null {
@@ -39,6 +40,7 @@ export function WindowBar({
   compactPlaylist = false,
   librarySidebarOpen = false,
   onOpenLibrarySidebar,
+  hideInFullscreen = false,
 }: WindowBarProps) {
   const systemIcons = useSystemIcons()
   const [maximized, setMaximized] = useState(false)
@@ -131,7 +133,7 @@ export function WindowBar({
   }
 
   return (
-    <header className="window-bar" data-fullscreen={fullscreen} data-playlist-open={playlistOpen} data-tauri-drag-region={!fullscreen || undefined} onDoubleClick={fullscreen ? undefined : toggleMaximize} onPointerDown={startWindowDrag}>
+    <header className="window-bar" data-fullscreen={fullscreen} data-hide-in-fullscreen={hideInFullscreen && !settingsOpen ? 'true' : undefined} data-playlist-open={playlistOpen} data-tauri-drag-region={!fullscreen || undefined} onDoubleClick={fullscreen ? undefined : toggleMaximize} onPointerDown={startWindowDrag}>
       <div className="window-leading" onDoubleClick={(event) => event.stopPropagation()} onPointerDown={(event) => event.stopPropagation()}>
         {playlistOpen ? compactPlaylist ? (
           <IconButton

@@ -17,7 +17,7 @@
 .playlist-management-parent button { width: 180px; height: 56px; padding: 4px 6px; gap: 4px; border: 2px solid var(--player-blue); border-radius: var(--app-radius-pill); background: transparent; color: var(--player-blue); font-size: 32px; font-weight: 400; line-height: 40px; }
 .playlist-management-heading { display: flex; min-height: 151px; align-items: center; gap: 36px; padding: 16px 24px 19px; }
 .playlist-management-heading h2 { margin: 0; font-size: 57px; font-weight: 400; line-height: 64px; letter-spacing: -0.25px; }
-.playlist-management-category { display: grid; width: 84px; height: 84px; flex: 0 0 auto; place-items: center; border-radius: var(--app-radius-pill); background: var(--playlist-category-playlists, #704840); box-shadow: 0 4px 4px color-mix(in srgb, var(--player-ink) 25%, transparent); }
+.playlist-management-category { display: grid; width: 84px; height: 84px; flex: 0 0 auto; place-items: center; border-radius: var(--app-radius-pill); background: var(--playlist-category-playlists, #704840); box-shadow: 0 4px 4px rgb(0 0 0 / 25%); }
 .playlist-management-toolbar { display: flex; min-height: 80px; justify-content: space-between; align-items: center; gap: 16px; padding: 8px 25px; }
 .playlist-management-selection-more .playlist-hero-more-button { width: 64px; height: 64px; padding: 0; border: 1px solid var(--player-blue); border-radius: var(--app-radius-pill); background: transparent; }
 .playlist-management-selection-more .playlist-hero-more-button img { width: 48px; height: 48px; }
@@ -37,7 +37,7 @@
 .playlist-management-grid { display: flex; flex-wrap: wrap; justify-content: flex-start; align-items: flex-start; align-content: start; gap: 48px; padding: 8px 16px 0 32px; }
 .playlist-management-card { width: 270px; padding: 0; border-radius: var(--app-radius-lg); background: transparent; }
 .playlist-management-card-button { display: flex; width: 100%; height: auto; flex-direction: column; align-items: stretch; gap: 48px; padding: 15px; border-radius: var(--app-radius-lg); white-space: normal; color: var(--player-ink); }
-.playlist-management-cover { position: relative; display: grid; width: 240px; height: 165px; place-items: center; overflow: hidden; border-radius: var(--app-radius-lg); background: var(--cover-placeholder-surface); color: var(--player-blue); box-shadow: 0 4px 4px color-mix(in srgb, var(--player-ink) 25%, transparent); }
+.playlist-management-cover { position: relative; display: grid; width: 240px; height: 165px; place-items: center; overflow: hidden; border-radius: var(--app-radius-lg); background: var(--cover-placeholder-surface); color: var(--player-blue); box-shadow: 0 4px 4px rgb(0 0 0 / 25%); }
 .playlist-management-cover > svg { width: 48px; height: 48px; }
 .playlist-management-name { display: block; overflow: hidden; font-size: 32px; line-height: 40px; font-weight: 400; text-align: left; white-space: nowrap; text-overflow: ellipsis; }
 .playlist-management-check { position: absolute; top: 10px; right: 10px; display: grid; width: 28px; height: 28px; place-items: center; border: 2px solid var(--player-blue); border-radius: var(--app-radius-pill); color: var(--player-blue); background: var(--player-dock); }

@@ -44,6 +44,12 @@ import type { TrackRating } from '../model/playerTypes'
 import { WindowBar, type WindowLayoutState } from '@/features/player/components/WindowBar'
 import type { DesktopSettings } from './DesktopPreference'
 import { persistStartupPage, readStartupPage } from '../model/startupPageStorage'
+import {
+  persistPlayerSettingsPreferences,
+  readPlayerSettingsPreferences,
+  volumeStepToPercent,
+  type PlayerSettingsPreferences,
+} from '../model/playerSettingsPreferences'
 import { ArtworkCanvas } from '@/features/player/components/ArtworkCanvas'
 import { appCopy } from '@/features/player/model/playerCopy'
 import { readPlaylistControllerMode, persistPlaylistControllerMode, type PlaylistControllerMode } from '@/features/player/model/playlistControllerMode'
@@ -931,6 +937,7 @@ export function PlayerSurface({
   const settingsPage = settingsEntry?.label
   const settingsSearch = useRef<() => void>(null)
   const [startupPage,setStartupPage] = useState(readStartupPage)
+  const [settingsPreferences, setSettingsPreferences] = useState(readPlayerSettingsPreferences)
   const openLibrarySettings = useCallback((trigger: HTMLElement | null = null) => {
     setSettingsEntry({label:'音乐文件夹',trigger,direct:true})
   }, [])
@@ -1521,7 +1528,35 @@ export function PlayerSurface({
     return () => query.removeEventListener('change', update)
   }, [])
   const realPlaybackState: PlaybackVisualState = playback.isPlaying ? 'playing' : 'paused'
-  const [visualizationMode, setVisualizationMode] = useState<VisualizationMode>('off')
+  const [visualizationMode, setVisualizationModeState] = useState<VisualizationMode>(() =>
+    settingsPreferences.showVisualizationOnHome ? 'fade' : 'off',
+  )
+  const setVisualizationMode = useCallback((mode: VisualizationMode) => {
+    setVisualizationModeState(mode)
+    setSettingsPreferences(previous => {
+      const showVisualizationOnHome = mode !== 'off'
+      if (previous.showVisualizationOnHome === showVisualizationOnHome) return previous
+      const next = { ...previous, showVisualizationOnHome }
+      persistPlayerSettingsPreferences(next)
+      return next
+    })
+  }, [])
+  const handleSettingsPreferencesChange = useCallback((next: PlayerSettingsPreferences) => {
+    setSettingsPreferences(next)
+    persistPlayerSettingsPreferences(next)
+    setVisualizationModeState(current => {
+      if (next.showVisualizationOnHome && current === 'off') return 'fade'
+      if (!next.showVisualizationOnHome && current === 'fade') return 'off'
+      return current
+    })
+  }, [])
+  const handlePreviousTrack = useCallback(() => {
+    if (settingsPreferences.replayCurrentOnPrevious && timeline.positionSeconds > 3) {
+      timeline.onCommit(0)
+      return
+    }
+    playback.onPrevious()
+  }, [playback, settingsPreferences.replayCurrentOnPrevious, timeline])
   const fullscreenExitRef = useRef<HTMLButtonElement>(null)
   const fadeLayerRef = useRef<HTMLDivElement>(null)
   const [pendingVisualPlaybackState, setPendingVisualPlaybackState] = useState<PlaybackVisualState | null>(null)
@@ -1565,7 +1600,7 @@ export function PlayerSurface({
     return () => {
       cancelAnimationFrame(frameId)
     }
-  }, [visualizationMode, playlist.isOpen])
+  }, [visualizationMode, playlist.isOpen, setVisualizationMode])
 
   useEffect(() => {
     if (visualizationMode !== 'fullscreen' || playlist.isOpen) return
@@ -1584,7 +1619,7 @@ export function PlayerSurface({
       window.removeEventListener('keydown', onKeyDown)
       if (layout) layout.inert = wasInert
     }
-  }, [visualizationMode, playlist.isOpen])
+  }, [visualizationMode, playlist.isOpen, setVisualizationMode])
   const playbackTransitionRequestRef = useRef<PlaybackTransitionRequest | null>(null)
   const playbackTransitionDuration = appearanceMotion.disabled || reduceMotion
     ? 0
@@ -3440,6 +3475,7 @@ export function PlayerSurface({
                 librarySidebarOpen={settingsPage || searchOpen ? searchSidebarOpen : librarySidebarOpen}
                 onOpenLibrarySidebar={() => setCompactSidebarOpen(true)}
                 onTogglePlaylist={() => { if (searchOpen) searchChange?.(false); else requestPlaylistOpenChange(!playlist.isOpen) }}
+                hideInFullscreen={settingsPreferences.hideTitleBarFullscreen}
               />
             )}
           >
@@ -3569,6 +3605,7 @@ export function PlayerSurface({
                     visualClock={timeline.visualClock}
                     lyricLayoutKey={lyricLayoutKey}
                     tightThresholdSeconds={appearance.player.lyricsTightThresholdSeconds}
+                    timeOffsetSeconds={settingsPreferences.lyricsOffsetMs / 1000}
                     onLineSelect={playbackTransitionPending ? () => undefined : timeline.onCommit}
                   />
                 </div>
@@ -3610,7 +3647,10 @@ export function PlayerSurface({
                   isAudioBusy: true,
                   onPrevious: () => undefined,
                   onNext: () => undefined,
-                } : playback}
+                } : {
+                  ...playback,
+                  onPrevious: handlePreviousTrack,
+                }}
                 timeline={timeline}
                 volume={volume}
                 queue={queue}
@@ -3623,6 +3663,7 @@ export function PlayerSurface({
                 onPlayToggle={handlePlayToggle}
                 visualizationMode={visualizationMode}
                 onVisualizationModeChange={setVisualizationMode}
+                volumeStep={volumeStepToPercent(settingsPreferences.volumeStep)}
               />
             </div>
               </motion.section> : null}
@@ -3754,6 +3795,7 @@ export function PlayerSurface({
             librarySettings, debugToolsEnabled:devAudioTools !== undefined,
             debugToolsOpen:devAudioTools?.isOpen, onDebugToolsOpenChange:devAudioTools?.onOpenChange,
             startupPage,onStartupPageChange:next=>{setStartupPage(next);persistStartupPage(next)},
+            preferences:settingsPreferences,onPreferencesChange:handleSettingsPreferencesChange,
           }} initial={settingsPage} history={settingsHistory} onHistory={setSettingsHistory}
             direct={settingsEntry?.direct}
             initialTarget={settingsEntry?.target} onClose={closeSettings}

@@ -1,4 +1,4 @@
-.folder-hierarchy-content { --folder-shadow: 0 4px 4px color-mix(in srgb, var(--player-ink) 25%, transparent); }
+.folder-hierarchy-content { --folder-shadow: 0 4px 4px rgb(0 0 0 / 25%); }
 .folder-directory-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; padding: 25px; }
 .folder-directory-list[data-folder-level='7'] { row-gap: 12px; }
 .folder-directory-list[data-folder-level='8'] { row-gap: 4px; }
@@ -80,7 +80,7 @@
   .collection-hero-parent-meta { grid-row: 2; justify-self: start; }
 }
 
-.folder-root-menu-overlay[data-slot='dialog-overlay'] { background: color-mix(in srgb, var(--player-ink) 36%, transparent); backdrop-filter: blur(6px) saturate(.75); animation-duration: var(--app-motion-prototype-smart); animation-timing-function: var(--app-motion-easing); }
+.folder-root-menu-overlay[data-slot='dialog-overlay'] { background: rgb(0 0 0 / 38%); backdrop-filter: blur(6px) saturate(.75); animation-duration: var(--app-motion-prototype-smart); animation-timing-function: var(--app-motion-easing); }
 .folder-root-menu[data-slot='dialog-content'] { --folder-root-menu-shadow: 0 4px 4px rgb(0 0 0 / .25); display: flex; flex-direction: column; gap: 0; width: min(564px, calc(100vw - 32px)); max-width: calc(100vw - 32px); max-height: calc(100svh - 32px); overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; padding: 0; border: 0; border-radius: calc(var(--app-radius-lg) * 2.5); background: var(--player-dock); color: var(--player-blue-ink); box-shadow: var(--folder-root-menu-shadow); --tw-enter-scale: 1; --tw-exit-scale: 1; animation-duration: var(--app-motion-prototype-smart); animation-timing-function: var(--app-motion-easing); }
 .folder-root-menu-header { display: flex; flex: 0 0 auto; align-items: center; gap: 24px; padding: 24px 12px 12px; }
 .folder-root-menu-category { display: grid; width: 84px; height: 84px; flex: 0 0 auto; place-items: center; border-radius: var(--app-radius-pill); background: var(--playlist-category-folders); box-shadow: var(--folder-root-menu-shadow); }

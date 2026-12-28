@@ -1,5 +1,5 @@
 .more-actions-overlay[data-slot="dialog-overlay"] {
-  background: color-mix(in srgb, var(--player-ink) 36%, transparent);
+  background: rgb(0 0 0 / 38%);
   backdrop-filter: blur(calc(6 * var(--prototype-unit, 1px))) saturate(.75);
   animation-duration: var(--app-motion-prototype-smart);
   animation-timing-function: ease-out;
@@ -15,7 +15,7 @@
   --more-row-height: 48px;
   --more-feedback-width: 108px;
   --more-feedback-height: 64px;
-  --more-scrollbar-outline-variant: #c1c7ce;
+  --more-scrollbar-outline-variant: var(--player-outline-variant, #c1c7ce);
   display: flex;
   flex-direction: column;
   gap: 0;
@@ -31,7 +31,7 @@
   background: var(--app-surface);
   color: var(--player-blue-ink);
   outline: 0;
-  box-shadow: 0 calc(4 * var(--more-unit)) calc(4 * var(--more-unit)) color-mix(in srgb, var(--player-ink) 25%, transparent);
+  box-shadow: 0 calc(4 * var(--more-unit)) calc(4 * var(--more-unit)) rgb(0 0 0 / 25%);
   --tw-enter-scale: 1;
   --tw-exit-scale: 1;
   animation-duration: var(--app-motion-prototype-smart);
@@ -83,9 +83,9 @@
 }
 
 .more-track-summary { display: grid; grid-template-columns: var(--more-cover-size) minmax(0, 258px); gap: calc(16 * var(--more-unit)); align-items: center; padding: var(--more-summary-inset) 0 calc(18 * var(--more-unit)); }
-.more-menu-cover { width: var(--more-cover-size); aspect-ratio: 1; overflow: hidden; border-radius: calc(30 * var(--more-unit)); background: var(--cover-art); box-shadow: 0 calc(4 * var(--more-unit)) calc(4 * var(--more-unit)) color-mix(in srgb, var(--player-ink) 25%, transparent), inset 0 1px 0 var(--cover-placeholder-sheen); }
+.more-menu-cover { width: var(--more-cover-size); aspect-ratio: 1; overflow: hidden; border-radius: calc(30 * var(--more-unit)); background: var(--cover-art); box-shadow: 0 calc(4 * var(--more-unit)) calc(4 * var(--more-unit)) rgb(0 0 0 / 25%), inset 0 1px 0 var(--cover-placeholder-sheen); }
 /* A real cover keeps the same drop shadow and drops the placeholder sheen. */
-.more-menu-cover:has(canvas) { box-shadow: 0 calc(4 * var(--more-unit)) calc(4 * var(--more-unit)) color-mix(in srgb, var(--player-ink) 25%, transparent); }
+.more-menu-cover:has(canvas) { box-shadow: 0 calc(4 * var(--more-unit)) calc(4 * var(--more-unit)) rgb(0 0 0 / 25%); }
 .more-menu-cover canvas { width: 100%; height: 100%; display: block; }
 /* Same placeholder language as the cards and the dock: a soft disc under the
    glyph instead of a bare icon on a flat surface. */
@@ -99,7 +99,7 @@
 .more-track-meta > span { min-width: 0; display: flex; align-items: center; gap: calc(4 * var(--more-unit)); white-space: nowrap; }
 .more-track-meta > span svg { width: calc(24 * var(--more-unit)); height: calc(24 * var(--more-unit)); }
 .more-feedback-actions { display: flex; gap: calc(9 * var(--more-unit)); }
-.more-feedback-action { width: var(--more-feedback-width); height: var(--more-feedback-height); min-width: 44px; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; padding: 0; border: 0; border-radius: 999px; background: var(--player-blue-soft); color: var(--player-blue-ink); box-shadow: 0 calc(4 * var(--more-unit)) calc(4 * var(--more-unit)) color-mix(in srgb, var(--player-ink) 25%, transparent); }
+.more-feedback-action { width: var(--more-feedback-width); height: var(--more-feedback-height); min-width: 44px; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; padding: 0; border: 0; border-radius: 999px; background: var(--player-blue-soft); color: var(--player-blue-ink); box-shadow: 0 calc(4 * var(--more-unit)) calc(4 * var(--more-unit)) rgb(0 0 0 / 25%); }
 .more-feedback-action:focus-visible { outline: 2px solid var(--player-blue-ink); outline-offset: 3px; }
 .more-feedback-action .player-control-icon-frame { width: calc(48 * var(--more-unit)); height: calc(48 * var(--more-unit)); }
 .more-feedback-action .player-control-icon-frame > svg { display: block; width: 100%; height: 100%; }

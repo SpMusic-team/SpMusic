@@ -7,7 +7,8 @@
 .settings-search .settings-row { --press-feedback-color: color-mix(in srgb,currentColor 15%,transparent); }
 .settings-command-clear { position:absolute; top:88px; right:20px; padding:20px 42px; z-index:2; background:var(--app-surface); border-radius:20px; box-shadow:0 6px 18px #0002; }
 [data-page="最近处理的命令"] .appearance-note { padding-top: 10px; }
-[data-media] .appearance-dialog > .appearance-extra { padding: 0 var(--gutter) 24px; margin-top:-8px; }
+[data-media] .appearance-dialog:has(> .appearance-extra) > .appearance-line { padding-bottom: 16px; }
+[data-media] .appearance-dialog > .appearance-extra { padding: 6px var(--gutter) 24px; margin-top: 0; }
 [data-media] .appearance-range:has(.appearance-label small) output { display:block; margin-top:22px; }
 .spmusic-brand { font-weight:700; color:var(--player-blue); font-size:var(--settings-heading); }
 .spmusic-brand small { display:block; font-size:var(--settings-label); color:var(--app-text); font-weight:400; }

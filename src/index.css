@@ -144,13 +144,46 @@ body[data-window-controls="compact"] .window-actions {
   gap: 12px;
 }
 
-body[data-window-controls="traffic-lights"] .window-actions > button:nth-last-child(-n+3) {
-  border-radius: 999px;
+body[data-window-controls="traffic-lights"] .window-actions {
+  gap: 10px;
 }
 
-body[data-window-controls="traffic-lights"] .window-actions > button:nth-last-child(3) { background: #f6c344; }
-body[data-window-controls="traffic-lights"] .window-actions > button:nth-last-child(2) { background: #61c454; }
-body[data-window-controls="traffic-lights"] .window-actions > button:nth-last-child(1) { background: #ee665a; }
+body[data-window-controls="traffic-lights"] .window-actions > button:nth-last-child(-n+3) {
+  flex: 0 0 22px;
+  width: 22px;
+  height: 22px;
+  min-width: 22px;
+  min-height: 22px;
+  border-radius: 999px;
+  color: rgb(25 23 36 / 75%);
+  transition: background-color var(--app-motion-fast) ease, color var(--app-motion-fast) ease, transform var(--app-motion-fast) ease;
+}
+
+body[data-window-controls="traffic-lights"] .window-actions > button:nth-last-child(-n+3) svg {
+  width: 12px;
+  height: 12px;
+  opacity: .72;
+}
+
+body[data-window-controls="traffic-lights"] .window-actions > button:nth-last-child(-n+3):hover,
+body[data-window-controls="traffic-lights"] .window-actions > button:nth-last-child(-n+3):focus-visible {
+  color: #191724;
+  transform: scale(1.06);
+}
+
+body[data-window-controls="traffic-lights"] .window-actions > button:nth-last-child(-n+3):hover svg,
+body[data-window-controls="traffic-lights"] .window-actions > button:nth-last-child(-n+3):focus-visible svg {
+  opacity: 1;
+  transform: none;
+}
+
+body[data-window-controls="traffic-lights"] .window-actions > button:nth-last-child(3) { background: #ddb165; }
+body[data-window-controls="traffic-lights"] .window-actions > button:nth-last-child(2) { background: #7ab588; }
+body[data-window-controls="traffic-lights"] .window-actions > button:nth-last-child(1) { background: #d97780; }
+
+body[data-window-controls="traffic-lights"] .window-actions > button:nth-last-child(3):is(:hover, :focus-visible, :active) { background: #e8bd72; }
+body[data-window-controls="traffic-lights"] .window-actions > button:nth-last-child(2):is(:hover, :focus-visible, :active) { background: #8ac497; }
+body[data-window-controls="traffic-lights"] .window-actions > button:nth-last-child(1):is(:hover, :focus-visible, :active) { background: #e5838c; }
 
 .spmusic-app[data-motion="off"],
 .spmusic-app[data-motion="off"] * {

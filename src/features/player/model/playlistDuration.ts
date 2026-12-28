@@ -37,11 +37,16 @@ function failureMessage(error: unknown): string {
 }
 
 export function aggregatePlaylistDuration(entries: readonly PlaylistDurationEntry[]): PlaylistDurationResult {
+  return sumDurations(entries, entry => entry.durationMs)
+}
+
+function sumDurations(entries: readonly PlaylistDurationEntry[], readDuration: (entry: PlaylistDurationEntry) => PlaylistDurationEntry['durationMs']): PlaylistDurationResult {
   let totalMs = 0
   for (const entry of entries) {
     if (entry.available === false) continue
-    if (!validDuration(entry.durationMs)) return { status: 'unknown' }
-    totalMs += entry.durationMs
+    const duration = readDuration(entry)
+    if (!validDuration(duration)) return { status: 'unknown' }
+    totalMs += duration
     if (!Number.isFinite(totalMs)) return { status: 'unknown' }
   }
   return { status: 'ready', totalSeconds: totalMs / 1000 }
@@ -56,15 +61,14 @@ export function resolvePlaylistDuration(
   scanResult?: PlaylistDurationScanResult,
   pending = false,
 ): PlaylistDurationResult {
-  const resolvedEntries = entries.map((entry) => {
+  const readDuration = (entry: PlaylistDurationEntry) => {
     const known = knownDurations.get(entry.sourcePath)
-    const durationMs = validDuration(known) ? known : scanResult?.durationsByPath.get(entry.sourcePath)
-    return { ...entry, durationMs }
-  })
-  const aggregate = aggregatePlaylistDuration(resolvedEntries)
+    return validDuration(known) ? known : scanResult?.durationsByPath.get(entry.sourcePath)
+  }
+  const aggregate = sumDurations(entries, readDuration)
   if (aggregate.status === 'ready') return aggregate
   if (pending) return { status: 'loading' }
-  const unresolvedEntries = resolvedEntries.filter((entry) => entry.available !== false && !validDuration(entry.durationMs))
+  const unresolvedEntries = entries.filter((entry) => entry.available !== false && !validDuration(readDuration(entry)))
   const unresolvedCount = unresolvedEntries.length
   if (scanResult?.commandFailure) return {
     status: 'error',

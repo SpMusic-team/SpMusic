@@ -66,13 +66,32 @@ function streamPresentationRow(row: PlaylistTrackItemViewModel, descriptor?: Aud
     hasLocalArtwork: Boolean(row.coverImage || row.coverImageFallback || row.coverThumbnail) }
 }
 
+// Hidden lists still expose the full queue to navigation, but only the first
+// row and the playing row supply visible artwork.
+function projectPlaylistRows(
+  rows: readonly PlaylistTrackItemViewModel[],
+  indexes: readonly number[] | null,
+  project: (row: PlaylistTrackItemViewModel) => PlaylistTrackItemViewModel,
+) {
+  if (!indexes) return rows.map(project)
+  const result = rows.slice()
+  for (const index of indexes) result[index] = project(rows[index])
+  return result
+}
+
 // Merge layers can create new objects for every row even though only one cover
 // changed. Preserve the final values by identity so PlaylistCard.memo can skip
 // the other songs. State adjustment keeps this cache local to React renders.
-function useStablePlaylistTrackRows(input: PlaylistTrackItemViewModel[]): PlaylistTrackItemViewModel[] {
-  const [snapshot, setSnapshot] = useState(() => ({ input, rows: input }))
-  if (snapshot.input !== input) {
-    const rows = sharePlaylistTrackRows(snapshot.rows, input)
+function useStablePlaylistTrackRows(input: PlaylistTrackItemViewModel[], visible: boolean): PlaylistTrackItemViewModel[] {
+  const [snapshot, setSnapshot] = useState<{ input: PlaylistTrackItemViewModel[]; rows: PlaylistTrackItemViewModel[] } | null>(null)
+  // No mounted cards can benefit from row sharing while the full player
+  // is open. Avoid a second render of the shell on every track change.
+  if (!visible) {
+    if (snapshot) setSnapshot(null)
+    return input
+  }
+  if (snapshot?.input !== input) {
+    const rows = snapshot ? sharePlaylistTrackRows(snapshot.rows, input) : input
     setSnapshot({ input, rows })
     return rows
   }
@@ -249,7 +268,30 @@ export function PlayerShell() {
     for (const source of librarySources) ensurePlaylistSummaries(playlistScope(source))
   }, [pendingArtistSongs, isSearchOpen, libraryRoute, librarySources, ensurePlaylistSummaries])
   const currentTrackId = player.track?.id ?? null
+  const needsListRows = isPlaylistOpen || isSearchOpen || player.queueOpen
+  const queueIndex = useMemo(() => {
+    const indexes = new Map<string, number[]>()
+    player.queueTracks.forEach((row, index) => {
+      const existing = indexes.get(row.id)
+      if (existing) existing.push(index)
+      else indexes.set(row.id, [index])
+    })
+    return indexes
+  }, [player.queueTracks])
+  const playingIndexes = currentTrackId === null ? undefined : queueIndex.get(currentTrackId)
+  const playingIndex = playingIndexes?.[0]
+  const shellIndexes = useMemo(() => {
+    if (!player.queueTracks.length) return []
+    if (!playingIndexes) return [0]
+    return playingIndexes[0] === 0 ? playingIndexes : [0, ...playingIndexes]
+  }, [playingIndexes, player.queueTracks.length])
   const summariesByScope = player.playlistTrackSummariesByScope
+  const queueDescriptors = useMemo(() => {
+    const byId = new Map(player.playlistDurationTracks?.map(item => [item.id, item]))
+    const sourcePathById = new Map<string, string>()
+    for (const [id, item] of byId) sourcePathById.set(id, normalizeAudioSourcePath(item.sourcePath))
+    return { byId, sourcePathById }
+  }, [player.playlistDurationTracks])
   // Layering order: queue row < read-only tag summary < hydrated metadata <
   // windowed visual. The hydration pump stays authoritative for lyrics, cover
   // file paths, `hasLocalArtwork` and the exact duration.
@@ -257,9 +299,9 @@ export function PlayerShell() {
     // `queueTracks` always describes the active scope, so its summaries come
     // from the active scope key and never from the list being browsed.
     const summaries = player.activePlaylistScope ? summariesByScope[player.activePlaylistScope] : undefined
-    const descriptors = new Map(player.playlistDurationTracks?.map(item => [item.id, item]))
+    const descriptors = queueDescriptors.byId
     const streams = new Map(player.streamPlaylist?.tracks.map(item => [item.id, item]))
-    return player.queueTracks.map((queueTrack) => {
+    return projectPlaylistRows(player.queueTracks, needsListRows ? null : shellIndexes, (queueTrack) => {
       const summaryRow = summaries?.[queueTrack.id]
       const metadata = player.playlistTrackMetadata[queueTrack.id]
       const windowedVisual = player.playlistTrackVisuals[queueTrack.id]
@@ -278,7 +320,7 @@ export function PlayerShell() {
         audioFormat: currentTrack.audioFormat,
       }
     })
-  }, [player.activePlaylistScope, player.playlistTrackMetadata, player.playlistTrackVisuals, player.queueTracks, player.track, player.playlistDurationTracks, player.streamPlaylist, summariesByScope])
+  }, [needsListRows, shellIndexes, player.activePlaylistScope, player.playlistTrackMetadata, player.playlistTrackVisuals, player.queueTracks, player.track, queueDescriptors, player.streamPlaylist, summariesByScope])
   // Browsing another session list reuses that scope's summary rows; until they
   // land, rows keep the filename title with an explicitly unknown artist/album
   // instead of the fabricated `本地音频` / playlist-name placeholder.
@@ -296,10 +338,13 @@ export function PlayerShell() {
   // unknown because the presentation mapper uses zero for "not hydrated".
   const activeKnownDurations = useMemo(() => {
     const known = new Map<string, number>()
-    const tracksById = new Map(rawPlaylistTracks.map((item) => [item.id, item]))
+    // Tag summaries have no duration, and artwork updates cannot change it.
+    // Read the two authoritative lanes without indexing the entire row list.
     for (const source of durationSources) {
-      if (source.available === false) continue
-      const duration = source.id ? tracksById.get(source.id)?.durationSeconds : undefined
+      if (source.available === false || !source.id) continue
+      const duration = source.id === currentTrackId
+        ? player.track?.durationSeconds
+        : player.playlistTrackMetadata[source.id]?.durationSeconds
       // The presentation mapper uses zero for unknown raw durations. Positive
       // hydrated values are unambiguous; genuine zero needs the raw DTO below.
       if (duration != null && Number.isFinite(duration) && duration > 0) known.set(source.sourcePath, duration * 1000)
@@ -307,7 +352,7 @@ export function PlayerShell() {
     if (singleTrackSource && currentDurationMs != null && Number.isFinite(currentDurationMs) && currentDurationMs >= 0
       && !durationSources.some((source) => source.sourcePath === singleTrackSource && source.available === false)) known.set(singleTrackSource, currentDurationMs)
     return known
-  }, [durationSources, rawPlaylistTracks, singleTrackSource, currentDurationMs])
+  }, [durationSources, currentTrackId, player.track?.durationSeconds, player.playlistTrackMetadata, singleTrackSource, currentDurationMs])
   // Known durations stay per scope and survive a scope switch. While a scope is
   // active, its rows hydrate exact durations; an inactive scope's tag summary
   // rows carry no duration by contract (`playlistTrackRowFromSummary` is always
@@ -348,12 +393,10 @@ export function PlayerShell() {
   // selection the newly active scope has to re-read its own artwork, and the
   // browsed list's real covers bridge that gap instead of dropping to empty.
   const playlistPresentation = useMemo(() => {
-    const descriptors = new Map(player.playlistDurationTracks?.map((item) => [item.id, item]))
+    const { byId: descriptors, sourcePathById } = queueDescriptors
     const durations = durationData.durationsByScope.get(player.activePlaylistScope ?? '')
-    const sourcePathById = new Map<string, string>()
-    const timedTracks = rawPlaylistTracks.map((item) => {
+    const timedTracks = projectPlaylistRows(rawPlaylistTracks, needsListRows ? null : shellIndexes, (item) => {
       const descriptor = descriptors.get(item.id)
-      if (descriptor) sourcePathById.set(item.id, normalizeAudioSourcePath(descriptor.sourcePath))
       const durationMs = durations?.get(descriptor?.sourcePath ?? '')
       return (item.durationSeconds ?? 0) > 0 || durationMs == null ? item : { ...item, durationSeconds: durationMs / 1000 }
     })
@@ -362,17 +405,15 @@ export function PlayerShell() {
     // persistent first/current shell rows need row-level fallback pinning.
     const fallbackRows = player.queueOpen
       ? timedTracks
-      : timedTracks.filter((row, index) => index === 0 || row.id === player.track?.id)
+      : shellIndexes.map(index => timedTracks[index])
     const fallbackSourcePaths = readOnlyArtworkFallbackPaths(fallbackRows, sourcePathById, libraryArtwork)
-    const fallbackRowIds = player.queueOpen ? null : new Set(fallbackRows.map((row) => row.id))
-    const tracks = timedTracks.map((row) => {
-      if (fallbackRowIds && !fallbackRowIds.has(row.id)) return row
+    const tracks = projectPlaylistRows(timedTracks, player.queueOpen ? null : shellIndexes, (row) => {
       const sourcePath = sourcePathById.get(row.id)
       return withReadOnlyArtworkFallback(row, sourcePath ? libraryArtwork.get(sourcePath) : undefined)
     })
     return { tracks, fallbackSourcePaths }
-  }, [rawPlaylistTracks, player.playlistDurationTracks, player.activePlaylistScope, player.queueOpen, player.track?.id, durationData.durationsByScope, libraryArtwork])
-  const playlistTracks = useStablePlaylistTrackRows(playlistPresentation.tracks)
+  }, [needsListRows, rawPlaylistTracks, queueDescriptors, player.activePlaylistScope, player.queueOpen, shellIndexes, durationData.durationsByScope, libraryArtwork])
+  const playlistTracks = useStablePlaylistTrackRows(playlistPresentation.tracks, needsListRows)
   const libraryFallbackSourcePaths = playlistPresentation.fallbackSourcePaths
   const isSongsCategoryOpen = isSearchOpen || isPlaylistOpen && libraryRoute.view === 'category' && ['queue', 'streams', 'songs', 'recent-played', 'recent-added', 'lowest-rated', 'highest-rated', 'most-played', 'long-tracks', 'bookmarks', 'folders', 'folder', 'album', 'artist', 'album-artist', 'composer', 'year', 'genre'].includes(libraryRoute.categoryId)
   const browsedTrackRows = useMemo<PlaylistTrackItemViewModel[]>(() => {
@@ -388,7 +429,7 @@ export function PlayerShell() {
       return durationMs == null ? covered : { ...covered, durationSeconds: durationMs / 1000 }
     })
   }, [isBrowsingActive, playlistTracks, browsedPlaylist, browsedScope, summariesByScope, durationData.durationsByScope, libraryArtwork, player.streamPlaylist, player.track])
-  const browsedTracks = useStablePlaylistTrackRows(browsedTrackRows)
+  const browsedTracks = useStablePlaylistTrackRows(browsedTrackRows, needsListRows && !isBrowsingActive)
   const selectPlaybackQueueTrack = player.selectPlaybackQueueTrack
   const selectQueueTrack = player.selectQueueTrack
   const buildPlaylistCategoryContext = useCallback((currentScope: string, currentOrderedTrackIds?: readonly string[]): PlaybackCategoryContext | undefined => {
@@ -768,6 +809,7 @@ export function PlayerShell() {
   useEffect(() => () => { toast.dismiss('player-artist-songs') }, [])
 
   const queueSongs = useMemo(() => {
+    if (!player.libraryQueue.length) return []
     const byPath = new Map([...allSongs, ...streamSongs].map(song => [normalizeAudioSourcePath(song.sourcePath), song]))
     for (const source of librarySources) for (const descriptor of source.tracks) {
       const path = normalizeAudioSourcePath(descriptor.sourcePath)
@@ -882,7 +924,7 @@ export function PlayerShell() {
     },
     playlist: {
       entryPosition: playlistEntryPosition,
-      playbackDockTrack: playlistTracks.find((item) => item.id === currentTrackId),
+      playbackDockTrack: playingIndex === undefined ? undefined : playlistTracks[playingIndex],
       isOpen: isPlaylistOpen,
       onOpenChange: handlePlaylistOpenChange,
       library: {

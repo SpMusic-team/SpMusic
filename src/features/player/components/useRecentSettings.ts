@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 
 export type RecentSetting = { page: string, title: string }
 type History = { limit: number, entries: RecentSetting[] }
@@ -33,5 +33,6 @@ export function useRecentSettings() {
       return {limit:size,entries:[{page,title},...previous.entries.filter(entry=>!matches(entry))].slice(0,maximum)}
     })
   },[])
-  return {shortcuts:history.entries.slice(0,history.limit),limit:history.limit,record}
+  const shortcuts = useMemo(() => history.entries.slice(0, history.limit), [history])
+  return {shortcuts,limit:history.limit,record}
 }

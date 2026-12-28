@@ -416,6 +416,28 @@ try {
   await page.evaluate(() => document.fonts.ready)
   await reset()
 
+  // A track switch should lay out all active-style samples together, even
+  // for a mixture of single-language and translated rows.
+  const batches = await page.evaluate(async () => {
+    const reads = []
+    const original = Range.prototype.getClientRects
+    Range.prototype.getClientRects = function () {
+      const sample = this.startContainer.parentElement?.closest('li[aria-hidden="true"]')
+      if (sample) reads.push(sample.parentElement.querySelectorAll('li[aria-hidden="true"]').length)
+      return original.call(this)
+    }
+    try {
+      window.updateLyricsFixture({ revision: 1 })
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+      return reads
+    } finally {
+      Range.prototype.getClientRects = original
+    }
+  })
+  assert(batches.length >= 40 && batches.every(size => size === 40), 'all samples are attached before layout reads')
+  assert.equal(await list.locator('li[aria-hidden="true"]').count(), 0)
+  await reset()
+
   // Equivalent baseline proves the feature's absence before implementation.
   if (process.env.SPMUSIC_ELASTIC_DEFAULT_ONLY) {
     await defaultElasticChecks()

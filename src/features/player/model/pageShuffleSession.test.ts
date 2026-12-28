@@ -7,6 +7,7 @@ import {
   createShuffleSessionOrder,
   resolveCategoryTrackOrder,
   resolvePageShuffleTarget,
+  shufflePosition,
 } from './pageShuffleSession.ts'
 
 const tracks = [
@@ -15,6 +16,21 @@ const tracks = [
   { id: 'c', sourcePath: 'D:/Music/c.flac', available: true },
   { id: 'missing', sourcePath: 'D:/Music/missing.flac', available: false },
 ]
+
+test('shuffle positions reuse a round, preserve the first occurrence and reset on reshuffle', () => {
+  let reads = 0
+  const entries = ['b', 'a', 'b'].map(id => ({
+    get trackId() { reads++; return id },
+    sourcePath: id, categoryKey: 'album',
+  }))
+  assert.equal(shufflePosition(entries, 'b'), 0)
+  const initialReads = reads
+  assert.equal(shufflePosition(entries, 'a'), 1)
+  assert.equal(shufflePosition(entries, 'missing'), -1)
+  assert.equal(reads, initialReads)
+  assert.equal(shufflePosition([entries[1], entries[0]], 'a'), 0)
+  assert.equal(shufflePosition(['b', 'a'], 'a'), 1)
+})
 
 test('page order is a complete available permutation and keeps the source display order intact', () => {
   const before = structuredClone(tracks)

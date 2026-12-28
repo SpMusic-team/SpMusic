@@ -6,16 +6,15 @@ type ArtworkCanvasProps = {
   className?: string
   label?: string
   hidden?: boolean
+  standby?: boolean
   retainWhenEmpty?: boolean
   maxBackingEdge?: number
   onReady?: () => void
   onError?: () => void
 }
 
-function drawCover(canvas: HTMLCanvasElement, view: ArtworkSourceView, maxBackingEdge?: number) {
+function drawCover(canvas: HTMLCanvasElement, view: ArtworkSourceView, cssWidth: number, cssHeight: number, maxBackingEdge?: number) {
   const source = view.source
-  const cssWidth = canvas.clientWidth
-  const cssHeight = canvas.clientHeight
   if (
     cssWidth <= 0
     || cssHeight <= 0
@@ -71,6 +70,7 @@ export function ArtworkCanvas({
   className,
   label,
   hidden = false,
+  standby = false,
   retainWhenEmpty = false,
   maxBackingEdge,
   onReady,
@@ -78,11 +78,11 @@ export function ArtworkCanvas({
 }: ArtworkCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const contentRevision = source?.contentRevision
-  const callbacksRef = useRef({ onReady, onError })
+  const callbacksRef = useRef({ onReady, onError, standby })
 
   useLayoutEffect(() => {
-    callbacksRef.current = { onReady, onError }
-  }, [onError, onReady])
+    callbacksRef.current = { onReady, onError, standby }
+  }, [onError, onReady, standby])
 
   useLayoutEffect(() => {
     const canvas = canvasRef.current
@@ -98,32 +98,36 @@ export function ArtworkCanvas({
     let drawnWidth = -1
     let drawnHeight = -1
     let drawnDpr = -1
-    const draw = () => {
+    const draw = (width: number, height: number) => {
       frameId = null
       if (disposed) return
       try {
-        drawnWidth = canvas.clientWidth
-        drawnHeight = canvas.clientHeight
+        drawnWidth = width
+        drawnHeight = height
         drawnDpr = window.devicePixelRatio
-        if (drawCover(canvas, source, maxBackingEdge)) callbacksRef.current.onReady?.()
+        if (drawCover(canvas, source, width, height, maxBackingEdge)) callbacksRef.current.onReady?.()
       } catch {
         callbacksRef.current.onError?.()
       }
     }
-    const scheduleDraw = () => {
-      // The initial notification repeats the synchronous draw unless the
-      // element actually resized before the observer delivered it.
-      if (canvas.clientWidth === drawnWidth && canvas.clientHeight === drawnHeight
-        && window.devicePixelRatio === drawnDpr) return
+    const scheduleDraw: ResizeObserverCallback = ([entry]) => {
+      if (disposed || !entry) return
+      const width = Math.round(entry.contentRect.width)
+      const height = Math.round(entry.contentRect.height)
       if (frameId !== null) cancelAnimationFrame(frameId)
-      frameId = requestAnimationFrame(draw)
+      frameId = null
+      if (width === drawnWidth && height === drawnHeight && window.devicePixelRatio === drawnDpr) return
+      // The initial observation runs after layout and before paint. A hidden
+      // standby can draw here without forcing a layout in the pointer task.
+      if (drawnWidth < 0) draw(width, height)
+      else frameId = requestAnimationFrame(() => draw(width, height))
     }
     const observer = new ResizeObserver(scheduleDraw)
     observer.observe(canvas)
     // Shared-layout ownership remounts the visible canvas during drag/return.
     // Paint its retained source before the first browser paint; deferring this
     // draw to rAF leaves the new projection node with an empty backing store.
-    draw()
+    if (!callbacksRef.current.standby) draw(canvas.clientWidth, canvas.clientHeight)
     return () => {
       disposed = true
       observer.disconnect()

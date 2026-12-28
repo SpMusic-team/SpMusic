@@ -327,9 +327,27 @@ export function resolveCategoryTrackOrder(
   return createShuffleSessionOrder(tracks, 'shuffle-all', options)
 }
 
+// A shuffle round has immutable order. Drag preparation and both sides of
+// the prefetch window can share the same positions until the next round.
+const shufflePositions = new WeakMap<readonly (string | FlatCategoryTrackEntry)[], Map<string, number>>()
+
+export function shufflePosition(order: readonly (string | FlatCategoryTrackEntry)[], trackId: string): number {
+  let positions = shufflePositions.get(order)
+  if (!positions) {
+    positions = new Map()
+    for (let i = 0; i < order.length; i++) {
+      const entry = order[i]
+      const id = typeof entry === 'string' ? entry : entry.trackId
+      if (!positions.has(id)) positions.set(id, i)
+    }
+    shufflePositions.set(order, positions)
+  }
+  return positions.get(trackId) ?? -1
+}
+
 export function resolvePageShuffleTarget(session: PageShuffleSession, tracks: readonly ShuffleTrack[],
   currentId: string, direction: -1 | 1, indexById?: ReadonlyMap<string, number>): number | null {
-  const current = session.order.indexOf(currentId)
+  const current = shufflePosition(session.order, currentId)
   if (current < 0) return null
   const indexes = indexById ?? new Map(tracks.map((track, index) => [track.id, index]))
   for (let position = current + direction; position >= 0 && position < session.order.length; position += direction) {

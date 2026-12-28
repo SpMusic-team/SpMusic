@@ -64,9 +64,9 @@ export type PlayerPlaybackViewModel = {
   onOpenAudio: () => void
   onPrevious: () => void
   onNext: () => void
-  onPrepareTrackPreview?: (direction: -1 | 1) => Promise<TrackCardPreviewToken | null>
+  onPrepareTrackPreview?: (direction: -1 | 1) => TrackCardPreviewToken | Promise<TrackCardPreviewToken | null>
   onPrimeTrackArtwork?: (direction: -1 | 1) => void
-  onCommitTrackPreview?: (tokenId: number) => boolean
+  onCommitTrackPreview?: (tokenId: number, onSelected?: (intent: TrackSelectionVisualIntent) => void) => boolean
   onDiscardTrackPreview?: (tokenId: number) => void
   onPlayToggle: (request: PlayerPlaybackTransitionRequest) => Promise<PlayerPlaybackTransitionResult>
   onShuffleCycle: () => void

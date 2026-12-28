@@ -407,6 +407,7 @@ try {
     await page.waitForFunction(() => localStorage.getItem('spmusic.player.shuffle-mode.v1') === 'shuffle-songs-and-categories')
     await page.reload()
     await page.waitForFunction(() => window.vm?.playback.shuffleMode === 'shuffle-songs-and-categories')
+    await page.evaluate(() => window.vm.playlist.onOpenChange(false))
     const restoredButton = page.getByRole('button', { name: '随机歌曲/分类', exact: true }).first()
     await restoredButton.waitFor()
     assert.equal(await restoredButton.getAttribute('aria-pressed'), 'true')
@@ -820,6 +821,7 @@ try {
     await page.waitForFunction(() => localStorage.getItem('spmusic.player.repeat-mode.v1') === 'single-song')
     await page.reload()
     await page.waitForFunction(() => window.vm?.playback.repeatMode === 'single-song')
+    await page.evaluate(() => window.vm.playlist.onOpenChange(false))
     await page.getByRole('button', { name: '播放单首歌曲', exact: true }).first().waitFor()
   }, 'list-loop', 'none', 'small')
 

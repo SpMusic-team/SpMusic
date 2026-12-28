@@ -297,7 +297,9 @@ export const ProgressControl = memo(function ProgressControl({
       progressThumbWidthRef.current = thumb.getBoundingClientRect().width
       lastVisualPixelRef.current = null
       if (switchVisualOwnerRef.current) {
-        paintVisualRatio(switchVisualRatioRef.current ?? trackSwitchMotion?.startRatio ?? 0)
+        // The switch owner initializes this ratio before starting motion.
+        // A new start position does not change the slider's geometry.
+        paintVisualRatio(switchVisualRatioRef.current ?? 0)
         startSwitchAnimationRef.current?.()
       } else updateVisualProgress()
     }
@@ -313,7 +315,7 @@ export const ProgressControl = memo(function ProgressControl({
       progressThumbWidthRef.current = 0
       lastVisualPixelRef.current = null
     }
-  }, [paintVisualRatio, trackSwitchMotion?.startRatio, updateVisualProgress])
+  }, [paintVisualRatio, updateVisualProgress])
 
   useLayoutEffect(() => {
     const switchKey = trackSwitchMotion?.key

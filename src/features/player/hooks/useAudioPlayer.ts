@@ -36,7 +36,7 @@ import {
 } from '@/features/player/model/playbackModes'
 import { appCopy } from '@/features/player/model/playerCopy'
 import { hasSongSortOptions, playbackQueueOrigin, type AllSongsPlaybackSort, type PlaybackCategoryContext, type PlaybackQueueOrigin, type PlaybackQueuePlaylist, type PlaybackQueueSelection } from '@/features/player/model/playbackQueue'
-import { createCategoryShuffleOrder, createFlatCategoryShuffleOrder, createPageShuffleOrder, createShuffleSessionOrder, resolveCategoryTrackOrder, resolvePageShuffleTarget, type ActiveShuffleMode, type CategoryShuffleSession, type FlatCategoryTrackEntry, type GlobalFlatShuffleSession, type PageShuffleSession, type ShuffleTrack } from '@/features/player/model/pageShuffleSession'
+import { createCategoryShuffleOrder, createFlatCategoryShuffleOrder, createPageShuffleOrder, createShuffleSessionOrder, resolveCategoryTrackOrder, resolvePageShuffleTarget, shufflePosition, type ActiveShuffleMode, type CategoryShuffleSession, type FlatCategoryTrackEntry, type GlobalFlatShuffleSession, type PageShuffleSession, type ShuffleTrack } from '@/features/player/model/pageShuffleSession'
 import {
   clearPlaybackSession,
   persistPlaybackPosition,
@@ -196,6 +196,13 @@ type PreparedCategorySwitch = {
   targetCategoryName?: string
   nextCategorySession?: CategoryShuffleSession
   nextGlobalFlatSession?: GlobalFlatShuffleSession
+}
+
+type VisualNavigation = {
+  direction: Direction
+  source: TrackSelectionVisualSource
+  previewTokenId?: number
+  onSelected?: (intent: TrackSelectionVisualIntent) => void
 }
 
 type PreparedTrackCardPreview = TrackCardPreviewToken & {
@@ -521,6 +528,13 @@ function buildCategoryGroupMap(ctx: PlaybackCategoryContext): ReadonlyMap<string
   return ctx.categories.some((item) => item.groupKey !== undefined)
     ? new Map(ctx.categories.map((item) => [item.key, item.groupKey ?? item.key]))
     : undefined
+}
+
+function atPlaylistBoundary(playlist: AudioFolderPlaylist, index: number, direction: Direction) {
+  for (let i = index + direction; i >= 0 && i < playlist.tracks.length; i += direction) {
+    if (playlist.tracks[i].available) return false
+  }
+  return true
 }
 
 function resolveAvailablePlaylistTarget(
@@ -1336,7 +1350,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
     if (origin?.kind === 'queue' || shuffleMode === 'none') return null
     const scope = playlistScope(playlist)
     const existing = pageShuffleSessionRef.current
-    if (existing?.scope === scope && (!existing.mode || existing.mode === shuffleMode) && existing.order.includes(currentId)) {
+    if (existing?.scope === scope && (!existing.mode || existing.mode === shuffleMode) && shufflePosition(existing.order, currentId) >= 0) {
       if (categoryPlaybackContextRef.current) getCategoryShuffleSession(categoryPlaybackContextRef.current, existing.order)
       return existing
     }
@@ -3130,6 +3144,14 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
     return { entries, hasExternalTracks }
   }, [findPlaylistForScope, selectableSourceTracks])
 
+  // An all-songs queue commonly covers the entire library. Remember that
+  // negative result across pointer preparation and adjacent prefetches.
+  const localShuffleOnlyRef = useRef<{
+    tracks: AudioFolderPlaylist['tracks']
+    sources: readonly AudioFolderPlaylist[]
+    settings: LibraryFolderSettings | null
+    context: PlaybackCategoryContext | null
+  } | null>(null)
   const canUseGlobalFlatShuffle = useCallback((playlist: AudioFolderPlaylist | null): boolean => {
     if (
       !playlist
@@ -3137,14 +3159,27 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
       || playbackQueueOrigin(playlist)?.kind === 'queue'
       || pageShuffleScopeLockedRef.current
     ) return false
+    // An established global order normally overlaps the current queue.
+    // Check that before normalizing every path on each drag and prefetch.
+    const existing = globalFlatShuffleSessionRef.current
+    const previous = localShuffleOnlyRef.current
+    const sources = libraryFolderPlaylistsRef.current
+    const settings = folderSettingsRef.current
+    const ctx = categoryPlaybackContextRef.current
+    if (!existing && previous?.tracks === playlist.tracks && previous.sources === sources
+      && previous.settings === settings && previous.context === ctx) return false
+    if (existing && existing.entries.length > 1 && existing.entries.some(({ trackId }) => {
+      const index = queueTrackIndexRef.current.get(trackId)
+      const track = index === undefined ? undefined : playlist.tracks[index]
+      return track?.id === trackId && track.available
+    })) return true
     const localTrackIds = new Set<string>()
     const localPaths = new Set<string>()
     for (const track of playlist.tracks) {
       if (!track.available) continue
       localTrackIds.add(track.id)
-      localPaths.add(normalizeAudioSourcePath(track.sourcePath))
+      localPaths.add(artworkSourcePath(track))
     }
-    const existing = globalFlatShuffleSessionRef.current
     if (
       existing
       && existing.entries.length > 1
@@ -3152,7 +3187,6 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
     ) {
       return true
     }
-    const ctx = categoryPlaybackContextRef.current
     if (ctx && ctx.categories.length >= 2) {
       for (const slice of ctx.categories) {
         if (slice.key === ctx.currentCategoryKey) continue
@@ -3161,17 +3195,18 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
         }
       }
     }
-    for (const source of libraryFolderPlaylistsRef.current) {
+    for (const source of sources) {
       for (const track of selectableSourceTracks(source)) {
         if (
           track.available
           && !localTrackIds.has(track.id)
-          && !localPaths.has(normalizeAudioSourcePath(track.sourcePath))
+          && !localPaths.has(artworkSourcePath(track))
         ) {
           return true
         }
       }
     }
+    localShuffleOnlyRef.current = { tracks: playlist.tracks, sources, settings, context: ctx }
     return false
   }, [selectableSourceTracks, shuffleMode])
 
@@ -3188,7 +3223,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
     if (
       existing
       && existing.contextSignature === contextSignature
-      && (!anchorTrackId || existing.entries.some((entry) => entry.trackId === anchorTrackId))
+      && (!anchorTrackId || shufflePosition(existing.entries, anchorTrackId) >= 0)
     ) {
       return existing
     }
@@ -3215,15 +3250,13 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
     targetTrack: AudioFolderTrackRef
     nextSwitch: PreparedCategorySwitch
   } | null => {
-    if (!canUseGlobalFlatShuffle(playlist)) return null
     const ctx = categoryPlaybackContextRef.current
     const session = getGlobalFlatShuffleSession(playlist, ctx, currentTrackId)
     if (!session) return null
-    const currentPos = session.entries.findIndex((entry) => entry.trackId === currentTrackId)
+    const currentPos = shufflePosition(session.entries, currentTrackId)
     if (currentPos < 0) return null
 
     const byKey = ctx ? new Map(ctx.categories.map((item) => [item.key, item])) : null
-    const localTracksById = new Map(playlist.tracks.map((track, index) => [track.id, { index, track }]))
     const buildGlobalSelection = (currentEntries: readonly FlatCategoryTrackEntry[]) => {
       const selectionEntries: Array<{ scope: string; trackId: string }> = []
       const seenPaths = new Set<string>()
@@ -3241,12 +3274,13 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
       entry: FlatCategoryTrackEntry,
       nextGlobalSession?: GlobalFlatShuffleSession,
     ) => {
-      const local = localTracksById.get(entry.trackId)
-      if (local?.track.available) {
+      const index = queueTrackIndexRef.current.get(entry.trackId)
+      const track = index === undefined ? undefined : playlist.tracks[index]
+      if (index !== undefined && track?.id === entry.trackId && track.available) {
         return {
           kind: 'local' as const,
-          index: local.index,
-          track: local.track,
+          index,
+          track,
           ...(nextGlobalSession ? { nextGlobalSession } : {}),
         }
       }
@@ -3318,7 +3352,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
       }
     }
     return null
-  }, [canUseGlobalFlatShuffle, collectGlobalLibraryEntries, getGlobalFlatShuffleSession, resolveSelectionTracks, selectableSourceTracks])
+  }, [collectGlobalLibraryEntries, getGlobalFlatShuffleSession, resolveSelectionTracks, selectableSourceTracks])
 
   const clearPresentationTrack = useCallback((nextContentState: Exclude<PlayerContentState, 'track'>) => {
     streamDetailsIdentityRef.current = null
@@ -3343,7 +3377,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
     sourcePath: string | null,
     usesLoadAndPlay = false,
     targetScope: string | null = null,
-    visualNavigation?: { direction: Direction; source: TrackSelectionVisualSource; previewTokenId?: number },
+    visualNavigation?: VisualNavigation,
     allSongsSort?: AllSongsPlaybackSort,
   ) => {
     setBookmarkProgressMotion(null)
@@ -3403,7 +3437,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
         : isDifferentTrack && outgoingDurationSeconds > 0
           ? Math.min(1, Math.max(0, visualTimelineClock.getPositionSeconds() / outgoingDurationSeconds))
           : 0
-      setSelectionVisualIntent({
+      const intent: TrackSelectionVisualIntent = {
         requestId,
         sequence: selectionSequence,
         targetTrackId,
@@ -3415,7 +3449,9 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
           || visualNavigation.source === 'automatic' && outgoingState?.phase === 'ended'
         )),
         previewTokenId: visualNavigation.previewTokenId,
-      })
+      }
+      setSelectionVisualIntent(intent)
+      visualNavigation.onSelected?.(intent)
     }
     if (targetTrackId) {
       logicalCursorTrackIdRef.current = targetTrackId
@@ -5086,21 +5122,26 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
     const pageSession = globalFlatSession ? null : getPageShuffleSession(playlist, trackId)
     const prime = artworkPrimeDirectionRef.current || 1
     const orderedDirections: readonly Direction[] = prime < 0 ? [-1, 1] : [1, -1]
+    // Keep the four-cover budget. The reverse neighbour stays immediately
+    // available, while a burst in the primed direction gets one more cycle
+    // to hydrate and decode each cover before it reaches the pointer.
+    const lookahead = [1, 2, 3] as const
     if (globalFlatSession) {
-      const currentPos = globalFlatSession.entries.findIndex((entry) => entry.trackId === trackId)
+      const currentPos = shufflePosition(globalFlatSession.entries, trackId)
       if (currentPos >= 0) {
-        const localById = new Map(playlist.tracks.map((track, index) => [track.id, { index, track }]))
         const blocked = { [-1]: false, [1]: false }
-        for (const distance of [1, 2] as const) {
+        for (const distance of lookahead) {
           for (const direction of orderedDirections) {
+            if (distance > 1 && direction !== prime) continue
             if (blocked[direction]) continue
             const entry = globalFlatSession.entries[currentPos + direction * distance]
             if (!entry || seenTrackIds.has(entry.trackId)) {
               blocked[direction] = true
               continue
             }
-            const local = localById.get(entry.trackId)
-            if (local && !local.track.available) {
+            const index = queueTrackIndexRef.current.get(entry.trackId)
+            const local = index === undefined ? undefined : playlist.tracks[index]
+            if (local?.id === entry.trackId && !local.available) {
               blocked[direction] = true
               continue
             }
@@ -5116,16 +5157,13 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
         [-1]: { index: originIndex, trackId, done: false },
         [1]: { index: originIndex, trackId, done: false },
       }
-      for (const distance of [1, 2] as const) {
+      for (const distance of lookahead) {
         for (const direction of orderedDirections) {
+          if (distance > 1 && direction !== prime) continue
           const cursor = cursors[direction]
           if (cursor.done) continue
-          const atCategoryBoundary = !pageSession && (
-            direction > 0
-              ? !playlist.tracks.slice(cursor.index + 1).some((track) => track.available)
-              : !playlist.tracks.slice(0, cursor.index).some((track) => track.available)
-          )
-          if (atCategoryBoundary && categoryCtx && categoryCtx.categories.length >= 2) {
+          if (!pageSession && categoryCtx && categoryCtx.categories.length >= 2
+            && atPlaylistBoundary(playlist, cursor.index, direction)) {
             cursor.done = true
             const adjacent = resolveAdjacentCategoryTarget(
               direction,
@@ -5229,7 +5267,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
     }
 
     const uncachedDistance1: typeof descriptors = []
-    const uncachedDistance2: typeof descriptors = []
+    const uncachedLookahead: typeof descriptors = []
     let hasCachedDistance1 = false
     for (const descriptor of descriptors) {
       const cached = hydratedCacheGet(hydratedAudioTrackCacheRef.current, descriptor.sourcePath)
@@ -5246,15 +5284,15 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
       } else if (descriptor.distance === 1) {
         uncachedDistance1.push(descriptor)
       } else {
-        uncachedDistance2.push(descriptor)
+        uncachedLookahead.push(descriptor)
       }
     }
-    if (hasCachedDistance1 || (resolvedByKey.size > 0 && !uncachedDistance1.length && !uncachedDistance2.length)) {
+    if (hasCachedDistance1 || (resolvedByKey.size > 0 && !uncachedDistance1.length && !uncachedLookahead.length)) {
       publishReady()
     }
-    if (!uncachedDistance1.length && !uncachedDistance2.length) return
+    if (!uncachedDistance1.length && !uncachedLookahead.length) return
 
-    const hydrateDescriptor = async (descriptor: (typeof descriptors)[number], publishImmediately: boolean) => {
+    const hydrateDescriptor = async (descriptor: (typeof descriptors)[number]) => {
       try {
         const hydratedTrack = await requestHydratedAudioTrack(descriptor.sourcePath, playlistEpoch)
         if (!isCurrent() || hydratedTrack.id !== descriptor.trackId) return
@@ -5266,7 +5304,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
           track: presentationTrack,
           artwork: prefetchArtworkFromTrack(presentationTrack),
         })
-        if (publishImmediately) publishReady()
+        publishReady()
       } catch (error: unknown) {
         if (generation === artworkPrefetchGenerationRef.current) {
           console.debug(`${descriptor.direction < 0 ? 'Previous' : 'Next'}-track metadata prefetch failed`, error)
@@ -5275,15 +5313,10 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
     }
 
     void (async () => {
-      if (uncachedDistance1.length) {
-        await Promise.all(uncachedDistance1.map((descriptor) => hydrateDescriptor(descriptor, true)))
-      }
-      if (!isCurrent() || !uncachedDistance2.length) {
-        if (uncachedDistance1.length && resolvedByKey.size) publishReady()
-        return
-      }
-      await Promise.all(uncachedDistance2.map((descriptor) => hydrateDescriptor(descriptor, false)))
-      publishReady()
+      if (uncachedDistance1.length) await Promise.all(uncachedDistance1.map(hydrateDescriptor))
+      if (!isCurrent() || !uncachedLookahead.length) return
+      // A slow third track must not delay a newly resolved second track.
+      await Promise.all(uncachedLookahead.map(hydrateDescriptor))
     })()
   }, [
     getGlobalFlatShuffleSession,
@@ -5645,7 +5678,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
     autoplay: boolean,
     legacyInitialSelection = false,
     targetScope: string | null = playlistScopeRef.current,
-    visualNavigation?: { direction: Direction; source: TrackSelectionVisualSource; previewTokenId?: number },
+    visualNavigation?: VisualNavigation,
     preparedPreview?: PreparedTrackCardPreview,
     initialPositionMs?: number,
     allSongsSort?: AllSongsPlaybackSort,
@@ -5703,7 +5736,11 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
     audioTrackRequestTrackIdRef.current = null
     audioTrackRef.current = placeholderAudioTrack
     setAudioTrack(placeholderAudioTrack)
-    const placeholderTrack = audioTrackToTrack(placeholderAudioTrack)
+    // A validated preview already converted this exact audio descriptor.
+    // Keep its reference so artwork metadata does not refresh on release.
+    const placeholderTrack = preparedAudioTrack && preparedPreview
+      ? preparedPreview.track
+      : audioTrackToTrack(placeholderAudioTrack)
     presentationTrackRef.current = placeholderTrack
     setPresentationTrack(placeholderTrack)
     if (!hasHydratedPreview) setContentState('loading')
@@ -5876,8 +5913,11 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
 
   const prepareTrackCardPreview = useCallback((
     direction: Direction,
-  ): Promise<TrackCardPreviewToken | null> => {
-    primeTrackArtwork(direction)
+  ): TrackCardPreviewToken | Promise<TrackCardPreviewToken | null> => {
+    // The preview owns its target directly. Reordering the published window
+    // here would render the entire player during the pointer's first move.
+    // Apply the direction when publishing the next window after selection.
+    artworkPrimeDirectionRef.current = direction
     const playlist = folderPlaylistRef.current
     const originTrackId = logicalCursorTrackIdRef.current
       ?? presentationTrackRef.current?.id
@@ -5908,12 +5948,8 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
       }
     } else {
       const pageSession = getPageShuffleSession(playlist, originTrackId)
-      const atSequentialBoundary = !pageSession && (
-        direction > 0
-          ? !playlist.tracks.slice(originIndex + 1).some((track) => track.available)
-          : !playlist.tracks.slice(0, originIndex).some((track) => track.available)
-      )
-      if (atSequentialBoundary && categoryPlaybackContextRef.current && categoryPlaybackContextRef.current.categories.length >= 2) {
+      if (!pageSession && categoryPlaybackContextRef.current && categoryPlaybackContextRef.current.categories.length >= 2
+        && atPlaylistBoundary(playlist, originIndex, direction)) {
         const adjacentCategory = resolveAdjacentCategoryTarget(
           direction,
           [],
@@ -6006,7 +6042,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
       const token = createToken(cachedTrack)
       preparedTrackCardPreviewRef.current = token
       if (isPlayerDragDiagnosticsRecording()) recordPlayerDragDiagnostic('audio-preview.ready', { tokenId: previewId, cached: true })
-      return Promise.resolve(token)
+      return token
     }
     if (cachedTrack) hydratedAudioTrackCacheRef.current.delete(target.sourcePath)
     // Never expose filename/tone placeholder metadata as a draggable card.
@@ -6031,7 +6067,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
       }
       return null
     })
-  }, [canUseGlobalFlatShuffle, createReshuffledSession, getPageShuffleSession, playbackTrackIndex, primeTrackArtwork, queueTracks, repeatMode, requestHydratedAudioTrack, resolveAdjacentCategoryTarget, resolveGlobalFlatShuffleTarget, shuffleMode])
+  }, [canUseGlobalFlatShuffle, createReshuffledSession, getPageShuffleSession, playbackTrackIndex, queueTracks, repeatMode, requestHydratedAudioTrack, resolveAdjacentCategoryTarget, resolveGlobalFlatShuffleTarget, shuffleMode])
   useLayoutEffect(() => registerPlayerDragDiagnosticSnapshot('audio', () => ({
     logicalId: playerDragDiagnosticId(logicalCursorTrackIdRef.current), desiredId: playerDragDiagnosticId(desiredAudioTrackIdRef.current),
     presentationId: playerDragDiagnosticId(presentationTrackRef.current?.id), engineId: playerDragDiagnosticId(latestAudioStateRef.current?.currentTrackId),
@@ -6043,7 +6079,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
     timeline: timelineInteractionRef.current,
   })))
 
-  const commitTrackCardPreview = useCallback((tokenId: number) => {
+  const commitTrackCardPreview = useCallback((tokenId: number, onSelected?: VisualNavigation['onSelected']) => {
     const token = preparedTrackCardPreviewRef.current
     if (!token || token.id !== tokenId) return false
     const playlist = folderPlaylistRef.current
@@ -6154,6 +6190,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
         direction: token.direction,
         source: token.direction < 0 ? 'previous' : 'next',
         previewTokenId: token.id,
+        onSelected,
       },
       token,
       undefined,
@@ -6379,9 +6416,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
       }
       return
     }
-    const atSequentialBoundary = direction > 0
-      ? !playlist.tracks.slice(currentIndex + 1).some((track) => track.available)
-      : !playlist.tracks.slice(0, currentIndex).some((track) => track.available)
+    const atSequentialBoundary = atPlaylistBoundary(playlist, currentIndex, direction)
     if (
       atSequentialBoundary
       && categoryPlaybackContextRef.current
@@ -6419,7 +6454,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
     if (
       automatic
       && (repeatMode === 'sequential' || repeatMode === 'all-categories-until-stop')
-      && !playlist.tracks.slice(currentIndex + 1).some((track) => track.available)
+      && atSequentialBoundary
     ) return
 
     const targetIndex = resolveNextTrackIndex(queueTracks, currentIndex, direction, traversalShuffleMode(playlist, shuffleMode))

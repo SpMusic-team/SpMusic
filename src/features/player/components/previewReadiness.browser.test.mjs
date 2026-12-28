@@ -22,7 +22,20 @@ const tracks=['A','B'].map((id,index)=>({id,title:id,artist:'Artist',album:'Albu
 const artworks=tracks.map(track=>({id:track.id,resourceKey:track.id,coverTone:track.coverTone,coverImage:track.coverImage}));
 function Harness(){
  const[token,setToken]=React.useState(null),[candidates,setCandidates]=React.useState([]),[show,setShow]=React.useState(false);
- const visual=useArtworkVisualResource(artworks[0],tracks[0],false,candidates,0,null,token);
+ const[intent,setIntent]=React.useState(null);
+ const index=intent?1:0;
+ const visual=useArtworkVisualResource(artworks[index],tracks[index],false,candidates,index,intent,token);
+ window.commitPreview=direct=>{
+   const intent={requestId:1,sequence:1,previewTokenId:token.id,targetTrackId:'B',direction:1,source:'next'};
+   if(direct&&!visual.commitPaintedPreview(intent))throw Error('painted preview was not accepted');
+   setIntent(intent);
+   if(direct)setToken(null);
+ };
+ window.tryPromotion=id=>visual.commitPaintedPreview({previewTokenId:id,targetTrackId:'B'});
+ React.useLayoutEffect(()=>{
+   const card=visual.slots.find(layer=>layer?.track.id==='B');
+   if(card)window.order.push({type:'phase',id:card.id,phase:card.phase});
+ },[visual.slots]);
  const latched=React.useRef(false);
  React.useLayoutEffect(()=>{window.order.push({type:'observer',ready:visual.previewArtworkReady,time:performance.now()});if(visual.previewArtworkReady)latched.current=true},[visual.previewArtworkReady]);
  window.api={begin:()=>setToken({id:1,originTrackId:'A',targetTrackId:'B',direction:1,track:tracks[1],artwork:artworks[1]}),show:()=>setShow(true),publish:()=>setCandidates(previous=>[...previous]),both:()=>ReactDOMCore.flushSync(()=>{setShow(true);setCandidates(previous=>[...previous])}),snapshot:()=>({ready:visual.previewArtworkReady,latched:latched.current,painted:window.readPainted(),layers:visual.slots.map(layer=>layer&&({id:layer.id,phase:layer.phase,token:layer.previewTokenId,track:layer.track.id,view:Boolean(layer.resource.view)}))})};
@@ -47,6 +60,7 @@ try{
    await page.evaluate(()=>window.api.begin())
    await page.waitForFunction(()=>window.api.snapshot().layers.some(layer=>layer?.phase==='preview'&&layer.view))
    assert.equal(await page.evaluate(()=>window.api.snapshot().ready),false,'a source view alone is not a painted preview')
+   assert.equal(await page.evaluate(()=>window.tryPromotion(1)),false,'unpainted covers cannot bypass readiness')
    await page.evaluate(()=>window.api.publish())
    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
    assert.equal(await page.evaluate(()=>window.api.snapshot().ready),false,'republishing candidates cannot promote an unpainted preview')
@@ -63,6 +77,15 @@ try{
    writeFileSync(path,JSON.stringify(result,null,2));console.log('READINESS',JSON.stringify({sameCommit,...result,path}))
    assert.deepEqual(errors,[])
    assert.equal(result.snapshot.ready,true,'a painted bound preview stays ready across equivalent candidate publication')
+   const preview=result.snapshot.layers.find(layer=>layer?.phase==='preview'&&layer.token===1)
+   assert.equal(await page.evaluate(()=>window.tryPromotion(2)),false,'a stale token cannot promote another preview')
+   await page.evaluate(direct=>window.commitPreview(direct),sameCommit)
+   await page.waitForFunction(()=>window.api.snapshot().layers.some(layer=>layer?.track==='B'&&layer.phase==='active'))
+   const phases=await page.evaluate(()=>window.order.filter(event=>event.type==='phase'))
+   assert(phases.every(event=>event.id===preview.id),'committing a painted preview preserves its canvas')
+   assert.equal(phases.some(event=>event.phase==='incoming'),!sameCommit,
+     'only the synchronous selection can skip the incoming phase')
+   assert.deepEqual(errors,[])
    passed++
   }finally{await page.close()}
  }

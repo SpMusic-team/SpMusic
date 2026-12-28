@@ -99,6 +99,8 @@ try{
   await page.waitForFunction(name=>window.vm?.playlist.library.items.some(item=>item.scope.includes('/lists/'+name+'.m3u8'))&&!window.vm.playlist.library.isPlaylistRestorePending,activeName)
   await page.evaluate(name=>window.vm.playlist.library.onPlay(window.vm.playlist.library.items.find(item=>item.scope.includes('/lists/'+name+'.m3u8')).scope),activeName)
   await page.waitForFunction(name=>window.vm.playback.track?.id===name+'-0'&&!window.vm.playback.isSelectionPending&&!window.vm.playback.detailsPending,activeName)
+  await page.evaluate(()=>window.vm.playlist.onOpenChange(false))
+  await page.locator('.cover-input-region').waitFor()
   if(nativeSequence)await page.locator('.track-card-plane[data-track-card-phase="active"] .cover-frame canvas').waitFor()
   await page.evaluate(()=>document.fonts.ready)
   await page.waitForTimeout(800)

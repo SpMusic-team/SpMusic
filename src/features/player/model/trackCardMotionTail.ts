@@ -53,5 +53,8 @@ export function createTrackCardOvershootReturn(
   const fraction = Number.isFinite(coverWidth) && coverWidth > 0 && Number.isFinite(offsetPx)
     ? Math.min(1, Math.abs(offsetPx) / coverWidth)
     : fallback
-  return createTrackCardMotionTail(1 - fraction, fullDurationSeconds, ease)
+  const tail = createTrackCardMotionTail(1 - fraction, fullDurationSeconds, ease)
+  // A small recoil still takes about 130ms on the standard 500ms timeline.
+  // Stretch its time without changing the theme curve or the painted offset.
+  return { ...tail, durationSeconds: Math.max(tail.durationSeconds, fullDurationSeconds * 0.26) }
 }

@@ -465,6 +465,8 @@ export type ArtworkVisualLayer = {
 type UseArtworkVisualResourceResult = {
   slots: readonly [ArtworkVisualLayer | null, ArtworkVisualLayer | null, ArtworkVisualLayer | null]
   currentArtworkReady: boolean
+  commitPaintedPreview: (intent: TrackSelectionVisualIntent) => boolean
+  bindPaintedPreview: (token: TrackCardPreviewToken, reversingLayerId?: number) => ArtworkVisualLayer | null
   previewArtworkReady: boolean
   previewArtworkEmpty: boolean
   markReady: (layerId: number) => void
@@ -742,6 +744,7 @@ export function useArtworkVisualResource(
   const pinnedIdentitiesRef = useRef(new Set<string>())
   const slotFlushFrameRef = useRef<number | null>(null)
   const clearingSlotsRef = useRef(new Set<0 | 1 | 2>())
+  const standbyWaitingForSlotRef = useRef(false)
   const layerIdRef = useRef(0)
   const exitCompletionsRef = useRef(new Map<number, Set<ArtworkLayerConsumer>>())
   const reclaimIdleRegistryResource = useCallback(() => {
@@ -819,6 +822,7 @@ export function useArtworkVisualResource(
     ? selectionVisualIntent
     : null
   const latestRequestRef = useRef({
+    prefetchCandidates,
     requestedArtwork: effectiveArtwork,
     track: effectiveTrack,
     transitionIntent: currentTransitionIntent,
@@ -997,12 +1001,13 @@ export function useArtworkVisualResource(
 
   useLayoutEffect(() => {
     latestRequestRef.current = {
+      prefetchCandidates,
       requestedArtwork: effectiveArtwork,
       track: effectiveTrack,
       transitionIntent: currentTransitionIntent,
     }
     latestArtworkDetailsReadyRef.current = !detailsPending || Boolean(matchingPrefetchCandidate)
-  }, [currentTransitionIntent, detailsPending, effectiveArtwork, effectiveTrack, matchingPrefetchCandidate])
+  }, [currentTransitionIntent, detailsPending, effectiveArtwork, effectiveTrack, matchingPrefetchCandidate, prefetchCandidates])
 
   useLayoutEffect(() => registerPlayerDragDiagnosticSnapshot(`artwork-${artworkSchedulerScopeRef.current}`, () => ({
     trackId: playerDragDiagnosticId(effectiveTrack?.id), detailsPending,
@@ -1188,6 +1193,12 @@ export function useArtworkVisualResource(
       slotFlushFrameRef.current = null
       clearingSlotsRef.current.clear()
       replaceLayers(installQueuedLayer(layersRef.current))
+      // Without a queued layer the array is unchanged. Wake the standby
+      // effect explicitly if its only free slot was still clearing.
+      if (standbyWaitingForSlotRef.current) {
+        standbyWaitingForSlotRef.current = false
+        setPrefetchRetryRevision(revision => revision + 1)
+      }
     })
   }, [installQueuedLayer, replaceLayers])
 
@@ -1293,6 +1304,36 @@ export function useArtworkVisualResource(
     }
   }, [])
 
+  const bindCachedPreview = useCallback((token: TrackCardPreviewToken, identity: string, paintedOnly = false, reversingLayerId?: number) => {
+    const standby = layersRef.current.find((layer) => (
+      ((layer.phase === 'exiting' && (!paintedOnly || layer.id === reversingLayerId))
+        || (layer.phase === 'preview' && layer.previewTokenId === undefined))
+      && layer.identity === identity
+      && Boolean(layer.resource.view)
+    ))
+    if (!standby) return null
+    const painted = paintedLayerIdsRef.current.has(standby.id)
+    if (paintedOnly && !painted) return null
+    if (standby.phase === 'exiting') exitCompletionsRef.current.delete(standby.id)
+    const bound: ArtworkVisualLayer = {
+      ...standby,
+      track: token.track,
+      artwork: token.artwork,
+      requestedArtwork: token.artwork,
+      phase: 'preview',
+      transitionIntent: null,
+      previewTokenId: token.id,
+    }
+    replaceLayers(layersRef.current.map((layer) => layer === standby ? bound : layer))
+    if (painted) setPaintedPreviewTokenId(token.id)
+    return bound
+  }, [replaceLayers])
+
+  const bindPaintedPreview = useCallback((token: TrackCardPreviewToken, reversingLayerId?: number) => {
+    if (suspended || latestRequestRef.current.track?.id !== token.originTrackId) return null
+    return bindCachedPreview(token, artworkResourceIdentity(token.track, token.artwork), true, reversingLayerId)
+  }, [bindCachedPreview, suspended])
+
   useLayoutEffect(() => {
     if (suspended) return
     previewGenerationRef.current += 1
@@ -1333,29 +1374,7 @@ export function useArtworkVisualResource(
     setPaintedPreviewTokenId(null)
 
     const identity = artworkResourceIdentity(previewToken.track, previewToken.artwork)
-    const paintedStandby = layersRef.current.find((layer) => (
-      (layer.phase === 'exiting'
-        || (layer.phase === 'preview' && layer.previewTokenId === undefined))
-      && layer.identity === identity
-      && Boolean(layer.resource.view)
-    ))
-    if (paintedStandby) {
-      replaceLayers(layersRef.current.map((layer) => layer.id === paintedStandby.id
-        ? {
-            ...layer,
-            track: previewToken.track,
-            artwork: previewToken.artwork,
-            requestedArtwork: previewToken.artwork,
-            phase: 'preview',
-            transitionIntent: null,
-            previewTokenId: previewToken.id,
-          }
-        : layer))
-      if (paintedLayerIdsRef.current.has(paintedStandby.id)) {
-        setPaintedPreviewTokenId(previewToken.id)
-      }
-      return
-    }
+    if (bindCachedPreview(previewToken, identity)) return
     const installPreview = (loaded: LoadedArtworkResource) => {
       if (
         generation !== previewGenerationRef.current
@@ -1461,6 +1480,7 @@ export function useArtworkVisualResource(
       startPreviewLoad()
     }
   }, [
+    bindCachedPreview,
     createLayer,
     effectiveCoverMaxEdge,
     loadArtworkResource,
@@ -1475,6 +1495,27 @@ export function useArtworkVisualResource(
     standbyCandidate,
     suspended,
   ])
+
+  const promoteTransition = useCallback((incoming: ArtworkVisualLayer) => {
+    replaceLayers(layersRef.current.map((layer): ArtworkVisualLayer => {
+      if (layer.id === incoming.id) return { ...incoming, phase: 'active' }
+      if (layer.phase === 'active') return { ...layer, phase: 'exiting', transitionIntent: incoming.transitionIntent }
+      return layer
+    }))
+  }, [replaceLayers])
+
+  // Join the selection update only for the exact canvas already displayed
+  // by this gesture. Other sources still go through normal request handling.
+  const commitPaintedPreview = useCallback((intent: TrackSelectionVisualIntent) => {
+    if (suspended || intent.previewTokenId == null) return false
+    const preview = layersRef.current.find(layer => layer.phase === 'preview'
+      && layer.previewTokenId === intent.previewTokenId && layer.track.id === intent.targetTrackId)
+    if (!preview?.resource.view || !paintedLayerIdsRef.current.has(preview.id)) return false
+    previewControllerRef.current?.abort()
+    previewControllerRef.current = null
+    promoteTransition({ ...preview, transitionIntent: intent })
+    return true
+  }, [promoteTransition, suspended])
 
   const markReady = useCallback((layerId: number) => {
     if (isPlayerDragDiagnosticsRecording()) recordPlayerDragDiagnostic('artwork.paint.ready', { layerId })
@@ -1512,19 +1553,8 @@ export function useArtworkVisualResource(
       return
     }
 
-    const nextLayers = currentLayers.map((layer): ArtworkVisualLayer => {
-      if (layer.id === layerId) return { ...layer, phase: 'active' }
-      if (layer.phase === 'active') {
-        return {
-          ...layer,
-          phase: 'exiting',
-          transitionIntent: incoming.transitionIntent,
-        }
-      }
-      return layer
-    })
-    replaceLayers(nextLayers)
-  }, [releaseLayerOwner, replaceLayers])
+    promoteTransition(incoming)
+  }, [promoteTransition, releaseLayerOwner, replaceLayers])
 
   const markLoadError = useCallback((layerId: number) => {
     if (isPlayerDragDiagnosticsRecording()) recordPlayerDragDiagnostic('artwork.paint.failed', { layerId })
@@ -1793,16 +1823,25 @@ export function useArtworkVisualResource(
 
     const installStandby = (candidate: TrackArtworkPrefetchCandidate, loaded: LoadedArtworkResource) => {
       const identity = artworkResourceIdentity(candidate.track, candidate.artwork)
-      if (!loaded.resource.view || !standbyIdentities.has(identity)) return
+      if (!loaded.resource.view || queuedLayerRef.current) return
+      const latest = latestRequestRef.current
+      const nearest = latest.prefetchCandidates.find(entry => entry.afterTrackId === latest.track?.id
+        && entry.direction === candidate.direction && entry.track.id !== latest.track?.id)
+      if (!nearest || artworkResourceIdentity(nearest.track, nearest.artwork) !== identity) return
       if (layersRef.current.some((layer) => layer.identity === identity)) return
-      if (layersRef.current.some((layer) => layer.phase === 'incoming' || layer.phase === 'exiting')) return
+      // An exiting pair occupies two slots. Paint the next cover in the
+      // spare slot during the settle, without displacing either live card.
+      if (layersRef.current.some((layer) => layer.phase === 'incoming')) return
       const availableSlot = ([0, 1, 2] as const).find(
         (slot) => !clearingSlotsRef.current.has(slot) && !layersRef.current.some((layer) => layer.slot === slot),
       )
-      if (availableSlot === undefined) return
+      if (availableSlot === undefined) {
+        if (clearingSlotsRef.current.size) standbyWaitingForSlotRef.current = true
+        return
+      }
       const standby = createLayer(
-        candidate.track,
-        candidate.artwork,
+        nearest.track,
+        nearest.artwork,
         identity,
         loaded.resource,
         loaded.fallbackSource,
@@ -1839,27 +1878,24 @@ export function useArtworkVisualResource(
       adjacentWarmControllersRef.current.set(identity, controller)
       void loadArtworkResource(candidate.artwork, controller, 'prefetch')
         .then((loaded) => {
+          // A distance-two request can become the immediate neighbour
+          // while decoding. Check the current window, not the old origin.
+          const latest = latestRequestRef.current
+          const stillAdjacent = latest.prefetchCandidates.find((entry) => (
+            entry.afterTrackId === latest.track?.id
+            && artworkResourceIdentity(entry.track, entry.artwork) === identity
+          ))
           if (!loaded) {
-            const latestCurrentId = latestRequestRef.current.track?.id
-            const stillAdjacent = prefetchCandidates.some((entry) => (
-              entry.afterTrackId === latestCurrentId
-              && artworkResourceIdentity(entry.track, entry.artwork) === identity
-            ))
             if (!controller.signal.aborted && stillAdjacent) scheduleStablePrefetchRetry(identity)
             return
           }
-          const latestCurrentId = latestRequestRef.current.track?.id
-          const stillAdjacent = prefetchCandidates.some((entry) => (
-            entry.afterTrackId === latestCurrentId
-            && artworkResourceIdentity(entry.track, entry.artwork) === identity
-          ))
           if (controller.signal.aborted || !stillAdjacent) {
             loaded.resource.releaseCache()
             return
           }
           prefetchRetryCountsRef.current.delete(identity)
           registrySet(identity, loaded)
-          if (standbyIdentities.has(identity)) installStandby(candidate, loaded)
+          installStandby(stillAdjacent, loaded)
         })
         .finally(() => {
           if (adjacentWarmControllersRef.current.get(identity) === controller) {
@@ -1883,6 +1919,20 @@ export function useArtworkVisualResource(
     track?.id,
     suspended,
   ])
+
+  // When the request arrives separately from the gesture, preserve the
+  // incoming phase until the next frame. A newer request or artwork change
+  // can still invalidate the selection before it takes over the active slot.
+  useLayoutEffect(() => {
+    const tokenId = currentTransitionIntent?.previewTokenId
+    if (suspended || tokenId == null) return
+    const incoming = layers.find(layer => layer.phase === 'incoming'
+      && layer.previewTokenId === tokenId && layer.identity === requestIdentity
+      && layer.transitionIntent?.requestId === currentTransitionIntent?.requestId)
+    if (!incoming || !paintedLayerIdsRef.current.has(incoming.id)) return
+    const frame = requestAnimationFrame(() => markReady(incoming.id))
+    return () => cancelAnimationFrame(frame)
+  }, [currentTransitionIntent, layers, markReady, requestIdentity, suspended])
 
   useEffect(() => {
     if (suspended) return
@@ -1918,10 +1968,7 @@ export function useArtworkVisualResource(
       return
     }
     if (
-      (detailsPending
-        && !matchingPrefetchCandidate
-        && Boolean(requestFilePath || requestPrimary || requestFallback))
-      || !requestIdentity
+      !requestIdentity
       || !latest.track
       || !latest.requestedArtwork
       || latest.requestedArtwork.id !== latest.track.id
@@ -1936,11 +1983,14 @@ export function useArtworkVisualResource(
       return
     }
     if (promotedArtworkRef.current?.identity === identity) return
+    const waitingForDetails = detailsPending && !matchingPrefetchCandidate
+      && Boolean(requestFilePath || requestPrimary || requestFallback)
     const existingPreview = layersRef.current.find(
       (layer) => layer.phase === 'preview' && layer.identity === identity,
     )
     if (
       existingPreview
+      && (!waitingForDetails || existingPreview.previewTokenId != null)
       && latest.transitionIntent?.previewTokenId === existingPreview.previewTokenId
     ) {
       previewControllerRef.current?.abort()
@@ -1952,6 +2002,7 @@ export function useArtworkVisualResource(
       )))
       return
     }
+    if (waitingForDetails) return
     const existingIncoming = layersRef.current.find(
       (layer) => layer.phase === 'incoming' && layer.identity === identity,
     )
@@ -2261,6 +2312,8 @@ export function useArtworkVisualResource(
   ))
   return {
     slots,
+    commitPaintedPreview,
+    bindPaintedPreview,
     currentArtworkReady,
     previewArtworkReady,
     previewArtworkEmpty,

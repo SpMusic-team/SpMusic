@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { emitTo, listen } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { X } from 'lucide-react'
@@ -50,6 +50,7 @@ export function DesktopLyrics() {
   }, [line])
 
   return <main className="desktop-lyrics"
+    style={{ '--primary': line?.primary } as CSSProperties}
     onPointerDown={event => {
       const target = event.target as Element
       if (event.button !== 0 || target.closest('button')) return
@@ -66,7 +67,17 @@ export function DesktopLyrics() {
     }}
     onLostPointerCapture={() => { dragOrigin.current = null }}
   >
-    <img src="/icons/spmusic-icon-1024.png" alt="SPMusic" draggable={false} />
+    <svg className="desktop-lyrics-logo" viewBox="48 44 224 224" role="img" aria-label="SPMusic">
+      <defs>
+        <clipPath id="desktop-lyrics-mark">
+          <circle cx="160" cy="156" r="86" />
+          <path d="M55 186 A107 107 0 0 1 256 109 Q257 116 248 114 A98 98 0 0 0 65 184 Q64 193 55 186
+                   M265 158 A106 106 0 0 1 71 213 Q69 205 78 207 A98 98 0 0 0 257 158 Q261 151 265 158
+                   M193 204 Q193 182 213 191 L239 207 Q256 219 239 231 L213 249 Q193 258 193 235 Z" />
+        </clipPath>
+      </defs>
+      <image href="/icons/spmusic-icon-1024.png" width="320" height="320" clipPath="url(#desktop-lyrics-mark)" />
+    </svg>
     <button type="button" className="previous" aria-label="上一首" onClick={() => controlPlayback('previous')} />
     <div ref={text} onDoubleClick={() => controlPlayback('togglePlayback')}>
       <strong>{line?.original}</strong>

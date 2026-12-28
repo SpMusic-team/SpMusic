@@ -38,11 +38,11 @@ html:has(.desktop-lyrics), body:has(.desktop-lyrics), #root:has(.desktop-lyrics)
   font-weight: 600;
   color: #cbeaff;
 }
-.desktop-lyrics > img, .desktop-lyrics button {
+.desktop-lyrics-logo, .desktop-lyrics button {
   position: absolute;
   opacity: 0;
 }
-.desktop-lyrics > img {
+.desktop-lyrics-logo {
   top: 14px;
   left: 14px;
   width: 24px;
@@ -66,9 +66,9 @@ html:has(.desktop-lyrics), body:has(.desktop-lyrics), #root:has(.desktop-lyrics)
   content: "";
   width: 14px;
   height: 18px;
-  background: currentColor;
+  background: var(--primary);
   clip-path: polygon(0 0, 100% 50%, 0 100%);
 }
 .desktop-lyrics .previous::before { transform: rotate(180deg); }
-.desktop-lyrics:is(:hover, :has(:focus-visible)) > :is(button, img) { opacity: 1; }
+.desktop-lyrics:is(:hover, :has(:focus-visible)) > :is(button, .desktop-lyrics-logo) { opacity: 1; }
 .desktop-lyrics button:hover { background: #ffffff30; }

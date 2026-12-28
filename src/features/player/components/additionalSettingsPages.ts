@@ -25,15 +25,15 @@ export const headsetPages: Record<string,Preference[]> = {
 export const networkPages: Record<string,Preference[]> = {
   网络与串流: [
     heading('网络播放'),
-    {kind:'range',title:'网络串流超时',initial:30,range:[0,60,1,'不限','60 秒',' 秒'],description:'设为 0 时不限制等待时间'},
-    {kind:'range',title:'网络流缓冲区',initial:1,range:[.5,4,.01,'小','大',' MB'],description:'增大缓冲区可减少卡顿，也会延长开始播放前的等待时间'},
-    link('封面自动下载','控制封面与艺术家图片的网络使用'),
+    {kind:'range',title:'网络串流超时',initial:30,range:[0,60,1,'不限','60 秒',' 秒'],description:'连接和读取超时，设为 0 时不限。下次连接生效'},
+    {kind:'range',title:'网络流缓冲区',initial:1,range:[.5,4,.01,'0.50 MB','4.00 MB',' MB'],description:'增大缓冲区可减少卡顿，也会占用更多内存。下次连接生效'},
+    link('封面自动下载','设置封面和艺术家图片的下载偏好'),
     link('未找到歌词时','选择是否使用浏览器搜索歌词'),
     heading('在线服务'),
     choice('播放记录同步',['关闭','Last.fm','Libre.fm'],0,'仅预览服务选择，不连接账户或上传记录'),
     choice('同步门槛',['播放一半','播放 4 分钟','先达到任一条件'],2),
     heading('高级'),
-    {...dialog('串流请求标识','用于串流请求的 User Agent，留空使用默认值'),panel:'text'},
+    {...dialog('串流请求标识','User Agent，留空使用 SpMusic/0.1。下次连接生效'),panel:'text'},
     reset,
   ],
 }

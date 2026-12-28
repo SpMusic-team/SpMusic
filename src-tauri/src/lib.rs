@@ -1015,6 +1015,7 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            audio::network::network_configure,
             window_show_when_ready,
             desktop_lyrics::desktop_lyrics_set_visible,
             system_tray::window_close_behavior_get,

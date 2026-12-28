@@ -37,6 +37,9 @@ try {
     window.settingsInvoke=async(command,args={})=>{
       const state=window.desktopState
       switch(command) {
+        case 'network_configure':
+          state.network=args.input
+          return
         case 'window_close_behavior_set':
         case 'window_close_behavior_get':
           state.closeBehavior=args.closeBehavior??state.closeBehavior
@@ -55,7 +58,7 @@ try {
       }
     }
   })
-  for(const file of ['player/components/WindowCloseBehaviorSettingsField.tsx','player/components/WebviewMemorySettingsField.tsx','shortcuts/services/globalShortcutCommands.ts']) {
+  for(const file of ['player/services/networkSettings.ts','player/components/WindowCloseBehaviorSettingsField.tsx','player/components/WebviewMemorySettingsField.tsx','shortcuts/services/globalShortcutCommands.ts']) {
     await page.route('**/src/features/'+file+'*',async route=>{
       const response=await route.fetch()
       const body=(await response.text()).replace(/import \{ invoke, isTauri \} from [^;]+;/,'const isTauri=()=>true,invoke=window.settingsInvoke;')
@@ -225,17 +228,38 @@ try {
   await back()
   await enter('网络与串流')
   await mediaShot('network')
+  const timeout = activePane.getByRole('slider',{name:'网络串流超时'})
+  const buffer = activePane.getByRole('slider',{name:'网络流缓冲区'})
+  assert.equal(await button('播放一半').isDisabled(),true)
+  await timeout.press('End')
+  assert.equal(await timeout.getAttribute('aria-valuetext'),'60 秒')
+  await timeout.press('Home')
+  assert.equal(await timeout.getAttribute('aria-valuetext'),'不限')
+  await buffer.press('ArrowRight')
+  assert.equal(await buffer.getAttribute('aria-valuetext'),'1.01 MB')
   await button('Last.fm').click()
   await button('播放一半').click()
   await button('封面自动下载').click()
   await activePane.locator('[data-page="专辑封面"]').waitFor()
   await back()
   await button('串流请求标识').click()
+  await modal.getByRole('textbox').fill('中文')
+  assert.equal(await button('确定').isDisabled(),true)
   await modal.getByRole('textbox').fill('test')
   await button('确定').click()
   await button('串流请求标识').click()
   await mediaShot('agent')
+  assert.equal(await modal.getByRole('textbox').inputValue(),'test')
   await button('取消').click()
+  assert.deepEqual(await page.evaluate(()=>window.desktopState.network),{timeoutSeconds:0,bufferHundredths:101,userAgent:'test'})
+  await button('未找到歌词时').click()
+  await button('用默认浏览器搜索').click()
+  await back()
+  await button('恢复默认值').click()
+  await button('确定').click()
+  assert.equal(await button('播放一半').isDisabled(),true)
+  assert.deepEqual(await page.evaluate(()=>window.desktopState.network),{timeoutSeconds:30,bufferHundredths:100,userAgent:''})
+  assert.deepEqual(await page.evaluate(()=>JSON.parse(localStorage.getItem('spmusic.network.v1'))),{'歌词/未找到歌词时':'用默认浏览器搜索'})
   await back()
   await enter('关于')
   await mediaShot('about')
@@ -936,7 +960,8 @@ try {
   await showRecent()
   assert.deepEqual(await tags.allTextContents(),expected,'opening a recent item does not reorder it')
   await page.reload()
-  await button('更多选项').click({timeout:20000})
+  // The browser-only backend warning can overlay the dock on startup.
+  await button('更多选项').press('Enter',{timeout:20000})
   await popup.waitFor()
   assert.deepEqual(await tags.allTextContents(),expected,'recent changes survive reload')
   await popup.getByText('设置',{exact:true}).click()

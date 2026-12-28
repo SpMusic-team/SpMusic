@@ -1,3 +1,4 @@
+import { readNetworkValues, saveNetworkValues } from '../services/networkSettings'
 import type { RecentSetting } from './useRecentSettings'
 import { available, firstSetting, focusSetting, moveSettingsFocus, settingsTab } from './settingsFocus'
 import { behaviorPages } from './behaviorPages'
@@ -202,7 +203,24 @@ export function PlayerSettings({ searchRef, desktop, direct, initial, sidebar, i
     }
     return ['设置', ...parents, initial]
   })
-  const [values, update] = useState<PreviewValues>({})
+  const [values, setValues] = useState<PreviewValues>(readNetworkValues)
+  const [networkError, setNetworkError] = useState('')
+  const revision = useRef(0)
+  function update(next: PreviewValues) {
+    setValues(next)
+    const changed = [...Object.keys(values), ...Object.keys(next)].some(key =>
+      /^(网络与串流|专辑封面|歌词)\//.test(key) && values[key] !== next[key])
+    if (!changed) return
+    const current = ++revision.current
+    setNetworkError('')
+    try {
+      void saveNetworkValues(next).catch(() => {
+        if (current === revision.current) setNetworkError('串流设置未能应用，请重新调整或重启播放器')
+      })
+    } catch {
+      setNetworkError('网络设置保存失败，请检查本地存储')
+    }
+  }
   const theme = resolvedColorScheme === 'dark' ? '暗色' : '亮色'
   const palette = useSettingsPalette(theme)
   const [rootSheet,setRootSheet] = useState<Preference | undefined>(initial==='更新日志'?changelog:undefined)
@@ -490,6 +508,7 @@ export function PlayerSettings({ searchRef, desktop, direct, initial, sidebar, i
           </div>
           {name==='最近处理的命令' && commandsMenu && <button className="settings-command-clear" onClick={closeCommands}>清空</button>}
           <div className="settings-scroll" onPointerDown={()=>{if(commandsMenu)setCommandsMenu(false)}}>
+            {networkError && active && <p role="alert">{networkError}</p>}
             {targets.has(label) ? <SettingsPreview desktop={desktop} active={active} back={back} close={close} theme={theme} page={name} values={values} update={update} navigate={navigate} still={still} />
               : <>
                 <h3>设置</h3>

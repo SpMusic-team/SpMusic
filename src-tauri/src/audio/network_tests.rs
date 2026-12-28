@@ -17,6 +17,7 @@ struct Server {
     stop: Arc<AtomicBool>,
     requests: Arc<AtomicUsize>,
     worker: Option<thread::JoinHandle<()>>,
+    headers: Arc<Mutex<String>>,
 }
 
 impl Server {
@@ -26,6 +27,8 @@ impl Server {
         let url = format!("http://{}/audio.wav", listener.local_addr().unwrap());
         let stop = Arc::new(AtomicBool::new(false));
         let requests = Arc::new(AtomicUsize::new(0));
+        let headers = Arc::new(Mutex::new(String::new()));
+        let captured = headers.clone();
         let worker_stop = stop.clone();
         let worker_requests = requests.clone();
         let worker = thread::spawn(move || {
@@ -54,6 +57,7 @@ impl Server {
                             }
                             if count == request.len() { return; }
                         }
+                        *captured.lock().unwrap() = String::from_utf8_lossy(&request[..count]).into_owned();
                         worker_requests.fetch_add(1, Ordering::AcqRel);
                         handler(stream, worker_stop);
                         return;
@@ -70,6 +74,7 @@ impl Server {
             stop,
             requests,
             worker: Some(worker),
+            headers,
         }
     }
 }
@@ -219,7 +224,7 @@ fn stalled_response_reports_playback_failed_instead_of_clean_eof() {
         }
         wait_or_stop(&stop, Duration::from_secs(9));
     });
-    let (mut source, status) = open_with_status(Path::new(&server.url), || false).unwrap();
+    let (mut source, status) = open_configured(Path::new(&server.url), || false, NetworkSettings { timeout_seconds: 1, ..Default::default() }).unwrap();
     let started = Instant::now();
     let error = drain_until(&mut source, &status, Duration::from_secs(8))
         .expect("stalled HTTP read must be an error");
@@ -301,7 +306,7 @@ fn http_status_and_initial_read_timeout_have_playback_error_semantics() {
         header(&mut stream, 4096);
         wait_or_stop(&stop, Duration::from_secs(9));
     });
-    let error = match open_with_status(Path::new(&server.url), || false) {
+    let error = match open_configured(Path::new(&server.url), || false, NetworkSettings { timeout_seconds: 1, ..Default::default() }) {
         Ok(_) => panic!("stalled first frame succeeded"),
         Err(error) => error,
     };
@@ -568,9 +573,9 @@ fn icy_http_author_updates_zero_block_and_title_without_author_clear() {
         }
         stream.write_all(b"qrst").unwrap();
     });
-    let response = reqwest::blocking::get(&server.url).unwrap();
+    let response = tauri::async_runtime::block_on(reqwest::get(&server.url)).unwrap();
     let status = Arc::new(StreamStatus::default());
-    let source = HttpMediaSource { response, status: status.clone() };
+    let source = HttpMediaSource { response, pending: Default::default(), status: status.clone() };
     let mut reader = super::super::network_icy::IcyReader::new(source, Some(4), status.clone());
     let mut audio = [0; 4];
     reader.read_exact(&mut audio).unwrap();
@@ -625,15 +630,52 @@ fn slowly_progressing_invalid_stream_has_a_preparation_deadline() {
         }
     });
     let started = Instant::now();
-    let error = match open_with_status(Path::new(&server.url), || false) {
+    let error = match open_configured(Path::new(&server.url), || false, NetworkSettings { timeout_seconds: 1, ..Default::default() }) {
         Ok(_) => panic!("invalid stream became playable"),
         Err(error) => error,
     };
     assert_eq!(error.code, AudioErrorCode::PlaybackFailed);
     assert!(error.message.contains("准备超时"));
-    assert!(started.elapsed() >= PREPARATION_TIMEOUT);
+    assert!(started.elapsed() >= Duration::from_secs(1));
     assert!(
         started.elapsed() < Duration::from_secs(12),
         "caller must not wait for a network read after the preparation deadline"
     );
+}
+
+#[test]
+fn network_settings_bound_queue_and_validate_headers() {
+    for (size, chunks) in [(50, 61), (100, 122), (400, 488)] {
+        let settings = NetworkSettings { buffer_hundredths: size, ..Default::default() };
+        assert_eq!(settings.queue_chunks(), chunks);
+    }
+    for ua in ["bad\r\nHeader: value", "中文", &"a".repeat(257)] {
+        assert!(network_configure(NetworkSettings { user_agent: ua.into(), ..Default::default() }).is_err());
+    }
+}
+
+#[test]
+fn unlimited_wait_is_cancellable_and_sends_configured_agent() {
+    let _serial = serial();
+    let server = Server::new(move |mut stream, stop| {
+        let bytes = wav(20);
+        header(&mut stream, bytes.len());
+        stream.write_all(&bytes[..131_072]).unwrap();
+        wait_or_stop(&stop, Duration::from_secs(5));
+    });
+    let settings = NetworkSettings {
+        timeout_seconds: 0,
+        user_agent: "Radio/2.0".into(),
+        ..Default::default()
+    };
+    assert_eq!(settings.timeout(), None);
+    let (_source, status) = open_configured(Path::new(&server.url), || false, settings).unwrap();
+    assert!(server.headers.lock().unwrap().to_lowercase().contains("user-agent: radio/2.0\r\n"));
+    thread::sleep(Duration::from_millis(200));
+    status.cancel();
+    let until = Instant::now() + Duration::from_secs(1);
+    while !status.worker_finished.load(Ordering::Acquire) && Instant::now() < until {
+        thread::sleep(POLL);
+    }
+    assert!(status.worker_finished.load(Ordering::Acquire));
 }

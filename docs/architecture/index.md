@@ -6,7 +6,7 @@ status: "active"
 owner_agent: "lead"
 version_scope: "project"
 created: "2026-11-20"
-updated: "2026-12-22"
+updated: "2026-12-28"
 source_documents:
   - "docs/README.md"
 ---
@@ -14,6 +14,12 @@ source_documents:
 # 架构文档索引
 
 这里记录模块边界、数据契约和跨层约定；新增能力及不兼容契约变化先在这里记录。
+
+## 网络与串流设置
+
+主窗口在 localStorage 的 spmusic.network.v1 保存网络页偏好及专辑封面下载、歌词搜索的关联选项。启动时和参数变化时通过 network_configure 的 input 传入 timeoutSeconds（0–60，默认 30，0 不限）、bufferHundredths（50–400，默认 100，单位 0.01 MB）和 userAgent（最多 256 个可打印 ASCII 字符，空值使用 SpMusic/0.1）。Rust 校验后在下次打开 HTTP(S) 流时取快照。超时限制首帧准备和单次读取等待，取消始终有效，探测上限仍是 256 KiB。缓冲区限制解码 PCM 队列，按完整块取整，首块即可播放。
+
+封面和歌词入口共享各自页面的设置。保存偏好本身不发起图片请求或浏览器搜索。播放记录同步仅在本地保存服务与门槛，默认关闭，不连接账户或上传记录。
 
 ## 桌面歌词
 

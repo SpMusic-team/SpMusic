@@ -74,13 +74,14 @@ function Selection({ item, value, change }: { item: Preference, value: Value, ch
 function Slider({ item, value, change }: { item: Preference, value: number, change: (value: number) => void }) {
   const [min,max,step,left,right,unit] = item.range!
   const count = (max - min) / step
-  const display = item.title === '网络流缓冲区' ? value.toFixed(1) : item.title === '网络串流超时' && value===max ? '从不' : value
+  const display = item.title === '网络串流超时' && value === 0 ? '不限'
+    : (item.title === '网络流缓冲区' ? value.toFixed(2) : String(value)) + unit
   return <div className="appearance-slider" style={{ '--filled': (value - min) * 100 / (max - min) + '%' } as CSSProperties}>
-    {item.title !== '可视化、歌词时延' && item.title !== '随机播放取样' && <output>{item.title === '重新配置延迟' && !value ? '默认延迟' : (item.valuePrefix ?? '') + display + unit}</output>}
+    {item.title !== '可视化、歌词时延' && item.title !== '随机播放取样' && <output>{item.title === '重新配置延迟' && !value ? '默认延迟' : (item.valuePrefix ?? '') + display}</output>}
     {left && <div><span>{left}</span>{min < 0 && <span>0</span>}{left === '无' && item.title !== '渐变背景' && <span>正常</span>}<span>{right}</span></div>}
     <label data-continuous={count > 20 || undefined}>
       {count <= 20 && Array.from({length: count + 1}, (_, i) => <i key={i} data-filled={min + i * step <= value} />)}
-      <input disabled={item.disabled} aria-label={item.title} type="range" aria-valuetext={String(display)+unit} min={min} max={max} step={step} value={value} onChange={e => change(e.target.valueAsNumber)} />
+      <input disabled={item.disabled} aria-label={item.title} type="range" aria-valuetext={display} min={min} max={max} step={step} value={value} onChange={e => change(e.target.valueAsNumber)} />
     </label>
   </div>
 }
@@ -400,7 +401,10 @@ export function SettingsPreview({ desktop, active, back, close, theme, page, val
       <span className="appearance-title">{kind === 'toggle' ? item.caption ?? title : title}</span>
       {(item.experimental || title === '根据音量暂停/恢复') && <small className="audio-experiment">实验</small>}
       {item.device && <small><strong>{driverFor(title,values)} 输出</strong></small>}
-      {item.panel==='text' && value!=='' && <small>{value}</small>}
+      {item.panel==='text' && value!=='' && <small style={{overflowWrap:'anywhere'}}>{value}</small>}
+      {page==='网络与串流' && kind==='link' && <small>{title==='封面自动下载'
+        ? values['专辑封面/封面自动下载'] ?? '仅非计量网络'
+        : values['歌词/未找到歌词时'] ?? '不处理'}</small>}
       {item.editor && <MediaSummary item={item} value={String(value)} />}
       {kind === 'dialog' && item.options && title !== '标签编码' && <small>{value}</small>}
       {description && <small>{title === '主屏幕显示可视化' ? <>开启可视化可使用主屏幕的 <AudioLines aria-hidden className="inline-block size-[1em]" /> 按钮</> : description}</small>}

@@ -66,7 +66,8 @@ zune-jpeg = "0.5.15"
 jpeg-decoder = { version = "0.3.2", default-features = false }
 # Use image's existing PNG decoder directly for row-wise playlist reduction.
 png = "0.18.1"
-reqwest = { version = "=0.13.4", default-features = false, features = ["blocking", "rustls"] }
+tokio = { version = "1", features = ["time"] }
+reqwest = { version = "=0.13.4", default-features = false, features = ["rustls"] }
 image = { version = "0.25.10", default-features = false, features = [
   "bmp",
   "gif",

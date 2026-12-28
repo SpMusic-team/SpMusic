@@ -25,6 +25,8 @@ pub struct DeleteTracksInput {
     pub mode: DeleteMode,
     pub source_path: Option<String>,
     pub track_paths: Vec<String>,
+    #[serde(default)]
+    pub keep_playlist_entries: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -83,9 +85,16 @@ pub fn delete_tracks(
         .map_err(|error| LibraryError::storage(error.message))?;
     failures.append(&mut file_failures);
     // A registry write failure must never erase evidence of completed OS moves.
-    let (playlists, storage_error) = match registry.remove_paths_from_all(&removed_paths) {
-        Ok(playlists) => (playlists, None),
-        Err(error) => (registry.get().unwrap_or(before), Some(error)),
+    let (playlists, storage_error) = if input.keep_playlist_entries {
+        match registry.get() {
+            Ok(playlists) => (playlists, None),
+            Err(error) => (before, Some(error)),
+        }
+    } else {
+        match registry.remove_paths_from_all(&removed_paths) {
+            Ok(playlists) => (playlists, None),
+            Err(error) => (registry.get().unwrap_or(before), Some(error)),
+        }
     };
     Ok(DeleteTracksResult {
         removed_paths,

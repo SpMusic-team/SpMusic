@@ -1,3 +1,6 @@
+import { Equalizer } from './Equalizer'
+import { ArtworkPicker } from './ArtworkPicker'
+import { Choices } from '../hooks/artChoices'
 import { useRecentSettings } from './useRecentSettings'
 import { SongRatingContext } from '../hooks/useSongRating'
 import { BookmarksPanel } from './BookmarksPanel'
@@ -13,7 +16,7 @@ import { FolderHierarchyPanel } from '@/features/player/components/FolderHierarc
 import { FolderSelectionDialog } from '@/features/player/components/FolderSelectionDialog'
 import '@/features/player/styles/player.css'
 import { invoke, isTauri } from '@tauri-apps/api/core'
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject, type TransitionEvent } from 'react'
+import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject, type TransitionEvent } from 'react'
 import { flushSync } from 'react-dom'
 import { AnimatePresence, LayoutGroup, animate, motion, useMotionValue, useReducedMotion, type Easing, type MotionValue } from 'motion/react'
 import { TooltipProvider } from '@/components/ui/tooltip'
@@ -55,7 +58,7 @@ import { ArtworkCanvas } from '@/features/player/components/ArtworkCanvas'
 import { appCopy } from '@/features/player/model/playerCopy'
 import { readPlaylistControllerMode, persistPlaylistControllerMode, type PlaylistControllerMode } from '@/features/player/model/playlistControllerMode'
 import { isShortcutCaptureSuspended } from '@/features/shortcuts/services/globalShortcutCommands'
-import type { TrackArtworkPrefetchCandidate, TrackFeedback } from '@/features/player/model/playerTypes'
+import type { TrackArtwork, TrackArtworkPrefetchCandidate, TrackFeedback } from '@/features/player/model/playerTypes'
 import {
   useArtworkResourceConsumer,
   useArtworkVisualResource,
@@ -970,6 +973,8 @@ export function PlayerSurface({
   devAudioTools,
   librarySettings,
 }: PlayerSurfaceProps) {
+  const [eqOpen,setEqOpen] = useState(false)
+  const closeEq = useCallback(()=>setEqOpen(false),[])
   const [settingsEntry, setSettingsEntry] = useState<{label:string,target?:string,trigger?:HTMLElement|null,direct?:boolean} | null>(null)
   const settingsPage = settingsEntry?.label
   const settingsSearch = useRef<() => void>(null)
@@ -1089,6 +1094,20 @@ export function PlayerSurface({
   const dockBinding = dockRegistration?.routeKey === libraryRouteKey ? dockRegistration.binding : undefined
   const dockSearchOpen = searchChange ? searchOpen : (dockBinding?.searchOpen ?? false)
   const { track } = playback
+  const choices = useContext(Choices)
+  const applyChoice = useCallback((art: TrackArtwork) => {
+    const url = choices.get('id:' + art.id)
+    return url === undefined ? art : { id: art.id, coverTone: art.coverTone, coverImage: url ?? undefined, resourceKey: 'chosen:' + art.id + ':' + url }
+  }, [choices])
+  const chosenArtwork = useMemo(() => {
+    if (track && choices.has('id:' + track.id)) return applyChoice({ id: track.id, coverTone: track.coverTone, resourceKey: '' })
+    return playback.artwork
+  }, [choices, applyChoice, playback.artwork, track])
+  const prefetch = useMemo(() => {
+    if (playlist.isOpen || searchOpen) return EMPTY_ARTWORK_PREFETCH
+    const entries = playback.artworkPrefetchCandidates ?? (playback.artworkPrefetchCandidate ? [playback.artworkPrefetchCandidate] : EMPTY_ARTWORK_PREFETCH)
+    return choices.size ? entries.map(item => ({ ...item, artwork: applyChoice(item.artwork) })) : entries
+  }, [playlist.isOpen, searchOpen, choices, applyChoice, playback.artworkPrefetchCandidates, playback.artworkPrefetchCandidate])
   const prepareTrackPreview = playback.onPrepareTrackPreview
   const commitTrackPreview = playback.onCommitTrackPreview
   const discardTrackPreview = playback.onDiscardTrackPreview
@@ -1219,6 +1238,8 @@ export function PlayerSurface({
       intent: playback.selectionVisualIntent ?? null,
     }
   }, [playback.selectionActivitySequence, playback.selectionVisualIntent, track?.id])
+  const preview = playlist.isOpen ? dockPreviewToken : trackCardPreviewToken
+  const chosenPreview = useMemo(() => preview && choices.size ? { ...preview, artwork: applyChoice(preview.artwork) } : preview, [preview, choices, applyChoice])
   const {
     slots: artworkSlots,
     commitPaintedPreview,
@@ -1230,15 +1251,13 @@ export function PlayerSurface({
     markLoadError: markArtworkLoadError,
     markExitComplete: markArtworkExitComplete,
   } = useArtworkVisualResource(
-    playback.artwork ?? null,
+    chosenArtwork ?? null,
     track,
     playback.detailsPending ?? false,
-    playlist.isOpen || searchOpen
-      ? EMPTY_ARTWORK_PREFETCH
-      : (playback.artworkPrefetchCandidates ?? (playback.artworkPrefetchCandidate ? [playback.artworkPrefetchCandidate] : EMPTY_ARTWORK_PREFETCH)),
+    prefetch,
     playback.selectionActivitySequence ?? 0,
     playback.selectionVisualIntent ?? null,
-    playlist.isOpen ? dockPreviewToken : trackCardPreviewToken,
+    chosenPreview,
     false,
     playlist.isOpen || searchOpen ? 256 : undefined,
   )
@@ -1544,6 +1563,7 @@ export function PlayerSurface({
       if (modalOpen || insideModal) return
       event.preventDefault()
       if (settingsPage) settingsSearch.current?.()
+      else if (eqOpen && searchChange) { closeEq(); searchChange(true) }
       else if (searchChange) toggleGlobalSearch()
       else {
         if (!playlistOpen) requestPlaylistOpenChange(true)
@@ -1552,7 +1572,7 @@ export function PlayerSurface({
     }
     window.addEventListener('keydown', handleSearchKeyDown)
     return () => window.removeEventListener('keydown', handleSearchKeyDown)
-  }, [requestPlaylistOpenChange, playlistOpen, searchChange, toggleGlobalSearch, settingsPage])
+  }, [requestPlaylistOpenChange, playlistOpen, searchChange, toggleGlobalSearch, settingsPage, eqOpen, closeEq])
 
   useEffect(() => {
     if (!playlistOpen) {
@@ -1569,8 +1589,8 @@ export function PlayerSurface({
   const [settingsHistory, setSettingsHistory] = useState<string[]>([])
   const {shortcuts,limit,record} = useRecentSettings()
   const settingsMenu = useMemo(() => ({
-    shortcuts, onOpen: (label:string,target?:string) => setSettingsEntry({label,target}),
-  }), [shortcuts])
+    shortcuts, equalizerOpen:eqOpen, onEqualizer:()=>setEqOpen(open=>!open), onOpen: (label:string,target?:string) => setSettingsEntry({label,target}),
+  }), [shortcuts,eqOpen])
   const openOverview = playlist.library?.onOpenOverview
   const dockSettings = useMemo(() => (
     <PlayerSettingsMenu onQueue={queue.onToggle} {...settingsMenu} player searchOpen={false}
@@ -1581,6 +1601,7 @@ export function PlayerSurface({
   const librarySidebarOpen = !settingsPage && !searchOpen && playlist.isOpen && sidebarRequested
   const searchSidebarOpen = (!!settingsPage || searchOpen) && sidebarRequested
   const navigateFromSearchSidebar = (navigate?: () => void) => {
+    closeEq()
     setCompactSidebarOpen(false)
     setSettingsEntry(null)
     searchChange?.(false)
@@ -3714,17 +3735,17 @@ export function PlayerSurface({
                   setSettingsEntry({label:'设置',trigger})
                 }}
                 onWindowStateChange={setNativeWindowState}
-                playlistOpen={!!settingsPage || playlist.isOpen || searchOpen}
-                libraryOverview={!settingsPage && !searchOpen && playlist.library?.route?.view === 'overview'}
-                compactPlaylist={compactPlaylist && (!!settingsPage || searchOpen || playlist.library?.route?.view !== 'overview')}
+                playlistOpen={!!settingsPage || eqOpen || playlist.isOpen || searchOpen}
+                libraryOverview={!settingsPage && !eqOpen && !searchOpen && playlist.library?.route?.view === 'overview'}
+                compactPlaylist={compactPlaylist && (!!settingsPage || !eqOpen && (searchOpen || playlist.library?.route?.view !== 'overview'))}
                 librarySidebarOpen={settingsPage || searchOpen ? searchSidebarOpen : librarySidebarOpen}
                 onOpenLibrarySidebar={() => setCompactSidebarOpen(true)}
-                onTogglePlaylist={() => { if (searchOpen) searchChange?.(false); else requestPlaylistOpenChange(!playlist.isOpen) }}
+                onTogglePlaylist={() => { if(eqOpen) closeEq(); else if (searchOpen) searchChange?.(false); else requestPlaylistOpenChange(!playlist.isOpen) }}
                 hideInFullscreen={settingsPreferences.hideTitleBarFullscreen}
               />
             )}
           >
-            <div className="search-return-page" hidden={searchOpen} aria-hidden={!!settingsPage || undefined} inert={!!settingsPage || searchOpen || undefined}>
+            <div className="search-return-page" hidden={searchOpen || eqOpen} aria-hidden={!!settingsPage || eqOpen || undefined} inert={!!settingsPage || searchOpen || eqOpen || undefined}>
             <AnimatePresence initial={false}>
               {!playlist.isOpen ? <motion.section
             key="player-detail"
@@ -3909,12 +3930,12 @@ export function PlayerSurface({
 
           <div className="search-return-page" aria-hidden={!!settingsPage || undefined} inert={!!settingsPage || undefined}>
           <AnimatePresence initial={false}>
-            {playlist.isOpen || searchOpen ? <PlaylistPlaybackDock key="library-session-dock"
+            {playlist.isOpen || searchOpen || eqOpen ? <PlaylistPlaybackDock key="library-session-dock"
               settingsMenu={settingsMenu}
               controllerRef={libraryDockRef}
-              controllerOffsetY={dockBinding?.controllerOffsetY}
-              controllerHidden={dockBinding?.controllerHidden}
-              selection={dockBinding?.selection}
+              controllerOffsetY={eqOpen ? undefined : dockBinding?.controllerOffsetY}
+              controllerHidden={!eqOpen && dockBinding?.controllerHidden}
+              selection={eqOpen ? undefined : dockBinding?.selection}
               playback={dockPlayback} timeline={timeline}
               playlistTrack={playlist.playbackDockTrack} playlistTracks={playlist.tracks}
               coverLayer={dockArtworkLayer}
@@ -3926,15 +3947,17 @@ export function PlayerSurface({
               onPreviewCoverError={dockPreviewLayer ? () => markArtworkLoadError(dockPreviewLayer.id) : undefined}
               visualIsPlaying={visualPlaybackState === 'playing'} playbackTransitionPending={playbackTransitionPending}
               onPlayToggle={handlePlayToggle}
-              hideSearch={playlist.library?.route?.view === 'category' && playlist.library.route.categoryId === 'queue'} searchOpen={dockSearchOpen} onSearchToggle={searchChange ? toggleGlobalSearch : dockBinding?.onSearchToggle}
-              onClose={() => { if (searchOpen) searchChange?.(false); else requestPlaylistOpenChange(false) }}
-              homeSelected={!dockSearchOpen && playlist.isOpen}
-              onHome={dockSearchOpen
+              hideSearch={!eqOpen && playlist.library?.route?.view === 'category' && playlist.library.route.categoryId === 'queue'}
+              searchOpen={!eqOpen && dockSearchOpen}
+              onSearchToggle={eqOpen ? () => { closeEq(); searchChange?.(true) } : searchChange ? toggleGlobalSearch : dockBinding?.onSearchToggle}
+              onClose={() => { closeEq(); if (searchOpen) searchChange?.(false); if (eqOpen || !searchOpen) requestPlaylistOpenChange(false) }}
+              homeSelected={!eqOpen && !dockSearchOpen && playlist.isOpen}
+              onHome={eqOpen ? () => { closeEq(); searchChange?.(false); if (!playlist.isOpen) requestPlaylistOpenChange(true) } : dockSearchOpen
                 ? searchChange ? () => searchChange(false) : dockBinding?.onSearchToggle
                 : playlist.library?.onOpenOverview}
             /> : null}
           </AnimatePresence>
-          <div className="search-return-page" hidden={searchOpen} aria-hidden={!!settingsPage || undefined} inert={!!settingsPage || searchOpen || undefined}>
+          <div className="search-return-page" hidden={searchOpen || eqOpen} aria-hidden={!!settingsPage || eqOpen || undefined} inert={!!settingsPage || searchOpen || eqOpen || undefined}>
           <AnimatePresence initial={false}>
             {/* AnimatePresence retains this backdrop until every exiting library page
                 has unmounted. Give the backdrop its own exit so it cannot cover
@@ -4021,8 +4044,12 @@ export function PlayerSurface({
           </AnimatePresence>
 
           </div>
+          <div className="search-return-page" hidden={eqOpen} inert={eqOpen||undefined}>
           {viewModel.search ? <MemoSearchPanel viewModel={viewModel} store={allSongsCoverStore} controllerMode={controllerMode} /> : null}
           </div>
+          </div>
+          <Equalizer visible={eqOpen} close={closeEq} paused={!!settingsPage} track={playback.track} volume={volume} />
+          <ArtworkPicker settingsOpen={!!settingsPage} onSettings={() => setSettingsEntry({ label: '专辑封面', direct: true })} />
           {settingsPage && <PlayerSettings searchRef={settingsSearch} desktop={{
             record, recentLimit:limit,
             onSelectFolders:playlist.library?.onSelectFolders, onImportPlaylist:playlist.library?.onImportPlaylist,

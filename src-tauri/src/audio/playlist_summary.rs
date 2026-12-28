@@ -198,8 +198,16 @@ where
 {
     let outcome = catch_unwind(AssertUnwindSafe(|| {
         input_path(source_path).and_then(|path| {
-            validate_existing_file(&path)?;
-            read_summary(&path)
+            let file = super::virtual_track::physical(&path);
+            validate_existing_file(file)?;
+            let mut summary = read_summary(file)?;
+            if let Some(cue) = super::virtual_track::chapter(&path) {
+                summary.title = Some(cue.title);
+                summary.artist = cue.artist.or(summary.artist);
+                summary.album = cue.album.or(summary.album);
+                summary.track_number = Some(cue.number);
+            }
+            Ok(summary)
         })
     }));
 

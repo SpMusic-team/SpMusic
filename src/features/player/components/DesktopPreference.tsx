@@ -26,6 +26,11 @@ export type DesktopSettings = {
   debugToolsOpen?: boolean
   onDebugToolsOpenChange?: (open:boolean) => void
   librarySettings?: {
+    scanning?: boolean
+    scan?: (full:boolean) => Promise<void>
+    exportLists?: (include:boolean) => {name:string, tracks:[string,number][]}[]
+    resetStatistics?: () => void
+    counts?: { folders:number, playlists:number, songs:number }
     selectedFolderCount: number
     status: 'loading' | 'ready' | 'clearing' | 'error'
     errors: Readonly<Record<string,string>>

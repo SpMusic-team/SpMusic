@@ -1,8 +1,13 @@
 import { readNetworkValues, saveNetworkValues } from '../services/networkSettings'
+import { EqualizerIcon } from '@/icons/material/EqualizerIcons'
+import { readHighResolution, setHighResolution } from '../hooks/artChoices'
 import type { RecentSetting } from './useRecentSettings'
 import { available, firstSetting, focusSetting, moveSettingsFocus, settingsTab } from './settingsFocus'
 import { behaviorPages } from './behaviorPages'
 import type { DesktopSettings } from './DesktopPreference'
+import { toast } from 'sonner'
+import { libraryPreferences, saveLibraryPreferences } from '../model/libraryPreferences'
+import { readInsertion, saveInsertion } from '../model/libraryPreferences'
 import { useImperativeHandle, type Ref, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Dialog } from '@base-ui/react/dialog'
 import { EllipsisVertical, ListMusic, Menu } from 'lucide-react'
@@ -91,6 +96,8 @@ function route(label: string) {
 }
 
 export type SettingsMenuOptions = {
+  onEqualizer?: () => void
+  equalizerOpen?: boolean
   shortcuts: RecentSetting[]
   onOpen: (page:string,target?:string) => void
 }
@@ -109,7 +116,7 @@ function MenuPlayback({ render, dismiss }: { render: NonNullable<MenuProps['rend
   return render(dismiss)
 }
 
-export function PlayerSettingsMenu({ onQueue, shortcuts, onOpen, onHome, onSearch, searchOpen, player, renderPlaybackRow }: MenuProps) {
+export function PlayerSettingsMenu({ onQueue, onEqualizer, shortcuts, onOpen, onHome, onSearch, searchOpen, player, renderPlaybackRow }: MenuProps) {
   const { motion: { disabled } } = useAppearance()
   const [phase, setPhase] = useState<'closed' | 'open' | 'closing'>('closed')
   const body = useRef<HTMLDivElement>(null)
@@ -164,7 +171,7 @@ export function PlayerSettingsMenu({ onQueue, shortcuts, onOpen, onHome, onSearc
         {renderPlaybackRow && <MenuPlayback render={renderPlaybackRow} dismiss={() => setPhase('closing')} />}
         <div className="settings-popup-nav" onClick={() => setPhase('closing')}>
           <button aria-label={searchOpen ? '返回来源页面' : '打开媒体库'} disabled={!onHome} onClick={onHome}><Glyph name="menuGrid" size={48} /></button>
-          <button aria-label="播放统计" disabled><Glyph name="menuDataHistogram" size={48} /></button>
+          <button aria-label="均衡器" disabled={!onEqualizer} onClick={onEqualizer}><EqualizerIcon size={48} /></button>
           <button aria-label="搜索" disabled={!onSearch} onClick={onSearch}><Glyph name="menuSearch" size={48} /></button>
           <button aria-label="收起更多选项"><Glyph name="menuNavigation" size={48} /></button>
         </div>
@@ -203,10 +210,28 @@ export function PlayerSettings({ searchRef, desktop, direct, initial, sidebar, i
     }
     return ['设置', ...parents, initial]
   })
-  const [values, setValues] = useState<PreviewValues>(readNetworkValues)
   const [networkError, setNetworkError] = useState('')
   const revision = useRef(0)
-  function update(next: PreviewValues) {
+  const highKey = '专辑封面/高分辨率'
+  const [values, setValues] = useState<PreviewValues>(() => {
+    const initial: PreviewValues = { ...libraryPreferences(), [highKey]: readHighResolution(), ...readNetworkValues() }
+    for (const tool of ['播放列表','队列','下一首播放'] as const) {
+      const position = readInsertion(tool)
+      initial[(tool === '播放列表' ? '播放列表/' : '队列/') + tool + '插入位置'] =
+        position === 'random' ? '随机' : tool !== '播放列表' ? '正常' : position === 'start' ? '在开头插入' : '添加到末尾'
+    }
+    return initial
+  })
+  const update = (next: PreviewValues) => {
+    if (Boolean(values[highKey]) !== Boolean(next[highKey])) setHighResolution(next[highKey] === true)
+    try {
+      for (const tool of ['播放列表','队列','下一首播放'] as const) {
+        const key = (tool === '播放列表' ? '播放列表/' : '队列/') + tool + '插入位置'
+        if (next[key] !== values[key]) saveInsertion(tool, next[key] === '随机' ? 'random'
+          : tool === '播放列表' && next[key] !== '添加到末尾' ? 'start' : 'end')
+      }
+      saveLibraryPreferences(next)
+    } catch { toast.error('媒体库设置保存失败'); return }
     setValues(next)
     const changed = [...Object.keys(values), ...Object.keys(next)].some(key =>
       /^(网络与串流|专辑封面|歌词)\//.test(key) && values[key] !== next[key])

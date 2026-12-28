@@ -1895,6 +1895,7 @@ fn load_track_thumbnail_blocking_with_mode(
     is_current: impl FnOnce() -> bool + Copy,
     skip_invalid_tags: bool,
 ) -> Result<Vec<u8>, CoverPixelsError> {
+    let source_path = super::virtual_track::physical(Path::new(source_path)).to_str().unwrap_or(source_path);
     let fingerprint = source_fingerprint(source_path)?;
     let cache_dir = app_cache_dir
         .join(AUDIO_CACHE_DIRECTORY)
@@ -2139,6 +2140,7 @@ fn load_track_thumbnail_path_step(
     slot: &DecodeSlot,
     release_slot_when_following: bool,
 ) -> Result<TrackPathBlockingStep, CoverPixelsError> {
+    let source_path = super::virtual_track::physical(Path::new(source_path)).to_str().unwrap_or(source_path);
     let fingerprint = source_fingerprint(source_path)?;
     let cache_dir = app_cache_dir
         .join(AUDIO_CACHE_DIRECTORY)

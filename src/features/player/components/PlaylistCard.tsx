@@ -1,3 +1,4 @@
+import { useChoice } from '../hooks/artChoices'
 import pendingQueueGlyph from '@/assets/selection-panel/queue.svg'
 import { playlistCardContentShape } from '../model/playlistTrackSummary'
 import type { TrackRating } from '../model/playerTypes'
@@ -175,20 +176,28 @@ export const PlaylistCard = memo(function PlaylistCard({
   const visual = useCardArtwork(artworkSource, track.id)
   const fallback = useCardArtwork(fallbackArtworkSource, track.id)
   const fallbackKey = fallbackArtworkSource?.keyByTrackId.get(track.id)
+  const choice = useChoice('id:' + track.id)
+  const hasArtworkOverride = choice !== undefined
   useLayoutEffect(() => {
-    if (!contentVisible || !artworkVisible || visual?.coverThumbnail || !fallback?.coverThumbnail
+    if (hasArtworkOverride || !contentVisible || !artworkVisible || visual?.coverThumbnail || !fallback?.coverThumbnail
       || !fallbackKey || !fallbackArtworkSource) return
     // A newly displayed fallback needs a lease before paint even when its
     // owner deliberately skips a shell-wide render for this thumbnail.
     return fallbackArtworkSource.store.retain(fallbackKey)
-  }, [contentVisible, artworkVisible, visual?.coverThumbnail, fallback, fallbackKey, fallbackArtworkSource])
+  }, [hasArtworkOverride, contentVisible, artworkVisible, visual?.coverThumbnail, fallback, fallbackKey, fallbackArtworkSource])
   // Most recycled tiles only read the image and its presentation token.
   // Materialize the full track projection only for the richer card below.
-  const thumbnail = artworkSource ? visual?.coverThumbnail ?? fallback?.coverThumbnail : track.coverThumbnail
-  const hasLocalArtwork = artworkSource
+  const thumbnail = hasArtworkOverride ? undefined : artworkSource
+    ? visual?.coverThumbnail ?? fallback?.coverThumbnail : track.coverThumbnail
+  const hasLocalArtwork = hasArtworkOverride ? Boolean(choice) : artworkSource
     ? visual?.hasLocalArtwork ?? track.hasLocalArtwork ?? fallback?.hasLocalArtwork
     : track.hasLocalArtwork
-  const presentation = artworkSource ? visual?.presentation ?? fallback?.presentation : track.coverPresentation
+  const presentation = hasArtworkOverride ? undefined : artworkSource
+    ? visual?.presentation ?? fallback?.presentation : track.coverPresentation
+  if (hasArtworkOverride) {
+    coverUrl = choice ?? undefined
+    coverPresentation = undefined
+  }
   const disabled = (unavailable && !(selectMode && canSelectUnavailable)) || (!selectMode && !canActivate)
   const longPress = usePlaylistCardLongPress({ identity: songKey ?? track.id,
     disabled: disabled || !contentVisible, selectMode, onEnterSelectMode })
@@ -266,7 +275,10 @@ export const PlaylistCard = memo(function PlaylistCard({
         <span className="playlist-card-title">{title}</span>
         {track.artist?.trim() ? <span className="playlist-card-artist">{track.artist.trim()}</span> : null}
       </> : contentVisible ? <PlaylistCardContent key={track.id}
-        track={artworkSource ? {
+        track={hasArtworkOverride ? {
+          ...track, coverThumbnail: undefined, coverImage: undefined, coverImageFallback: undefined,
+          hasLocalArtwork, coverPresentation: undefined,
+        } : artworkSource ? {
           ...track, coverTone: visual?.coverTone ?? track.coverTone,
           coverThumbnail: thumbnail, hasLocalArtwork, coverPresentation: presentation,
         } : track}
@@ -340,7 +352,7 @@ function PlaylistCardContent({ queued, rating, ratingMode, playCount, track, pos
           <span className="playlist-card-stream-url" title={artistText || track.stream.url}>{artistText || track.stream.url}</span>
           <span className="playlist-card-stream-source"><systemIcons.music aria-hidden="true" /><span>流</span>{badge != null ? <span className="playlist-card-play-count playlist-card-stream-rating">{badge}</span> : null}</span>
         </> : artistAlbum ? <span className="playlist-card-artist">{artistAlbum}</span> : null}
-        {!track.stream && (formatParts.length || showExtendedMetadata && badge != null) ? (
+        {!track.stream && (formatParts.length || (showExtendedMetadata || queued && showAudioFormatOnly) && badge != null) ? (
           <span className="playlist-card-format">
             {formatParts.length ? <systemIcons.music aria-hidden="true" /> : null}
             {formatParts.map((part, index) => (
@@ -349,7 +361,7 @@ function PlaylistCardContent({ queued, rating, ratingMode, playCount, track, pos
                 {part}
               </span>
             ))}
-            {showExtendedMetadata && badge != null ? <span className="playlist-card-play-count" aria-hidden="true">{badge}</span> : null}
+            {(showExtendedMetadata || queued && showAudioFormatOnly) && badge != null ? <span className="playlist-card-play-count" aria-hidden="true">{badge}</span> : null}
           </span>
         ) : null}
       </span>

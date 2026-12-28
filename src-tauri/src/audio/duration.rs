@@ -22,6 +22,14 @@ pub(crate) fn duration_ms(duration: Duration) -> u64 {
 }
 
 pub(super) fn decode_duration(path: &Path) -> Result<Option<Duration>, AudioCommandError> {
+    let file = super::virtual_track::physical(path);
+    if file != path {
+        let duration = decode_duration(file)?;
+        return Ok(match super::virtual_track::chapter(path) {
+            Some(cue) => cue.duration(duration),
+            None => duration,
+        });
+    }
     if is_adts_content(path) {
         match symphonia_scanned_duration(path) {
             Ok(Some(duration)) => {

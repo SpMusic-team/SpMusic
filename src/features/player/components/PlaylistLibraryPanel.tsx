@@ -1,3 +1,7 @@
+import { removalActions } from '../model/selectionRemoval'
+import { fillRange, playlistActions } from '../model/selectionActions'
+import { ChosenArt } from './ArtworkPicker'
+import { playlistArt } from '../hooks/artChoices'
 import { AllSongsListOptionsDialog } from './AllSongsListOptionsDialog'
 import { LibraryListOptionsDialog } from './LibraryListOptionsDialog'
 import { ALL_SONGS_SORT_OPTIONS, isAllSongsSingleLineLayout, newAllSongsShuffleSeed, readAllSongsOptions, sortAllSongs, writeAllSongsOptions, type AllSongsSort } from '../model/allSongsListOptions'
@@ -16,6 +20,7 @@ import { useCollectionEntryProjection } from '../hooks/useCollectionEntryProject
 import { CollectionManagementHeader } from '@/features/player/components/CollectionManagementHeader'
 import { LibraryRootMenu } from '@/features/player/components/LibraryRootMenu'
 import { useCollectionManagementChrome } from '@/features/player/hooks/useCollectionManagementChrome'
+import { useLibraryPreferences } from '../hooks/useLibraryPreferences'
 import { mediaLibraryCategories } from '@/features/player/model/mediaLibraryCategories'
 import { DEFAULT_LONG_TRACKS_MIN_DURATION_MS } from '@/features/player/model/longTracks'
 import { memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -174,7 +179,7 @@ const PlaylistManagementCard = memo(function PlaylistManagementCard({
         layoutDependency={item.scope}
         layoutId={sharedProjection ? `playlist-library-cover:${item.scope}` : undefined}
         layoutCrossfade={false}
-        transition={{ layout: returnTransition }} data-library-cover-source={item.coverSourcePath}><LibraryCover coverTrack={item.coverTrack} />{selectMode ? <span className="playlist-management-check">{selected ? '✓' : ''}</span> : null}</motion.span>
+        transition={{ layout: returnTransition }} data-library-cover-source={item.coverSourcePath}><ChosenArt artKey={'playlist:' + item.scope}><LibraryCover coverTrack={item.coverTrack} /></ChosenArt>{selectMode ? <span className="playlist-management-check">{selected ? '✓' : ''}</span> : null}</motion.span>
       <span className="playlist-management-copy">
         <motion.span key={`name:${projectionKey}`} className="playlist-management-name" title={item.name}
           layoutDependency={item.scope}
@@ -257,7 +262,9 @@ export function PlaylistLibraryPanel({ ratingMode = 'thumbs', ratingsByTrackId, 
   const songsLayoutPanelRef = useRef<HTMLElement | null>(null)
   const [failedSongCovers, setFailedSongCovers] = useState<ReadonlySet<string>>(new Set())
   const controllerActionsRef = useRef<HTMLDivElement | null>(null)
-  const [toolbarPassed, setToolbarPassed] = useState(false)
+  const [passed, setToolbarPassed] = useState(false)
+  const prefs = useLibraryPreferences()
+  const toolbarPassed = prefs['列表/底部按钮'] !== '已禁用' && (passed || prefs['列表/头部按钮'] === '已禁用')
   const dockContext = useContext(LibraryDockContext)
   const fallbackDockRef = useRef<HTMLElement | null>(null)
   const dockRouteKey = `category:${categoryId}`
@@ -677,30 +684,31 @@ export function PlaylistLibraryPanel({ ratingMode = 'thumbs', ratingsByTrackId, 
       </DropdownMenuGroup></DropdownMenuContent>
     </DropdownMenu>
   }
+  const queueFiles = useMemo(() => new Map((isQueue ? library.queueSongs ?? [] : []).filter(item => item.available).map(item => [item.key, normalizeAudioSourcePath(item.sourcePath)])), [isQueue, library.queueSongs])
+  const queueRemoval = removalActions(library, 'queue', selected, id => queueFiles.get(id))
   useLibraryDockBinding(dockRouteKey, { searchOpen: showSearch, onSearchToggle: !isQueue && hasDataSource ? toggleSearch : undefined,
     controllerOffsetY: controllerMotion.offsetY,
     controllerHidden: selectMode ? false : controllerMotion.hidden,
     selection: isSongs ? {
       scope: isStreams ? STREAMS_SCOPE : null,
-      limitedActions: isStreams,
+      onClearQueue: isQueue ? library.onClearQueue : undefined,
+      shareTargets: selected.size === selectedSongs.length ? () => selectedSongs.map(song => ({
+        id: song.trackId, title: song.track.title, path: song.sourcePath,
+      })) : undefined,
+      infoTrack: selected.size === 1 && selectedSongs[0] ? { ...selectedSongs[0].track, path: selectedSongs[0].sourcePath } : undefined,
       active: selectMode, count: selected.size, total: sourceSongs?.length ?? 0,
       allSelected: visibleSongs.length > 0 && visibleSongs.every(item => selected.has(item.key)),
       canSelectAll: visibleSongs.length > 0,
       canPlay: Boolean(selectedSongs.length && library.onPlaySong && !playbackCommandLocked),
       canCreatePlaylist: !isStreams && Boolean(library.onCreatePlaylist),
-      canDelete: !isQueue && Boolean((isStreams ? library.onDeleteStreams : library.onDeleteSongs) && selected.size && !playbackCommandLocked && !library.isDeletePending),
-      canAddToPlaylist: !isStreams && Boolean(library.onPreparePlaylistAdd && library.onAddToPlaylist && selected.size && !playbackCommandLocked && !library.isDeletePending),
-      onAddToQueue: () => library.onAddToQueue?.({ scope: null, songKeys: selectedSongs.map(e => normalizeAudioSourcePath(e.sourcePath)) }) ?? false,
-      onPrepareAddToPlaylist: () => library.onPreparePlaylistAdd?.({ scope: null, songKeys: Object.freeze(isQueue ? selectedSongs.map(e => normalizeAudioSourcePath(e.sourcePath)) : [...selected]) }),
-      onRefreshAddToPlaylist: library.onPreparePlaylistAdd,
-      onAddToPlaylist: library.onAddToPlaylist,
-      onRemoveFromPlaylist: library.onRemoveFromPlaylist,
-      onCreateAddPlaylist: library.onCreateAddPlaylist,
-      onOpenPlaylistTarget: library.onSelect,
-      onPrepareDelete: () => (isStreams ? library.onDeleteStreams : library.onDeleteSongs) && selected.size ? {
+      canDelete: Boolean((isQueue ? library.onRemoveQueueEntries : isStreams ? library.onDeleteStreams : library.onDeleteSongs) && selected.size && !playbackCommandLocked && !library.isDeletePending),
+      ...playlistActions(library, () => selectedSongs.map(e => isStreams ? e.trackId : normalizeAudioSourcePath(e.sourcePath)), isStreams ? STREAMS_SCOPE : null),
+      onRange: () => setSelected(fillRange(visibleSongs.map(item => item.key), selected)),
+      onAddToQueue: placement => library.onAddToQueue?.({ scope: null, songKeys: selectedSongs.map(e => normalizeAudioSourcePath(e.sourcePath)) }, placement) ?? false,
+      onPrepareDelete: isQueue ? queueRemoval.onPrepareDelete : () => (isStreams ? library.onDeleteStreams : library.onDeleteSongs) && selected.size ? {
         scope: isStreams ? STREAMS_SCOPE : null, songKeys: Object.freeze([...selected]), canRemoveFromList: isStreams, canDeleteFiles: !isStreams,
       } : undefined,
-      onDelete: (isStreams ? library.onDeleteStreams : library.onDeleteSongs) ? async (snapshot, mode) => {
+      onDelete: isQueue ? queueRemoval.onDelete : (isStreams ? library.onDeleteStreams : library.onDeleteSongs) ? async (snapshot, mode) => {
         const result = await (isStreams ? library.onDeleteStreams! : library.onDeleteSongs!)(snapshot, mode)
         setSelected(previous => new Set([...previous].filter(key => !result.succeededKeys.includes(key))))
         return result
@@ -716,7 +724,10 @@ export function PlaylistLibraryPanel({ ratingMode = 'thumbs', ratingsByTrackId, 
       onPlay: () => { if (selectedSongs.length && !playbackCommandLocked) playSongs() },
       onCreatePlaylist: openCreatePlaylist,
     } : categoryId === 'playlists' ? {
-      scope: 'playlists',
+      scope: 'playlists', limitedActions: true, imageAction: true,
+      getArt: selectedItems.length === 1 ? () => playlistArt(selectedItems[0].scope, selectedItems[0].name) : undefined,
+      shareTargets: selectedItems.some(item => item.trackCount && item.shareMembers)
+        ? () => selectedItems.flatMap(item => item.shareMembers?.() ?? []) : undefined,
       active: selectMode, count: selected.size, total: visible.length,
       allSelected: visible.length > 0 && visible.every(item => selected.has(item.scope)), canSelectAll: visible.length > 0,
       canPlay: Boolean(playTarget), canCreatePlaylist: false,
@@ -732,8 +743,12 @@ export function PlaylistLibraryPanel({ ratingMode = 'thumbs', ratingsByTrackId, 
         setSelected(previous => new Set([...previous].filter(scope => !result.succeededKeys.includes(scope))))
         return result
       } : undefined,
-      onAddToQueue: () => library.onAddCollectionsToQueue?.([...selected]) ?? false,
-      onSelectAll: () => setSelected(new Set(visible.map(item => item.scope))),
+      ...playlistActions(library, () => selectedItems.flatMap(item => item.shareMembers?.().map(track => normalizeAudioSourcePath(track.path)) ?? []), 'playlists'),
+      onRange: () => setSelected(fillRange(visible.map(item => item.scope), selected)),
+      renameName: selectedItems.length === 1 ? selectedItems[0].name : undefined,
+      onRename: name => selectedItems.length === 1 && Boolean(library.onRenamePlaylist?.(selectedItems[0].scope, name)),
+      onAddToQueue: placement => library.onAddCollectionsToQueue?.([...selected], placement) ?? false,
+      onSelectAll: () => setSelected(visible.every(item => selected.has(item.scope)) ? new Set() : new Set(visible.map(item => item.scope))),
       onClear: () => setSelected(new Set()), onExit: () => { setSelectMode(false); setSelected(new Set()) },
       onPlay: () => { if (playTarget) library.onPlay(playTarget.scope) },
     } : undefined,
@@ -860,7 +875,7 @@ export function PlaylistLibraryPanel({ ratingMode = 'thumbs', ratingsByTrackId, 
       data-actions-visible={String(toolbarPassed && controllerActive)}
       variants={appearanceMotion.variants.controllerActions} initial="hidden"
       animate={toolbarPassed && controllerActive ? 'visible' : 'hidden'}
-      transition={appearanceMotion.layoutTransition} style={{ y: controllerMotion.offsetY }}>
+      transition={appearanceMotion.layoutTransition} style={{ y: controllerMotion.offsetY, filter:prefs['列表/底部按钮'] === '半透明' ? 'opacity(65%)' : undefined }}>
       <PlaylistActionButtons compact onBack={library.onOpenOverview}
         shuffle={{ ...shufflePresentation, label: `随机播放${category.label}` }}
         onShuffle={() => { if (isSongs) void shuffleSongs(); else playListsRandomly() }} shuffleDisabled={isSongs ? !songPlayTarget || !library.onShufflePlay || playbackCommandLocked || songsLoading : !playTarget || playbackCommandLocked}

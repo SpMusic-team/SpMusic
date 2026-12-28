@@ -93,6 +93,7 @@ pub struct AudioPlaybackState {
     pub current_track_id: Option<String>,
     #[ts(type = "number")]
     pub position_ms: u64,
+    pub playback_rate: f64,
     #[ts(type = "number | null")]
     pub duration_ms: Option<u64>,
     pub volume: f32,
@@ -382,7 +383,7 @@ pub struct AudioSetVolumeInput {
 }
 
 /// Input for the explicit `audio_embed_lyrics` command (the only production
-/// write entry point). An empty `lyrics` clears the embedded lyrics.
+/// lyrics write entry point). An empty `lyrics` clears the embedded lyrics.
 #[derive(Debug, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct AudioEmbedLyricsInput {
@@ -441,6 +442,7 @@ mod tests {
             generation: Some(7),
             current_track_id: Some("local-track".to_owned()),
             position_ms: 1_250,
+            playback_rate: 1.5,
             duration_ms: Some(60_000),
             volume: 0.75,
             transport_transition: None,
@@ -453,6 +455,7 @@ mod tests {
 
         assert_eq!(serialized["currentTrackId"], "local-track");
         assert_eq!(serialized["generation"], 7);
+        assert_eq!(serialized["playbackRate"], 1.5);
         assert!(serialized.get("currentTrack").is_none());
         assert!(serialized.get("metadata").is_none());
         assert!(serialized.get("coverArt").is_none());

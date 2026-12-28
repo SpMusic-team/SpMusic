@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type RefObject, type PointerEvent, type MouseEvent } from 'react'
+import { useLibraryPreferences } from '../hooks/useLibraryPreferences'
 import { quickIndexKey } from '../model/quickIndex'
 
 const KEYS = ['top', '0', ...'ABCDEFGHIJKLMNOPQRSTUVWXYZ', '#']
@@ -6,6 +7,7 @@ const QUICK_INDEX_SETTLE_MS = 120
 const TopIcon = () => <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m2 7 6-6 6 6M2 14l6-6 6 6" /></svg>
 
 export function CollectionQuickIndex({ panelRef, names, label = '文件夹', itemSelector = '[data-folder-path]', onJump }: { panelRef: RefObject<HTMLElement | null>; names: readonly string[]; label?: string; itemSelector?: string; onJump?: (key: string, index: number | undefined) => void }) {
+  const prefs = useLibraryPreferences()
   const [active, setActive] = useState<string | null>(null)
   const [preview, setPreview] = useState<{ key: string; top: number; visible: boolean } | null>(null)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -103,9 +105,10 @@ export function CollectionQuickIndex({ panelRef, names, label = '文件夹', ite
     show(key, bounds.top + bounds.height / 2, nav)
     hide()
   }
+  if (prefs['列表/首字母滚动'] === false) return null
   return <>
     {preview ? <div className="playlist-management-quick-index-preview" data-visible={preview.visible} style={{ top: preview.top }} aria-hidden="true">{preview.key === 'top' ? <TopIcon /> : preview.key}</div> : null}
-    <nav className="playlist-management-quick-index" aria-label={label + '快速查找'}
+    <nav style={prefs['列表/提高 A-Z 滚动条灵敏度'] ? {paddingLeft:32,boxSizing:'content-box'} : undefined} className="playlist-management-quick-index" aria-label={label + '快速查找'}
       onPointerDown={event => { if (!event.isPrimary || event.button !== 0) return; event.preventDefault(); pointerId.current = event.pointerId; pointerKey.current = null; event.currentTarget.setPointerCapture(event.pointerId); pointer(event) }}
       onPointerMove={event => { if (pointerId.current === event.pointerId) pointer(event) }}
       onPointerUp={end} onPointerCancel={end} onLostPointerCapture={end}>

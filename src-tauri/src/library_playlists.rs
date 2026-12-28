@@ -428,9 +428,10 @@ impl LibraryPlaylistRegistry {
         let mut changed = false;
         for playlist in &mut stored.playlists {
             let before = playlist.tracks.len();
-            playlist
-                .tracks
-                .retain(|track| !keys.contains(&deletion_path_key(&track.source_path)));
+            playlist.tracks.retain(|track| {
+                let physical = crate::audio::virtual_track::physical(Path::new(&track.source_path));
+                !keys.contains(&deletion_path_key(&physical.to_string_lossy()))
+            });
             changed |= before != playlist.tracks.len();
         }
         if changed {
@@ -565,7 +566,7 @@ impl LibraryPlaylistRegistry {
                 if crate::audio::network::is_stream(&track.source_path) {
                     continue;
                 }
-                if fs::metadata(Path::new(&track.source_path)).is_ok_and(|meta| meta.is_file()) {
+                if fs::metadata(crate::audio::virtual_track::physical(Path::new(&track.source_path))).is_ok_and(|meta| meta.is_file()) {
                     continue;
                 }
 

@@ -1,3 +1,7 @@
+import { STREAMS_SCOPE } from '../model/streams'
+import { normalizeAudioSourcePath } from '../model/playlistTrackSummary'
+import { fillRange, playlistActions } from '../model/selectionActions'
+import { ChosenArt } from './ArtworkPicker'
 import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from 'react'
 import { motion } from 'motion/react'
 import { Search48Regular } from '@fluentui/react-icons'
@@ -18,6 +22,8 @@ import { usePlaylistControllerMotion } from '../hooks/usePlaylistControllerMotio
 import { PLAYLIST_SONG_LAYOUTS, type PlaylistSongLayoutDescriptor } from '../model/playlistSongLayouts'
 import { FOLDER_CARD_LAYOUTS } from '../model/folderCardLayouts'
 import { searchLibrary, SEARCH_CATEGORIES, uniqueSearchSongs, type SearchCategory, type SearchCollection, type SearchSection } from '../model/librarySearch'
+import { useLibraryPreferences } from '../hooks/useLibraryPreferences'
+import { categoryOptions } from '../model/libraryPreferences'
 import { persistSearchCategories, readSearchCategories } from '../model/searchFilterStorage'
 import { persistSearchHistory, readSearchHistory, recordSearchHistoryEntry, removeSearchHistoryEntry } from '../model/searchHistoryStorage'
 import { persistSearchQuery, readSearchQuery } from '../model/searchQueryStorage'
@@ -78,9 +84,9 @@ const SearchCollectionRow = memo(function SearchCollectionRow({ item, coverItem,
   return <Button variant="ghost" className="folder-row search-collection-row" data-search-key={`${category}:${item.key}`} data-cover-key={coverItem.key}
     data-folder-variant={layout.variant} data-folder-size={layout.size} style={layout.style} aria-label={`${selectMode ? '选择' : '打开'}${SEARCH_CATEGORIES.find(([id]) => id === category)?.[1]} ${item.name}`}
     aria-pressed={selectMode ? selected : undefined} onClick={() => onActivate(item)}>
-    {layout.coverWidth ? <span className="folder-cover">{cover ? <img className="folder-cover-image" src={cover.src} alt=""
+    {layout.coverWidth ? <span className="folder-cover"><ChosenArt artKey={category === 'playlists' ? 'playlist:' + item.scope : category + ':' + item.key}>{cover ? <img className="folder-cover-image" src={cover.src} alt=""
       onLoad={event => reportCoverPresentation(cover.token, event.currentTarget, 'loaded')}
-      onError={event => reportCoverPresentation(cover.token, event.currentTarget, 'failed')} /> : <img className="search-cover-placeholder" src={albumIcon} alt="" />}</span> : null}
+      onError={event => reportCoverPresentation(cover.token, event.currentTarget, 'failed')} /> : <img className="search-cover-placeholder" src={albumIcon} alt="" />}</ChosenArt></span> : null}
     <span className="folder-copy"><span className="folder-name">{item.name}</span>{item.subtitle && layout.showParent ? <span className="folder-parent-name">{item.subtitle}</span> : null}
       <span className="folder-meta"><span className="folder-music-icon" style={{ maskImage: `url("${musicIcon}")` }} aria-hidden="true" /><span>{item.songs.length}{clock ? ` | ${clock}` : ''}</span></span>
     </span>
@@ -259,7 +265,20 @@ export function SearchPanel({ viewModel, store, controllerMode = 'movable' }: { 
     setQuery(next)
     persistSearchQuery(next)
   }, [])
+  const [appliedQuery, setAppliedQuery] = useState<typeof search.queryRequest>()
+  if (appliedQuery !== search.queryRequest) {
+    setAppliedQuery(search.queryRequest)
+    if (search.queryRequest) {
+      setQuery(search.queryRequest.text)
+    }
+  }
   const [history, setHistory] = useState<readonly string[]>(() => readSearchHistory())
+  const settings = useLibraryPreferences()
+  const filters = useMemo(() => {
+    const options = settings['搜索/搜索分类'] && categoryOptions(true)
+    return options ? SEARCH_CATEGORIES.filter(([,name]) => !options.hidden.includes(name))
+      .sort((a,b) => options.order.indexOf(a[1])-options.order.indexOf(b[1])) : SEARCH_CATEGORIES
+  }, [settings])
   const [categories, setCategories] = useState<readonly SearchCategory[]>(() => readSearchCategories(ALL_CATEGORIES))
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set())
   const [selectMode, setSelectMode] = useState(false)
@@ -351,12 +370,19 @@ export function SearchPanel({ viewModel, store, controllerMode = 'movable' }: { 
     wasOpenRef.current = search.isOpen
     if (wasOpen && !search.isOpen && queryRef.current.trim()) commitHistory(queryRef.current)
   }, [search.isOpen, commitHistory])
-  const sections = useMemo(() => hasQuery ? searchLibrary(library, query, categories) : [], [hasQuery, library, query, categories])
+  const sections = useMemo(() => hasQuery ? searchLibrary(library, query, categories, !!settings['搜索/搜索音轨标题'])
+    .filter(section => filters.some(([id]) => id === section.category))
+    .sort((a,b) => filters.findIndex(([id]) => id===a.category)-filters.findIndex(([id]) => id===b.category))
+    : [], [hasQuery, library, query, categories, filters, settings])
   const displaySections = useMemo(() => {
     const item = expanded ? sections.find(section => section.category === expanded.category)?.collections.find(item => item.key === expanded.item.key) : undefined
     return expanded && item ? [{ category: expanded.category, label: item.name, collections: [], songs: item.songs }] : sections
   }, [expanded, sections])
-  const queueSongs = useMemo(() => uniqueSearchSongs(displaySections.flatMap(section => [...section.songs, ...section.collections.flatMap(item => item.songs)])), [displaySections])
+  const queueSongs = useMemo(() => {
+    const hits = displaySections.flatMap(section => section.songs)
+    return uniqueSearchSongs(hits.length && settings['搜索/仅播放曲目'] !== false ? hits
+      : displaySections.flatMap(section => [...section.songs, ...section.collections.flatMap(item => item.songs)]))
+  }, [displaySections, settings])
   const visibleKeys = useMemo(
     () => displaySections.flatMap(section => [...section.songs.map(song => `songs:${song.key}`), ...section.collections.map(item => `${section.category}:${item.key}`)]),
     [displaySections],
@@ -366,6 +392,8 @@ export function SearchPanel({ viewModel, store, controllerMode = 'movable' }: { 
     [selected, displaySections],
   )
   const folderSongKeys = useMemo(() => new Set(sourceLibrary?.allSongs?.map(song => song.key)), [sourceLibrary?.allSongs])
+  const streamsOnly = selectedSongs.length > 0 && selectedSongs.every(song => song.scope === STREAMS_SCOPE)
+  const paths = () => selectedSongs.map(song => normalizeAudioSourcePath(song.sourcePath))
   const canCreatePlaylist = Boolean(library?.onCreatePlaylist) && selectedSongs.length > 0 && selectedSongs.every(song => folderSongKeys.has(song.key))
   const playSongs = (songs: readonly AllSongsItem[], target?: AllSongsItem) => {
     commitHistory(queryRef.current)
@@ -383,9 +411,19 @@ export function SearchPanel({ viewModel, store, controllerMode = 'movable' }: { 
   useLibraryDockBinding('search', { searchOpen: true, onSearchToggle: () => search.onOpenChange(false),
     controllerOffsetY: controllerMotion.offsetY, controllerHidden: controllerMotion.hidden, selection: {
     active: selectMode, count: selected.size, total: visibleKeys.length, allSelected: visibleKeys.length > 0 && visibleKeys.every(key => selected.has(key)), canSelectAll: visibleKeys.length > 0,
-    onAddToQueue: () => library?.onAddToQueue?.({ scope: null, songKeys: selectedSongs.map(song => song.key) }) ?? false,
+    shareTargets: selectedSongs.length && selectedSongs.every(song => song.available)
+      ? () => selectedSongs.map(song => ({ id: song.trackId, title: song.track.title, path: song.sourcePath })) : undefined,
+    infoTrack: selected.size === 1 && selectedSongs[0]?.available && selected.has('songs:' + selectedSongs[0].key)
+      ? { ...selectedSongs[0].track, path: selectedSongs[0].sourcePath } : undefined,
+    scope: null,
+    ...playlistActions(library, paths),
+    canDelete: streamsOnly ? Boolean(library?.onDeleteStreams) : Boolean(library?.onDeleteSongs && selectedSongs.length && selectedSongs.every(song => folderSongKeys.has(song.key))),
+    onPrepareDelete: () => streamsOnly ? { scope: STREAMS_SCOPE, songKeys: selectedSongs.map(song => song.trackId), canRemoveFromList: true, canDeleteFiles: false } : { scope: null, songKeys: paths(), canRemoveFromList: false },
+    onDelete: streamsOnly ? library?.onDeleteStreams : library?.onDeleteSongs,
+    onRange: () => setSelected(fillRange(visibleKeys, selected)),
+    onAddToQueue: placement => library?.onAddToQueue?.({ scope: null, songKeys: paths() }, placement) ?? false,
     canPlay: selectedSongs.some(song => song.available) && !viewModel.playlist.isOpenAudioDisabled, canCreatePlaylist,
-    onSelectAll: () => setSelected(new Set(visibleKeys)), onClear: () => setSelected(new Set()), onExit: () => { setSelectMode(false); setSelected(new Set()) },
+    onSelectAll: () => setSelected(visibleKeys.every(key => selected.has(key)) ? new Set() : new Set(visibleKeys)), onClear: () => setSelected(new Set()), onExit: () => { setSelectMode(false); setSelected(new Set()) },
     onPlay: () => playSongs(selectedSongs), onCreatePlaylist: () => { if (canCreatePlaylist) library?.onCreatePlaylist?.('搜索结果', selectedSongs.map(song => song.key)) },
   } })
   const toggleSelected = useCallback((key: string) => {
@@ -764,7 +802,7 @@ export function SearchPanel({ viewModel, store, controllerMode = 'movable' }: { 
       {query ? <Button variant="ghost" size="icon" aria-label="清空搜索" onClick={() => { commitHistory(query); updateQuery(''); setExpanded(null); setSelected(new Set()); setSelectMode(false); inputRef.current?.focus() }}><icons.close /></Button> : null}
       </div>
       <div className="search-page-filters" role="group" aria-label="搜索分类"><Button variant="outline" aria-label="全选搜索分类" aria-pressed={categories.length === ALL_CATEGORIES.length} onClick={() => { updateCategories(categories.length === ALL_CATEGORIES.length ? [] : ALL_CATEGORIES); setExpanded(null); setSelected(new Set()) }}>全选</Button>
-        {SEARCH_CATEGORIES.map(([id, label]) => <Button key={id} variant="outline" aria-label={`筛选${label}`} aria-pressed={categories.includes(id)} onClick={() => { updateCategories(categories.includes(id) ? categories.filter(value => value !== id) : [...categories, id]); setExpanded(null); setSelected(new Set()) }}>{label}</Button>)}
+        {filters.map(([id, label]) => <Button key={id} variant="outline" aria-label={`筛选${label}`} aria-pressed={categories.includes(id)} onClick={() => { updateCategories(categories.includes(id) ? categories.filter(value => value !== id) : [...categories, id]); setExpanded(null); setSelected(new Set()) }}>{label}</Button>)}
       </div>
       <div ref={toolbarRef} className="search-page-actions"><div className="playlist-management-actions">
         {expanded ? <Button variant="outline" onClick={() => { setExpanded(null); setSelected(new Set()) }}>返回搜索结果</Button> : null}

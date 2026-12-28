@@ -285,6 +285,11 @@ fn production_probe(
     cache: &DurationCache,
     target: &ProbeTarget,
 ) -> Result<Option<u64>, AudioCommandError> {
+    let physical = super::virtual_track::physical(&target.path);
+    if physical != target.path {
+        validate_existing_file(physical)?;
+        return decode_duration(&target.path).map(|duration|duration.map(duration_ms).filter(|ms|*ms>0));
+    }
     probe_through_cache(cache, target, |path| {
         validate_existing_file(path).and_then(|()| decode_duration(path))
     })

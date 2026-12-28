@@ -1,3 +1,5 @@
+import { fillRange } from '../model/selectionActions'
+import { ChosenArt } from './ArtworkPicker'
 import { useLibrarySearch } from '../hooks/useLibrarySearch'
 import { PLAYLIST_READY_ROWS, playlistReadyMargin } from '../model/playlistScrollReadiness'
 import { useCollectionDetailPresence } from '../hooks/useCollectionDetailPresence'
@@ -751,6 +753,8 @@ export function PlaylistPanel({
     [selectableTracks, selectedIds],
   )
   const dockSelection = {
+    shareTargets: selectedIds.size === selectedPlayableTracks.length ? () => selectedPlayableTracks : undefined,
+    infoTrack: selectedIds.size === 1 ? selectedPlayableTracks[0] : undefined,
     scope: deleteScope ?? dockRouteKey,
     active: selectMode, count: selectedIds.size, total: tracks.length, allSelected,
     canSelectAll: selectableTracks.length > 0,
@@ -758,7 +762,8 @@ export function PlaylistPanel({
     canCreatePlaylist: false,
     canDelete: Boolean(onDeleteSongs && selectedIds.size && !isOpenAudioDisabled && !isDeletePending),
     canAddToPlaylist: Boolean(onPreparePlaylistAdd && onAddToPlaylist && selectedIds.size && !isOpenAudioDisabled && !isDeletePending),
-    onAddToQueue: () => onAddToQueue?.({ scope: deleteScope ?? null, songKeys: [...selectedIds] }) ?? false,
+    onRange: () => setSelectedIds(fillRange(selectableTracks.map(track => track.id), selectedIds)),
+      onAddToQueue: (placement?: import('../model/selectionActions').QueuePlacement) => onAddToQueue?.({ scope: deleteScope ?? null, songKeys: [...selectedIds] }, placement) ?? false,
     onPrepareAddToPlaylist: () => onPreparePlaylistAdd?.({ scope: deleteScope ?? null, songKeys: Object.freeze([...selectedIds]) }),
     onRefreshAddToPlaylist: onPreparePlaylistAdd,
     onAddToPlaylist,
@@ -1485,11 +1490,11 @@ export function PlaylistPanel({
           onPlay={handlePlay} playDisabled={!playableTrackId || !onTrackSelect} playbackLocked={isOpenAudioDisabled}
           searchOpen={searchOpen} onSearch={handleSearchToggle}
           selectMode={selectMode} onSelect={handleSelectModeToggle}
-          more={<PlaylistHeroMoreMenu title={playlistName ?? appCopy.playlistPage.title} count={tracks.length} totalClock={totalClock} durationDetail={totalDurationDetail}
+          more={<PlaylistHeroMoreMenu scope={library?.currentScope} title={playlistName ?? appCopy.playlistPage.title} count={tracks.length} totalClock={totalClock} durationDetail={totalDurationDetail}
             onRescan={currentPlaylistRescanScope && library?.onRescanPlaylists ? () => library.onRescanPlaylists?.(currentPlaylistRescanScope) : undefined}
             rescanDisabled={rescanPlaylistDisabled}
-            artwork={heroImage ? <PlaylistCoverImage image={heroImage} presentation={heroPresentation} onError={handleHeroPublicationError} />
-              : firstTrackCoverSource ? <img src={firstTrackCoverSource} alt="" decoding="async" onError={handleHeroCoverError} /> : null} />}
+            artwork={<ChosenArt artKey={'playlist:' + library?.currentScope}>{heroImage ? <PlaylistCoverImage image={heroImage} presentation={heroPresentation} onError={handleHeroPublicationError} />
+              : firstTrackCoverSource ? <img src={firstTrackCoverSource} alt="" decoding="async" onError={handleHeroCoverError} /> : null}</ChosenArt>} />}
         />
       </motion.div>
     )
@@ -1551,9 +1556,9 @@ export function PlaylistPanel({
         artworkLayoutId={sharedScope ? `playlist-library-cover:${sharedScope}` : undefined}
         titleLayoutId={sharedScope ? `playlist-library-name:${sharedScope}` : undefined}
         transition={returnTransition}
-        artwork={heroImage ? <PlaylistCoverImage className="playlist-hero-image" image={heroImage}
+        artwork={<ChosenArt artKey={'playlist:' + library?.currentScope}>{heroImage ? <PlaylistCoverImage className="playlist-hero-image" image={heroImage}
           presentation={heroPresentation} onError={handleHeroPublicationError} />
-          : firstTrackCoverSource ? <img className="playlist-hero-image" src={firstTrackCoverSource} alt="" aria-hidden="true" decoding="async" onError={handleHeroCoverError} /> : null}
+          : firstTrackCoverSource ? <img className="playlist-hero-image" src={firstTrackCoverSource} alt="" aria-hidden="true" decoding="async" onError={handleHeroCoverError} /> : null}</ChosenArt>}
         category={<Button type="button" className="playlist-hero-category" size="sm" variant="ghost" aria-current="page"
           aria-label={library ? "返回播放列表管理" : undefined} onClick={library?.onOpen ?? (() => panelRef.current?.focus({ preventScroll: true }))}>
           <CollectionReturnIcon data-icon="inline-start" aria-hidden="true" />{appCopy.playlistPage.title}

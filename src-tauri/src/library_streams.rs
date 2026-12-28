@@ -102,6 +102,28 @@ impl LibraryStreamRegistry {
         self.write(&stored)?;
         Ok(snapshot(stored.streams))
     }
+    pub fn edit(&self, previous: String, url: String) -> Result<AudioFolderPlaylist, LibraryError> {
+        let url = canonical_url(&url).map_err(|e| LibraryError::invalid(e.message))?;
+        let _guard = self.lock.lock().unwrap_or_else(|p| p.into_inner());
+        let mut stored = self.read()?;
+        if stored.streams.iter().any(|s| s.url == url) {
+            return Err(LibraryError::invalid("此流地址已存在"));
+        }
+        let entry = stored
+            .streams
+            .iter_mut()
+            .find(|s| s.url == previous)
+            .ok_or_else(|| LibraryError::invalid("流地址已更改或移除"))?;
+        if entry.title == entry.url
+            || entry.title == display_name(&entry.url) && entry.title_origin.is_none()
+        {
+            entry.title = display_name(&url);
+        }
+        entry.station_name = None;
+        entry.url = url;
+        self.write(&stored)?;
+        Ok(snapshot(stored.streams))
+    }
     pub fn import(&self, playlist: &AudioFolderPlaylist) -> Result<(), LibraryError> {
         let imported: Vec<_> = playlist
             .tracks
@@ -297,6 +319,29 @@ mod tests {
         ));
         fs::create_dir_all(&root).unwrap();
         root
+    }
+    #[test]
+    fn edit_stream_rejects_collisions_and_keeps_title() {
+        let root = test_dir();
+        let registry = LibraryStreamRegistry::new(&root);
+        let old = "https://example.com/old";
+        let other = "https://example.com/other";
+        for url in [old, other] {
+            registry
+                .add(AddStreamInput {
+                    url: url.into(),
+                    title: Some("Radio".into()),
+                })
+                .unwrap();
+        }
+        assert!(registry.edit(old.into(), other.into()).is_err());
+        let new = "https://example.com/new";
+        registry.edit(old.into(), new.into()).unwrap();
+        let result = registry.get().unwrap();
+        assert_eq!(result.tracks.len(), 2);
+        assert_eq!(result.tracks[0].source_path, new);
+        assert_eq!(result.tracks[0].title.as_deref(), Some("Radio"));
+        fs::remove_dir_all(root).unwrap();
     }
     #[test]
     fn adds_without_network_preserve_url_case_identity_and_creation_time() {

@@ -3,7 +3,9 @@ mod controller;
 mod cover_cache;
 mod cover_pixels;
 mod cue;
+pub(crate) mod virtual_track;
 mod device;
+pub(crate) mod dsp;
 mod duration;
 // Process-local duration cache for the authoritative playlist duration channel.
 // Read and written only by `playlist_duration.rs`; it never persists to disk.
@@ -21,10 +23,10 @@ mod playlist_summary;
 mod runtime;
 mod source;
 mod symphonia_source;
-// Tag mutation is intentionally opt-in. Write capability is reachable only
-// through the explicit `audio_embed_lyrics` command (controller.rs) and
-// tests; no read/load path imports this module.
+// Only explicit lyrics and tag save commands mutate audio files.
 mod tag_writer;
+pub(crate) mod info;
+mod analysis;
 mod types;
 mod visualization;
 
@@ -44,8 +46,10 @@ pub use cover_pixels::{
 pub(crate) use device::current_output_info;
 pub use error::AudioCommandError;
 pub(crate) use error::{audio_error, AudioErrorCode};
+#[cfg(test)]
+pub(crate) use playlist::import_m3u8_playlist;
 pub(crate) use playlist::{
-    default_filters, has_supported_audio_extension, import_m3u8_playlist, load_library_folder,
+    default_filters, has_supported_audio_extension, import_configured_playlist, load_library_folder, scan_library_tree,
     playlist_source_modified_at_ms, restore_playlist_track, source_filters, stream_descriptor,
     system_time_millis,
 };

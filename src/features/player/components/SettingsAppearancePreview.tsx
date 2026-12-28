@@ -1,5 +1,7 @@
 import { moveSettingsFocus } from './settingsFocus'
 import { GlobalShortcutSettings } from '@/features/shortcuts/components/GlobalShortcutSettings'
+import { toast } from 'sonner'
+import { invoke } from '@tauri-apps/api/core'
 import { DesktopPreference, type DesktopSettings } from './DesktopPreference'
 import { behaviorPages } from './behaviorPages'
 import { appCopy } from '../model/playerCopy'
@@ -165,12 +167,16 @@ function PresetScan({ item, theme, values, navigate, still }: Pick<Props,'theme'
 export function SettingsPreview({ desktop, active, back, close, theme, page, values, update, navigate, still }: Props) {
   const { appearance, colorSchemePreference, setColorSchemePreference, saveAndApplyAppearance } = useAppearance()
   const sheetTheme = theme
-  const [scanning,setScanning] = useState(false)
-  useEffect(() => {
-    if (!scanning) return
-    const timer = window.setTimeout(() => setScanning(false), 2200)
-    return () => window.clearTimeout(timer)
-  }, [scanning])
+  const [scanNotice,setScanNotice] = useState('')
+  const counts = desktop.librarySettings?.counts
+  const scanning = Boolean(desktop.librarySettings?.scanning)
+  function scan(full:boolean) {
+    const library = desktop.librarySettings
+    if (!library?.scan || scanning) { toast.info('媒体库正在处理其他操作'); return }
+    if (!full && !library.selectedFolderCount) { setScanNotice('请先选择音乐文件夹'); return }
+    setScanNotice('')
+    void library.scan(full).catch(() => toast.error('扫描失败，请检查音乐文件夹'))
+  }
   const [sheet, setSheet] = useState<Preference>()
   const RowButton = still ? 'button' : PressFeedbackButton
   const rows = devices.includes(page) ? deviceRows(page,outputValues(page,values)) : audioPages[page] ?? appearancePages[page] ?? visualizationPages[page] ?? backgroundPages[page] ?? coverPages[page] ?? libraryPages[page] ?? additionalPages[page] ?? behaviorPages[page]
@@ -304,7 +310,14 @@ export function SettingsPreview({ desktop, active, back, close, theme, page, val
         return
       default: break
     }
-    if (item.title === '完整扫描') setScanning(true)
+    if (item.title === '完整扫描') return scan(true)
+    if (title === '重置统计数据') return desktop.librarySettings?.resetStatistics?.()
+    if (item.editor === 'export') {
+      void invoke<number | null>('library_export_playlists', { lists: desktop.librarySettings?.exportLists?.(value === 'include') ?? [] }).then(count => {
+        if (count !== null) toast.success(count ? '已导出 ' + count + ' 个播放列表' : '没有可导出的播放列表')
+      }).catch(error => toast.error('导出失败：' + String(error)))
+      return
+    }
     if (item.action) return
     const next = { ...values }
     if (page === '队列' && value && item.title.startsWith('添加时')) {
@@ -312,6 +325,7 @@ export function SettingsPreview({ desktop, active, back, close, theme, page, val
     }
     if (item.title === '恢复默认值') {
       for (const row of rows) delete next[keyOf(row)]
+      if (page === '列表') desktop.onControllerModeChange('movable')
       if (page === '外观') {
         setColorSchemePreference('system')
         updatePrefs({
@@ -368,8 +382,12 @@ export function SettingsPreview({ desktop, active, back, close, theme, page, val
     const value = valueOf(item)
     if (kind === 'desktop') return <DesktopPreference title={title} desktop={desktop} close={close}/>
     if (kind === 'heading') return <h3>{title}</h3>
-    if (kind === 'scan' && page === '媒体库') return <RowButton className="appearance-line" aria-busy={scanning} disabled={scanning} onClick={() => setScanning(true)}>
-      <span className="appearance-label"><span className="appearance-title" aria-live="polite">{scanning ? '正在扫描文件夹…' : title}</span><small>{description}</small></span>
+    if (kind === 'scan' && page === '媒体库') return <RowButton className="appearance-line" aria-busy={scanning} disabled={scanning} onClick={() => scan(false)}>
+      <span className="appearance-label">
+        <span className="appearance-title" aria-live="polite">{scanning ? '正在扫描文件夹…' : title}</span>
+        <small role="status">文件夹：{counts?.folders ?? 0}，播放列表：{counts?.playlists ?? 0}，歌曲：{counts?.songs ?? 0}</small>
+        {scanNotice && !desktop.librarySettings?.selectedFolderCount && <small role="alert">{scanNotice}</small>}
+      </span>
       {scanning && <i className="library-spinner"/>}
     </RowButton>
     if (kind === 'scan') return <PresetScan item={item} theme={sheetTheme} values={values} navigate={navigate} still={still}/>

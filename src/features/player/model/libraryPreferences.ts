@@ -1,0 +1,75 @@
+import type { PreviewValues } from '../components/settingsPreferences'
+
+const key = 'spmusic.library.preferences.v1'
+const positions = 'spmusic.library.positions.v1'
+const listeners = new Set<() => void>()
+export function subscribeLibrary(listener: () => void) {
+  listeners.add(listener)
+  return () => { listeners.delete(listener) }
+}
+function read(name: string) {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(name) ?? '{}')
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed
+  } catch { /* Optional local cache. */ }
+  return {}
+}
+function select(values: PreviewValues) {
+  return Object.fromEntries(Object.entries(values).filter(([name, value]) =>
+    /^(媒体库|列表|搜索|队列|播放列表|随机播放|扫描器)\//.test(name) &&
+    ['boolean','string','number'].includes(typeof value)))
+}
+let current = select(read(key))
+export const libraryPreferences = () => current
+export function saveLibraryPreferences(values: PreviewValues) {
+  const next = select(values)
+  if (JSON.stringify(next) === JSON.stringify(current)) return
+  localStorage.setItem(key, JSON.stringify(next))
+  current = next
+  listeners.forEach(listener => listener())
+}
+export function longEnough(duration: number) {
+  return duration > 0 && duration >= Number(current['媒体库/音轨进度与 -10/+10秒按钮的触发时长'] ?? 45) * 60000
+}
+let saved: Record<string, {time:number, duration:number}> | undefined
+export function resumeTime(path: string) {
+  saved ??= read(positions)
+  const entry = saved?.[path]
+  if (current['媒体库/音轨进度保存与恢复'] !== false && entry && longEnough(entry.duration)
+    && Number.isFinite(entry.time) && entry.time > 0 && entry.time < entry.duration) return entry.time
+}
+export function rememberTime(path:string, duration:number, time:number, ended:boolean) {
+  if (!longEnough(duration) || current['媒体库/音轨进度保存与恢复'] === false) return
+  const entries = saved ??= read(positions) as NonNullable<typeof saved>
+  if (ended || time >= duration - 1000) {
+    if (!entries[path]) return
+    delete entries[path]
+  } else {
+    if (time < 1000 || Math.abs((entries[path]?.time ?? 0) - time) < 2000) return
+    entries[path] = {time,duration}
+  }
+  try { localStorage.setItem(positions, JSON.stringify(entries)) }
+  catch (error) { console.error('无法保存长音轨进度', error) }
+}
+export function categoryOptions(search = false) {
+  const raw = current[search ? '搜索/搜索分类' : '列表/媒体库列表选项']
+  if (typeof raw === 'string' && raw) {
+    try {
+      const result = JSON.parse(raw)
+      if (Array.isArray(result?.order) && Array.isArray(result.hidden))
+        return result as {order:string[],hidden:string[],layout:string,home:string}
+    } catch { /* Fall back to the built-in categories. */ }
+  }
+}
+
+type InsertionTool = '队列' | '下一首播放' | '播放列表'
+export function readInsertion(tool:InsertionTool) {
+  const fallback = tool === '播放列表' ? 'start' : 'end'
+  try {
+    const stored = localStorage.getItem('spmusic.selection.position.'+tool)
+    return stored === 'random' || stored === 'end' ? stored : fallback
+  } catch { return fallback }
+}
+export function saveInsertion(tool:InsertionTool,value:'start'|'end'|'random') {
+  localStorage.setItem('spmusic.selection.position.'+tool,value)
+}

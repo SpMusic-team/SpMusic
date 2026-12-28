@@ -1,0 +1,58 @@
+.art-picker[data-slot] {
+  --art-pill: color-mix(in srgb, var(--player-blue) 17%, var(--app-surface));
+  position: fixed;
+  top: auto;
+  bottom: 10px;
+  translate: -50% 0;
+  width: min(615px, calc(100vw - 20px));
+  max-width: none;
+  height: min(73dvh, 750px);
+  border-radius: 32px;
+  background: var(--app-surface);
+  color: var(--player-ink);
+  padding: 12px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  z-index: 2101;
+  animation: none;
+  transition: transform 220ms cubic-bezier(.12,.72,.25,1), opacity 150ms ease-out;
+  overflow: hidden;
+  font: 600 16px/1.35 var(--app-font-family);
+}
+.art-picker[data-starting-style], .art-picker[data-ending-style] {
+  transform: translateY(calc(100% + 16px));
+  opacity: .45;
+}
+.art-picker[data-ending-style] { transition: transform 165ms ease-in, opacity 165ms ease-in }
+.art-picker :is(header,footer,label,button) { display:flex; align-items:center; gap:8px }
+.art-picker header { justify-content: space-between; padding: 4px 12px }
+.art-picker header label { margin-right:auto }
+.art-spinner { animation: art-spin 900ms linear infinite }
+@keyframes art-spin { to { rotate:360deg } }
+.art-picker button, .art-picker label { cursor:pointer; color:var(--player-blue) }
+.art-picker button:active { transform:scale(.96) }
+.art-picker :is(button,label):hover { filter:brightness(.9) }
+.art-picker input[type=checkbox] { width:21px; height:21px; accent-color:var(--player-blue) }
+.art-picker :is(section,p) { padding: 0 10px; font-size:.9em }
+.art-picker section { flex:1; overflow:auto }
+.art-picker section p { padding:10px 0 }
+.art-picker form label { flex-direction:column; align-items:stretch }
+.art-picker form input { border-bottom:1px solid; padding:8px; margin-bottom:12px; font-weight:400 }
+.art-picker footer { margin-top:auto; justify-content:flex-end; padding:0 8px }
+.art-picker footer label, .art-picker form button { padding:10px 24px; border-radius:24px; background:var(--art-pill); position:relative }
+.art-picker input[type=file] { position:absolute; inset:0; width:100%; opacity:0; cursor:pointer }
+.art-picker footer label:focus-within { outline:2px solid var(--player-blue) }
+.art-options { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px; align-content:start; overflow-y:auto; flex:1 }
+.art-options button { position:relative; aspect-ratio:1; flex-direction:column; justify-content:flex-end; gap:2px; padding:6px 0; border-radius:10px; overflow:hidden }
+.art-options button[hidden] { display:none }
+.art-options :is(svg,img) { position:absolute; inset:0; width:100%; height:100%; object-fit:contain }
+.art-options svg { opacity:.16 }
+.art-options small { position:relative; background:color-mix(in srgb, var(--player-blue) 85%, black); color:white; font-size:clamp(9px,2.4vw,14px); padding:4px 7px; border-radius:18px }
+.art-options img { animation: art-reveal 160ms ease-out }
+@keyframes art-reveal { from { opacity:0; transform:scale(.96) } }
+.chosen-art { width:100%; height:100%; object-fit:cover }
+.chosen-empty { width:60%; height:60%; margin:auto; opacity:.35 }
+@media (max-width:470px) { .art-options { grid-template-columns:repeat(3,minmax(0,1fr)) } }
+.art-picker[data-slot][data-still], .art-picker[data-still] img { transition:none; animation:none }
+@media (prefers-reduced-motion:reduce) { .art-picker[data-slot], .art-options img { transition:none; animation:none } }

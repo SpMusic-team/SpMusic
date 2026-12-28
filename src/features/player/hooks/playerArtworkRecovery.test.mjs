@@ -232,6 +232,9 @@ async function harness(options = {}) {
     // The restore effect only remembers a playlist whose `sourceKind` is 'folder'.
     projectSelectedFolder: (playlist) => playlist,
     folderSelectionPath: (path) => String(path ?? '').replaceAll('\\', '/').replace(/\/+$/, '').toLowerCase(),
+    libraryPreferences: () => ({}),
+    resumeTime: () => undefined,
+    rememberTime: () => {},
     scanLibraryFolder: async (path) => { scanCalls += 1; void path; return sources[0] },
     // The startup state must not already be the target track, and its generation
     // must be null so the selection transaction has no baseline to beat. The full

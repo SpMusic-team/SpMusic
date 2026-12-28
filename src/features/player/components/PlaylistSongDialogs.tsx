@@ -1,3 +1,5 @@
+import { readPosition, writePosition } from '../model/selectionActions'
+import { ChosenArt } from './ArtworkPicker'
 import { Dialog as DialogPrimitive } from '@base-ui/react/dialog'
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type RefObject, type ComponentProps, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
@@ -59,7 +61,13 @@ function PlaylistAddCover({ target, source }: { target: PlaylistAddTarget; sourc
     return () => { observer.disconnect(); release?.() }
   }, [visual?.coverThumbnail, key, source])
   const coverTrack = target.coverTrack && visual ? { ...target.coverTrack, ...visual } : target.coverTrack
-  return <span ref={coverRef} className="playlist-add-cover" data-library-cover-source={target.coverSourcePath}><LibraryCover coverTrack={coverTrack} /></span>
+  return <span ref={coverRef} className="playlist-add-cover" data-library-cover-source={target.coverSourcePath}><ChosenArt artKey={'playlist:' + target.scope}><LibraryCover coverTrack={coverTrack} /></ChosenArt></span>
+}
+
+const sortFields = {
+  'library-date': (item: PlaylistAddTarget) => item.libraryAddedAtMs,
+  modified: (item: PlaylistAddTarget) => item.fileModifiedAtMs,
+  track: (item: PlaylistAddTarget) => item.coverTrack?.libraryTrackNumber,
 }
 
 export function PlaylistAddDialog({ selection, request: initialRequest, container, active, onCancel, onDone }: {
@@ -73,7 +81,7 @@ export function PlaylistAddDialog({ selection, request: initialRequest, containe
   const [request, setRequest] = useState(initialRequest)
   const [view, setView] = useState<'main' | 'create' | 'sort' | 'position' | 'mode'>('main')
   const [mode, setMode] = useState<'single' | 'multiple' | 'switch'>('switch')
-  const [position, setPosition] = useState<PlaylistInsertionPosition>('start')
+  const [position, setPosition] = useState<PlaylistInsertionPosition>(() => readPosition('播放列表'))
   const [name, setName] = useState('')
   const popupRef = useRef<HTMLDivElement>(null)
   const returningTool = useRef<string | null>(null)
@@ -83,7 +91,15 @@ export function PlaylistAddDialog({ selection, request: initialRequest, containe
   const failedTargets = useRef(new Set<string>())
   const addedTargets = useRef<string[]>([])
   const changed = useRef(false)
-  const targets = useMemo(() => [...request.targets].sort((left, right) => left.name.localeCompare(right.name, 'zh-CN', { numeric: true, sensitivity: 'base' })), [request.targets])
+  const [sort, setSort] = useState('name')
+  const sortValue = sortFields[sort as keyof typeof sortFields]
+  const targets = useMemo(() => [...request.targets].sort((left, right) => {
+    const nameOrder = left.name.localeCompare(right.name, 'zh-CN', { numeric: true, sensitivity: 'base' })
+    if (!sortValue) return nameOrder
+    const a = sortValue(left), b = sortValue(right)
+    if (a == null || b == null) return a == null && b == null ? nameOrder : a == null ? 1 : -1
+    return (sort === 'track' ? a - b : b - a) || nameOrder
+  }), [request.targets, sortValue, sort])
   useLayoutEffect(() => {
     const popup = popupRef.current
     if (!popup) return
@@ -101,15 +117,15 @@ export function PlaylistAddDialog({ selection, request: initialRequest, containe
     const netAdded = [...addedTargets.current].reverse().find(scope => {
       const current = request.targets.find(target => target.scope === scope)?.containedCount ?? 0
       const original = initialRequest.targets.find(target => target.scope === scope)?.containedCount ?? 0
-      return current > original
+      return current > original || (request.targets.find(item=>item.scope===scope)?.trackCount ?? 0) > (initialRequest.targets.find(item=>item.scope===scope)?.trackCount ?? 0)
     })
     onDone(netAdded, netAdded ? 'added' : changed.current ? 'changed' : 'none')
   }
   const mutate = async (scope: string) => {
     const target = request.targets.find(item => item.scope === scope)
     if (!target || busyRef.current || !selection.onAddToPlaylist) return
-    if (mode === 'multiple' && target.containsAll) return
-    if (mode === 'single' && target.containsAll) { onDone(undefined, 'changed'); return }
+    if (mode === 'multiple' && target.containsAll && !target.canRepeat) return
+    if (mode === 'single' && target.containsAll && !target.canRepeat) { onDone(undefined, 'changed'); return }
     const remove = mode === 'switch' && target.containsAll
     if (remove && !selection.onRemoveFromPlaylist) return
     busyRef.current = true
@@ -150,10 +166,10 @@ export function PlaylistAddDialog({ selection, request: initialRequest, containe
   }
   const menuTitle = view === 'sort' ? '播放列表排序' : view === 'position' ? '插入位置' : '添加模式'
   const menuRows = view === 'sort' ? [
-    { id: 'name', label: '根据名称', source: sortName, selected: true },
-    { id: 'library-date', label: '根据添加到媒体库的日期', source: sortLibraryDate, disabled: true },
-    { id: 'modified', label: '根据添加/修改日期', source: sortModified, disabled: true },
-    { id: 'track', label: '根据音轨号', source: sortTrack, width: 22.6667, height: 26.6667, disabled: true },
+    { id: 'name', label: '根据名称', source: sortName, selected: sort === 'name' },
+    { id: 'library-date', label: '根据添加到媒体库的日期', source: sortLibraryDate, selected: sort === 'library-date', disabled: !targets.some(item => sortFields['library-date'](item) != null) },
+    { id: 'modified', label: '根据添加/修改日期', source: sortModified, selected: sort === 'modified', disabled: !targets.some(item => sortFields['modified'](item) != null) },
+    { id: 'track', label: '根据音轨号', source: sortTrack, width: 22.6667, height: 26.6667, selected: sort === 'track', disabled: !targets.some(item => sortFields['track'](item) != null) },
   ] : view === 'position' ? [
     { id: 'start', label: '在开头插入', source: insertStart, selected: position === 'start' },
     { id: 'end', label: '添加到末尾', source: insertEnd, selected: position === 'end' },
@@ -182,11 +198,11 @@ export function PlaylistAddDialog({ selection, request: initialRequest, containe
             <Button variant="outline" aria-label="添加模式" data-picker-tool="mode" disabled={busy} onClick={() => openView('mode')}><SelectionIcon source={playlistFilter} size={32} /></Button>
           </div>
         </header>
-        <DialogDescription className="sr-only">{mode === 'switch' ? '切换模式。勾选的列表可移除所选歌曲的列表关系，空心圆可添加缺少的歌曲，歌曲文件不会删除。' : mode === 'multiple' ? '可连续添加到多个列表，已添加的列表显示加号，不会重复添加。' : '选择一个播放列表后立即完成。'}</DialogDescription>
+        <DialogDescription className="sr-only">{mode === 'switch' ? '切换模式。勾选的列表可移除所选歌曲的列表关系，空心圆可添加缺少的歌曲，歌曲文件不会删除。' : mode === 'multiple' ? '可连续添加到多个列表，是否跳过重复歌曲由播放列表设置决定。' : '选择一个播放列表后立即完成。'}</DialogDescription>
         <div className="playlist-add-list" aria-label="可添加的播放列表">
-          {targets.length ? targets.map(target => <Button key={target.scope} variant="ghost" className="playlist-add-row" disabled={busy} aria-disabled={mode === 'multiple' && target.containsAll || undefined} aria-pressed={mode === 'single' ? undefined : target.containsAll}
+          {targets.length ? targets.map(target => <Button key={target.scope} variant="ghost" className="playlist-add-row" disabled={busy} aria-disabled={mode === 'multiple' && target.containsAll && !target.canRepeat || undefined} aria-pressed={mode === 'single' ? undefined : target.containsAll}
             data-target-scope={target.scope} data-contains-all={target.containsAll} data-contained-count={target.containedCount}
-            aria-label={`${target.name}，${target.containsAll ? mode === 'switch' ? '移除列表中的所选歌曲' : mode === 'single' ? '选择此列表' : '已添加' : target.containedCount ? `已包含 ${target.containedCount} 首，添加缺少的歌曲` : '添加到此列表'}`}
+            aria-label={`${target.name}，${target.containsAll ? mode === 'switch' ? '移除列表中的所选歌曲' : target.canRepeat ? '再次添加到此列表' : mode === 'single' ? '选择此列表' : '已添加' : target.containedCount ? `已包含 ${target.containedCount} 首，添加缺少的歌曲` : '添加到此列表'}`}
             onClick={() => { void mutate(target.scope) }}>
             <PlaylistAddCover target={target} source={request.artworkSource} />
             <span className="playlist-add-name">{target.name}</span>
@@ -204,7 +220,8 @@ export function PlaylistAddDialog({ selection, request: initialRequest, containe
             {menuRows.map(row => <Button key={row.id} variant="ghost" className="playlist-add-option" disabled={'disabled' in row && row.disabled} aria-pressed={Boolean('selected' in row && row.selected)}
               title={'disabled' in row && row.disabled ? '当前列表未提供此排序所需的数据' : undefined}
               onClick={() => {
-                if (view === 'position') setPosition(row.id as PlaylistInsertionPosition)
+                if (view === 'sort') setSort(row.id)
+                if (view === 'position') { setPosition(row.id as PlaylistInsertionPosition); writePosition('播放列表', row.id as PlaylistInsertionPosition) }
                 if (view === 'mode') setMode(row.id as typeof mode)
                 setView('main')
               }}><span className="playlist-add-option-copy"><SelectionIcon source={row.source} size={'width' in row && row.width ? row.width : 32} height={'height' in row ? row.height : undefined} /><span>{row.label}</span></span>{'selected' in row && row.selected ? <SelectionIcon source={menuCheck} size={32} /> : null}</Button>)}
@@ -217,7 +234,7 @@ export function PlaylistAddDialog({ selection, request: initialRequest, containe
 
 
 export function PlaylistDeleteDialog({ open, container, target, mode: deleteMode, canRemoveFromList: deleteCanRemoveFromList, canDeleteFiles = true, busy: deleteBusy, error: deleteError, onCancel, onModeChange, onConfirm }: {
-  open: boolean; container?: RefObject<HTMLElement | null>; target?: 'playlists'; mode: 'list' | 'files'; canRemoveFromList: boolean; canDeleteFiles?: boolean; busy: boolean; error: string | null
+  open: boolean; container?: RefObject<HTMLElement | null>; target?: 'playlists' | 'bookmarks' | 'queue'; mode: 'list' | 'files'; canRemoveFromList: boolean; canDeleteFiles?: boolean; busy: boolean; error: string | null
   onCancel: () => void; onModeChange: (mode: 'list' | 'files') => void; onConfirm: () => void
 }) {
   const Popup = container ? DialogPrimitive.Popup : StandalonePopup
@@ -226,14 +243,14 @@ export function PlaylistDeleteDialog({ open, container, target, mode: deleteMode
       <OptionalPortal container={container}>
       <Popup initialFocus={cancelRef} className="playlist-selection-delete-dialog" data-slot="dialog-content" hidden={!open}>
         <DialogTitle className="playlist-selection-delete-title">{deleteMode === 'files' ? target === 'playlists' ? '确定删除播放列表文件？' : '确定删除歌曲文件？' : '确定删除多个条目？'}</DialogTitle>
-        <DialogDescription className="playlist-selection-delete-description">{target === 'playlists'
+        <DialogDescription className="playlist-selection-delete-description">{target === 'queue' && deleteMode === 'list' ? '将从队列移除所选条目，歌曲文件将保留' : target === 'bookmarks' && deleteMode === 'list' ? '将删除所选书签，歌曲文件将保留' : target === 'playlists'
           ? deleteMode === 'files' ? '选中的播放列表将会删除，其文件将移至回收站。歌曲将会保留' : '选中的播放列表将会删除，歌曲和播放列表文件将会保留'
           : deleteMode === 'files'
           ? '歌曲文件将移至回收站，并从所有列表中移除'
           : deleteCanRemoveFromList ? canDeleteFiles ? '列表条目将被删除，歌曲文件将保留' : '只移除流列表中的地址，其他播放列表中的引用将保留' : '当前选择不支持删除'}</DialogDescription>
         {deleteError ? <p className="playlist-selection-error" role="alert">{deleteError}</p> : null}
         <div className="playlist-selection-delete-actions">
-          {deleteCanRemoveFromList && <Button variant="ghost" disabled={deleteBusy || !canDeleteFiles} onClick={() => { onModeChange(deleteMode === 'list' ? 'files' : 'list') }}>{deleteMode === 'list' ? '删除文件' : '仅移除条目'}</Button>}
+          {deleteCanRemoveFromList && canDeleteFiles && <Button variant="ghost" disabled={deleteBusy || !canDeleteFiles} onClick={() => { onModeChange(deleteMode === 'list' ? 'files' : 'list') }}>{deleteMode === 'list' ? '删除文件' : '仅移除条目'}</Button>}
           <div>
             <Button ref={cancelRef} variant="ghost" disabled={deleteBusy} onClick={() => { onCancel() }}>取消</Button>
             <Button variant="outline" className="playlist-selection-delete-confirm" disabled={deleteBusy || (deleteMode === 'list' ? !deleteCanRemoveFromList : !canDeleteFiles)} onClick={() => { onConfirm() }}>{deleteBusy ? '删除中…' : '删除'}</Button>

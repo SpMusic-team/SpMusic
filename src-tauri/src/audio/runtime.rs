@@ -136,6 +136,10 @@ pub(crate) enum AudioRuntimeRequest {
         input: AudioSeekInput,
         reply: Sender<Result<AudioPlaybackState, AudioCommandError>>,
     },
+    SetEqualizer {
+        input: Box<super::dsp::Input>,
+        reply: Sender<Result<(), AudioCommandError>>,
+    },
     SetVolume {
         input: AudioSetVolumeInput,
         reply: Sender<Result<AudioPlaybackState, AudioCommandError>>,
@@ -332,6 +336,8 @@ pub(crate) fn start_track_parser(
 }
 
 pub(crate) struct AudioRuntime {
+    dsp: Arc<super::dsp::Bus>,
+    playback_rate: f64,
     stream: Option<OutputStream>,
     stream_handle: Option<OutputStreamHandle>,
     sink: Option<Sink>,
@@ -362,6 +368,8 @@ pub(crate) struct AudioRuntime {
 impl Default for AudioRuntime {
     fn default() -> Self {
         Self {
+            dsp: Arc::default(),
+            playback_rate: 1.0,
             stream: None,
             stream_handle: None,
             sink: None,
@@ -508,14 +516,19 @@ impl AudioRuntime {
             let normalized_path = if is_stream {
                 PathBuf::from(super::network::canonical_url(&path.to_string_lossy())?)
             } else {
-                validate_existing_file(&path)?;
-                path.canonicalize().map_err(|error| {
-                    audio_error(
-                        AudioErrorCode::UnreadableFile,
-                        format!("Failed to normalize audio path: {error}"),
-                        true,
-                    )
-                })?
+                let physical = super::virtual_track::physical(&path);
+                validate_existing_file(physical)?;
+                if physical != path {
+                    path.clone()
+                } else {
+                    path.canonicalize().map_err(|error| {
+                        audio_error(
+                            AudioErrorCode::UnreadableFile,
+                            format!("Failed to normalize audio path: {error}"),
+                            true,
+                        )
+                    })?
+                }
             };
             let (source, stream_status) = if is_stream {
                 let (source, status) = super::network::open_with_status(&normalized_path, || {
@@ -558,6 +571,7 @@ impl AudioRuntime {
             apply_volume_to_sink(Some(&sink), self.volume * self.transport_gain);
             // Keep the replacement paused until the latest-intent commit point.
             // A superseded preparation can then be dropped without leaking audio.
+            let source = super::dsp::wrap(source, Arc::clone(&self.dsp));
             let (source, visualization_revision) = if let Some(tx) = &self.visualization_tx {
                 let revision = self.visualization_session.next_revision();
                 let (source, source_revision) =
@@ -1239,6 +1253,20 @@ impl AudioRuntime {
         Ok(state)
     }
 
+    pub(crate) fn set_equalizer(&mut self, input: super::dsp::Input) -> Result<bool, AudioCommandError> {
+        let speed = input.speed();
+        self.dsp.publish(input)?;
+        let rate_changed = self.playback_rate != speed;
+        if rate_changed {
+            if self.started_at.is_some() && matches!(self.phase, AudioPlaybackPhase::Playing) {
+                self.accumulated = self.position();
+                self.started_at = Some(Instant::now());
+            }
+            self.playback_rate = speed;
+        }
+        Ok(rate_changed)
+    }
+
     pub(crate) fn set_volume(
         &mut self,
         input: AudioSetVolumeInput,
@@ -1594,6 +1622,7 @@ impl AudioRuntime {
         } else {
             (open_source(&path)?, None)
         };
+        let source = super::dsp::wrap(source, Arc::clone(&self.dsp));
         let (source, visualization_revision) = if let (Some(tx), Some(generation), Some(track)) = (
             &self.visualization_tx,
             self.current_generation,
@@ -1694,6 +1723,7 @@ impl AudioRuntime {
             generation: self.current_generation,
             current_track_id: self.current_track.as_ref().map(|track| track.id.clone()),
             position_ms: duration_ms(position),
+            playback_rate: self.playback_rate,
             duration_ms: self
                 .current_track
                 .as_ref()
@@ -1712,7 +1742,7 @@ impl AudioRuntime {
         let base = self.accumulated;
         let playing_delta = if matches!(self.phase, AudioPlaybackPhase::Playing) {
             self.started_at
-                .map(|started_at| started_at.elapsed())
+                .map(|started_at| started_at.elapsed().mul_f64(self.playback_rate))
                 .unwrap_or_default()
         } else {
             Duration::ZERO
@@ -1891,6 +1921,35 @@ mod tests {
     #[derive(Default)]
     struct RecordingVolumeSink {
         volume: Cell<Option<f32>>,
+    }
+
+    #[test]
+    fn equalizer_rate_preserves_elapsed_time_on_rebase_and_pause() {
+        let mut runtime = AudioRuntime {
+            phase: AudioPlaybackPhase::Playing,
+            accumulated: Duration::from_secs(4),
+            started_at: Some(Instant::now() - Duration::from_secs(2)),
+            ..AudioRuntime::default()
+        };
+        let speed = |speed| serde_json::from_value::<super::super::dsp::Input>(serde_json::json!({
+            "curve":{"graphic":false,"gain":0,"bass":0,"treble":0,"bands":[]},
+            "mix":{"balance":0,"stereo":0,"mono":false,"tempo":true,"speed":speed},
+            "eq":true,"tone":true,"limiter":true,"reverb":false,"room":[0,0,0,0,0,0,0]
+        })).unwrap();
+        assert!(runtime.set_equalizer(speed(0.5)).unwrap());
+        assert!((6000..6200).contains(&runtime.get_state().position_ms));
+        runtime.started_at = Some(Instant::now() - Duration::from_secs(4));
+        assert!(runtime.set_equalizer(speed(2.0)).unwrap());
+        assert!((8000..8300).contains(&runtime.get_state().position_ms));
+        runtime.started_at = Some(Instant::now() - Duration::from_secs(1));
+        assert!((10000..10400).contains(&runtime.get_state().position_ms));
+        runtime.accumulated = runtime.position();
+        runtime.phase = AudioPlaybackPhase::Paused;
+        let pos = runtime.position();
+        assert!(runtime.set_equalizer(speed(1.0)).unwrap());
+        assert_eq!(runtime.position(), pos);
+        assert!(runtime.set_equalizer(speed(3.0)).is_err());
+        assert_eq!(runtime.get_state().playback_rate, 1.0);
     }
 
     #[test]

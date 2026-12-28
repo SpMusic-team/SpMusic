@@ -36,6 +36,9 @@
 
 .playlist-panel[data-metadata-loading="true"] { overflow-y: hidden; }
 
+/* The expanding playlist cover crosses the first row of positioned cards. */
+.playlist-panel > .playlist-hero { z-index: 1; }
+
 .playlist-hero {
   scale: 1 var(--playlist-hero-overscroll-scale, 1);
   transform-origin: center top;

@@ -118,6 +118,7 @@ async function record(page, count, direction, readGeometry, iteration) {
   const metricStart=(await session.send('Performance.getMetrics')).metrics
   const observation=await page.evaluate(async({direction,readGeometry})=>{
     const samples=[],start=performance.now();let previous=start
+    let nativeExpansion=false
     window.__windowProbe=[]
     const longTasks=[]
     const collect=entries=>{for(const entry of entries)if(entry.startTime+entry.duration>=start)longTasks.push({startMs:entry.startTime-start,durationMs:entry.duration})}
@@ -131,6 +132,9 @@ async function record(page, count, direction, readGeometry, iteration) {
     while(performance.now()-start<900){
       const timestamp=await new Promise(requestAnimationFrame),now=performance.now()
       const artwork=document.querySelector('.playlist-hero-artwork')
+      if (direction==='grow' && artwork && !nativeExpansion) {
+        nativeExpansion=artwork.getAnimations().some(animation=>animation.effect.getKeyframes().some(frame=>frame.transform?.includes('scale(')))
+      }
       const covers=readGeometry?[...document.querySelectorAll('.playlist-hero-artwork,.playlist-management-cover')]
         .filter(element=>element.matches('.playlist-hero-artwork')||element.closest('[data-playlist-scope]')?.dataset.playlistScope===scope)
         .map(element=>{const r=element.getBoundingClientRect();let opacity=1;for(let a=element;a;a=a.parentElement)opacity*=Number(getComputedStyle(a).opacity);return{kind:element.matches('.playlist-hero-artwork')?'hero':'management',x:r.x,y:r.y,width:r.width,height:r.height,opacity,transform:getComputedStyle(element).transform}}):[]
@@ -141,10 +145,11 @@ async function record(page, count, direction, readGeometry, iteration) {
       previous=now
     }
     collect(observer.takeRecords());observer.disconnect()
-    return {samples,longTasks,windowProbe:window.__windowProbe.map(event=>({...event,time:event.time-start})),
+    return {samples,longTasks,nativeExpansion,windowProbe:window.__windowProbe.map(event=>({...event,time:event.time-start})),
       workCalls:window.calls.filter(call=>call.time>=start&&call.time-start<900).map(call=>({command:call.command,time:call.time-start,path:call.input?.sourcePath??call.input?.path??null}))}
   },{direction,readGeometry})
   const {samples,longTasks}=observation
+  if(direction==='grow' && !${replacement})assert(observation.nativeExpansion,'cover expansion runs as a browser transform animation')
   const metricEnd=(await session.send('Performance.getMetrics')).metrics
   const structure=direction==='grow'?await page.evaluate(()=>{const heights=[...document.querySelectorAll('.playlist-card')].map(element=>element.getBoundingClientRect().height).sort((a,b)=>a-b);return {buttons:heights.length,copies:document.querySelectorAll('.playlist-card-copy').length,covers:document.querySelectorAll('.playlist-card-cover').length,images:document.querySelectorAll('.playlist-card-cover-image').length,scrollHeight:document.querySelector('.playlist-panel')?.scrollHeight,cardHeight:{min:heights[0],median:heights[Math.floor(heights.length/2)],max:heights.at(-1)}}}):null
   if(${process.env.SPMUSIC_PERF_PROFILE === '1'}){const {profile}=await session.send('Profiler.stop');writeFileSync(join(screenshotDirectory,'cpu-'+count+'-'+direction+'-'+readGeometry+'-'+iteration+'.json'),JSON.stringify(profile))}
@@ -419,7 +424,9 @@ try {
         const warmup=await page.evaluate(()=>({probeCount:window.calls.filter(call=>call.command==='audio_load_track_thumbnail').length,furthestIndex:Math.max(...window.calls.filter(call=>call.command==='audio_load_track_thumbnail').map(call=>Number.parseInt(call.input?.sourcePath?.split('/').at(-1)??'',10)))}))
         console.log('WARMUP',JSON.stringify(warmup))
       }
-      assert.equal(await page.locator('.playlist-card').count(),count,'fixture actually renders requested track count')
+      assert.equal(await page.evaluate(()=>window.viewModel.playlist.tracks.length),count,'fixture exposes the requested track count')
+      const mounted = await page.locator('.playlist-card').count()
+      assert(mounted > 0 && (count > 100 ? mounted < count : mounted === count), 'large playlists mount a bounded card window')
       if(${process.env.SPMUSIC_PERF_GROW_ONLY === '1'})await page.locator('.playlist-hero-category').click()
       else await record(page,count,'shrink',readGeometry,iteration)
       await settled(page,'.playlist-management')

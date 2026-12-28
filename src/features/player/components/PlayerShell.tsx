@@ -207,7 +207,7 @@ export function PlayerShell() {
   useSystemTrayActions(player)
   const [isDevAudioToolsOpen, setIsDevAudioToolsOpen] = useState(false)
   const [selectedBrowsedScope, setBrowsedScope] = useState<string | null>(null)
-  const [playlistEntryPosition, setPlaylistEntryPosition] = useState<NonNullable<PlayerUiViewModel['playlist']['entryPosition']>>(() => ({
+  const [playlistEntryPosition, setPlaylistEntryPosition] = useState<NonNullable<PlayerUiViewModel['playlist']['entryPosition']> & { fromManagement?: boolean }>(() => ({
     requestId: 0,
     target: readStartupPage() === 'all-songs' ? 'top' : 'current-track',
   }))
@@ -232,7 +232,7 @@ export function PlayerShell() {
   const warmSource = !isPlaylistOpen && player.startupRestoreReady && (player.playbackQueueKind !== 'streams' && player.playbackQueueKind !== 'all-songs' && player.playbackQueueKind !== 'recent-played' && player.playbackQueueKind !== 'recent-added' && player.playbackQueueKind !== 'long-tracks' && player.playbackQueueKind !== 'lowest-rated' && player.playbackQueueKind !== 'highest-rated' && player.playbackQueueKind !== 'most-played')
     && player.playbackSourceScope !== player.activePlaylistScope ? playbackSourcePlaylist ?? null : null
   const openingTiles = useMemo(() => {
-    if (!isPlaylistOpen || libraryRoute.view !== 'tracks' || isBrowsingActive || playlistEntryPosition.target !== 'top') return 0
+    if (!isPlaylistOpen || libraryRoute.view !== 'tracks' || isBrowsingActive || playlistEntryPosition.target !== 'top' || playlistEntryPosition.fromManagement) return 0
     return initialTileCount()
   }, [isPlaylistOpen, libraryRoute.view, isBrowsingActive, playlistEntryPosition])
   const { rows: libraryArtwork, artworkSource: libraryArtworkSource, setVisibleTrackIds: setLibraryVisibleTrackIds, retainSourcePaths: retainLibrarySourcePaths, prepareOpening } = useLibraryArtwork(librarySources,
@@ -283,14 +283,17 @@ export function PlayerShell() {
   }
   const browsePlaylist = (scope: string) => {
     const target = librarySources.find(item => playlistScope(item) === scope)
-    if (target && (target.sourceKind === 'folder' || scope !== player.activePlaylistScope)) {
+    // On the management page the cover is already available. Let the detail
+    // panel admit the measured window after its shared cover finishes expanding.
+    const fromManagement = libraryRoute.view === 'category' && libraryRoute.categoryId === 'playlists'
+    if (!fromManagement && target && (target.sourceKind === 'folder' || scope !== player.activePlaylistScope)) {
       prepareOpening(target, initialTileCount())
     }
     setPlaylistArtworkSettled(false)
     // Start the read-only tag pass in the same commit as the navigation, so the
     // detail page's first frame is already a loading state, never placeholder text.
     ensurePlaylistSummaries(scope)
-    setPlaylistEntryPosition((previous) => ({ requestId: previous.requestId + 1, target: 'top' }))
+    setPlaylistEntryPosition((previous) => ({ requestId: previous.requestId + 1, target: 'top', fromManagement }))
     setBrowsedScope(scope)
     setLibraryRoute({ view: 'tracks' })
     setIsPlaylistOpen(true)

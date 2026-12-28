@@ -33,7 +33,9 @@ export const behaviorPages:Record<string,Preference[]> = {
     link('启动页面'),reset,
   ],
   系统媒体控制:[
-    hint('预览系统媒体控制选项。实际显示的按钮和锁屏内容由桌面环境决定。'),
+    hint(/Windows/i.test(globalThis.navigator?.userAgent ?? '')
+      ? '由 Windows 管理媒体面板和锁屏显示。通话设置适用于向系统报告通话状态的应用。'
+      : '系统媒体控制目前仅支持 Windows。'),
     toggle('响应媒体键','播放、暂停、上一首和下一首',true),
     toggle('发送歌曲信息','允许系统媒体面板显示曲名和艺术家',true),
     toggle('发送专辑封面','没有封面时使用 SPMusic 图标',true),

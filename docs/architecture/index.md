@@ -13,6 +13,14 @@ source_documents:
 
 # 架构文档索引
 
+## 系统媒体控制
+
+主窗口通过 system_media_update 提交媒体键开关、当前播放状态和允许公开的曲目信息。标题、艺术家、专辑只随“发送歌曲信息”发布。封面复用当前曲目已解码图像的缩略图，无图使用应用图标，禁止发送封面时不传图片。Windows 以主窗口绑定 SMTC，会话按钮通过 spmusic://media-key 把 play、pause、previous、next 送回主窗口，沿用播放器队列。停止发布时清除旧信息。
+
+系统媒体控制页随 spmusic.library.preferences.v1 持久化。system_media_policy 向音频线程同步锁定暂停、解锁继续、通话模式和相对音量。Windows 以当前会话 WTS 通知和默认播放设备的 Core Audio 通信通知识别中断。通话增益与用户音量、淡入淡出增益分开。仅对中断自动暂停且播放代次未变的曲目执行恢复，手动操作取消恢复，重叠中断全部结束后才可恢复。
+
+关联的通知页沿用同一偏好存储。启用切歌通知时，system_media_notify 仅在播放新曲目时发送静音 Windows 通知，歌曲信息和封面受系统媒体发布开关限制。通知使用应用缩略图缓存，点击时通过 spmusic://media-notification 唤起播放器或当前播放列表。
+
 ## 专辑封面设置
 
 专辑封面偏好随 spmusic.library.preferences.v1 保存，下载分辨率沿用 spmusic.art.high。播放或浏览时按需请求。audio_artwork_query 只在本机检查已授权的歌曲标签、内嵌图与目录图片，返回可用搜索词。手动指定和内嵌图优先。允许按标题搜索时可使用文件名主体，禁止发送完整路径和流地址。

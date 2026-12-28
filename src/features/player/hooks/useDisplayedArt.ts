@@ -1,10 +1,10 @@
 import { clearArtThumbnails, artworkQuery, downloadPicture } from '../services/audioCommands'
 import { useContext, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
-import { libraryPreferences, subscribeLibrary } from '../model/libraryPreferences'
+import { useLibraryPreferences } from './useLibraryPreferences'
 import type { TrackSummary } from '../model/playerTypes'
 import { ArtPaths, useChoice, useHighResolution } from './artChoices'
 
-export const useArtPreferences = () => useSyncExternalStore(subscribeLibrary, libraryPreferences)
+export const useArtPreferences = useLibraryPreferences
 const changes = new EventTarget()
 let revision = 0
 function subscribe(listener: () => void) {
@@ -93,8 +93,10 @@ export function useDisplayedArt(key: string, track?: TrackSummary, artistName?: 
   const high = useHighResolution()
   const version = useSyncExternalStore(subscribe, () => revision)
   const force = prefs['专辑封面/强制默认图像'] === true
-  const artist = !!artistName
-  const enabled = visible && !force && manual === undefined &&
+  const artist = !!artistName && prefs['专辑封面/下载艺术家图像'] === true
+  const fallbackChoice = useChoice(!artist && artistName && track ? 'id:' + track.id : '')
+  const override = manual === undefined ? fallbackChoice : manual
+  const enabled = visible && !force && override === undefined &&
     prefs[artist ? '专辑封面/下载艺术家图像' : '专辑封面/下载专辑封面'] === true
   const policy = String(prefs['专辑封面/封面自动下载'] ?? '仅非计量网络')
   const fallback = prefs['专辑封面/可按标题/文件名搜索'] !== false
@@ -103,7 +105,7 @@ export function useDisplayedArt(key: string, track?: TrackSummary, artistName?: 
   const useTitle = prefs['专辑封面/流媒体优先使用音轨的封面'] === true
   const title = stream?.stationName && track?.title.startsWith(stream.stationName + ' - ')
     ? track.title.slice(stream.stationName.length + 3) : track?.title
-  const direct = artistName || (stream && (useTitle && title && title !== stream.stationName && !title.includes('://')
+  const direct = (artist && artistName) || (stream && (useTitle && title && title !== stream.stationName && !title.includes('://')
     ? [track.artist, title].filter(Boolean).join(' ') : stream.stationName)) || ''
   const path = !artist && !stream && track && paths.get(track.id)
   // A re-enabled request must never reuse a URL revoked by an earlier mount.
@@ -131,5 +133,5 @@ export function useDisplayedArt(key: string, track?: TrackSummary, artistName?: 
     }
   }, [request, direct, path, fallback, prefer, artist, high, policy, version])
   if (force) return null
-  return manual !== undefined ? manual : request && result?.request === request ? result.url : undefined
+  return override !== undefined ? override : request && result?.request === request ? result.url : undefined
 }

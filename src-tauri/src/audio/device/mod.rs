@@ -2,6 +2,8 @@ mod polling;
 
 #[cfg(windows)]
 mod windows;
+#[cfg(windows)]
+mod calls;
 
 use std::{sync::mpsc::Sender, thread::JoinHandle};
 
@@ -45,10 +47,10 @@ impl Drop for AudioDeviceWatcherHandle {
     }
 }
 
-pub(crate) fn start_audio_device_watcher(tx: Sender<AudioDeviceEvent>) -> AudioDeviceWatcherHandle {
+pub(crate) fn start_audio_device_watcher(tx: Sender<AudioDeviceEvent>, _runtime: Sender<super::runtime::AudioRuntimeRequest>) -> AudioDeviceWatcherHandle {
     #[cfg(windows)]
     {
-        match windows::start_audio_device_watcher(tx.clone()) {
+        match windows::start_audio_device_watcher(tx.clone(), _runtime) {
             Ok(handle) => {
                 tracing::info!(
                     operation = "audio.device.watcher.start",

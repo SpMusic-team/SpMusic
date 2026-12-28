@@ -364,7 +364,7 @@ export type PlayerPlaylistViewModel = PlaylistAddCallbacks & {
   library?: PlaylistLibraryViewModel
   playbackDockTrack?: PlaylistTrackItemViewModel
   isOpen: boolean
-  onOpenChange: (isOpen: boolean) => void
+  onOpenChange: (isOpen: boolean, currentSource?: boolean) => void
   isOpenAudioDisabled?: boolean
   onOpenAudio?: () => void
   tracks: PlaylistTrackItemViewModel[]

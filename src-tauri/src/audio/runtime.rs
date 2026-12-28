@@ -92,6 +92,7 @@ impl RebuiltSink for Sink {
 }
 
 pub(crate) enum AudioRuntimeRequest {
+    Interrupt(super::interruption::Event),
     LoadFile {
         path: PathBuf,
         reply: Sender<Result<AudioTrackRef, AudioCommandError>>,
@@ -351,6 +352,7 @@ pub(crate) struct AudioRuntime {
     started_at: Option<Instant>,
     volume: f32,
     transport_gain: f32,
+    communication_gain: f32,
     transport_envelope: Option<TransportEnvelope>,
     latest_transport_request_id: Option<u64>,
     transport_settled_request_id: Option<u64>,
@@ -383,6 +385,7 @@ impl Default for AudioRuntime {
             started_at: None,
             volume: 1.0,
             transport_gain: 1.0,
+            communication_gain: 1.0,
             transport_envelope: None,
             latest_transport_request_id: None,
             transport_settled_request_id: None,
@@ -568,7 +571,7 @@ impl AudioRuntime {
                     true,
                 )
             })?;
-            apply_volume_to_sink(Some(&sink), self.volume * self.transport_gain);
+            apply_volume_to_sink(Some(&sink), self.volume * self.transport_gain * self.communication_gain);
             // Keep the replacement paused until the latest-intent commit point.
             // A superseded preparation can then be dropped without leaking audio.
             let source = super::dsp::wrap(source, Arc::clone(&self.dsp));
@@ -1376,10 +1379,15 @@ impl AudioRuntime {
         self.apply_effective_volume();
     }
 
+    pub(super) fn set_communication_gain(&mut self, gain: f32) {
+        self.communication_gain = gain.clamp(0.0, 1.0);
+        self.apply_effective_volume();
+    }
+
     fn apply_effective_volume(&self) {
         apply_volume_to_sink(
             self.sink.as_ref(),
-            (self.volume * self.transport_gain).clamp(0.0, 1.0),
+            (self.volume * self.transport_gain * self.communication_gain).clamp(0.0, 1.0),
         );
     }
 
@@ -1641,7 +1649,7 @@ impl AudioRuntime {
         if let Some(previous) = self.sink.take() {
             previous.stop();
         }
-        apply_volume_to_sink(Some(&sink), self.volume * self.transport_gain);
+        apply_volume_to_sink(Some(&sink), self.volume * self.transport_gain * self.communication_gain);
         configure_rebuilt_sink(&sink, source, position, play).map_err(|error| {
             tracing::warn!(
                 operation = "audio.runtime.rebuild_sink",

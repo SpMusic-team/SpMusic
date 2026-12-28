@@ -1,3 +1,4 @@
+import { useSystemMedia } from '../hooks/useSystemMedia'
 import { useArtPreferences, useDisplayedArt } from '../hooks/useDisplayedArt'
 import { Equalizer } from './Equalizer'
 import { ArtworkPicker } from './ArtworkPicker'
@@ -1101,9 +1102,9 @@ export function PlayerSurface({
   const forceDefault = artPrefs['专辑封面/强制默认图像'] === true
   const displayed = useDisplayedArt('id:' + track?.id, track ?? undefined)
   const applyChoice = useCallback((art: TrackArtwork) => {
-    const url = forceDefault ? null : choices.get('id:' + art.id)
+    const url = forceDefault ? null : art.id === track?.id ? displayed : choices.get('id:' + art.id)
     return url === undefined ? art : { id: art.id, coverTone: art.coverTone, coverImage: url ?? undefined, resourceKey: 'chosen:' + art.id + ':' + url }
-  }, [choices, forceDefault])
+  }, [choices, forceDefault, displayed, track?.id])
   const chosenArtwork = useMemo(() => {
     if (track && displayed !== undefined) return {
       id: track.id, coverTone: track.coverTone, coverImage: displayed ?? undefined,
@@ -1114,8 +1115,8 @@ export function PlayerSurface({
   const prefetch = useMemo(() => {
     if (playlist.isOpen || searchOpen) return EMPTY_ARTWORK_PREFETCH
     const entries = playback.artworkPrefetchCandidates ?? (playback.artworkPrefetchCandidate ? [playback.artworkPrefetchCandidate] : EMPTY_ARTWORK_PREFETCH)
-    return forceDefault || choices.size ? entries.map(item => ({ ...item, artwork: applyChoice(item.artwork) })) : entries
-  }, [playlist.isOpen, searchOpen, forceDefault, choices, applyChoice, playback.artworkPrefetchCandidates, playback.artworkPrefetchCandidate])
+    return displayed !== undefined || choices.size ? entries.map(item => ({ ...item, artwork: applyChoice(item.artwork) })) : entries
+  }, [playlist.isOpen, searchOpen, displayed, choices, applyChoice, playback.artworkPrefetchCandidates, playback.artworkPrefetchCandidate])
   const prepareTrackPreview = playback.onPrepareTrackPreview
   const commitTrackPreview = playback.onCommitTrackPreview
   const discardTrackPreview = playback.onDiscardTrackPreview
@@ -3623,6 +3624,13 @@ export function PlayerSurface({
     track?.id,
     visualPlaybackState,
   ])
+
+  useSystemMedia(playback, dockArtworkLayer, handlePlayToggle, handlePreviousTrack, visualPlaybackState === 'playing', openList => {
+    closeSettings()
+    closeEq()
+    searchChange?.(false)
+    playlist.onOpenChange(openList, true)
+  })
 
   useEffect(() => {
     const request = playbackTransitionRequestRef.current

@@ -2590,6 +2590,9 @@ fn load_playlist_cover_pixels_blocking_with_cache_path(
 
 pub(super) fn generated_thumbnail(path: &Path) -> bool {
     let Some(name) = path.file_name().and_then(|s| s.to_str()) else { return false };
+    if let Some(stem) = name.strip_suffix(".jpg") {
+        if blake3::Hash::from_hex(stem).is_ok() { return true; }
+    }
     let mut fields = name.split('-');
     let Some(hash) = fields.next().and_then(|s| blake3::Hash::from_hex(s).ok()) else { return false };
     let Some(edge) = fields.next().and_then(|s| s.parse().ok()) else { return false };

@@ -129,6 +129,12 @@ fn playlist_cover_directory(app_cache_dir: &Path, parts: &[&str]) -> Option<Play
     })
 }
 
+#[cfg(windows)]
+pub(crate) fn notification_thumbnail(cache: &Path, bytes: &[u8]) -> Option<String> {
+    let dir = playlist_cover_directory(cache, &["audio", "thumbnails"])?;
+    cache_playlist_cover_in_directory(dir, "image/jpeg", bytes)
+}
+
 pub(super) fn clear_thumbnails(cache: &Path) -> Result<(), String> {
     let directory = playlist_cover_directory(cache, &["audio", "thumbnails"])
         .ok_or("无法访问缩略图缓存目录")?;

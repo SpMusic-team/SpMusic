@@ -156,7 +156,7 @@ impl AudioController {
         );
         let (tx, rx) = mpsc::channel::<AudioRuntimeRequest>();
         let (device_tx, device_rx) = mpsc::channel::<AudioDeviceEvent>();
-        let device_watcher = start_audio_device_watcher(device_tx);
+        let device_watcher = start_audio_device_watcher(device_tx, tx.clone());
         let runtime_tx = tx.clone();
 
         thread::spawn(move || {
@@ -216,6 +216,7 @@ impl AudioController {
                 "started audio runtime thread",
             );
             let mut runtime = AudioRuntime::default();
+            let mut interruptions = super::interruption::Interruptions::default();
             runtime.set_visualization(visualization_tx, visualization_session);
             let mut pending_load: Option<PendingLoad> = None;
             let _load_and_play_shutdown_guard =
@@ -239,7 +240,17 @@ impl AudioController {
                         Err(_) => break,
                     }
                 };
+                if matches!(&request, AudioRuntimeRequest::Play { .. } | AudioRuntimeRequest::Pause { .. }
+                    | AudioRuntimeRequest::TransitionPlayback { .. } | AudioRuntimeRequest::Stop { .. }
+                    | AudioRuntimeRequest::LoadFile { .. }) {
+                    interruptions.cancel_resume();
+                }
                 match request {
+                    AudioRuntimeRequest::Interrupt(event) => {
+                        if interruptions.handle(event, &mut runtime) {
+                            emit_state_changed(&app_handle, runtime.get_state());
+                        }
+                    }
                     AudioRuntimeRequest::LoadFile { path, reply } => {
                         tracing::info!(
                             operation = "audio.load_file",
@@ -939,6 +950,10 @@ impl AudioController {
         let (reply, rx) = mpsc::channel();
         self.send(AudioRuntimeRequest::SetEqualizer { input: Box::new(input), reply })?;
         rx.recv().map_err(|_| audio_error(AudioErrorCode::InternalError, "音效线程不可用", true))?
+    }
+
+    pub(crate) fn interrupt(&self, event: super::interruption::Event) -> Result<(), AudioCommandError> {
+        self.send(AudioRuntimeRequest::Interrupt(event))
     }
 
     pub fn set_volume(

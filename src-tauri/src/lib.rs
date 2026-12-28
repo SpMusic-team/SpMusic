@@ -14,6 +14,7 @@ mod library_playlist_resolution;
 mod library_playlists;
 mod library_streams;
 mod player_drag_diagnostics;
+mod system_media;
 mod system_tray;
 #[cfg(target_os = "windows")]
 mod webview_gestures;
@@ -1069,6 +1070,9 @@ pub fn run() {
             audio_share::audio_share,
             audio::info::audio_track_info,
             audio::info::audio_folder_pictures,
+            system_media::system_media_update,
+            system_media::system_media_notify,
+            system_media::system_media_policy,
             audio::automatic_art::audio_clear_artwork_thumbnails,
             audio::automatic_art::audio_artwork_query,
             audio::automatic_art::audio_download_picture,
@@ -1184,6 +1188,8 @@ pub fn run() {
             app.manage(AudioController::new(app.handle().clone(), audio_cache_dir));
 
             if let Some(window) = app.get_webview_window("main") {
+                #[cfg(windows)]
+                system_media::install(&window);
                 app.manage(WebviewMemoryCoordinator::install(&window));
             } else {
                 app.manage(WebviewMemoryCoordinator::unsupported());

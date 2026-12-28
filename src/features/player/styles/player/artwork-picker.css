@@ -56,3 +56,7 @@
 @media (max-width:470px) { .art-options { grid-template-columns:repeat(3,minmax(0,1fr)) } }
 .art-picker[data-slot][data-still], .art-picker[data-still] img { transition:none; animation:none }
 @media (prefers-reduced-motion:reduce) { .art-picker[data-slot], .art-options img { transition:none; animation:none } }
+
+:root[data-art-aspect="保持纵横比"] :is(.chosen-art,.folder-cover-image,.playlist-hero-image,.playlist-card-cover-image,.playlist-library-cover-image,.playlist-playback-cover-image) { object-fit: contain; }
+:root[data-art-aspect="正方形"] :is(.chosen-art,.folder-cover-image,.playlist-hero-image,.playlist-card-cover-image,.playlist-library-cover-image,.playlist-playback-cover-image) { object-fit: fill; }
+:root[data-default-art="true"] :is(.folder-cover-image,.playlist-playback-cover-image,.playlist-library-cover-image,.playlist-hero-image) { visibility: hidden; }

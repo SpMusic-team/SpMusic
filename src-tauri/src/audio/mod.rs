@@ -1,5 +1,6 @@
 mod chapters;
 mod controller;
+pub(crate) mod automatic_art;
 mod cover_cache;
 mod cover_pixels;
 mod cue;

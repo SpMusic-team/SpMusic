@@ -84,7 +84,7 @@ const SearchCollectionRow = memo(function SearchCollectionRow({ item, coverItem,
   return <Button variant="ghost" className="folder-row search-collection-row" data-search-key={`${category}:${item.key}`} data-cover-key={coverItem.key}
     data-folder-variant={layout.variant} data-folder-size={layout.size} style={layout.style} aria-label={`${selectMode ? '选择' : '打开'}${SEARCH_CATEGORIES.find(([id]) => id === category)?.[1]} ${item.name}`}
     aria-pressed={selectMode ? selected : undefined} onClick={() => onActivate(item)}>
-    {layout.coverWidth ? <span className="folder-cover"><ChosenArt artKey={category === 'playlists' ? 'playlist:' + item.scope : category + ':' + item.key}>{cover ? <img className="folder-cover-image" src={cover.src} alt=""
+    {layout.coverWidth ? <span className="folder-cover"><ChosenArt artistName={['artist','album-artist','composer'].includes(category) ? item.name : undefined} track={category === 'album' ? item.songs[0]?.track : undefined} artKey={category === 'playlists' ? 'playlist:' + item.scope : category + ':' + item.key}>{cover ? <img className="folder-cover-image" src={cover.src} alt=""
       onLoad={event => reportCoverPresentation(cover.token, event.currentTarget, 'loaded')}
       onError={event => reportCoverPresentation(cover.token, event.currentTarget, 'failed')} /> : <img className="search-cover-placeholder" src={albumIcon} alt="" />}</ChosenArt></span> : null}
     <span className="folder-copy"><span className="folder-name">{item.name}</span>{item.subtitle && layout.showParent ? <span className="folder-parent-name">{item.subtitle}</span> : null}

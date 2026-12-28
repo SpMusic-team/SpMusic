@@ -129,6 +129,29 @@ fn playlist_cover_directory(app_cache_dir: &Path, parts: &[&str]) -> Option<Play
     })
 }
 
+pub(super) fn clear_thumbnails(cache: &Path) -> Result<(), String> {
+    let directory = playlist_cover_directory(cache, &["audio", "thumbnails"])
+        .ok_or("无法访问缩略图缓存目录")?;
+    for entry in fs::read_dir(&directory.path).map_err(|e| e.to_string())? {
+        let path = entry.map_err(|e| e.to_string())?.path();
+        if !super::cover_pixels::generated_thumbnail(&path) {
+            continue;
+        }
+        match fs::symlink_metadata(&path) {
+            Ok(meta) if ordinary(&meta) && meta.is_file() => {
+                if let Err(e) = fs::remove_file(&path) {
+                    if e.kind() != std::io::ErrorKind::NotFound {
+                        return Err(e.to_string());
+                    }
+                }
+            }
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.to_string()),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 fn existing_playlist_cover(path: &Path, expected: &[u8]) -> bool {
     if expected.is_empty() || expected.len() > MAX_PLAYLIST_COVER_BYTES {
         return false;

@@ -1112,3 +1112,9 @@ export function isAudioCommandError(error: unknown): error is AudioCommandError 
 
 export const folderPictures = (path: string) => invoke<string[]>('audio_folder_pictures', { path })
 export const searchPictures = (query: string, high: boolean) => invoke<string[]>('audio_search_pictures', { query, high })
+
+export const clearArtThumbnails = () => invoke<void>('audio_clear_artwork_thumbnails')
+export const artworkQuery = (path: string, fallback: boolean, prefer: boolean) =>
+  invoke<string | null>('audio_artwork_query', { path, fallback, prefer })
+export const downloadPicture = (query: string, artist: boolean, high: boolean, unrestrictedOnly: boolean) =>
+  invoke<string | null>('audio_download_picture', { query, artist, high, unrestrictedOnly })

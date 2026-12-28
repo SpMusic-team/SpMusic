@@ -1,3 +1,4 @@
+import { clearAutomaticArt } from '../hooks/useDisplayedArt'
 import { moveSettingsFocus } from './settingsFocus'
 import { GlobalShortcutSettings } from '@/features/shortcuts/components/GlobalShortcutSettings'
 import { toast } from 'sonner'
@@ -315,6 +316,13 @@ export function SettingsPreview({ desktop, active, back, close, theme, page, val
       void invoke<number | null>('library_export_playlists', { lists: desktop.librarySettings?.exportLists?.(value === 'include') ?? [] }).then(count => {
         if (count !== null) toast.success(count ? '已导出 ' + count + ' 个播放列表' : '没有可导出的播放列表')
       }).catch(error => toast.error('导出失败：' + String(error)))
+      return
+    }
+    if (page === '专辑封面' && (title === '清除缓存' || title === '重设负状态')) {
+      const clear = title === '清除缓存'
+      void clearAutomaticArt(clear ? 'images' : 'misses')
+        .then(() => toast.success(clear ? '已清除图片缓存' : '已重设未找到状态'))
+        .catch(() => toast.error(title + '失败'))
       return
     }
     if (item.action) return

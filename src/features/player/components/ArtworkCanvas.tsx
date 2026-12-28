@@ -1,3 +1,4 @@
+import { useArtPreferences } from '../hooks/useDisplayedArt'
 import { useLayoutEffect, useRef } from 'react'
 import type { ArtworkSourceView } from '@/features/player/hooks/useArtworkVisualResource'
 
@@ -13,7 +14,7 @@ type ArtworkCanvasProps = {
   onError?: () => void
 }
 
-function drawCover(canvas: HTMLCanvasElement, view: ArtworkSourceView, cssWidth: number, cssHeight: number, maxBackingEdge?: number) {
+function drawCover(canvas: HTMLCanvasElement, view: ArtworkSourceView, cssWidth: number, cssHeight: number, aspect: string, maxBackingEdge?: number) {
   const source = view.source
   if (
     cssWidth <= 0
@@ -40,10 +41,16 @@ function drawCover(canvas: HTMLCanvasElement, view: ArtworkSourceView, cssWidth:
   let sourceY = view.contentY
   let sourceWidth = view.contentWidth
   let sourceHeight = view.contentHeight
-  if (sourceAspect > targetAspect) {
+  let destWidth = width
+  let destHeight = height
+  if (aspect === '保持纵横比') {
+    const scale = Math.min(width / sourceWidth, height / sourceHeight)
+    destWidth = sourceWidth * scale
+    destHeight = sourceHeight * scale
+  } else if (aspect === '默认' && sourceAspect > targetAspect) {
     sourceWidth = view.contentHeight * targetAspect
     sourceX = view.contentX + (view.contentWidth - sourceWidth) / 2
-  } else if (sourceAspect < targetAspect) {
+  } else if (aspect === '默认' && sourceAspect < targetAspect) {
     sourceHeight = view.contentWidth / targetAspect
     sourceY = view.contentY + (view.contentHeight - sourceHeight) / 2
   }
@@ -57,10 +64,10 @@ function drawCover(canvas: HTMLCanvasElement, view: ArtworkSourceView, cssWidth:
     sourceY,
     sourceWidth,
     sourceHeight,
-    0,
-    0,
-    width,
-    height,
+    (width - destWidth) / 2,
+    (height - destHeight) / 2,
+    destWidth,
+    destHeight,
   )
   return true
 }
@@ -76,6 +83,8 @@ export function ArtworkCanvas({
   onReady,
   onError,
 }: ArtworkCanvasProps) {
+  const prefs = useArtPreferences()
+  const aspect = className === 'ambient-cover-image' ? '默认' : String(prefs['专辑封面/纵横比'] ?? '保持纵横比')
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const contentRevision = source?.contentRevision
   const callbacksRef = useRef({ onReady, onError, standby })
@@ -105,7 +114,7 @@ export function ArtworkCanvas({
         drawnWidth = width
         drawnHeight = height
         drawnDpr = window.devicePixelRatio
-        if (drawCover(canvas, source, width, height, maxBackingEdge)) callbacksRef.current.onReady?.()
+        if (drawCover(canvas, source, width, height, aspect, maxBackingEdge)) callbacksRef.current.onReady?.()
       } catch {
         callbacksRef.current.onError?.()
       }
@@ -135,7 +144,7 @@ export function ArtworkCanvas({
       // Motion may still retain the outgoing visual element for projection.
       // Keep its last pixels; the detached display canvas is collected with it.
     }
-  }, [contentRevision, maxBackingEdge, retainWhenEmpty, source])
+  }, [aspect, contentRevision, maxBackingEdge, retainWhenEmpty, source])
 
   return (
     <canvas

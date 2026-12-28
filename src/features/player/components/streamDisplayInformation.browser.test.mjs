@@ -49,6 +49,9 @@ const fullTrack=path=>{
 };
 window.backendInvoke=async(command,args)=>{
  const input=args?.input;window.calls.push({command,input,args});
+ if(command==='audio_artwork_query')return args.path==='/music/local.wav'?'Local album':null;
+ if(command==='audio_clear_artwork_thumbnails')return;
+ if(command==='audio_download_picture')return window.simulateMiss ? null : document.createElement('canvas').toDataURL();
  if(command==='audio_folder_pictures')return [];
  if(command==='audio_track_info'||command==='audio_save_tags')return {version:'1',size:1024000,duration:60,rate:44100,bits:16,channels:2,bitrate:320,cover:'600×600 JPEG 已嵌入专辑封面',tags:{title:'Local song',track:'2',disc:'',year:'2020',artist:'Local artist',album:'Local album',albumArtist:'',composer:'',genre:'Pop',comment:'Test',...args.changes}};
  if(command==='audio_analyze_track')return {frames:441000,true_peak:[-0.8,2],loudness:-14,range:8,levels:[[-1,-15,9],[-2,-16,8]],rate:44100,channels:2,peak:-1,peak_time:2,rms:-15,dc:0,correlation:1,balance:0,side:0,start:0,end:0,gap:0,bands:[-10,-2,-4,-9],cutoff:18000,spectra:[Array(320).fill(60),Array(320).fill(200)]};
@@ -212,6 +215,28 @@ try {
   await picker.getByRole('button',{name:'封面设置'}).click()
   const coverSettings = page.locator('.settings-pane[data-active=true] [data-page="专辑封面"]')
   await coverSettings.waitFor()
+  await coverSettings.getByRole('switch',{name:/^下载专辑封面/}).click()
+  await page.waitForFunction(()=>window.calls.some(row=>row.command==='audio_download_picture'))
+  assert.deepEqual(await page.evaluate(()=>window.calls.find(row=>row.command==='audio_download_picture').args),
+    {query:'Local album',high:true,artist:false,unrestrictedOnly:true})
+  await song.locator('img[src^="blob:"]').waitFor({state:'attached'})
+  await coverSettings.getByRole('switch',{name:/^强制默认图像/}).click()
+  await song.locator('img[src^="blob:"]').waitFor({state:'detached'})
+  const confirmCover = async name => {
+    await coverSettings.getByRole('button',{name,exact:true}).click()
+    await page.getByRole('button',{name:'确定',exact:true}).click()
+  }
+  await page.evaluate(()=>{ window.simulateMiss=true })
+  await confirmCover('清除缓存')
+  await page.waitForFunction(()=>window.calls.some(row=>row.command==='audio_clear_artwork_thumbnails'))
+  await coverSettings.getByRole('switch',{name:/^强制默认图像/}).click()
+  await page.waitForFunction(()=>window.calls.filter(row=>row.command==='audio_download_picture').length===2)
+  await page.evaluate(()=>{ window.simulateMiss=false })
+  await confirmCover('重设负状态')
+  await song.locator('img[src^="blob:"]').waitFor({state:'attached'})
+  await coverSettings.getByRole('switch',{name:/^强制默认图像/}).click()
+  await coverSettings.getByRole('switch',{name:/^下载专辑封面/}).click()
+  await coverSettings.getByRole('switch',{name:/^强制默认图像/}).click()
   await picker.waitFor({state:'hidden'})
   assert.equal(await coverSettings.getByRole('switch',{name:/^高分辨率/}).getAttribute('aria-checked'),'true')
   await page.keyboard.press('Escape')

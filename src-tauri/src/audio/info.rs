@@ -290,49 +290,51 @@ pub(crate) async fn audio_search_pictures(
     query: String,
     high: bool,
 ) -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || search_albums(&query, high))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+pub(super) fn search_albums(query: &str, high: bool) -> Result<Vec<String>, String> {
     use std::io::Read;
     if query.trim().is_empty() || query.chars().count() > 150 {
         return Err("无效搜索词".into());
     }
-    tauri::async_runtime::spawn_blocking(move || {
-        let mut url = reqwest::Url::parse("https://itunes.apple.com/search").unwrap();
-        url.query_pairs_mut()
-            .append_pair("entity", "album")
-            .append_pair("limit", "16")
-            .append_pair("term", &query);
-        let response = reqwest::blocking::Client::builder()
-            .timeout(std::time::Duration::from_secs(12))
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .and_then(|client| client.get(url).send())
-            .and_then(|res| res.error_for_status())
-            .map_err(|_| "在线搜图请求失败".to_owned())?;
-        let json: serde_json::Value = serde_json::from_reader(response.take(512 * 1024))
-            .map_err(|_| "无法解析搜索结果".to_owned())?;
-        let mut urls = vec![];
-        for row in json["results"].as_array().into_iter().flatten() {
-            let Some(raw) = row["artworkUrl100"].as_str() else {
-                continue;
-            };
-            let Ok(url) = reqwest::Url::parse(raw) else {
-                continue;
-            };
-            if url.scheme() == "https"
-                && url.host_str().is_some_and(|h| h.ends_with(".mzstatic.com"))
-            {
-                let src = raw.replace(
-                    "100x100bb",
-                    if high { "2400x2400bb" } else { "1000x1000bb" },
-                );
-                if !urls.contains(&src) {
-                    urls.push(src);
-                }
+    let mut url = reqwest::Url::parse("https://itunes.apple.com/search").unwrap();
+    url.query_pairs_mut()
+        .append_pair("entity", "album")
+        .append_pair("limit", "16")
+        .append_pair("term", query);
+    let response = reqwest::blocking::Client::builder()
+        .timeout(std::time::Duration::from_secs(12))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .and_then(|client| client.get(url).send())
+        .and_then(|res| res.error_for_status())
+        .map_err(|_| "在线搜图请求失败".to_owned())?;
+    let json: serde_json::Value = serde_json::from_reader(response.take(512 * 1024))
+        .map_err(|_| "无法解析搜索结果".to_owned())?;
+    let mut urls = vec![];
+    for row in json["results"].as_array().into_iter().flatten() {
+        let Some(raw) = row["artworkUrl100"].as_str() else {
+            continue;
+        };
+        let Ok(url) = reqwest::Url::parse(raw) else {
+            continue;
+        };
+        if url.scheme() == "https"
+            && url.host_str().is_some_and(|h| h.ends_with(".mzstatic.com"))
+        {
+            let src = raw.replace(
+                "100x100bb",
+                if high { "2400x2400bb" } else { "1000x1000bb" },
+            );
+            if !urls.contains(&src) {
+                urls.push(src);
             }
         }
-        Ok(urls)
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    }
+    Ok(urls)
 }
 
 #[test]

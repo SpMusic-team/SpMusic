@@ -79,6 +79,7 @@ windows = { version = "0.54.0", features = [
   "implement",
   "ApplicationModel_DataTransfer",
   "Foundation_Collections",
+  "Networking_Connectivity",
   "Storage",
   "Win32_System_WinRT",
   "Win32_Foundation",

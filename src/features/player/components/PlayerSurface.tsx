@@ -1,3 +1,4 @@
+import { useArtPreferences, useDisplayedArt } from '../hooks/useDisplayedArt'
 import { Equalizer } from './Equalizer'
 import { ArtworkPicker } from './ArtworkPicker'
 import { Choices } from '../hooks/artChoices'
@@ -1095,19 +1096,26 @@ export function PlayerSurface({
   const dockSearchOpen = searchChange ? searchOpen : (dockBinding?.searchOpen ?? false)
   const { track } = playback
   const choices = useContext(Choices)
+  const artPrefs = useArtPreferences()
+  const quality = artPrefs['专辑封面/封面显示质量']
+  const forceDefault = artPrefs['专辑封面/强制默认图像'] === true
+  const displayed = useDisplayedArt('id:' + track?.id, track ?? undefined)
   const applyChoice = useCallback((art: TrackArtwork) => {
-    const url = choices.get('id:' + art.id)
+    const url = forceDefault ? null : choices.get('id:' + art.id)
     return url === undefined ? art : { id: art.id, coverTone: art.coverTone, coverImage: url ?? undefined, resourceKey: 'chosen:' + art.id + ':' + url }
-  }, [choices])
+  }, [choices, forceDefault])
   const chosenArtwork = useMemo(() => {
-    if (track && choices.has('id:' + track.id)) return applyChoice({ id: track.id, coverTone: track.coverTone, resourceKey: '' })
+    if (track && displayed !== undefined) return {
+      id: track.id, coverTone: track.coverTone, coverImage: displayed ?? undefined,
+      resourceKey: 'chosen:' + track.id + ':' + displayed,
+    }
     return playback.artwork
-  }, [choices, applyChoice, playback.artwork, track])
+  }, [displayed, playback.artwork, track])
   const prefetch = useMemo(() => {
     if (playlist.isOpen || searchOpen) return EMPTY_ARTWORK_PREFETCH
     const entries = playback.artworkPrefetchCandidates ?? (playback.artworkPrefetchCandidate ? [playback.artworkPrefetchCandidate] : EMPTY_ARTWORK_PREFETCH)
-    return choices.size ? entries.map(item => ({ ...item, artwork: applyChoice(item.artwork) })) : entries
-  }, [playlist.isOpen, searchOpen, choices, applyChoice, playback.artworkPrefetchCandidates, playback.artworkPrefetchCandidate])
+    return forceDefault || choices.size ? entries.map(item => ({ ...item, artwork: applyChoice(item.artwork) })) : entries
+  }, [playlist.isOpen, searchOpen, forceDefault, choices, applyChoice, playback.artworkPrefetchCandidates, playback.artworkPrefetchCandidate])
   const prepareTrackPreview = playback.onPrepareTrackPreview
   const commitTrackPreview = playback.onCommitTrackPreview
   const discardTrackPreview = playback.onDiscardTrackPreview
@@ -1239,7 +1247,7 @@ export function PlayerSurface({
     }
   }, [playback.selectionActivitySequence, playback.selectionVisualIntent, track?.id])
   const preview = playlist.isOpen ? dockPreviewToken : trackCardPreviewToken
-  const chosenPreview = useMemo(() => preview && choices.size ? { ...preview, artwork: applyChoice(preview.artwork) } : preview, [preview, choices, applyChoice])
+  const chosenPreview = useMemo(() => preview && (forceDefault || choices.size) ? { ...preview, artwork: applyChoice(preview.artwork) } : preview, [preview, forceDefault, choices, applyChoice])
   const {
     slots: artworkSlots,
     commitPaintedPreview,
@@ -1259,7 +1267,8 @@ export function PlayerSurface({
     playback.selectionVisualIntent ?? null,
     chosenPreview,
     false,
-    playlist.isOpen || searchOpen ? 256 : undefined,
+    playlist.isOpen || searchOpen ? 256 : quality === '节省内存' ? 512 : undefined,
+    quality === '高分辨率',
   )
   const [startupArtworkTimedOut, setStartupArtworkTimedOut] = useState(false)
   const [startupSurfaceSettled, setStartupSurfaceSettled] = useState(false)

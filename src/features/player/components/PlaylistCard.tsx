@@ -1,4 +1,4 @@
-import { useChoice } from '../hooks/artChoices'
+import { useDisplayedArt } from '../hooks/useDisplayedArt'
 import pendingQueueGlyph from '@/assets/selection-panel/queue.svg'
 import { playlistCardContentShape } from '../model/playlistTrackSummary'
 import type { TrackRating } from '../model/playerTypes'
@@ -176,7 +176,7 @@ export const PlaylistCard = memo(function PlaylistCard({
   const visual = useCardArtwork(artworkSource, track.id)
   const fallback = useCardArtwork(fallbackArtworkSource, track.id)
   const fallbackKey = fallbackArtworkSource?.keyByTrackId.get(track.id)
-  const choice = useChoice('id:' + track.id)
+  const choice = useDisplayedArt('id:' + track.id, track, undefined, contentVisible && artworkVisible && !unavailable)
   const hasArtworkOverride = choice !== undefined
   useLayoutEffect(() => {
     if (hasArtworkOverride || !contentVisible || !artworkVisible || visual?.coverThumbnail || !fallback?.coverThumbnail

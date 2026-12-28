@@ -13,6 +13,12 @@ source_documents:
 
 # 架构文档索引
 
+## 专辑封面设置
+
+专辑封面偏好随 spmusic.library.preferences.v1 保存，下载分辨率沿用 spmusic.art.high。播放或浏览时按需请求。audio_artwork_query 只在本机检查已授权的歌曲标签、内嵌图与目录图片，返回可用搜索词。手动指定和内嵌图优先。允许按标题搜索时可使用文件名主体，禁止发送完整路径和流地址。
+
+audio_download_picture 在后台线程按网络策略检查 Windows 连接成本，未知成本时跳过仅非计量请求。专辑沿用 iTunes，艺术家使用维基百科同名条目首图，图片仅从对应的 HTTPS 主机下载。WebView 的 IndexedDB spmusic-auto-art 按类型、搜索词和分辨率分开保存下载图片与未找到记录。网络失败不记为未找到。audio_clear_artwork_thumbnails 仅清理应用缓存目录中由播放器生成的缩略图。清除图片缓存和重设负状态互相独立，均保留手动选择及原始文件。
+
 ## 媒体库设置
 
 重新扫描行显示可见目录、播放列表和本地歌曲数量，按含歌曲的父目录、列表来源、歌曲路径分别去重。扫描期间保留已发布的数据，目录扫描完成后随快照更新。

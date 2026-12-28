@@ -15,6 +15,10 @@ source_documents:
 
 这里记录模块边界、数据契约和跨层约定；新增能力及不兼容契约变化先在这里记录。
 
+## 桌面歌词
+
+播放页的 CC 按钮调用 desktop_lyrics_set_visible，Rust 在主窗口所在屏幕创建或销毁唯一的 desktop-lyrics 透明置顶窗口。浮窗订阅 desktop-lyrics-line 后向主窗口发送 desktop-lyrics-ready，主窗口按播放时间与歌词偏移发送当前原文、译文，无歌词时发送曲名与艺人。浮窗销毁时 Rust 发送 desktop-lyrics-closed 重置按钮。浮窗不创建音频会话，不读取文件，开关和位置仅在本次打开期间有效。
+
 ## 当前有效
 
 - [系统托盘常驻、关闭行为与单实例契约](./system-tray-and-close-behavior.md) · `ARCH-SYSTEM-TRAY-CLOSE-BEHAVIOR` · active

@@ -24,6 +24,7 @@ import { CoverPanel } from '@/features/player/components/CoverPanel'
 import { ControlDock, ExternalPlaybackModeControls, type VisualizationMode } from '@/features/player/components/ControlDock'
 import { AudioVisualization } from '@/features/player/components/AudioVisualization'
 import { EmptyPlayerState } from '@/features/player/components/EmptyPlayerState'
+import { useDesktopLyrics } from '@/features/player/hooks/useDesktopLyrics'
 import { LyricsPanel } from '@/features/player/components/LyricsPanel'
 import { PlaybackInfoButton } from '@/features/player/components/PlaybackInfoButton'
 import { MediaLibraryPanel } from '@/features/player/components/MediaLibraryPanel'
@@ -964,6 +965,7 @@ export function PlayerSurface({
   const [allSongsCoverStore] = useState(createAllSongsCoverStore)
   useEffect(() => () => disposeAllSongsCoverStore(allSongsCoverStore), [allSongsCoverStore])
   const { playback, timeline, volume, queue, playlist, feedback } = viewModel
+  const desktopLyrics = useDesktopLyrics(playback.track, timeline, settingsPreferences.lyricsOffsetMs)
   // The hero hold survives the panel's remount key on purpose: a track click can
   // change `deleteScope` on the queue/all-songs paths, and an owner handover is
   // exactly when the incoming owner has no hero image yet. See `useHeroDisplayHold`.
@@ -3653,8 +3655,8 @@ export function PlayerSurface({
                 }}
                 timeline={timeline}
                 volume={volume}
-                queue={queue}
-                settingsMenu={<PlayerSettingsMenu {...settingsMenu} player searchOpen={false}
+                desktopLyrics={desktopLyrics}
+                settingsMenu={<PlayerSettingsMenu onQueue={queue.onToggle} {...settingsMenu} player searchOpen={false}
                   onHome={playlist.library?.onOpenOverview ?? (() => requestPlaylistOpenChange(true))}
                   onSearch={searchChange ? toggleGlobalSearch : undefined} />}
                 visualIsPlaying={visualPlaybackState === 'playing'}

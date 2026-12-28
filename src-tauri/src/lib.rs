@@ -1,5 +1,6 @@
 mod app_paths;
 mod audio;
+mod desktop_lyrics;
 mod file_deletion;
 mod global_shortcuts;
 mod library_cover_warmup;
@@ -1015,6 +1016,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             window_show_when_ready,
+            desktop_lyrics::desktop_lyrics_set_visible,
             system_tray::window_close_behavior_get,
             system_tray::window_close_behavior_set,
             webview_memory_mode::get_webview_memory_mode,

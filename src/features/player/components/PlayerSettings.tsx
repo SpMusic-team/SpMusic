@@ -4,7 +4,7 @@ import { behaviorPages } from './behaviorPages'
 import type { DesktopSettings } from './DesktopPreference'
 import { useImperativeHandle, type Ref, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Dialog } from '@base-ui/react/dialog'
-import { EllipsisVertical, Menu } from 'lucide-react'
+import { EllipsisVertical, ListMusic, Menu } from 'lucide-react'
 import { useAppearance } from '@/features/appearance/hooks/useAppearance'
 import { animationChoiceFromMotion } from '../model/playerSettingsPreferences'
 import { backgroundPages, coverPages, libraryPages } from './mediaSettingsPages'
@@ -97,6 +97,7 @@ export type SettingsMenuOptions = {
 type MenuProps = SettingsMenuOptions & {
   renderPlaybackRow?: (dismiss: () => void) => ReactNode
   player?: boolean
+  onQueue?: () => void
   onHome?: () => void
   onSearch?: () => void
   searchOpen: boolean
@@ -107,7 +108,7 @@ function MenuPlayback({ render, dismiss }: { render: NonNullable<MenuProps['rend
   return render(dismiss)
 }
 
-export function PlayerSettingsMenu({ shortcuts, onOpen, onHome, onSearch, searchOpen, player, renderPlaybackRow }: MenuProps) {
+export function PlayerSettingsMenu({ onQueue, shortcuts, onOpen, onHome, onSearch, searchOpen, player, renderPlaybackRow }: MenuProps) {
   const { motion: { disabled } } = useAppearance()
   const [phase, setPhase] = useState<'closed' | 'open' | 'closing'>('closed')
   const body = useRef<HTMLDivElement>(null)
@@ -149,6 +150,7 @@ export function PlayerSettingsMenu({ shortcuts, onOpen, onHome, onSearch, search
           <div ref={body} className="settings-popup-body">
             <h2>SPMusic</h2>
             <p>v 0.1</p>
+            {onQueue && <button onClick={() => { setPhase('closing'); onQueue() }}><ListMusic />播放队列</button>}
             <button onClick={() => choose('设置')}><Glyph name="menuSettings" />设置</button>
             {menuShortcuts.length>0 && <div className="settings-tags" role="group" aria-label="最近更改的设置">
               {menuShortcuts.map(({page,title}) => <button key={JSON.stringify([page,title])} title={page+' › '+title}

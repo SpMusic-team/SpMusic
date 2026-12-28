@@ -18,17 +18,17 @@ import {
   showPlaybackModeToast,
   type PlaybackModePresentation,
 } from './playbackModePresentation'
-import { ListMusic } from 'lucide-react'
 import { VolumeControl } from './VolumeControl'
 
 export type VisualizationMode = 'off' | 'fade' | 'fullscreen'
 
-type ControlDockProps = Pick<PlayerUiViewModel, 'playback' | 'timeline' | 'volume' | 'queue'> & {
+type ControlDockProps = Pick<PlayerUiViewModel, 'playback' | 'timeline' | 'volume'> & {
   visualIsPlaying: boolean
   playbackTransitionPending: boolean
   playbackVisualReady: boolean
   onPlayToggle: () => void
-  settingsMenu?: ReactNode
+  settingsMenu: ReactNode
+  desktopLyrics: { enabled: boolean; busy: boolean; toggle: () => void }
   visualizationMode: VisualizationMode
   onVisualizationModeChange: (mode: VisualizationMode) => void
   volumeStep?: number
@@ -491,7 +491,7 @@ export function ControlDock({
   playback,
   timeline,
   volume,
-  queue,
+  desktopLyrics,
   settingsMenu,
   visualIsPlaying,
   playbackTransitionPending,
@@ -653,15 +653,14 @@ export function ControlDock({
           <IconButton className="control-optional" icon={repeatPresentation.icon} label={repeatPresentation.label} selected={repeatPresentation.pressed} disabled={disabled} onClick={handleRepeatCycle} />
         </div>
         <div className="control-auxiliary control-auxiliary-end">
-          {settingsMenu ? <IconButton className="control-optional" icon={ListMusic} label={appCopy.controls.queue} selected={queue.isOpen} onClick={queue.onToggle} /> : <IconButton
-            animated
+          <IconButton
             className="control-optional"
-            icon={systemIcons.captions}
-            label={appCopy.controls.captionsUnavailable}
-            selected={false}
-            disabled
-            onClick={() => undefined}
-          />}
+            icon={desktopLyrics.enabled ? systemIcons.captionsSelected : systemIcons.captions}
+            label={appCopy.controls.desktopLyrics}
+            selected={desktopLyrics.enabled}
+            disabled={desktopLyrics.busy}
+            onClick={desktopLyrics.toggle}
+          />
           <VolumeControl
             volume={volume.valuePercent}
             step={volumeStep}
@@ -669,7 +668,7 @@ export function ControlDock({
             disabled={volumeControlDisabled}
             onVolumeChange={volume.onChange}
           />
-          {settingsMenu ?? <IconButton className="control-optional" icon={systemIcons.queue} label={appCopy.controls.queue} selected={queue.isOpen} onClick={queue.onToggle} />}
+          {settingsMenu}
         </div>
       </div>
     </motion.footer>

@@ -34,7 +34,7 @@ export const appCopy = {
     sequential: '播放分类',
     playAllCategories: '播放所有分类',
     captions: '桌面字幕',
-    captionsUnavailable: '桌面字幕暂未接入',
+    desktopLyrics: '桌面歌词',
     volume: '音量',
     queue: '播放列表',
     playlistPage: '播放列表',

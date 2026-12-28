@@ -21,7 +21,7 @@ html:has(.desktop-lyrics), body:has(.desktop-lyrics), #root:has(.desktop-lyrics)
   -webkit-text-stroke: 2.5px #091b30cc;
   paint-order: stroke fill;
 }
-.desktop-lyrics:is(:hover, :focus-within) { background: #0c1c30a8; }
+.desktop-lyrics:is(:hover, :has(:focus-visible)) { background: #0c1c30a8; }
 .desktop-lyrics > div {
   max-height: 100%;
   min-height: 0;
@@ -38,17 +38,37 @@ html:has(.desktop-lyrics), body:has(.desktop-lyrics), #root:has(.desktop-lyrics)
   font-weight: 600;
   color: #cbeaff;
 }
-.desktop-lyrics button {
+.desktop-lyrics > img, .desktop-lyrics button {
   position: absolute;
+  opacity: 0;
+}
+.desktop-lyrics > img {
+  top: 14px;
+  left: 14px;
+  width: 24px;
+  height: 24px;
+}
+.desktop-lyrics .close {
   top: 10px;
   right: 10px;
+}
+.desktop-lyrics button {
   display: grid;
   place-items: center;
   width: 32px;
   height: 32px;
   border-radius: 50%;
   cursor: pointer;
-  opacity: 0;
 }
-.desktop-lyrics:is(:hover, :focus-within) button { opacity: 1; }
+.desktop-lyrics .previous { left: 8px; }
+.desktop-lyrics .next { right: 8px; }
+.desktop-lyrics :is(.previous, .next)::before {
+  content: "";
+  width: 14px;
+  height: 18px;
+  background: currentColor;
+  clip-path: polygon(0 0, 100% 50%, 0 100%);
+}
+.desktop-lyrics .previous::before { transform: rotate(180deg); }
+.desktop-lyrics:is(:hover, :has(:focus-visible)) > :is(button, img) { opacity: 1; }
 .desktop-lyrics button:hover { background: #ffffff30; }

@@ -37,6 +37,8 @@ scrobble_account 支持 status、register、begin、finish、disconnect。Last.f
 
 播放页的 CC 按钮调用 desktop_lyrics_set_visible，Rust 在主窗口所在屏幕创建或销毁唯一的 desktop-lyrics 透明置顶窗口。浮窗订阅 desktop-lyrics-line 后向主窗口发送 desktop-lyrics-ready，主窗口按播放时间与歌词偏移发送当前原文、译文，无歌词时发送曲名与艺人。浮窗销毁时 Rust 发送 desktop-lyrics-closed 重置按钮。浮窗不创建音频会话，不读取文件，开关和位置仅在本次打开期间有效。
 
+悬停浮窗时显示应用徽标和切歌按钮。左右按钮与歌词双击通过 emitTo 定向向主窗口发送已有的 spmusic://tray-action 事件，action 分别为 previous、next 和 togglePlayback。主窗口统一处理队列与暂停、继续播放。按住歌词或背景移动超过拖动阈值后才启动原生窗口拖动。
+
 ## 选择操作与队列
 
 选择栏按当前可见顺序补齐首尾选项，按对象保留快照。播放列表、队列、下一首的长按插入偏好存入 spmusic.selection.position.*。队列插入与删除按 entryId 处理，下一首优先在当前项之后插入，未在队列中播放时在下次前进切入队列。移除队列项或书签默认只改对应列表。自建列表重命名沿用原存储，导入列表在 spmusic.playlist.aliases.v1 中按 scope 保存本地显示名，外部文件路径保持不变。

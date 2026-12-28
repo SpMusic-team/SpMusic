@@ -3,9 +3,17 @@ import { emitTo, listen } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { X } from 'lucide-react'
 import type { DesktopLine } from '../hooks/useDesktopLyrics'
+import { SYSTEM_TRAY_ACTION_EVENT, type SystemTrayAction } from '../model/systemTray'
 import '../styles/player/desktop-lyrics.css'
 
+function controlPlayback(action: SystemTrayAction) {
+  void emitTo('main', SYSTEM_TRAY_ACTION_EVENT, { action }).catch(error => {
+    console.error('桌面歌词播放控制失败', error)
+  })
+}
+
 export function DesktopLyrics() {
+  const dragOrigin = useRef<{ x: number; y: number; target: Element } | null>(null)
   const [line, setLine] = useState<DesktopLine>()
   const shown = useRef(false)
   const text = useRef<HTMLDivElement>(null)
@@ -41,14 +49,31 @@ export function DesktopLyrics() {
     }
   }, [line])
 
-  return <main className="desktop-lyrics" onMouseDown={event => {
-    if (event.button === 0) void getCurrentWindow().startDragging()
-  }}>
-    <div ref={text}>
+  return <main className="desktop-lyrics"
+    onPointerDown={event => {
+      const target = event.target as Element
+      if (event.button !== 0 || target.closest('button')) return
+      dragOrigin.current = { x: event.clientX, y: event.clientY, target }
+      target.setPointerCapture(event.pointerId)
+    }}
+    onPointerMove={event => {
+      const origin = dragOrigin.current
+      if (!origin || !(event.buttons & 1)) return
+      if (Math.hypot(event.clientX - origin.x, event.clientY - origin.y) < 4) return
+      dragOrigin.current = null
+      origin.target.releasePointerCapture(event.pointerId)
+      void getCurrentWindow().startDragging()
+    }}
+    onLostPointerCapture={() => { dragOrigin.current = null }}
+  >
+    <img src="/icons/spmusic-icon-1024.png" alt="SPMusic" draggable={false} />
+    <button type="button" className="previous" aria-label="上一首" onClick={() => controlPlayback('previous')} />
+    <div ref={text} onDoubleClick={() => controlPlayback('togglePlayback')}>
       <strong>{line?.original}</strong>
       {line?.translation && <span>{line.translation}</span>}
     </div>
-    <button type="button" aria-label="关闭桌面歌词" onMouseDown={event => event.stopPropagation()}
+    <button type="button" className="next" aria-label="下一首" onClick={() => controlPlayback('next')} />
+    <button type="button" className="close" aria-label="关闭桌面歌词"
       onClick={() => void getCurrentWindow().close()}><X size={18} /></button>
   </main>
 }

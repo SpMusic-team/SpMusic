@@ -6,7 +6,7 @@ status: "draft"
 owner_agent: "lead"
 version_scope: "v0.1"
 created: "2026-09-15"
-updated: "2026-09-20"
+updated: "2026-12-26"
 source_documents:
   - "docs/ui/player-shell.md"
   - "src/features/player/model/responsivePlayerLayout.ts"
@@ -62,7 +62,7 @@ source_documents:
 
 | 视图标识 | 职责 | 最小设计尺寸或基准 | 最大设计尺寸或正式职责域 | 信息等级 |
 | --- | --- | ---: | ---: | ---: |
-| `full` | 大型窗口的完整播放信息 | `1920 × 1080` | `2560 × 1440` | 3 |
+| `full` | 大型窗口的完整播放信息 | `1920 × 1032` | `2560 × 1440` | 3 |
 | `horizontal` | 宽而矮窗口的横半屏结构 | `1723 × 720` | `2560 × 1080` | 2 |
 | `vertical` | 中等宽度高窗口的竖半屏结构 | `1024 × 1120` | `1920 × 1440` | 2 |
 | `quarter` | 窄高窗口的竖 1/4 结构 | `640 × 1200` | `1024 × 1440` | 1 |

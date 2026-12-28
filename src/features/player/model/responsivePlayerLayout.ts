@@ -65,7 +65,9 @@ export const RESPONSIVE_PLAYER_LAYOUT_CONFIG: ResponsivePlayerLayoutConfig = {
     full: {
       minWidth: 1920,
       maxWidth: 2560,
-      minHeight: 1080,
+      // 1080p desktop maximized viewports lose 32–48px to OS taskbars/top bars
+      // (e.g. 42px Ubuntu Dash-in-Panel -> 1038px, 48px Windows 11 taskbar -> 1032px).
+      minHeight: 1032,
       maxHeight: 1440,
       informationLevel: 3,
       tieBreakPriority: 4,

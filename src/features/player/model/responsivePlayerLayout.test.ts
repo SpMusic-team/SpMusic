@@ -61,7 +61,7 @@ test('集中定义现有设计范围和选择参数', () => {
     full: {
       minWidth: 1920,
       maxWidth: 2560,
-      minHeight: 1080,
+      minHeight: 1032,
       maxHeight: 1440,
       informationLevel: 3,
       tieBreakPriority: 4,
@@ -91,6 +91,19 @@ test('集中定义现有设计范围和选择参数', () => {
       tieBreakPriority: 1,
     },
   })
+})
+
+test('1080p 桌面最大化扣除常见系统任务栏/顶栏高度仍稳定命中 full 布局', () => {
+  for (const height of [1080, 1048, 1040, 1038, 1032]) {
+    const result = resolveResponsivePlayerLayout(1920, height)
+    assert.equal(result.layout, 'full', `1920x${height}: layout`)
+    assert.equal(result.compactProfile, null, `1920x${height}: compactProfile`)
+    assert.equal(result.fallback, false, `1920x${height}: fallback`)
+    assertClose(result.scale, 1, `1920x${height}: scale`)
+  }
+  for (const height of [900, 720]) {
+    assertResolved(1920, height, 'horizontal', null)
+  }
 })
 
 test('Compact 精确边界矩阵与三个退出边界符合规格', () => {

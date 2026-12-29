@@ -1,3 +1,4 @@
+import { useActiveAccent } from '@/features/plugins/useAccentPlugins'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { MotionConfig } from 'motion/react'
 import { defaultSystemIcons } from '@/icons/providers/defaultIcons'
@@ -46,6 +47,15 @@ export function AppearanceProvider({ children }: AppearanceProviderProps) {
   const [systemDark, setSystemDark] = useState(() => window.matchMedia('(prefers-color-scheme: dark)').matches)
   const appRootRef = useRef<HTMLDivElement>(null)
   const resolvedColorScheme = colorSchemePreference === 'system' ? (systemDark ? 'dark' : 'light') : colorSchemePreference
+  const pack = useActiveAccent()
+  const runtimeAppearance = useMemo(() => {
+    if (!pack) return appearance
+    const { light, dark } = appearance.colorSchemes
+    return { ...appearance, colorSchemes: {
+      light: { ...light, accent: pack.light, playerBlue: pack.light },
+      dark: { ...dark, accent: pack.dark, playerBlue: pack.dark },
+    } }
+  }, [appearance, pack])
   const requestedIconProvider = appearance.icons.provider
   const icons = loadedIconProvider.id === requestedIconProvider
     ? loadedIconProvider.icons
@@ -83,8 +93,8 @@ export function AppearanceProvider({ children }: AppearanceProviderProps) {
   }, [])
 
   useLayoutEffect(
-    () => applyAppearanceRuntime(appearance, systemReducedMotion, resolvedColorScheme, appRootRef.current),
-    [appearance, systemReducedMotion, resolvedColorScheme],
+    () => applyAppearanceRuntime(runtimeAppearance, systemReducedMotion, resolvedColorScheme, appRootRef.current),
+    [runtimeAppearance, systemReducedMotion, resolvedColorScheme],
   )
 
   useEffect(() => {

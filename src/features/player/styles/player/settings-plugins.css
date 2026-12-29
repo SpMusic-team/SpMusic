@@ -1,0 +1,30 @@
+.plugin-settings { overflow-wrap: anywhere; }
+.plugin-swatch {
+  flex: 0 0 1.65em;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 16%, transparent);
+}
+.plugin-settings pre {
+  margin-top: .65em;
+  font-size: .85em;
+  white-space: pre-wrap;
+  user-select: text;
+}
+.plugin-settings [role=alert] { color: var(--app-text-strong); }
+.plugin-settings [role=switch] + .appearance-choice { padding-top: 0; }
+.plugin-entry { display: flex; align-items: stretch; }
+.plugin-entry > button:first-child { flex: 1; min-width: 0; }
+.plugin-entry > [role=switch] { width: auto; }
+.plugin-settings .plugin-color { flex-wrap: wrap; gap: 12px; }
+.plugin-color .appearance-title { flex: 1 0 auto; }
+.plugin-color input {
+  color: var(--app-text-strong);
+  background: var(--app-surface);
+  border: 1px solid var(--player-outline-variant);
+  border-radius: 12px;
+  height: 2.25em;
+}
+.plugin-color input[type=text] { width: 9ch; padding: 0 .45em; font-family: monospace; }
+.plugin-color input[type=color] { width: 2.25em; padding: 4px; cursor: pointer; }
+.plugin-settings [role=status]:not(:empty) { margin-top: 14px; }

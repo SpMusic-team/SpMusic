@@ -1,6 +1,9 @@
 mod chapters;
 mod controller;
+pub(crate) mod automatic_art;
 mod cover_cache;
+#[cfg(windows)]
+pub(crate) use cover_cache::notification_thumbnail;
 mod cover_pixels;
 mod cue;
 pub(crate) mod virtual_track;
@@ -21,6 +24,7 @@ pub(crate) mod playlist_cover;
 mod playlist_duration;
 mod playlist_summary;
 mod runtime;
+pub(crate) mod interruption;
 mod source;
 mod symphonia_source;
 // Only explicit lyrics and tag save commands mutate audio files.

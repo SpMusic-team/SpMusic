@@ -16,6 +16,7 @@ mod library_playlist_resolution;
 mod library_playlists;
 mod library_streams;
 mod player_drag_diagnostics;
+mod system_media;
 mod system_tray;
 #[cfg(target_os = "windows")]
 mod webview_gestures;
@@ -464,6 +465,17 @@ fn library_clear_folders(state: State<'_, LibraryFolderRegistry>) -> Result<(), 
 
 #[tauri::command]
 async fn library_scan_folder(
+    state: State<'_, AppPaths>,
+    path: String,
+    mut filters: Option<library_settings::Filters>,
+) -> Result<AudioFolderPlaylist, AudioCommandError> {
+    if let Some(options) = &mut filters {
+        options.cache_dir = Some(state.cache_dir.clone());
+    }
+    scan_folder(path, filters).await
+}
+
+async fn scan_folder(
     path: String,
     filters: Option<library_settings::Filters>,
 ) -> Result<AudioFolderPlaylist, AudioCommandError> {
@@ -515,7 +527,7 @@ mod library_scan_tests {
         fs::create_dir(&root).unwrap();
         fs::write(root.join("song.mp3"), b"fixture").unwrap();
 
-        let playlist = tauri::async_runtime::block_on(library_scan_folder(
+        let playlist = tauri::async_runtime::block_on(scan_folder(
             root.to_string_lossy().into_owned(),
             None,
         ))
@@ -524,7 +536,7 @@ mod library_scan_tests {
         assert_eq!(playlist.tracks[0].file_name, "song.mp3");
 
         fs::remove_dir_all(&root).unwrap();
-        let error = tauri::async_runtime::block_on(library_scan_folder(
+        let error = tauri::async_runtime::block_on(scan_folder(
             root.to_string_lossy().into_owned(),
             None,
         ))
@@ -1077,6 +1089,12 @@ pub fn run() {
             audio_share::audio_share,
             audio::info::audio_track_info,
             audio::info::audio_folder_pictures,
+            system_media::system_media_update,
+            system_media::system_media_notify,
+            system_media::system_media_policy,
+            audio::automatic_art::audio_clear_artwork_thumbnails,
+            audio::automatic_art::audio_artwork_query,
+            audio::automatic_art::audio_download_picture,
             audio::info::audio_search_pictures,
             audio::info::audio_save_tags,
             audio::info::audio_analyze_track,
@@ -1189,6 +1207,8 @@ pub fn run() {
             app.manage(AudioController::new(app.handle().clone(), audio_cache_dir));
 
             if let Some(window) = app.get_webview_window("main") {
+                #[cfg(windows)]
+                system_media::install(&window);
                 app.manage(WebviewMemoryCoordinator::install(&window));
             } else {
                 app.manage(WebviewMemoryCoordinator::unsupported());

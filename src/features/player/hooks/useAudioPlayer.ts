@@ -420,7 +420,7 @@ async function scanSelectedFolder(path:string, startup=false) {
     if (cached?.sourceKind === 'folder' && Array.isArray(cached.tracks)) return cached
   }
   const playlist = await scanLibraryFolder(path, {
-    minimumSeconds, ignoreVideo:prefs['媒体库/忽略视频曲目'] !== false,
+    startup, minimumSeconds, ignoreVideo:prefs['媒体库/忽略视频曲目'] !== false,
     parseCue:prefs['扫描器/解析 CUE 文件'] !== false, keepImage:!!prefs['列表/显示 CUE 光盘镜像文件'],
     encoding:String(prefs['扫描器/标签编码'] ?? 'UTF-8'),
   })

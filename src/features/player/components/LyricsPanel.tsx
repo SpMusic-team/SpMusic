@@ -24,6 +24,7 @@ import { cn } from '@/lib/utils'
 
 type LyricsPanelProps = {
   onSettings?: (trigger: HTMLElement) => void
+  background?: React.ReactNode
   track: Track
   detailsPending?: boolean
   positionSeconds: number
@@ -107,6 +108,7 @@ export function LyricsPanel({
   lyricLayoutKey,
   tightThresholdSeconds,
   timeOffsetSeconds = 0,
+  background,
   onLineSelect,
 }: LyricsPanelProps) {
   const settings = useNetworkValues()
@@ -362,6 +364,7 @@ export function LyricsPanel({
       aria-labelledby="lyrics-title"
       aria-busy={detailsPending}
     >
+      {background}
       <h2 id="lyrics-title" className="sr-only">{appCopy.lyrics.title}</h2>
       {detailsPending ? (
         <Empty className="empty-lyrics-state track-lyrics-empty-state" data-content-state="loading">

@@ -1,3 +1,4 @@
+import { useLibraryPreferences } from '../hooks/useLibraryPreferences'
 import { memo } from 'react'
 import { motion, type Transition } from 'motion/react'
 import { Button } from '@/components/ui/button'
@@ -57,7 +58,8 @@ function summary(directory: FolderHierarchyEntry) {
 }
 
 export const FolderHierarchyCard = memo(function FolderHierarchyCard({ flat = false, titleOnly = false, navigationKey, sharedProjection, projectionKey, transition, directory, layout, coverItem, store, selectMode, selected, onActivate, onEnterSelectMode }: Props) {
-  const cover = useCollectionCoverPresentation(store, coverItem)
+  const forceDefault = useLibraryPreferences()['专辑封面/强制默认图像'] === true
+  const cover = useCollectionCoverPresentation(store, forceDefault ? undefined : coverItem)
   const longPress = usePlaylistCardLongPress({ identity: `folder:${directory.path}`, disabled: false, selectMode, onEnterSelectMode })
   const folder = layout.folderGlyph === 48 ? folder48 : layout.folderGlyph === 32 ? folder32 : folder16
   const badge = layout.folderGlyph === 28 ? badge28 : layout.folderGlyph === 24 ? badge24 : badge16

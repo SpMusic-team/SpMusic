@@ -223,15 +223,15 @@ export function PlayerSettings({ searchRef, desktop, direct, initial, sidebar, i
     return initial
   })
   const update = (next: PreviewValues) => {
-    if (Boolean(values[highKey]) !== Boolean(next[highKey])) setHighResolution(next[highKey] === true)
     try {
+      if (Boolean(values[highKey]) !== Boolean(next[highKey])) setHighResolution(next[highKey] === true)
       for (const tool of ['播放列表','队列','下一首播放'] as const) {
         const key = (tool === '播放列表' ? '播放列表/' : '队列/') + tool + '插入位置'
         if (next[key] !== values[key]) saveInsertion(tool, next[key] === '随机' ? 'random'
           : tool === '播放列表' && next[key] !== '添加到末尾' ? 'start' : 'end')
       }
       saveLibraryPreferences(next)
-    } catch { toast.error('媒体库设置保存失败'); return }
+    } catch { toast.error('设置保存失败'); return }
     setValues(next)
     const changed = [...Object.keys(values), ...Object.keys(next)].some(key =>
       /^(网络与串流|专辑封面|歌词)\//.test(key) && values[key] !== next[key])

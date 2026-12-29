@@ -2588,6 +2588,35 @@ fn load_playlist_cover_pixels_blocking_with_cache_path(
     Ok((response, cache_dir, filename))
 }
 
+pub(super) fn generated_thumbnail(path: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(|s| s.to_str()) else { return false };
+    if let Some(stem) = name.strip_suffix(".jpg") {
+        if blake3::Hash::from_hex(stem).is_ok() { return true; }
+    }
+    let mut fields = name.split('-');
+    let Some(hash) = fields.next().and_then(|s| blake3::Hash::from_hex(s).ok()) else { return false };
+    let Some(edge) = fields.next().and_then(|s| s.parse().ok()) else { return false };
+    name == thumbnail_filename(hash, edge) || name == playlist_thumbnail_path_filename(hash, edge)
+}
+
+#[test]
+fn clear_only_generated_thumbnails() {
+    let root = std::env::temp_dir().join(format!("spmusic-thumbs-{}", std::process::id()));
+    let thumbs = root.join("audio/thumbnails");
+    fs::create_dir_all(&thumbs).unwrap();
+    let other = thumbs.join("cover.jpg");
+    let generated = thumbs.join(thumbnail_filename(blake3::hash(b"test"), 256));
+    fs::write(&other, b"keep").unwrap();
+    fs::write(&generated, b"cached").unwrap();
+    super::cover_cache::clear_thumbnails(&root).unwrap();
+    assert_eq!(fs::read(&other).unwrap(), b"keep");
+    assert!(!generated.exists());
+    fs::remove_file(other).unwrap();
+    fs::remove_dir(thumbs).unwrap();
+    fs::remove_dir(root.join("audio")).unwrap();
+    fs::remove_dir(root).unwrap();
+}
+
 fn thumbnail_filename(source_hash: blake3::Hash, max_edge: u32) -> String {
     format!(
         "{}-{max_edge}-t{}-d{THUMBNAIL_DISK_VERSION}.spxr",

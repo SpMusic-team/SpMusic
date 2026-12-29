@@ -1,5 +1,6 @@
 .player-shell {
   --prototype-unit: min(0.0390625vw, 0.0694444svh);
+  --background-gradient: linear-gradient(to bottom, transparent 10%, color-mix(in srgb, var(--background-color-stop) calc(100% * var(--background-gradient-strength)), transparent));
   --control-dock-bottom: calc(59 * var(--prototype-unit));
   --control-dock-height: calc(180 * var(--prototype-unit));
   --control-dock-gap: calc(24 * var(--prototype-unit));
@@ -40,6 +41,51 @@
   will-change: transform;
 }
 
+body:not([data-player-background="cover-ambient"]) .ambient-cover-image { visibility: hidden; }
+
+.player-shell[data-list-background] :is(.playlist-panel, .search-page) { background: transparent; }
+.player-shell .library-navigation-background { overflow: hidden; }
+.list-background,
+.lyrics-background {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  --panel-blur: calc(var(--player-background-blur) * var(--list-blur));
+  --panel-gradient: var(--list-gradient);
+  --panel-shade: color-mix(in srgb, var(--player-dock) 82%, transparent);
+}
+.debug-queue-panel > .list-background,
+.lyrics-background { z-index: -1; }
+.lyrics-panel:has(.lyrics-background) { isolation: isolate; }
+.lyrics-background {
+  --list-detail: var(--background-detail);
+  --list-brightness: 1;
+  --list-saturation: 1;
+  --panel-blur: var(--player-background-blur);
+  --panel-gradient: var(--background-gradient);
+  --panel-shade: color-mix(in srgb, var(--app-bg) 60%, transparent);
+  mask-image: radial-gradient(ellipse closest-side, black 50%, transparent 100%);
+}
+.panel-background-art {
+  position: absolute;
+  inset: calc(-2 * var(--panel-blur));
+  background: var(--player-theme-gradient, var(--app-accent-soft));
+  filter: blur(var(--panel-blur))
+    contrast(var(--list-detail))
+    brightness(calc(var(--player-background-brightness) * var(--list-brightness)))
+    saturate(calc(var(--player-background-saturation) * var(--list-saturation)));
+}
+[data-panel-mode="solid"] .panel-background-art { background: var(--app-accent-soft); }
+.panel-background-image { display: block; width: 100%; height: 100%; }
+.list-background::after,
+.lyrics-background::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(var(--panel-shade), var(--panel-shade)), var(--panel-gradient);
+}
+
 .artwork-readiness-probe {
   position: fixed;
   top: 0;
@@ -60,7 +106,7 @@
 
 .player-shell::before {
   z-index: -2;
-  background: radial-gradient(
+  background: var(--background-gradient), radial-gradient(
     ellipse at center,
     transparent 45%,
     rgb(0 0 0 / var(--player-background-vignette-opacity)) 100%
@@ -76,10 +122,11 @@ body[data-color-scheme="dark"] .player-shell::after {
   opacity: max(0.52, var(--player-background-mask-opacity));
 }
 
-body[data-player-background="cover-ambient"] .ambient-cover {
+body[data-player-background] .ambient-cover {
   inset: calc(0px - var(--player-background-blur));
   filter:
     blur(var(--player-background-blur))
+    contrast(var(--background-detail))
     brightness(var(--player-background-brightness))
     saturate(var(--player-background-saturation));
 }

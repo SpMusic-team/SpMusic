@@ -161,10 +161,19 @@ pub(crate) fn scan_library_tree(
         )
     })?;
     let mut sheets = Vec::new();
-    let mut playlist =
-        load_recursive_library_playlist(&directory, modified_at_ms(&metadata), &mut sheets)?;
+    let mut filter = filters
+        .as_ref()
+        .map(|options| crate::library_settings::ScanFilter::new(&directory, options));
+    let mut playlist = load_recursive_library_playlist(
+        &directory,
+        modified_at_ms(&metadata),
+        &mut sheets,
+        filter.as_mut(),
+    )?;
+    if let Some(filter) = filter {
+        filter.finish();
+    }
     if let Some(options) = filters {
-        crate::library_settings::filter(&mut playlist, &options);
         if options.parse_cue {
             sheets.sort();
             super::virtual_track::expand(
@@ -182,6 +191,7 @@ fn load_recursive_library_playlist(
     root: &Path,
     root_modified_at_ms: Option<u64>,
     sheets: &mut Vec<PathBuf>,
+    mut filter: Option<&mut crate::library_settings::ScanFilter<'_>>,
 ) -> Result<AudioFolderPlaylist, AudioCommandError> {
     let mut pending = vec![(root.to_path_buf(), root_modified_at_ms)];
     let mut visited = HashSet::new();
@@ -254,6 +264,7 @@ fn load_recursive_library_playlist(
             } else if metadata.is_file()
                 && has_supported_audio_extension(&normalized)
                 && sources.insert(normalized.clone())
+                && filter.as_mut().is_none_or(|f| f.accepts(&normalized, &metadata))
             {
                 tracks.push(folder_track_ref_with_metadata(
                     &normalized,

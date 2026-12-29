@@ -733,13 +733,13 @@ export function PlayerShell() {
   const currentRoot = currentPath ? [...player.activeFolderPaths].filter(root => insideFolder(currentPath, root))
     .sort((left, right) => right.length - left.length)[0] : undefined
   const artistNavigationError = player.libraryFolderErrors[''] || (currentRoot ? player.libraryFolderErrors[currentRoot] : undefined)
-  const handlePlaylistOpenChange = useCallback((open: boolean) => {
+  const handlePlaylistOpenChange = useCallback((open: boolean, currentSource = false) => {
     setPlaylistArtworkSettled(false)
     setIsPlaylistOpen(open)
-    if (open && !isPlaylistOpen && player.track) {
+    if (open && (!isPlaylistOpen || currentSource) && player.track) {
       setPlaylistEntryPosition((previous) => ({ requestId: previous.requestId + 1, target: 'current-track' }))
       if ((player.playbackQueueKind === 'queue' || player.playbackQueueKind === 'streams' || player.playbackQueueKind === 'lowest-rated' || player.playbackQueueKind === 'highest-rated' || player.playbackQueueKind === 'most-played' || player.playbackQueueKind === 'all-songs' || player.playbackQueueKind === 'recent-played' || player.playbackQueueKind === 'recent-added' || player.playbackQueueKind === 'long-tracks')) {
-        const preservedCategory = libraryRoute.view === 'category'
+        const preservedCategory = !currentSource && libraryRoute.view === 'category'
           && ['folders', 'folder', 'album', 'artist', 'album-artist', 'composer', 'year', 'genre'].includes(libraryRoute.categoryId)
         if (!preservedCategory) {
           setLibraryRoute({ view: 'category', categoryId: player.playbackQueueKind === 'queue' ? 'queue' : player.playbackQueueKind === 'lowest-rated' ? 'lowest-rated' : player.playbackQueueKind === 'highest-rated' ? 'highest-rated' : player.playbackQueueKind === 'streams' ? 'streams' : player.playbackQueueKind === 'most-played' ? 'most-played' : player.playbackQueueKind === 'long-tracks' ? 'long-tracks' : player.playbackQueueKind === 'recent-added' ? 'recent-added' : player.playbackQueueKind === 'recent-played' ? 'recent-played' : 'songs' })
@@ -1260,7 +1260,7 @@ export function PlayerShell() {
   }
 
   return (
-    <ArtworkProvider paths={artPaths} track={player.track} playing={player.playing && !player.detailsPending && player.audioState?.currentTrackId === player.track?.id}>
+    <ArtworkProvider paths={artPaths}>
     <ShareTracks.Provider value={share}>
     <OpenTrackInfo.Provider value={openInfo}>
     {info && <TrackInfoDialog key={info.path} target={info} onClose={() => setInfo(null)}

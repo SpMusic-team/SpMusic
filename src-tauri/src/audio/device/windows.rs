@@ -1,5 +1,6 @@
 use std::{
     sync::{
+        atomic::{AtomicBool, Ordering}, Arc,
         mpsc::{self, Sender},
         Mutex,
     },
@@ -27,6 +28,7 @@ use super::{AudioDeviceEvent, AudioDeviceWatcherHandle};
 struct WindowsAudioDeviceNotificationClient {
     tx: Sender<AudioDeviceEvent>,
     default_output_device_id: Mutex<Option<String>>,
+    rebind: Arc<AtomicBool>,
 }
 
 impl WindowsAudioDeviceNotificationClient {
@@ -37,6 +39,7 @@ impl WindowsAudioDeviceNotificationClient {
             event_type,
             "received Windows audio device event",
         );
+        self.rebind.store(true, Ordering::Release);
         if self.tx.send(event).is_err() {
             tracing::warn!(
                 operation = "audio.device.changed",
@@ -217,6 +220,7 @@ unsafe fn current_default_output_device_id(enumerator: &IMMDeviceEnumerator) -> 
 
 pub(super) fn start_audio_device_watcher(
     tx: Sender<AudioDeviceEvent>,
+    runtime: Sender<crate::audio::runtime::AudioRuntimeRequest>,
 ) -> Result<AudioDeviceWatcherHandle, String> {
     let (stop_tx, stop_rx) = mpsc::channel::<()>();
     let (ready_tx, ready_rx) = mpsc::channel::<Result<(), String>>();
@@ -246,8 +250,10 @@ pub(super) fn start_audio_device_watcher(
                     format!("CoCreateInstance(MMDeviceEnumerator) failed: {error}")
                 })?;
             let default_output_device_id = current_default_output_device_id(&enumerator);
+            let rebind = Arc::new(AtomicBool::new(false));
             let callback: IMMNotificationClient = WindowsAudioDeviceNotificationClient {
                 tx,
+                rebind: rebind.clone(),
                 default_output_device_id: Mutex::new(default_output_device_id),
             }
             .into();
@@ -262,7 +268,18 @@ pub(super) fn start_audio_device_watcher(
             );
             let _ = ready_tx.send(Ok(()));
 
-            let _ = stop_rx.recv();
+            let register = || super::calls::CallWatcher::register(&enumerator, runtime.clone())
+                .map_err(|error| tracing::warn!(%error, "communication notifications unavailable")).ok();
+            let mut watcher = register();
+            while let Err(mpsc::RecvTimeoutError::Timeout) = stop_rx.recv_timeout(std::time::Duration::from_secs(1)) {
+                if rebind.swap(false, Ordering::AcqRel) {
+                    drop(watcher);
+                    let _ = runtime.send(crate::audio::runtime::AudioRuntimeRequest::Interrupt(
+                        crate::audio::interruption::Event::Calling(false)));
+                    watcher = register();
+                }
+            }
+            drop(watcher);
 
             if let Err(error) = enumerator.UnregisterEndpointNotificationCallback(&callback) {
                 tracing::warn!(
@@ -323,6 +340,7 @@ mod tests {
         let (tx, _rx) = mpsc::channel();
         WindowsAudioDeviceNotificationClient {
             tx,
+            rebind: Arc::new(AtomicBool::new(false)),
             default_output_device_id: Mutex::new(initial_device_id.map(str::to_owned)),
         }
     }

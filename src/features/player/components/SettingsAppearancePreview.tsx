@@ -1,5 +1,6 @@
 import { ScrobbleAccount } from './ScrobbleAccount'
 import { onlineEvents } from '../hooks/useOnlinePlayback'
+import { clearAutomaticArt } from '../hooks/useDisplayedArt'
 import { moveSettingsFocus } from './settingsFocus'
 import { GlobalShortcutSettings } from '@/features/shortcuts/components/GlobalShortcutSettings'
 import { toast } from 'sonner'
@@ -33,6 +34,7 @@ import { lazy, Suspense, useEffect, useRef, useState, type CSSProperties } from 
 import { PressFeedbackButton } from './PressFeedbackButton'
 import { Dialog } from '@base-ui/react/dialog'
 import { AudioLines, TriangleAlert, Disc, Folder, Guitar, Info, Mic, type LucideIcon } from 'lucide-react'
+import { activeBackgroundMode, savedModeKey } from '../model/backgroundPreferences'
 import { backgroundPages, coverPages, libraryPages } from './mediaSettingsPages'
 import { MediaEditor, MediaSummary } from './MediaSettingsControls'
 import { visualizationPages } from './visualizationPages'
@@ -240,7 +242,7 @@ export function SettingsPreview({ desktop, active, back, close, theme, page, val
     const {title} = item
     if (page==='专辑封面' && (title==='重设负状态' || title==='清除缓存')) {
       const missesOnly = title==='重设负状态'
-      void invoke('online_clear_artwork',{missesOnly}).then(() => {
+      void Promise.all([invoke('online_clear_artwork',{missesOnly}), clearAutomaticArt(missesOnly ? 'misses' : 'images')]).then(() => {
         if (!missesOnly) onlineEvents.dispatchEvent(new Event('clear'))
         toast.success(missesOnly ? '已清除未找到图片的记录' : '已清除自动下载的图片缓存')
       }, error => toast.error(String(error)))
@@ -311,7 +313,10 @@ export function SettingsPreview({ desktop, active, back, close, theme, page, val
         updatePrefs({ lyricsOffsetMs: Number(value) })
         return
       case '主屏幕背景效果':
-        updateAppearance(draft => { draft.player.backgroundEffect = value ? 'cover-ambient' : 'off' })
+        if (!value) update({ ...values, [savedModeKey]: appearance.player.backgroundEffect })
+        updateAppearance(draft => {
+          draft.player.backgroundEffect = value ? activeBackgroundMode(values) : 'off'
+        })
         return
       case '背景虚化':
         updateAppearance(draft => { draft.player.backgroundBlur = blurPercentFromSlider(Number(value)) })
@@ -373,6 +378,7 @@ export function SettingsPreview({ desktop, active, back, close, theme, page, val
         })
         updatePrefs({ lyricsOffsetMs: defaultPlayerSettingsPreferences.lyricsOffsetMs })
       } else if (page === '背景') {
+        delete next[savedModeKey]
         updateAppearance(draft => {
           draft.player.backgroundEffect = defaultAppearance.player.backgroundEffect
           draft.player.backgroundBlur = defaultAppearance.player.backgroundBlur

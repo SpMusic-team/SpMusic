@@ -1,3 +1,6 @@
+import { useSystemMedia } from '../hooks/useSystemMedia'
+import { activeBackgroundMode, backgroundPreferences } from '../model/backgroundPreferences'
+import { useArtPreferences, useDisplayedArt } from '../hooks/useDisplayedArt'
 import { Equalizer } from './Equalizer'
 import { ArtworkPicker } from './ArtworkPicker'
 import { Choices } from '../hooks/artChoices'
@@ -404,6 +407,18 @@ const AmbientArtwork = memo(function AmbientArtwork({ layer, role, progress, max
       />
     </motion.div>
   )
+})
+
+const PanelBackground = memo(function PanelBackground({ resource, lyrics = false }: {
+  resource?: ArtworkVisualLayer['resource']
+  lyrics?: boolean
+}) {
+  useArtworkResourceConsumer(resource)
+  return <div aria-hidden="true" className={lyrics ? 'lyrics-background' : 'list-background'}>
+    <div className="panel-background-art">
+      {resource?.view && <ArtworkCanvas source={resource.view} className="panel-background-image" hidden maxBackingEdge={512} />}
+    </div>
+  </div>
 })
 
 type ArtworkReadinessProbeProps = {
@@ -1095,19 +1110,26 @@ export function PlayerSurface({
   const dockSearchOpen = searchChange ? searchOpen : (dockBinding?.searchOpen ?? false)
   const { track } = playback
   const choices = useContext(Choices)
+  const artPrefs = useArtPreferences()
+  const quality = artPrefs['专辑封面/封面显示质量']
+  const forceDefault = artPrefs['专辑封面/强制默认图像'] === true
+  const displayed = useDisplayedArt('id:' + track?.id, track ?? undefined)
   const applyChoice = useCallback((art: TrackArtwork) => {
-    const url = choices.get('id:' + art.id)
+    const url = forceDefault ? null : art.id === track?.id ? displayed : choices.get('id:' + art.id)
     return url === undefined ? art : { id: art.id, coverTone: art.coverTone, coverImage: url ?? undefined, resourceKey: 'chosen:' + art.id + ':' + url }
-  }, [choices])
+  }, [choices, forceDefault, displayed, track?.id])
   const chosenArtwork = useMemo(() => {
-    if (track && choices.has('id:' + track.id)) return applyChoice({ id: track.id, coverTone: track.coverTone, resourceKey: '' })
+    if (track && displayed !== undefined) return {
+      id: track.id, coverTone: track.coverTone, coverImage: displayed ?? undefined,
+      resourceKey: 'chosen:' + track.id + ':' + displayed,
+    }
     return playback.artwork
-  }, [choices, applyChoice, playback.artwork, track])
+  }, [displayed, playback.artwork, track])
   const prefetch = useMemo(() => {
     if (playlist.isOpen || searchOpen) return EMPTY_ARTWORK_PREFETCH
     const entries = playback.artworkPrefetchCandidates ?? (playback.artworkPrefetchCandidate ? [playback.artworkPrefetchCandidate] : EMPTY_ARTWORK_PREFETCH)
-    return choices.size ? entries.map(item => ({ ...item, artwork: applyChoice(item.artwork) })) : entries
-  }, [playlist.isOpen, searchOpen, choices, applyChoice, playback.artworkPrefetchCandidates, playback.artworkPrefetchCandidate])
+    return displayed !== undefined || choices.size ? entries.map(item => ({ ...item, artwork: applyChoice(item.artwork) })) : entries
+  }, [playlist.isOpen, searchOpen, displayed, choices, applyChoice, playback.artworkPrefetchCandidates, playback.artworkPrefetchCandidate])
   const prepareTrackPreview = playback.onPrepareTrackPreview
   const commitTrackPreview = playback.onCommitTrackPreview
   const discardTrackPreview = playback.onDiscardTrackPreview
@@ -1239,7 +1261,7 @@ export function PlayerSurface({
     }
   }, [playback.selectionActivitySequence, playback.selectionVisualIntent, track?.id])
   const preview = playlist.isOpen ? dockPreviewToken : trackCardPreviewToken
-  const chosenPreview = useMemo(() => preview && choices.size ? { ...preview, artwork: applyChoice(preview.artwork) } : preview, [preview, choices, applyChoice])
+  const chosenPreview = useMemo(() => preview && (forceDefault || choices.size) ? { ...preview, artwork: applyChoice(preview.artwork) } : preview, [preview, forceDefault, choices, applyChoice])
   const {
     slots: artworkSlots,
     commitPaintedPreview,
@@ -1259,7 +1281,8 @@ export function PlayerSurface({
     playback.selectionVisualIntent ?? null,
     chosenPreview,
     false,
-    playlist.isOpen || searchOpen ? 256 : undefined,
+    playlist.isOpen || searchOpen ? 256 : quality === '节省内存' ? 512 : undefined,
+    quality === '高分辨率',
   )
   const [startupArtworkTimedOut, setStartupArtworkTimedOut] = useState(false)
   const [startupSurfaceSettled, setStartupSurfaceSettled] = useState(false)
@@ -1314,6 +1337,12 @@ export function PlayerSurface({
     ?? artworkSlots.find((layer) => layer && layer.track.id === playback.track?.id && layer.phase === 'active')
     ?? artworkSlots.find((layer) => layer && layer.phase === 'active' && layer.resource.view)
     ?? null
+  const background = useMemo(() => backgroundPreferences(artPrefs), [artPrefs])
+  const panelMode = appearance.player.backgroundEffect === 'off'
+    ? activeBackgroundMode(artPrefs) : appearance.player.backgroundEffect
+  const panelResource = panelMode === 'cover-ambient' ? dockArtworkLayer?.resource : undefined
+  const listBackground = useMemo(() => background.lists
+    ? <PanelBackground resource={panelResource} /> : null, [background.lists, panelResource])
   const dockPreviewLayer = dockPreviewToken
     ? artworkSlots.find((layer) => layer?.previewTokenId === dockPreviewToken.id) ?? null
     : null
@@ -3615,6 +3644,13 @@ export function PlayerSurface({
     visualPlaybackState,
   ])
 
+  useSystemMedia(playback, dockArtworkLayer, handlePlayToggle, handlePreviousTrack, visualPlaybackState === 'playing', openList => {
+    closeSettings()
+    closeEq()
+    searchChange?.(false)
+    playlist.onOpenChange(openList, true)
+  })
+
   useEffect(() => {
     const request = playbackTransitionRequestRef.current
     if (!request) return
@@ -3675,7 +3711,9 @@ export function PlayerSurface({
       <main
         className="player-shell"
         data-startup-ready={firstSurfaceReady}
-        style={firstSurfaceReady ? undefined : { visibility: 'hidden' }}
+        data-list-background={background.lists || undefined}
+        data-panel-mode={panelMode}
+        style={{ ...background.style, visibility: firstSurfaceReady ? undefined : 'hidden' } as CSSProperties}
         aria-hidden={!firstSurfaceReady || undefined}
         data-library-open={playlist.isOpen || searchOpen || undefined}
         data-library-overview={searchOpen || playlist.isOpen && playlist.library?.route?.view === 'overview' || undefined}
@@ -3686,6 +3724,7 @@ export function PlayerSurface({
         aria-busy={contentState === 'loading'}
         aria-labelledby="app-title"
       >
+        {!playlistDetailOpaque && !dockArtworkLayer && <div className="ambient-cover" aria-hidden="true" />}
         {!playlistDetailOpaque ? artworkSlots.map((layer, slot) => (
           <AmbientArtwork
             key={`ambient-slot:${slot}`}
@@ -3866,6 +3905,7 @@ export function PlayerSurface({
                 <div className="track-lyrics-region">
                   <LyricsPanel
                     onSettings={trigger => setSettingsEntry({label:'歌词',target:'未找到歌词时',trigger,direct:true})}
+                    background={background.lyrics && <PanelBackground resource={panelResource} lyrics />}
                     track={track}
                     detailsPending={playback.detailsPending || deferredLyricsTrackId === track.id}
                     positionSeconds={timeline.positionSeconds}
@@ -3881,6 +3921,7 @@ export function PlayerSurface({
                 <AnimatePresence initial={false}>
                   {queue.isOpen ? (
                     <QueuePanel
+                      background={listBackground}
                       tracks={queue.tracks}
                       unavailableTrackIds={queue.unavailableTrackIds}
                       currentTrackId={track.id}
@@ -3965,7 +4006,7 @@ export function PlayerSurface({
                 the entering player throughout those page transitions. */}
             {playlist.isOpen ? <motion.div key="library-navigation-background" className="library-navigation-background" aria-hidden="true"
               variants={appearanceMotion.variants.backdrop} transition={appearanceMotion.layoutTransition}
-              initial="initial" animate="animate" exit="exit" /> : null}
+              initial="initial" animate="animate" exit="exit">{listBackground}</motion.div> : null}
             {playlist.isOpen && playlist.library?.route?.view === 'overview' ? <MediaLibraryPanel key="media-library-overview" playlist={playlist} /> : null}
             {playlist.isOpen && playlist.library?.route?.view === 'category' && playlist.library.route.categoryId === 'bookmarks' ? <BookmarksPanel onOpenLibrarySettings={openLibrarySettings} key="bookmarks" playlist={playlist} allSongsCoverStore={allSongsCoverStore} librarySidebarOpen={librarySidebarOpen} onLibrarySidebarOpenChange={setCompactSidebarOpen} /> : null}
             {playlist.isOpen && playlist.library?.route?.view === 'category' && playlist.library.route.categoryId === 'album' ? <AlbumLibraryPanel onOpenLibrarySettings={openLibrarySettings} key="album" controllerMode={controllerMode} timelineInteraction={timeline.interaction} playlist={playlist} allSongsCoverStore={allSongsCoverStore} librarySidebarOpen={librarySidebarOpen} onLibrarySidebarOpenChange={setCompactSidebarOpen} searchRequestId={searchRequestId} /> : null}
@@ -4046,6 +4087,7 @@ export function PlayerSurface({
 
           </div>
           <div className="search-return-page" hidden={eqOpen} inert={eqOpen||undefined}>
+          {searchOpen && listBackground && <div className="library-navigation-background">{listBackground}</div>}
           {viewModel.search ? <MemoSearchPanel viewModel={viewModel} store={allSongsCoverStore} controllerMode={controllerMode} /> : null}
           </div>
           </div>

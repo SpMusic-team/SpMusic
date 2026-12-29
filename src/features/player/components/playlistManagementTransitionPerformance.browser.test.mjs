@@ -185,6 +185,7 @@ async function record(page, count, direction, readGeometry, iteration) {
     firstLaterProbeMs:observation.workCalls.find(call=>call.command==='audio_load_track_thumbnail'&&Number.parseInt(call.path?.split('/').at(-1)??'',10)>=10)?.time??null,
     firstOffscreenProbeMs:observation.workCalls.find(call=>call.command==='audio_load_track_thumbnail'&&Number.parseInt(call.path?.split('/').at(-1)??'',10)>=20)?.time??null,
     movingFrameP95Ms:movingIntervals.length?movingIntervals[Math.ceil(movingIntervals.length*.95)-1]:null,
+    movingFrameMaxMs:movingIntervals.at(-1)??null,
     longTaskPhases:{first350:longTasks.filter(task=>task.startMs<350),after350:longTasks.filter(task=>task.startMs>=350)},
     structure,expansion450:{maxIncludingFirstMs:Math.max(...expansion.map(sample=>sample.delta)),maxAfterFirstMs:Math.max(...postExpansion.map(sample=>sample.delta)),afterFirstOver16Ms:postExpansion.filter(sample=>sample.delta>16.7).length,afterFirstOver32Ms:postExpansion.filter(sample=>sample.delta>32).length,longTasks:longTasks.filter(task=>task.startMs<450)},
     presence:${presenceDiagnostic}?await page.evaluate(()=>window.__presence??[]):undefined,
@@ -197,6 +198,12 @@ async function record(page, count, direction, readGeometry, iteration) {
     metrics:Object.fromEntries(['LayoutCount','LayoutDuration','RecalcStyleCount','RecalcStyleDuration','ScriptDuration','TaskDuration','JSHeapUsedSize'].map(key=>[key,metric[key]])),
     trace:tracing?{Layout:eventStat('Layout'),UpdateLayoutTree:eventStat('UpdateLayoutTree'),Paint:eventStat('Paint'),phases:phaseStats,LongTask:events.filter(event=>event.ph==='X'&&event.cat?.includes('toplevel')&&event.dur>50000).map(event=>({name:event.name,durationMs:event.dur/1000}))}:null,samples}
   writeFileSync(join(screenshotDirectory,'perf-'+count+'-'+direction+'-'+readGeometry+'-'+iteration+'.json'),JSON.stringify(result,null,2))
+  // One cold raster stall can disappear from p95. Exclude initial mounting
+  // and work after the hero settles, and keep timing checks opt-in for CI.
+  if(${process.env.SPMUSIC_PERF_ASSERT_ENTRY === '1'}&&readGeometry&&direction==='grow'){
+    assert(movingIntervals.length>0,'expected a measurable hero expansion')
+    assert(result.movingFrameMaxMs<33.4,'hero expansion frame exceeded two 60 Hz intervals: '+result.movingFrameMaxMs)
+  }
   if(${process.env.SPMUSIC_PERF_ASSERT_CONTINUITY === '1'}&&readGeometry)assert(result.minCombinedCoverOpacity>=.98,'combined cover opacity must remain >= .98: '+result.minCombinedCoverOpacity)
   if(${process.env.SPMUSIC_PERF_ASSERT_WINDOW_METRICS === '1'}&&direction==='grow'){
     const count=result.windowProbe.filter(event=>event.kind==='measure').length

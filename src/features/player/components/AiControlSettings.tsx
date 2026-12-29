@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState } from 'react'
+import { Fragment, useCallback, useEffect, useState } from 'react'
 import { isTauri } from '@tauri-apps/api/core'
-import { Copy, RefreshCw, RotateCcw, Trash2, TriangleAlert } from 'lucide-react'
+import { TriangleAlert } from 'lucide-react'
 import { toast } from 'sonner'
 import {
   AI_CONTROL_MAX_PORT,
@@ -203,8 +203,9 @@ export function AiControlSettings({ active, still, onSaved }: Props) {
   })
   const controlsDisabled = loading || saving || !desktop
   const subDisabled = controlsDisabled || !settings.enabled
+  const stateLabel = status?.serverRunning ? '本地服务运行中' : settings.enabled ? '本地服务未监听' : '已关闭'
 
-  return <div className="ai-control-settings">
+  return <>
     {!desktop && <div className="appearance-hint"><aside>当前为浏览器预览模式；本地服务监听、令牌与 spm CLI 仅在桌面应用中生效。</aside></div>}
     {error && <div className="appearance-note" role="alert">{error}</div>}
     {status?.lastError && <div className="appearance-note" role="alert">{status.lastError}</div>}
@@ -225,33 +226,20 @@ export function AiControlSettings({ active, still, onSaved }: Props) {
       </Button>
     </div>
 
-    <div className="ai-control-status-card" role="status" aria-live="polite">
-      <div className="ai-control-status-head">
-        <span className="ai-control-badge" data-running={Boolean(status?.serverRunning)}>
-          {status?.serverRunning ? '本地服务运行中' : settings.enabled ? '本地服务未监听' : '已关闭'}
-        </span>
-        <span className="ai-control-status-meta">
-          已开启权限：{status ? `${status.enabledPermissionCount} / ${status.totalPermissionCount}` : '—'}
-        </span>
-      </div>
-      <div className="ai-control-status-meta">
-        地址：{status?.rpcUrl ?? `http://127.0.0.1:${settings.httpPort}/rpc`}
-      </div>
+    <div className="appearance-note ai-control-summary" data-running={Boolean(status?.serverRunning)} role="status" aria-live="polite">
+      <strong>{stateLabel}</strong>
+      {status ? ` · 已开启权限 ${status.enabledPermissionCount} / ${status.totalPermissionCount}` : ''}
+      <small>RPC 地址：{status?.rpcUrl ?? `http://127.0.0.1:${settings.httpPort}/rpc`}</small>
       {settings.httpMcpEnabled && (
-        <div className="ai-control-status-meta">
-          MCP HTTP：{status?.mcpUrl ?? `http://127.0.0.1:${settings.httpPort}/mcp`}
-        </div>
+        <small>MCP HTTP：{status?.mcpUrl ?? `http://127.0.0.1:${settings.httpPort}/mcp`}</small>
       )}
-      <div className="ai-control-status-meta">
-        令牌：{tokenPreview || '—'}
-      </div>
-      <div className="ai-control-inline-row">
-        <button type="button" className="ai-control-btn" disabled={!token} onClick={() => void copyText(token, '访问令牌')}>
-          <Copy size={15} aria-hidden />复制令牌
-        </button>
-        <button type="button" className="ai-control-btn" disabled={controlsDisabled} onClick={() => void handleRegenerateToken()}>
-          <RefreshCw size={15} aria-hidden />重置令牌
-        </button>
+      <small>访问令牌：{tokenPreview || '—'}</small>
+    </div>
+
+    <div className="appearance-choice ai-control-actions">
+      <div role="group" aria-label="访问令牌操作">
+        <Button type="button" disabled={!token} onClick={() => void copyText(token, '访问令牌')}>复制令牌</Button>
+        <Button type="button" disabled={controlsDisabled} onClick={() => void handleRegenerateToken()}>重置令牌</Button>
       </div>
     </div>
 
@@ -292,9 +280,8 @@ export function AiControlSettings({ active, still, onSaved }: Props) {
     <div className="appearance-choice" data-setting="本地服务端口">
       <div className="appearance-title">本地服务端口</div>
       <small>仅本机回环监听，范围 {AI_CONTROL_MIN_PORT}–{AI_CONTROL_MAX_PORT}</small>
-      <div className="ai-control-inline-row">
+      <div className="ai-control-port-row">
         <input
-          className="ai-control-port-input"
           aria-label="本地服务端口"
           aria-invalid={Boolean(portError)}
           inputMode="numeric"
@@ -308,9 +295,7 @@ export function AiControlSettings({ active, still, onSaved }: Props) {
             if (event.key === 'Enter' && !event.nativeEvent.isComposing) applyPort()
           }}
         />
-        <button type="button" className="ai-control-btn" disabled={subDisabled} onClick={applyPort}>
-          应用端口
-        </button>
+        <Button type="button" disabled={subDisabled} onClick={applyPort}>应用端口</Button>
       </div>
       {portError && <small role="alert">{portError}</small>}
     </div>
@@ -348,7 +333,7 @@ export function AiControlSettings({ active, still, onSaved }: Props) {
     </div>
 
     {aiPermissionGroups.map((group) => (
-      <div key={group.id}>
+      <Fragment key={group.id}>
         <div className="appearance-heading"><h3>{group.title}</h3></div>
         {group.warning && (
           <div className="appearance-warning">
@@ -366,63 +351,58 @@ export function AiControlSettings({ active, still, onSaved }: Props) {
               onClick={() => togglePermission(item.key, item.label)}
             >
               <span className="appearance-label">
-                <span className="appearance-title">
-                  {item.label}
-                  {item.highRisk && <span className="ai-control-danger-badge">高风险</span>}
-                </span>
+                <span className="appearance-title">{item.label}</span>
+                {item.highRisk && <small className="ai-control-risk">高风险</small>}
                 <small>{item.description}</small>
               </span>
               <i />
             </Button>
           </div>
         ))}
-      </div>
+      </Fragment>
     ))}
 
     <div className="appearance-heading"><h3>客户端快速配置</h3></div>
     <div className="appearance-choice" data-setting="客户端配置模板">
       <div role="group" aria-label="客户端配置模板">
-        <button type="button" aria-pressed={snippetTab === 'stdio'} onClick={() => setSnippetTab('stdio')}>MCP (Stdio)</button>
-        <button type="button" aria-pressed={snippetTab === 'http'} onClick={() => setSnippetTab('http')}>MCP (HTTP)</button>
-        <button type="button" aria-pressed={snippetTab === 'cli'} onClick={() => setSnippetTab('cli')}>CLI / Agent</button>
+        <Button type="button" aria-pressed={snippetTab === 'stdio'} onClick={() => setSnippetTab('stdio')}>MCP (Stdio)</Button>
+        <Button type="button" aria-pressed={snippetTab === 'http'} onClick={() => setSnippetTab('http')}>MCP (HTTP)</Button>
+        <Button type="button" aria-pressed={snippetTab === 'cli'} onClick={() => setSnippetTab('cli')}>CLI / Agent</Button>
       </div>
       <pre className="ai-control-snippet">{snippet}</pre>
-      <div className="ai-control-inline-row">
-        <button type="button" className="ai-control-btn" onClick={() => void copyText(snippet, '配置内容')}>
-          <Copy size={15} aria-hidden />一键复制配置
-        </button>
+      <div role="group" aria-label="复制配置">
+        <Button type="button" onClick={() => void copyText(snippet, '配置内容')}>一键复制配置</Button>
       </div>
     </div>
 
     <div className="appearance-heading"><h3>最近 AI 操作记录</h3></div>
-    <div className="ai-control-inline-row">
-      <button type="button" className="ai-control-btn" disabled={!desktop} onClick={() => void refresh()}>
-        <RefreshCw size={15} aria-hidden />刷新记录
-      </button>
-      <button type="button" className="ai-control-btn" disabled={!desktop || !audit.length} onClick={() => void handleClearAudit()}>
-        <Trash2 size={15} aria-hidden />清空记录
-      </button>
+    <div className="appearance-choice ai-control-actions">
+      <div role="group" aria-label="记录操作">
+        <Button type="button" disabled={!desktop} onClick={() => void refresh()}>刷新记录</Button>
+        <Button type="button" disabled={!desktop || !audit.length} onClick={() => void handleClearAudit()}>清空记录</Button>
+      </div>
     </div>
     {!audit.length
       ? <div className="appearance-note">暂无 AI 操作记录</div>
-      : <div className="ai-control-audit-list">
-        {audit.slice(0, 15).map((entry) => (
-          <div className="ai-control-audit-row" key={entry.id}>
-            <div className="ai-control-audit-top">
-              <span>{entry.action}</span>
-              <span className={entry.ok ? 'ai-control-audit-ok' : 'ai-control-audit-err'}>
-                {entry.source} · {entry.ok ? '成功' : '已拦截/失败'}
-              </span>
-            </div>
-            <small>{formatTime(entry.timestampMs)} · {entry.summary}</small>
+      : audit.slice(0, 15).map((entry) => (
+        <div className="ai-control-audit-row" key={entry.id}>
+          <div className="ai-control-audit-head">
+            <span className="appearance-title">{entry.action}</span>
+            <span className="ai-control-audit-state" data-ok={entry.ok}>
+              {entry.source} · {entry.ok ? '成功' : '已拦截/失败'}
+            </span>
           </div>
-        ))}
-      </div>}
+          <small>{formatTime(entry.timestampMs)} · {entry.summary}</small>
+        </div>
+      ))}
 
-    <div className="ai-control-inline-row" style={{ marginTop: '12px' }}>
-      <button type="button" className="ai-control-btn" disabled={controlsDisabled} onClick={() => void handleReset()}>
-        <RotateCcw size={15} aria-hidden />恢复默认值
-      </button>
+    <div className="appearance-dialog" data-setting="恢复默认值">
+      <Button className="appearance-line" disabled={controlsDisabled} onClick={() => void handleReset()}>
+        <span className="appearance-label">
+          <span className="appearance-title">恢复默认值</span>
+          <small>将本页开关、端口与权限细项恢复为默认配置</small>
+        </span>
+      </Button>
     </div>
-  </div>
+  </>
 }

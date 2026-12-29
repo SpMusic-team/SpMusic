@@ -31,7 +31,7 @@ mod symphonia_source;
 // Only explicit lyrics and tag save commands mutate audio files.
 mod tag_writer;
 pub(crate) mod info;
-mod analysis;
+pub(crate) mod analysis;
 mod types;
 mod visualization;
 

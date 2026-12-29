@@ -2,6 +2,7 @@ import { ScrobbleAccount } from './ScrobbleAccount'
 import { onlineEvents } from '../hooks/useOnlinePlayback'
 import { clearAutomaticArt } from '../hooks/useDisplayedArt'
 import { moveSettingsFocus } from './settingsFocus'
+import { AiControlSettings } from './AiControlSettings'
 import { GlobalShortcutSettings } from '@/features/shortcuts/components/GlobalShortcutSettings'
 import { toast } from 'sonner'
 import { invoke } from '@tauri-apps/api/core'
@@ -495,6 +496,7 @@ export function SettingsPreview({ desktop, active, back, close, theme, page, val
 
   return <div className="settings-appearance" data-audio={!!audioPages[page] || undefined} data-media={!!(libraryPages[page] || backgroundPages[page] || coverPages[page] || additionalPages[page] || behaviorPages[page]) || undefined} data-page={page}>
     {page==='全局快捷键' ? <GlobalShortcutSettings active={active} onSaved={title=>desktop.record(page,title)}/>
+      : page==='接入 AI 操作' ? <AiControlSettings active={active} still={still} onSaved={title=>desktop.record(page,title)}/>
       : page==='主题管理' ? <Suspense fallback={null}><ThemeStudioPanel onApplied={()=>desktop.record('皮肤','主题管理')} onCancel={back}/></Suspense>
       : rows.map((item,index) => <div className={'appearance-' + item.kind} key={item.kind === 'note' ? index : item.title} data-setting={item.title}>{render(item)}</div>)}
     {sheet && <Sheet theme={sheetTheme} item={sheet} values={values} navigate={navigate} value={valueOf(sheet)} still={still}

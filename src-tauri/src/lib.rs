@@ -1,3 +1,4 @@
+pub mod ai_control;
 mod app_paths;
 mod online;
 mod scrobble;
@@ -1080,6 +1081,14 @@ pub fn run() {
             global_shortcuts_get_settings,
             global_shortcuts_update_settings,
             global_shortcuts_set_suspended,
+            ai_control::ai_control_get_settings,
+            ai_control::ai_control_update_settings,
+            ai_control::ai_control_get_status,
+            ai_control::ai_control_regenerate_token,
+            ai_control::ai_control_reset_settings,
+            ai_control::ai_control_get_audit_log,
+            ai_control::ai_control_clear_audit_log,
+            ai_control::ai_control_bridge_reply,
             audio_open_file,
             audio_open_source,
             audio_import_playlist,
@@ -1178,6 +1187,7 @@ pub fn run() {
             };
             global_shortcuts::GlobalShortcuts::initialize(app.handle(), &app_paths.config_dir);
             system_tray::initialize(app, &app_paths.config_dir);
+            ai_control::initialize(app.handle(), &app_paths.config_dir, &app_paths.data_dir);
             app.manage(LibraryFolderRegistry::new(&app_paths.data_dir));
             app.manage(LibraryPlaylistRegistry::new(&app_paths.data_dir));
             app.manage(library_streams::LibraryStreamRegistry::new(
@@ -1238,6 +1248,7 @@ pub fn run() {
         .expect("error while building tauri application")
         .run(|app, event| {
             if matches!(event, tauri::RunEvent::Exit) {
+                ai_control::shutdown(app);
                 global_shortcuts::shutdown(app);
                 shutdown_playlist_cover_cache();
             }

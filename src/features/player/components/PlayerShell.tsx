@@ -49,6 +49,7 @@ import type { Track } from '@/features/player/model/playerTypes'
 import { readOnlyArtworkFallbackPaths, withReadOnlyArtworkFallback, type ReadOnlyArtworkRow } from '@/features/player/model/playlistArtworkFallback'
 import { useGlobalShortcuts } from '@/features/shortcuts/hooks/useGlobalShortcuts'
 import { useSystemTrayActions } from '../hooks/useSystemTrayActions'
+import { useAiControlBridge } from '../hooks/useAiControlBridge'
 import type { AllSongsItem, DevAudioToolsViewModel, PlayerUiViewModel, PlaylistArtworkDemand, PlaylistTrackItemViewModel, PlaylistAddRequest, PlaylistAddSnapshot } from '@/features/player/model/playerUiViewModel'
 import { playlistArtworkKey } from '@/features/player/model/playlistArtworkStore'
 import { readStartupPage } from '@/features/player/model/startupPageStorage'
@@ -205,6 +206,61 @@ export function PlayerShell() {
   }
   useGlobalShortcuts(player)
   useSystemTrayActions(player)
+  useAiControlBridge({
+    track: player.track,
+    playing: player.playing,
+    progress: player.progress,
+    duration: player.duration,
+    volume: player.volume,
+    shuffleMode: player.shuffleMode,
+    repeatMode: player.repeatMode,
+    playlistName: player.playlistName,
+    queueTracks: player.queueTracks,
+    libraryFolderPlaylists: player.libraryFolderPlaylists,
+    sessionPlaylists: player.sessionPlaylists,
+    streamPlaylist: player.streamPlaylist,
+    playlistTrackSummariesByScope: player.playlistTrackSummariesByScope,
+    ratingsByTrackId: player.ratingsByTrackId,
+    feedbackByTrackId: player.feedbackByTrackId,
+    togglePlayback: player.togglePlayback,
+    next: player.next,
+    previous: player.previous,
+    stopAudioPlayback: player.stopAudioPlayback,
+    commitProgress: player.commitProgress,
+    changeVolume: player.changeVolume,
+    cycleShuffleMode: player.cycleShuffleMode,
+    cycleRepeatMode: player.cycleRepeatMode,
+    selectQueueTrack: player.selectQueueTrack,
+    selectSessionPlaylistTrack: player.selectSessionPlaylistTrack,
+    addToLibraryQueue: (paths, position) => {
+      return player.addToLibraryQueue({ scope: null, songKeys: paths }, position)
+    },
+    clearLibraryQueue: () => {
+      void player.clearLibraryQueue()
+    },
+    setTrackRating: (trackId, rating) => {
+      player.setTrackRating(trackId, rating)
+    },
+    toggleTrackFeedback: (trackId, feedback) => {
+      player.toggleTrackFeedback(trackId, feedback)
+    },
+    rescanSelectedLibraryFolders: async () => {
+      await player.rescanSelectedLibraryFolders()
+    },
+    rescanPlaylists: async () => {
+      await player.rescanPlaylists()
+    },
+    refreshStreams: async () => {
+      await player.refreshStreams()
+    },
+    refreshAudioState: async () => {
+      await player.refreshAudioState()
+    },
+    refreshEditedTrack: async (path) => {
+      await player.refreshEditedTrack(path)
+    },
+    playlistScope,
+  })
   const [isDevAudioToolsOpen, setIsDevAudioToolsOpen] = useState(false)
   const [selectedBrowsedScope, setBrowsedScope] = useState<string | null>(null)
   const [playlistEntryPosition, setPlaylistEntryPosition] = useState<NonNullable<PlayerUiViewModel['playlist']['entryPosition']> & { fromManagement?: boolean }>(() => ({

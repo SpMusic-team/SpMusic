@@ -688,7 +688,7 @@ impl AudioController {
         Arc::clone(&self.duration_cache)
     }
 
-    pub(super) fn lock_tag_write(&self) -> std::sync::MutexGuard<'_, ()> {
+    pub(crate) fn lock_tag_write(&self) -> std::sync::MutexGuard<'_, ()> {
         self.file_mutation_lock.lock().unwrap_or_else(|p| p.into_inner())
     }
 

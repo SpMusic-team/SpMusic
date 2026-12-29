@@ -10,7 +10,7 @@ pub async fn desktop_lyrics_set_visible(
     set_visible(window, visible).map_err(|error| error.to_string())
 }
 
-fn set_visible(main: WebviewWindow, visible: bool) -> tauri::Result<()> {
+pub(crate) fn set_visible(main: WebviewWindow, visible: bool) -> tauri::Result<()> {
     let app = main.app_handle();
     if let Some(overlay) = app.get_webview_window(LABEL) {
         if !visible {

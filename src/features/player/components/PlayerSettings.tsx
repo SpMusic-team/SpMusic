@@ -63,6 +63,9 @@ const groups:Record<string,Record<string,Preference[]>> = {
 const allPages:Record<string,Preference[]> = Object.assign({},...Object.values(groups))
 const aliases:Record<string,string> = {
   插件:'扩展 plugin',已安装插件:'管理插件 停用 卸载',安装插件:'配色包 导入 JSON 强调色',扩展范围:'AI MCP 音乐源 DSP',
+  '接入 AI 操作':'AI MCP CLI GPT ChatGPT Claude Cursor Codex Agent 命令行 远程控制 自动化',
+  '启用 AI 操作':'AI MCP CLI 开关',
+  '启用本地 HTTP MCP 服务':'Streamable HTTP MCP 端口',
   评价类型:'评分模式 五星评分 赞 踩',固定播放控制器:'播放控制器 可移动 固定 静态导航栏',
   主题模式:'暗色 亮色 夜间 跟随系统 内置皮肤 设置主题',
   主题管理:'主题工作室 自定义主题 导入主题 导出主题 Nord Rosé Pine Catppuccin',

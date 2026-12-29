@@ -32,8 +32,8 @@ const KEYS: [(&str, ItemKey); 10] = [
 
 #[derive(Serialize)]
 pub(crate) struct Info {
-    pub(super) tags: Fields,
-    pub(super) version: String,
+    pub(crate) tags: Fields,
+    pub(crate) version: String,
     size: u64,
     duration: f64,
     rate: Option<u32>,
@@ -99,7 +99,7 @@ fn year_key(tag: &Tag) -> ItemKey {
     }
 }
 
-pub(super) fn read(path: &Path) -> Result<Info, String> {
+pub(crate) fn read(path: &Path) -> Result<Info, String> {
     let version = version(path)?;
     let (file_opt, fallback_meta, _) = super::metadata::read_tagged_file_with_options(
         path,
@@ -213,7 +213,7 @@ fn describe_cover(bytes: &[u8], kind: &str) -> String {
     format!("{dim}{kind} 已嵌入专辑封面 ({} 字节)", bytes.len())
 }
 
-pub(super) fn save(path: &Path, expected: &str, changes: Fields) -> Result<Info, String> {
+pub(crate) fn save(path: &Path, expected: &str, changes: Fields) -> Result<Info, String> {
     if super::encrypted::is_encrypted_audio_extension(path) {
         return Err(super::encrypted::READ_ONLY_ENCRYPTED_ERROR.to_string());
     }

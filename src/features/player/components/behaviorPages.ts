@@ -22,6 +22,7 @@ export const behaviorPages:Record<string,Preference[]> = {
     heading('系统集成'),
     link('系统媒体控制','媒体键、歌曲信息、锁定与通话'),
     link('全局快捷键','在后台切换歌曲、播放或暂停、调整音量'),
+    link('接入 AI 操作','CLI、MCP 服务、权限细项与客户端配置'),
     heading('性能'),
     ...(/Windows/i.test(globalThis.navigator?.userAgent ?? '') ? [{kind:'desktop' as const,title:'低内存模式',description:'降低 WebView2 内存占用，重启播放器后生效'}] : []),
     ...(import.meta.env.DEV ? [{kind:'desktop' as const,title:'开发音频控制台',description:'检查真实音频后端状态'}] : []),
@@ -46,4 +47,14 @@ export const behaviorPages:Record<string,Preference[]> = {
     link('通知','切歌通知与点击行为'),reset,
   ],
   全局快捷键: shortcutActions.map(action=>({kind:'desktop',title:shortcutLabels[action]+'快捷键'})),
+  '接入 AI 操作': [
+    toggle('启用 AI 操作','允许本机 spm CLI、MCP 客户端或 Computer Use 工具控制 SpMusic'),
+    toggle('允许 CLI 与 MCP (Stdio)','供 spm 命令行、Codex、Claude Desktop、Cursor 等本地进程接入',true),
+    toggle('启用本地 HTTP MCP 服务','开启 Streamable HTTP 端点（仅监听 127.0.0.1）'),
+    toggle('CLI 自动启动播放器','当 SpMusic 未运行时，允许 spm 自动拉起桌面端',true),
+    toggle('要求 Bearer 令牌鉴权','防止本机其他未授权程序发送控制请求',true),
+    toggle('修改音频文件标签','覆写本地歌曲元数据（高风险，默认关闭）'),
+    toggle('内嵌歌词到音频文件','将歌词写入音频文件内嵌标签（高风险，默认关闭）'),
+    toggle('删除本地音乐文件','回收或移除本地歌曲文件（高风险，默认关闭）'),
+  ],
 }

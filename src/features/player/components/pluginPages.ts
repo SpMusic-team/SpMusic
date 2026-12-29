@@ -20,6 +20,6 @@ export const pluginPages: Record<string, Preference[]> = {
     link('音频', '调整音效与输出设备'),
     link('网络与串流', '设置串流缓冲和网络请求'),
     heading('后续计划'),
-    hint('音乐源、歌词翻译、可视化和 AI 接口等扩展尚未开放。'),
+    hint('AI 接入（CLI 与 MCP）已在「行为 → 接入 AI 操作」提供；音乐源、歌词翻译与可视化等插件扩展尚未开放。'),
   ],
 }

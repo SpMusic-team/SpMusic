@@ -13,6 +13,10 @@ source_documents:
 
 # 架构文档索引
 
+## 接入 AI 操作（CLI 与 MCP）
+
+桌面端在 `src-tauri/src/ai_control/` 提供仅绑定 `127.0.0.1` 的本地控制服务（`POST /rpc` 与可独立开关的 Streamable HTTP `POST /mcp`），并通过定向事件 `spmusic://ai-control-request` 与主窗口桥接队列、搜索、切歌、评分、均衡器与视图状态。同一 Cargo 工程提供独立控制台 CLI `spm`（含 `spm mcp` Stdio MCP Server 与客户端配置打印）。主开关与 13 个细项权限默认持久化在 `config_dir/ai-control-settings.json`，高风险文件写入权限默认关闭并延续加密音频只读限制。详见 [接入 AI 操作（CLI 与 MCP）架构契约](./ai-control-cli-and-mcp.md)。
+
 ## 加密音频只读解密播放
 
 音频管线在 `src-tauri/src/audio/encrypted/` 内置透明只读流式解密层，支持网易云 `.ncm`、QQ 音乐 QMCv1/QMCv2/Moo/微云（`.qmc0`、`.qmc2`、`.qmc3`、`.qmc4`、`.qmc6`、`.qmc8`、`.qmcflac`、`.qmcogg`、`.tkm`、`.mflac*`、`.mgg*`、`.mmp4`、`.bkc*` 及十六进制后缀）、QQ 音乐 iOS TM（`.tm0`、`.tm2`、`.tm3`、`.tm6`）、酷我 `.kwm`（v1 与明文直通）、酷狗 `.kgm`/`.kgma`/`.vpr`（v3）、虾米 `.xm`、喜马拉雅 `.x2m`/`.x3m`。
@@ -103,6 +107,7 @@ audio_set_equalizer 发送当前生效的 curve（graphic、gain、bass、treble
 
 ## 当前有效
 
+- [接入 AI 操作（CLI 与 MCP）架构契约](./ai-control-cli-and-mcp.md) · `ARCH-AI-CONTROL-CLI-MCP` · active
 - [系统托盘常驻、关闭行为与单实例契约](./system-tray-and-close-behavior.md) · `ARCH-SYSTEM-TRAY-CLOSE-BEHAVIOR` · active
 - [聚合搜索的焦点与本地记录](./search-panel.md) · `ARCH-SEARCH-PANEL` · active
 

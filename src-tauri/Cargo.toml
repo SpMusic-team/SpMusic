@@ -7,8 +7,17 @@ license = ""
 repository = ""
 edition = "2021"
 rust-version = "1.89"
+default-run = "app"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+
+[[bin]]
+name = "app"
+path = "src/main.rs"
+
+[[bin]]
+name = "spm"
+path = "src/bin/spm.rs"
 
 [lib]
 name = "app_lib"

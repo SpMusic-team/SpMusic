@@ -706,6 +706,8 @@ try {
     assert.ok(await driver.getByRole('button').count()>=3)
     await audioShot('device-'+i)
     if (device === 'USB DAC') {
+      await driver.getByRole('button',{name:'ASIO',exact:true}).click()
+      await activePane.getByText(/未找到已注册的 ASIO/).waitFor()
       await driver.getByRole('button').nth(1).click()
       assert.equal(await button('44.1').isDisabled(),true)
       await driver.getByRole('button').nth(2).click()
@@ -726,6 +728,8 @@ try {
   await back()
   await button('比特完美').click()
   await audioShot('perfect')
+  await activePane.getByRole('switch',{name:/64-bit/}).click()
+  await page.waitForFunction(()=>JSON.parse(localStorage.getItem('spmusic.audio.v1')||'{}')['比特完美/64-bit 音频输出链路']===true)
   const strict = activePane.getByRole('switch',{name:/极致比特完美/})
   assert.equal(await strict.getAttribute('aria-checked'),'false')
   await strict.click()

@@ -592,6 +592,9 @@ impl AudioController {
                             |runtime| runtime.seek(input),
                         );
                     }
+                    AudioRuntimeRequest::Gapless { generation, reply } => {
+                        let _ = reply.send(runtime.gapless_target(generation));
+                    }
                     AudioRuntimeRequest::SetEqualizer { input, reply } => {
                         let result = runtime.set_equalizer(*input);
                         if matches!(result, Ok(true)) {
@@ -944,6 +947,35 @@ impl AudioController {
         self.request_state("audio.controller.seek_round_trip", |reply| {
             AudioRuntimeRequest::Seek { input, reply }
         })
+    }
+
+    pub(crate) fn gapless_next(
+        &self,
+        generation: u64,
+        revision: u64,
+        path: Option<String>,
+    ) -> Result<(), AudioCommandError> {
+        let (reply, rx) = mpsc::channel();
+        self.send(AudioRuntimeRequest::Gapless { generation, reply })?;
+        let Some((target, prefs)) = rx
+            .recv()
+            .map_err(|_| audio_error(AudioErrorCode::InternalError, "播放线程不可用", true))?
+        else {
+            return Ok(());
+        };
+        target.schedule(revision, None);
+        if let Some(path) = path {
+            let path = std::path::Path::new(&path);
+            super::source::validate_existing_file(path)?;
+            let path = path
+                .canonicalize()
+                .map_err(|e| audio_error(AudioErrorCode::UnreadableFile, e.to_string(), true))?;
+            match super::render::Clip::open(&path, std::time::Duration::ZERO, &prefs) {
+                Ok(clip) => target.schedule(revision, Some(clip)),
+                Err(e) => super::preferences::record(format!("下一首无法连续输出：{e}")),
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn set_equalizer(&self, input: super::dsp::Input) -> Result<(), AudioCommandError> {

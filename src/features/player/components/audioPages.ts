@@ -21,7 +21,7 @@ function knob(title: string, initial: number, min: number, max: number, step: nu
   return { ...slider(title, initial, min, max, step, description, unit), kind: 'knob' }
 }
 const restoreEq = action('恢复均衡器预设','清除导入的 AutoEq 预设并恢复内置曲线，保留个人预设','内置和 AutoEq 均衡器预设将会恢复成默认状态')
-const perfectDescription = '仅 Windows · WASAPI 独占。先调低硬件音量，再将播放器设为 100%。不支持原格式时停止播放。'
+const perfectDescription = '仅 Windows · WASAPI 独占或 ASIO。先调低硬件音量，再将播放器设为 100%。不支持原格式时停止播放。'
 const dither = ['无抖动（最快）','矩形抖动（快）','三角抖动（快）','三角高通滤波抖动（快）']
 const root = [
   dialog('音频信息','查看实际输出记录与设备配置'),
@@ -38,12 +38,13 @@ const root = [
 export const audioPages: Record<string, Preference[]> = {
   音频: root,
   [fade]: [
+    toggle('采样级无缝播放','独占顺序播放时提前解码下一首。同采样率、位深和传输模式的本地音轨共用输出流。',true),
     choice('自动前进淡入淡出',['无淡入淡出','为所有歌曲应用交叉淡入淡出 (除了CUE列表歌曲)','交叉淡入淡出所有歌曲'],0,'当歌曲自动切换时应用'),
     { ...choice('手动改变音轨时淡入淡出',['无淡入淡出','短时交叉渐隐','交叉淡入淡出'],1,'当歌曲手动切换时应用'), supplemental: '。独占输出不应用淡入淡出' },
     hint('极致比特完美模式会禁用所有淡入淡出效果。共享输出会先转换到同一输出采样率。'),
     toggle('播放/暂停/停止时淡入淡出',undefined,true),
     toggle('调整播放进度时启用淡入淡出效果',undefined,true),
-    { ...slider('预先加载无间隙音轨',0,0,5000,100,'按顺序预读下一首的开头，减少慢速存储等待，无法保证采样级无缝。'), range: [0,5000,100,'无','更多','ms'] },
+    { ...slider('预先加载无间隙音轨',0,0,5000,100,'共享模式按顺序预读下一首的开头，减少慢速存储等待，无法保证采样级无缝。'), range: [0,5000,100,'无','更多','ms'] },
     hint('采样率不同的音轨可能无法实现无缝拼接'),
     slider('音轨间静音',0,0,5000,100,'自动切换时优先于交叉淡入淡出，CUE 分轨与独占输出除外。'),
     slider('交叉淡入淡出的长度',5000,100,15000,50),
@@ -102,8 +103,11 @@ export const audioPages: Record<string, Preference[]> = {
     heading('采样率与位深'),
     hint('独占时始终跟随原采样率。可以用更宽的整数容器补零，绝不降位。共享模式经过 16 位样本和系统混音，部分 DSP 使用 64 位浮点运算。'),
     custom('采样率输出',followRate),
+    heading('高精度处理'),
+    toggle('64-bit 音频输出链路','自动驱动且未启用严格模式时，使用 WASAPI 独占。解码后以双精度处理增益、音效和音量，最后量化为设备整数位深。此模式会改变样本。'),
+    toggle('浮点输出抖动','仅在上述链路最终量化时添加三角分布噪声。'),
     heading('验证范围'),
-    hint('音频信息记录驱动协商结果。设备内部处理需要外部回录验证。当前不支持 DSD 重制、DoP 或原生 DSD。'),reset,
+    hint('音频信息记录驱动协商结果。设备内部处理需要外部回录验证。DSF 和未压缩 DFF 请在音频输出中绑定设备并配置 DoP 或 ASIO 原生 DSD。'),reset,
   ],
   高级选项: [
     heading('音量'),choice('音量调节步长',['1%','2%','5%','10%'],2),
@@ -118,27 +122,42 @@ const outputModes = ['自动','启用','禁用']
 export function isExclusive(device:string,values:PreviewValues) {
   const driver = driverFor(device,values)
   const override = values[device+'/'+driver+'/'+perfect] ?? '自动'
-  return driver==='WASAPI 独占' || driver==='自动' &&
+  return driver==='ASIO' || driver==='WASAPI 独占' || driver==='自动' &&
     (override==='启用' || override==='自动' && values['比特完美/'+perfect]===true)
 }
-export function deviceRows(device: string, values: PreviewValues, endpoints:string[] = []) {
+export function deviceRows(device: string, values: PreviewValues, endpoints:string[] = [], asioDrivers:string[] = []) {
   const driver = driverFor(device,values)
   const strict = isExclusive(device,values)
+  const asio = driver==='ASIO'
+  const direct = strict || driver==='自动' && values['比特完美/64-bit 音频输出链路']===true
+  const endpoint = String(values[device+(asio?'/ASIO 驱动':'/绑定设备')] ?? '未绑定')
+  const bound = endpoint!=='未绑定' && (asio?asioDrivers:endpoints).includes(endpoint)
+  const prefix = device+'/'+driver+'/'
+  const dop = values[prefix+'DSD 输出']==='DoP'
+  const confirmed = values[prefix+'DoP 确认设备']===endpoint
   const rows:Preference[] = [
-    hint(strict?'此配置将使用 WASAPI 独占。先调低硬件音量，播放器音量需为 100%。':'此配置将使用共享输出。选择自动驱动可继承全局比特完美设置。'),
-    ...(device==='系统默认'?[]:[select('绑定设备',['未绑定',...new Set(endpoints)])]),
-    choice('输出驱动',['自动','WASAPI 共享','WASAPI 独占']),
+    hint(strict?'严格输出 · 先调低硬件音量，播放器音量需为 100%。':direct?'WASAPI 独占 · 64 位浮点处理。':'此配置将使用共享输出。选择自动驱动可继承全局比特完美设置。'),
+    ...(asio || device==='系统默认'?[]:[select('绑定设备',['未绑定',...new Set(endpoints)])]),
+    choice('输出驱动',['自动','WASAPI 共享','WASAPI 独占','ASIO']),
+    ...(asio?[select('ASIO 驱动',['未绑定',...asioDrivers]),...(asioDrivers.length?[]:[hint('未找到已注册的 ASIO 驱动。请安装设备厂商提供的 64 位驱动。')])]:[]),
+    ...(strict && (asio || device!=='系统默认')?[
+      {...select('DSD 输出',['关闭','DoP',...(asio?['原生 DSD']:[])]),disabled:!bound},
+      ...(endpoint.toUpperCase().includes('TP55')?[hint('TP55 标称支持 DSD64、128、256。请另行核实当前驱动支持的传输方式。')]:[]),
+      ...(dop && bound?[{...dialog(confirmed?'撤销 DoP 确认':'确认 DoP 支持',endpoint),
+        message:confirmed?'下次打开 DSD 文件时将停止 DoP 输出。':'请核实 '+endpoint+' 支持 DoP，并调低硬件音量。不支持的设备可能发出强烈噪声。仅确认 PCM 采样率不足以判断。',
+        action:confirmed?'撤销确认':'确认设备'}]:[]),
+    ]:[]),
     {...choice(perfect,outputModes,0,perfectDescription),disabled:driver!=='自动'},
-    {...choice('采样率',['自动','跟随音轨'],strict?1:0,strict?'按源文件输出，格式不受支持时停止。':'共享输出固定为系统混音采样率。'),disabled:true},
-    {...choice('允许的采样率',rates),initial:rates.join('|'),description:'仅独占 · 单位为 kHz，至少保留一项。',disabled:!strict},
-    {...choice('采样位数',['自动','16 bit','24 bit','32 bit'],0,'仅独占 · 指定容器宽度，不允许降位。'),disabled:!strict},
-    {...select('缓冲区大小',['自动','低延迟','大','超大']),disabled:!strict},
-    {...toggle('暂停时释放独占设备','恢复时重新协商原格式。',true),disabled:!strict},
+    {...choice('采样率',['自动','跟随音轨'],direct?1:0,direct?'按源文件输出，格式不受支持时停止。':'共享输出固定为系统混音采样率。'),disabled:true},
+    {...choice('允许的采样率',rates),initial:rates.join('|'),description:'仅独占 · 单位为 kHz，至少保留一项。',disabled:!direct},
+    {...choice('采样位数',['自动','16 bit','24 bit','32 bit'],0,'仅独占 · 指定容器宽度，不允许降位。'),disabled:!direct},
+    {...select('缓冲区大小',['自动','低延迟','大','超大']),disabled:!direct || asio},
+    {...toggle('暂停时释放独占设备','恢复时重新协商原格式。',true),disabled:!direct},
     slider('重新配置延迟',0,0,1000,10),
     slider('可视化、歌词时延',0,0,2500,10),
     {...toggle('禁用 均衡器/音调 效果'),disabled:strict},link('均衡器'),reset,
   ]
-  return rows.map(row => ['输出驱动','绑定设备'].includes(row.title) ? row : {...row,id:device+'/'+driver+'/'+row.title})
+  return rows.map(row => ['输出驱动','绑定设备','ASIO 驱动'].includes(row.title) ? row : {...row,id:device+'/'+driver+'/'+row.title})
 }
 
 export function outputValues(device: string, values: PreviewValues): PreviewValues {

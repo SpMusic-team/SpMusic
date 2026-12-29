@@ -17,9 +17,15 @@ source_documents:
 
 桌面端在 `src-tauri/src/ai_control/` 提供仅绑定 `127.0.0.1` 的本地控制服务（`POST /rpc` 与可独立开关的 Streamable HTTP `POST /mcp`），并通过定向事件 `spmusic://ai-control-request` 与主窗口桥接队列、搜索、切歌、评分、均衡器与视图状态。同一 Cargo 工程提供独立控制台 CLI `spm`（含 `spm mcp` Stdio MCP Server 与客户端配置打印）。主开关与 13 个细项权限默认持久化在 `config_dir/ai-control-settings.json`，高风险文件写入权限默认关闭并延续加密音频只读限制。详见 [接入 AI 操作（CLI 与 MCP）架构契约](./ai-control-cli-and-mcp.md)。
 
+## 高精度与连续输出
+
+音频偏好沿用 audio-v1.json。严格模式优先，整数 PCM 不经 DSP，DSD 仅在显式绑定端点并确认协议时允许直通。DSF 和未压缩 DSDIFF 按每声道时间顺序读取，DoP 将每声道 16 位封装进带交替标记的 24 位载荷。PCM 设备接受高采样率不能证明其支持 DoP。ASIO 仅从系统已注册的驱动中选择，无法打开时停止。独立的 64 位浮点模式在解码器原始精度上进行增益、音效和音量处理，仅在输出边界量化，不能作为严格模式的证明。
+
+audio_output_info 追加 asioDrivers。播放状态追加 gapless 标记。audio_gapless_next 使用播放代次、递增修订号和可空下一首路径绑定或撤销预解码，仅顺序播放且格式相符时在同一输出缓冲内拼接。前端沿用原队列切歌事务认领已经开始的下一首，跳转、重排或停止时撤销。
+
 ## 音频设置与独占输出
 
-桌面端通过 audio_preferences 读取或原子替换应用配置目录 audio-v1.json 中的音频偏好（页面/项目到标量的映射），通过 audio_output_info 读取设备和运行记录。audio_probe_formats 在指定端点仅查询 WASAPI 独占双声道 PCM 容器格式，不启动播放。audio_preload 仅读取本地下一首前 2 MiB，利用系统文件缓存，不承诺采样级无缝。共享播放按打开音源时的配置应用增益和输出策略。Windows 严格模式仅允许已识别的无损整数 PCM，独立解码并以原采样率、声道和有效位深请求 WASAPI 独占，绕过共享混音、软件增益、变速和 DSP。拒绝不支持的格式或设备，禁止静默回退。独占协商成功只证明应用到驱动的路径，不证明硬件端逐位一致。播放快照追加 advanceMs（共享自动交叉播放提前量）、gapMs（曲间等待）、preloadMs（顺序预读提前量）与 outputDelayMs（显示补偿），单位均为毫秒。严格模式前三项恒为零。
+桌面端通过 audio_preferences 读取或原子替换应用配置目录 audio-v1.json 中的音频偏好（页面/项目到标量的映射），通过 audio_output_info 读取设备和运行记录。audio_probe_formats 在指定端点仅查询 WASAPI 独占双声道 PCM 容器格式，不启动播放。audio_preload 仅读取本地下一首前 2 MiB，利用系统文件缓存，不承诺采样级无缝。共享播放按打开音源时的配置应用增益和输出策略。Windows 严格模式的 PCM 分支仅允许已识别的无损整数 PCM，独立解码并以原采样率、声道和有效位深请求 WASAPI 独占，绕过共享混音、软件增益、变速和 DSP。拒绝不支持的格式或设备，禁止静默回退。独占协商成功只证明应用到驱动的路径，不证明硬件端逐位一致。播放快照追加 advanceMs（共享自动交叉播放提前量）、gapMs（曲间等待）、preloadMs（顺序预读提前量）与 outputDelayMs（显示补偿），单位均为毫秒。严格模式前三项恒为零。
 
 ## 加密音频只读解密播放
 

@@ -9,7 +9,7 @@ use std::{
     sync::{LazyLock, Mutex},
 };
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(super) struct Settings(Value);
 impl Default for Settings {
     fn default() -> Self {
@@ -27,6 +27,10 @@ pub(super) fn current() -> Settings {
     SETTINGS.lock().unwrap().clone()
 }
 impl Settings {
+    #[cfg(test)]
+    pub fn test(data: Value) -> Self {
+        Self(data)
+    }
     #[cfg(all(test, windows))]
     pub fn for_endpoint(name: String) -> Self {
         Self(json!({"音频输出/输出设备":"USB DAC","USB DAC/绑定设备":name}))
@@ -67,11 +71,40 @@ impl Settings {
             return false;
         }
         self.driver() == "WASAPI 独占"
+            || self.asio()
             || match self.text(&self.key("极致比特完美"), "自动") {
                 "启用" => true,
                 "禁用" => false,
                 _ => self.flag("比特完美/极致比特完美", false),
             }
+    }
+    pub fn asio(&self) -> bool {
+        self.driver() == "ASIO"
+    }
+    pub fn float64(&self) -> bool {
+        !self.strict()
+            && self.driver() != "WASAPI 共享"
+            && self.flag("比特完美/64-bit 音频输出链路", false)
+    }
+    pub fn direct(&self) -> bool {
+        self.strict() || self.float64() || self.asio()
+    }
+    pub fn native_dsd(&self) -> bool {
+        self.asio() && self.text(&self.key("DSD 输出"), "关闭") == "原生 DSD"
+    }
+    pub fn dop_confirmed(&self) -> bool {
+        let device = if self.asio() {
+            self.text(&format!("{}/ASIO 驱动", self.profile()), "")
+        } else {
+            self.endpoint().unwrap_or("")
+        };
+        !device.is_empty()
+            && device != "未绑定"
+            && self.text(&self.key("DSD 输出"), "关闭") == "DoP"
+            && self.text(&self.key("DoP 确认设备"), "") == device
+    }
+    pub fn gapless(&self) -> bool {
+        self.direct() && self.flag("交叉淡入淡出、淡入淡出与无间隙/采样级无缝播放", true)
     }
     pub fn fade_ms(&self, name: &str, default: f64, max: f64) -> u32 {
         self.number(
@@ -82,7 +115,7 @@ impl Settings {
         ) as u32
     }
     pub fn automatic(&self, cue: bool) -> u32 {
-        if self.strict() || (!cue && self.fade_ms("音轨间静音", 0., 5000.) > 0) {
+        if self.direct() || (!cue && self.fade_ms("音轨间静音", 0., 5000.) > 0) {
             return 0;
         }
         let mode = self.text(
@@ -105,7 +138,7 @@ impl Settings {
         }
     }
     pub fn fallback(&self) -> bool {
-        !self.strict()
+        !self.direct()
             && self.profile() != "系统默认"
             && self.text("音频输出高级选项/设备断开时", "暂停播放") == "切回系统默认"
     }
@@ -224,14 +257,27 @@ pub(crate) fn audio_output_info() -> Result<Value, String> {
         .filter_map(|d| d.name().ok())
         .collect();
     let default = host.default_output_device().and_then(|d| d.name().ok());
+    #[cfg(windows)]
+    let asio = super::asio::drivers();
+    #[cfg(not(windows))]
+    let asio: Vec<String> = vec![];
     Ok(
-        json!({"devices":devices,"default":default,"history":*HISTORY.lock().unwrap(),"exclusive":cfg!(windows)}),
+        json!({"asioDrivers":asio,"devices":devices,"default":default,"history":*HISTORY.lock().unwrap(),"exclusive":cfg!(windows)}),
     )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn dop_requires_exact_binding_and_strict_precedes_float() {
+        let mut p = Settings(json!({"音频输出/输出设备":"USB DAC","USB DAC/绑定设备":"TP55","USB DAC/自动/DSD 输出":"DoP","比特完美/极致比特完美":true,"比特完美/64-bit 音频输出链路":true}));
+        assert!(!p.dop_confirmed() && !p.float64());
+        p.0["USB DAC/自动/DoP 确认设备"] = json!("TP55");
+        assert!(p.dop_confirmed());
+        p.0["USB DAC/绑定设备"]=json!("another");
+        assert!(!p.dop_confirmed());
+    }
     #[test]
     fn strict_ignores_auto_fades_and_never_falls_back() {
         let prefs = Settings(

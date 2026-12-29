@@ -12,7 +12,7 @@ use super::{
 
 const SUPPORTED_AUDIO_EXTENSIONS: &[&str] = &[
     "mp3", "wav", "flac", "ogg", "oga", "opus", "aac", "m4a", "m4b", "mp4", "aif", "aiff", "caf",
-    "mka", "mkv", "webm", "weba",
+    "mka", "mkv", "webm", "weba", "dsf", "dff", "dsdiff",
 ];
 const SUPPORTED_M3U8_EXTENSIONS: &[&str] = &["m3u8", "m3u"];
 
@@ -267,7 +267,9 @@ fn load_recursive_library_playlist(
             } else if metadata.is_file()
                 && has_supported_audio_extension(&normalized)
                 && sources.insert(normalized.clone())
-                && filter.as_mut().is_none_or(|f| f.accepts(&normalized, &metadata))
+                && filter
+                    .as_mut()
+                    .is_none_or(|f| f.accepts(&normalized, &metadata))
             {
                 tracks.push(folder_track_ref_with_metadata(
                     &normalized,

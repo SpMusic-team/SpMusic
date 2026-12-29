@@ -359,7 +359,13 @@ export async function probeAudioPlaylistDurations(paths: string[]): Promise<Audi
   })
 }
 
+let gaplessRevision = 0
+export async function queueGapless(generation:number,path:string|null) {
+  await invoke('audio_gapless_next',{generation,path,revision:++gaplessRevision})
+}
+
 export type AudioPlaybackState = {
+  gapless?: boolean
   playbackRate?: number
   advanceMs?: number
   gapMs?: number

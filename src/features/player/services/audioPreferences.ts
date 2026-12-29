@@ -4,7 +4,7 @@ import { toast } from 'sonner'
 import type { PreviewValues } from '../components/settingsPreferences'
 import { audioPages } from '../components/audioPages'
 
-export type OutputInfo = { devices:string[], default?:string, history:string[], exclusive:boolean }
+export type OutputInfo = { devices:string[], asioDrivers?:string[], default?:string, history:string[], exclusive:boolean }
 const key = 'spmusic.audio.v1'
 const audioValues = (values:PreviewValues) => Object.fromEntries(Object.entries(values)
   .filter(([name]) => Object.hasOwn(audioPages,name.split('/')[0])))

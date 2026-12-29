@@ -206,13 +206,26 @@ fn load_track_ref_with_options(
     // playlist as playable. Decode the first audio buffer now so unsupported
     // codecs and structurally damaged streams fail during Load rather than
     // leaving a track that only fails after the user presses Play.
-    let playback_duration = open_source(path)?.total_duration();
+    let playback_duration = if super::dsd::is_dsd(path) {
+        Some(super::dsd::Dsd::open(path)?.duration())
+    } else {
+        open_source(path)?.total_duration()
+    };
     let duration = decode_duration(path)?.or(playback_duration);
     let mut metadata = if include_metadata {
         read_metadata(physical, cover_cache_dir, lyrics_cache)
     } else {
         AudioTrackMetadata::default()
     };
+    if super::dsd::is_dsd(path) {
+        let rate = super::dsd::Dsd::open(path)?.rate;
+        metadata.audio_format = Some(super::types::AudioFormatMetadata {
+            bit_depth: Some(1),
+            sample_rate_hz: Some(rate),
+            bitrate_kbps: Some(rate * 2 / 1000),
+            codec: Some("DSD".into()),
+        });
+    }
     if let Some(cue) = super::virtual_track::chapter(path) {
         metadata.title = Some(cue.title);
         metadata.track_number = Some(cue.number);
@@ -378,7 +391,9 @@ pub(super) fn track_id(path: &Path) -> String {
             .unwrap_or_else(|_| path.to_string_lossy().into_owned());
         return super::network::stream_id(&url);
     }
-    if let Some(id) = super::virtual_track::entry_id(path) { return id; }
+    if let Some(id) = super::virtual_track::entry_id(path) {
+        return id;
+    }
     let stable_path = path
         .canonicalize()
         .unwrap_or_else(|_| path.to_path_buf())

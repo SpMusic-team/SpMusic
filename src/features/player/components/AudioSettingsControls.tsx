@@ -4,7 +4,7 @@ import { presetAction } from '../model/audioPresets'
 import { invoke } from '@tauri-apps/api/core'
 import { useState, useRef, type CSSProperties } from 'react'
 import { AudioLines, Bluetooth, Cpu, Headphones, Usb, Volume2, type LucideIcon } from 'lucide-react'
-import { devices, gain, isExclusive } from './audioPages'
+import { devices, driverFor, gain, isExclusive } from './audioPages'
 import type { Preference, PreviewValues } from './settingsPreferences'
 import '../styles/player/settings-audio.css'
 
@@ -89,12 +89,18 @@ export function FormatProbe({endpoint}:{endpoint:string}) {
   </aside>
 }
 
+function outputMode(device:string,values:PreviewValues) {
+  const driver = driverFor(device,values)
+  if (isExclusive(device,values)) return driver==='ASIO'?'ASIO':'独占'
+  return driver==='自动' && values['比特完美/64-bit 音频输出链路']===true?'独占 · 64 位':'共享'
+}
+
 type AudioProps = { values: PreviewValues, navigate: (name:string) => void }
 export function AudioDetail({ item, values, navigate }: AudioProps & {item:Preference}) {
   const outputs = devices
   return <div className="audio-links">{outputs.map(device=>
     <button key={device} onClick={()=>navigate(device+' › '+(item.target==='跟随音轨采样率'?'采样率':item.target))}>
-      <DeviceIcon name={device}/>{device} → <u>{isExclusive(device,values)?'独占':'共享'}</u>
+      <DeviceIcon name={device}/>{device} → <u>{outputMode(device,values)}</u>
     </button>)}</div>
 }
 export function AudioInfo({ values,navigate }: AudioProps) {
@@ -109,7 +115,7 @@ export function AudioInfo({ values,navigate }: AudioProps) {
     <p>下次播放使用的设置</p>
     {[gain,'均衡器','重采样','比特完美','音频输出',device].map(name=>
       <div key={name}><AudioLines aria-hidden/><button onClick={()=>navigate(name)}>
-        {name===device ? output+' · '+(isExclusive(device,values)?'独占':'共享') : name}
+        {name===device ? output+' · '+outputMode(device,values) : name}
       </button></div>)}
   </div>
 }

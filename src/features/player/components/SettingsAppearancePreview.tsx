@@ -210,7 +210,7 @@ export function SettingsPreview({ desktop, active, back, close, theme, page, val
   const info = useOutputInfo(devices.includes(page) || page==='音频输出检测日志')
   const rows = page==='音频输出检测日志' && info?.history.length
     ? info.history.map((line,i):Preference=>({kind:'hint',title:(i+1)+' · '+line}))
-    : devices.includes(page) ? deviceRows(page,outputValues(page,values),info?.devices) : audioPages[page] ?? appearancePages[page] ?? visualizationPages[page] ?? backgroundPages[page] ?? coverPages[page] ?? libraryPages[page] ?? additionalPages[page] ?? behaviorPages[page]
+    : devices.includes(page) ? deviceRows(page,outputValues(page,values),info?.devices,info?.asioDrivers) : audioPages[page] ?? appearancePages[page] ?? visualizationPages[page] ?? backgroundPages[page] ?? coverPages[page] ?? libraryPages[page] ?? additionalPages[page] ?? behaviorPages[page]
   const keyOf = (item: Preference) => item.id ?? page + '/' + item.title
   const prefs = desktop.preferences
   function updateAppearance(mutate: (draft: AppearancePreset) => void) {
@@ -363,8 +363,23 @@ export function SettingsPreview({ desktop, active, back, close, theme, page, val
     if (item.panel==='presetExport') return presetAction('export',String(value))
     if (item.action==='重置建议') { localStorage.removeItem('spmusic.autoeq.dismissed'); toast.success('已重置建议'); return }
     if (item.action==='恢复预设') return presetAction(title)
-    if (item.action) return
     const next = { ...values }
+    if (devices.includes(page)) {
+      const driver = driverFor(page,values)
+      const confirmation = page+'/'+driver+'/DoP 确认设备'
+      if (item.action==='确认设备' || item.action==='撤销确认') {
+        if (item.action==='确认设备') next[confirmation] = values[page+(driver==='ASIO'?'/ASIO 驱动':'/绑定设备')]
+        else delete next[confirmation]
+        return update(next)
+      }
+      if (title==='恢复默认值' || title==='绑定设备' || title==='ASIO 驱动') {
+        for (const key of Object.keys(next)) {
+          if (key.startsWith(page+'/') && (title==='恢复默认值' || key.endsWith('/DoP 确认设备'))) delete next[key]
+        }
+      }
+      if (title==='DSD 输出') delete next[confirmation]
+    }
+    if (item.action) return
     if (page === '队列' && value && item.title.startsWith('添加时')) {
       next['队列/' + (item.title === '添加时总是清空' ? '添加时从不清空' : '添加时总是清空')] = false
     }
@@ -505,7 +520,7 @@ export function SettingsPreview({ desktop, active, back, close, theme, page, val
         })}
       </div>}
       {title==='推荐 AutoEq 预设' && value===true && <AutoEqSuggestion values={values}/>}
-      {title==='输出驱动' && info?.exclusive && <FormatProbe key={String(values[page+'/绑定设备'] ?? info.default)} endpoint={page==='系统默认'?'':String(values[page+'/绑定设备'] ?? '未绑定')}/>}
+      {title==='输出驱动' && driverFor(page,values)!=='ASIO' && info?.exclusive && <FormatProbe key={String(values[page+'/绑定设备'] ?? info.default)} endpoint={page==='系统默认'?'':String(values[page+'/绑定设备'] ?? '未绑定')}/>}
       {title==='播放记录同步' && (value==='Last.fm' || value==='Libre.fm') && <ScrobbleAccount key={value} service={value}/>}
       {kind === 'range' && <Slider item={{...item, disabled}} value={Number(value)} change={v => change(item, v)} />}
       {extra && <div className="appearance-extra">

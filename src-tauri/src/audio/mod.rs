@@ -1,3 +1,7 @@
+#[cfg(windows)]
+mod asio;
+mod dsd;
+mod render;
 mod chapters;
 mod controller;
 pub(crate) mod automatic_art;

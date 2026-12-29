@@ -736,6 +736,19 @@ async fn audio_seek(
 }
 
 #[tauri::command]
+async fn audio_gapless_next(
+    app: tauri::AppHandle,
+    generation: u64,
+    revision: u64,
+    path: Option<String>,
+) -> Result<(), AudioCommandError> {
+    with_audio_controller(app, move |state| {
+        state.gapless_next(generation, revision, path)
+    })
+    .await?
+}
+
+#[tauri::command]
 async fn audio_set_equalizer(
     app: tauri::AppHandle,
     input: audio::dsp::Input,
@@ -1142,6 +1155,7 @@ pub fn run() {
             audio::preferences::audio_preferences,
             audio::preferences::audio_output_info,
             audio::preferences::audio_probe_formats,
+            audio_gapless_next,
             audio_set_equalizer,
             audio_set_volume,
             audio_get_state,

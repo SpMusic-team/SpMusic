@@ -138,6 +138,10 @@ pub(crate) enum AudioRuntimeRequest {
         input: AudioSeekInput,
         reply: Sender<Result<AudioPlaybackState, AudioCommandError>>,
     },
+    Gapless {
+        generation: u64,
+        reply: Sender<Option<(Arc<super::render::Shared>, Settings)>>,
+    },
     SetEqualizer {
         input: Box<super::dsp::Input>,
         reply: Sender<Result<(), AudioCommandError>>,
@@ -549,8 +553,46 @@ impl AudioRuntime {
                 }
             };
             let prefs = preferences::current();
-            if prefs.strict() && (is_stream || super::virtual_track::physical(&path) != path) {
+            let dsd = super::dsd::is_dsd(&normalized_path);
+            if (prefs.direct() || dsd)
+                && (is_stream || super::virtual_track::physical(&path) != path)
+            {
                 return Err(output_error("独占模式不支持网络流和虚拟音轨".into()));
+            }
+            if prefs.direct() || dsd {
+                let duration = if dsd {
+                    Some(super::dsd::Dsd::open(&normalized_path)?.duration())
+                } else {
+                    open_source_fast(&normalized_path)?.total_duration()
+                };
+                let track = playback_track_ref(&normalized_path, duration);
+                let mut position = clamp_position_ms(initial_position_ms, track.duration_ms);
+                latest_intent.ensure_latest(request_id)?;
+                let handoff = self
+                    .direct
+                    .as_ref()
+                    .and_then(Direct::handoff)
+                    .filter(|(next, _)| {
+                        next == &normalized_path && position.is_zero() && prefs == self.settings
+                    });
+                let direct = if let Some((_, start)) = handoff {
+                    position = start.elapsed();
+                    let direct = self.direct.take().unwrap();
+                    direct.shared().plan.lock().unwrap().crossed = None;
+                    direct
+                } else {
+                    self.open_direct(&normalized_path, position, &prefs)?
+                };
+                return Ok((
+                    normalized_path,
+                    track,
+                    None,
+                    None,
+                    position,
+                    None,
+                    Some(direct),
+                    prefs,
+                ));
             }
             let (source, stream_status) = if is_stream {
                 let (source, status) = super::network::open_with_status(&normalized_path, || {
@@ -586,19 +628,6 @@ impl AudioRuntime {
             );
 
             self.direct = None;
-            if prefs.strict() {
-                let direct = self.open_direct(&normalized_path, initial_position, &prefs)?;
-                return Ok((
-                    normalized_path,
-                    track,
-                    None,
-                    None,
-                    initial_position,
-                    stream_status,
-                    Some(direct),
-                    prefs,
-                ));
-            }
             let source = if is_stream {
                 source
             } else {
@@ -897,7 +926,7 @@ impl AudioRuntime {
             self.accumulated = Duration::ZERO;
             self.rebuild_sink(self.accumulated, true)?;
         } else if let Some(direct) = &self.direct {
-            if self.communication_gain < 1. {
+            if !direct.floating() && self.communication_gain < 1. {
                 return Err(output_error("通话衰减期间无法恢复独占播放".into()));
             }
             direct.play();
@@ -1034,7 +1063,10 @@ impl AudioRuntime {
         self.advance_transport_transition(Instant::now());
         self.transport_envelope = None;
 
-        if self.direct.is_some() || (self.sink.is_none() && preferences::current().strict()) {
+        if self.direct.is_some()
+            || (self.sink.is_none() && preferences::current().direct()
+                || self.current_path.as_deref().is_some_and(super::dsd::is_dsd))
+        {
             match input.target {
                 AudioTransportTarget::Playing => self.play(None)?,
                 AudioTransportTarget::Paused => self.pause()?,
@@ -1461,7 +1493,7 @@ impl AudioRuntime {
             return Err(error);
         }
 
-        if self.direct.is_some() && volume < 1.0 {
+        if self.direct.as_ref().is_some_and(|d| !d.floating()) && volume < 1.0 {
             self.pause()?;
             self.direct = None;
             preferences::record("软件音量已更改，独占输出已暂停".into());
@@ -1572,7 +1604,7 @@ impl AudioRuntime {
     }
 
     pub(super) fn set_communication_gain(&mut self, gain: f32) {
-        if self.direct.is_some() && gain < 1. {
+        if self.direct.as_ref().is_some_and(|d| !d.floating()) && gain < 1. {
             let _ = self.pause();
         }
         self.communication_gain = gain.clamp(0.0, 1.0);
@@ -1581,6 +1613,17 @@ impl AudioRuntime {
 
     fn apply_effective_volume(&self) {
         let volume = (self.volume * self.transport_gain * self.communication_gain).clamp(0., 1.);
+        if let Some(d) = &self.direct {
+            if d.floating() {
+                d.shared().level.store(
+                    (self.volume as f64
+                        * self.communication_gain as f64
+                        * self.transport_gain as f64)
+                        .to_bits(),
+                    Ordering::Relaxed,
+                )
+            }
+        }
         let mut gain = 1.;
         if let Some((outgoing, start, length)) = &self.crossfade {
             gain = (start.elapsed().as_secs_f32() / length.as_secs_f32()).min(1.);
@@ -1632,7 +1675,7 @@ impl AudioRuntime {
     }
 
     fn should_resume_output(&self) -> bool {
-        !self.settings.strict()
+        !self.settings.direct()
             && (self.settings.fallback()
                 || (self.settings.profile() == "系统默认"
                     && self
@@ -1685,7 +1728,7 @@ impl AudioRuntime {
         }
         if resume
             && matches!(self.phase, AudioPlaybackPhase::Paused)
-            && !preferences::current().strict()
+            && !preferences::current().direct()
         {
             if let Err(error) = self.play(None) {
                 self.error = Some(error);
@@ -1749,7 +1792,9 @@ impl AudioRuntime {
         position: Duration,
         prefs: &Settings,
     ) -> Result<Direct, AudioCommandError> {
-        if self.volume != 1.0 || self.communication_gain != 1.0 {
+        if (!prefs.float64() || super::dsd::is_dsd(path))
+            && (self.volume != 1.0 || self.communication_gain != 1.0)
+        {
             return Err(output_error("独占模式不应用软件音量。请先调低硬件音量，确认无通话衰减后手动将播放器音量设为 100%".into()));
         }
         self.crossfade = None;
@@ -1760,7 +1805,14 @@ impl AudioRuntime {
         thread::sleep(Duration::from_millis(
             prefs.number(&prefs.key("重新配置延迟"), 0., 0., 1000.) as u64,
         ));
-        Direct::open(path, position, prefs.clone()).map_err(output_error)
+        Direct::configured(
+            path,
+            position,
+            prefs.clone(),
+            self.dsp.clone(),
+            self.volume as f64 * self.communication_gain as f64,
+        )
+        .map_err(output_error)
     }
 
     #[cfg(test)]
@@ -1874,7 +1926,7 @@ impl AudioRuntime {
             preferences::current()
         };
         self.settings = prefs.clone();
-        if prefs.strict() {
+        if prefs.direct() || super::dsd::is_dsd(&path) {
             if super::network::is_stream(&path.to_string_lossy())
                 || super::virtual_track::physical(&path) != path
             {
@@ -1981,8 +2033,26 @@ impl AudioRuntime {
             .is_some_and(|path| super::virtual_track::physical(path) != path)
     }
 
+    pub(super) fn gapless_target(
+        &self,
+        generation: u64,
+    ) -> Option<(Arc<super::render::Shared>, Settings)> {
+        if self.current_generation != Some(generation) || !self.settings.gapless() {
+            return None;
+        }
+        Some((self.direct.as_ref()?.shared(), self.settings.clone()))
+    }
     fn state(&mut self) -> AudioPlaybackState {
-        if self.direct.as_ref().is_some_and(Direct::done) {
+        if self.direct.as_ref().and_then(Direct::handoff).is_some() {
+            self.accumulated = self
+                .current_track
+                .as_ref()
+                .and_then(|t| t.duration_ms)
+                .map(Duration::from_millis)
+                .unwrap_or(self.accumulated);
+            self.started_at = None;
+            self.phase = AudioPlaybackPhase::Ended;
+        } else if self.direct.as_ref().is_some_and(Direct::done) {
             self.accumulated = self.position();
             let direct = self.direct.take().unwrap();
             self.started_at = None;
@@ -2036,18 +2106,19 @@ impl AudioRuntime {
             generation: self.current_generation,
             current_track_id: self.current_track.as_ref().map(|track| track.id.clone()),
             position_ms: duration_ms(position),
-            playback_rate: if self.settings.strict() {
+            gapless: self.direct.is_some() && self.settings.gapless(),
+            playback_rate: if self.direct.as_ref().is_some_and(|d| !d.floating()) {
                 1.0
             } else {
                 self.playback_rate
             },
             advance_ms: self.settings.automatic(self.is_segment()),
-            gap_ms: if self.settings.strict() || self.is_segment() {
+            gap_ms: if self.settings.direct() || self.is_segment() {
                 0
             } else {
                 self.settings.fade_ms("音轨间静音", 0., 5000.)
             },
-            preload_ms: if self.settings.strict() {
+            preload_ms: if self.settings.direct() {
                 0
             } else {
                 self.settings.fade_ms("预先加载无间隙音轨", 0., 5000.)
@@ -2077,11 +2148,13 @@ impl AudioRuntime {
         let playing_delta = if matches!(self.phase, AudioPlaybackPhase::Playing) {
             self.started_at
                 .map(|started_at| {
-                    started_at.elapsed().mul_f64(if self.direct.is_some() {
-                        1.0
-                    } else {
-                        self.playback_rate
-                    })
+                    started_at.elapsed().mul_f64(
+                        if self.direct.as_ref().is_some_and(|d| !d.floating()) {
+                            1.0
+                        } else {
+                            self.playback_rate
+                        },
+                    )
                 })
                 .unwrap_or_default()
         } else {

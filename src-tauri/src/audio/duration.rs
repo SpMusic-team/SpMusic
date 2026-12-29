@@ -30,6 +30,9 @@ pub(super) fn decode_duration(path: &Path) -> Result<Option<Duration>, AudioComm
             None => duration,
         });
     }
+    if super::dsd::is_dsd(path) {
+        return Ok(Some(super::dsd::Dsd::open(path)?.duration()));
+    }
     if is_adts_content(path) {
         match symphonia_scanned_duration(path) {
             Ok(Some(duration)) => {

@@ -138,6 +138,7 @@ import {
   removeLibraryStreams,
   getAudioState,
   preloadAudio,
+  queueGapless,
   getAudioOutputInfo,
   getCurrentAudioTrack,
   hydrateAudioTrack,
@@ -6924,6 +6925,29 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
       trackDetailsListenerPromiseRef.current = null
     }
   }, [ensureTrackDetailsListener])
+
+  useEffect(() => {
+    const generation = audioState?.generation
+    if (!audioState?.gapless || generation == null || audioState.phase !== 'playing'
+      || !folderPlaylist || !currentTrackId || audioState.currentTrackId !== currentTrackId
+      || shuffleMode !== 'none' || repeatMode === 'single-song' || nextEntry.current
+      || libraryQueue !== libraryQueueRef.current || getPageShuffleSession(folderPlaylist,currentTrackId)) return
+    const index = folderPlaylist.tracks.findIndex(track => track.id===currentTrackId)
+    if (index<0) return
+    const next = folderPlaylist.tracks[repeatMode==='repeat-one'?index:index+1]
+    if (!next || isStreamSource(next) || resumeTime(normalizeAudioSourcePath(next.sourcePath))) return
+    const schedule = (path:string|null) => {
+      void queueGapless(generation,path).catch(error => console.warn('无法安排连续播放',error))
+    }
+    schedule(next.sourcePath)
+    const cancel = () => schedule(null)
+    window.addEventListener('spmusic-audio',cancel)
+    return () => {
+      window.removeEventListener('spmusic-audio',cancel)
+      cancel()
+    }
+  },[audioState?.generation,audioState?.gapless,audioState?.phase,audioState?.currentTrackId,
+    currentTrackId,folderPlaylist,shuffleMode,repeatMode,libraryQueue,getPageShuffleSession])
 
   const advanced = useRef<number | null>(null)
   const preloaded = useRef<number | null>(null)

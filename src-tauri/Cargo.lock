@@ -147,6 +147,7 @@ dependencies = [
  "webview2-com",
  "windows 0.54.0",
  "windows-core 0.61.2",
+ "winreg",
  "zune-jpeg",
 ]
 

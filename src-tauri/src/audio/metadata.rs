@@ -24,6 +24,13 @@ pub(super) fn configured_gain(
     prefs: &super::preferences::Settings,
     stream: bool,
 ) -> f32 {
+    configured_gain64(path, prefs, stream) as f32
+}
+pub(super) fn configured_gain64(
+    path: &Path,
+    prefs: &super::preferences::Settings,
+    stream: bool,
+) -> f64 {
     let mode = prefs.text("播放增益（RG）/播放增益", "不应用");
     if mode == "不应用" {
         return 1.;
@@ -44,24 +51,31 @@ pub(super) fn configured_gain(
                 } else {
                     (ItemKey::ReplayGainTrackGain, ItemKey::ReplayGainTrackPeak)
                 };
-                let gain = parse_replay_gain_db(&tag_text(tag, db)?)?;
+                let text = tag_text(tag, db)?;
+                let gain = text
+                    .trim()
+                    .trim_end_matches(|c: char| c.is_ascii_alphabetic())
+                    .trim()
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|v| v.is_finite())?;
                 let peak = tag_text(tag, peak)
-                    .and_then(|s| s.trim().parse::<f32>().ok())
+                    .and_then(|s| s.trim().parse::<f64>().ok())
                     .filter(|p| p.is_finite() && *p > 0.);
                 Some((gain, peak))
             })
         });
     let (db, peak) = match values {
         Some((db, peak)) => (
-            db + prefs.number("播放增益（RG）/RG前置放大器", 0., -16., 16.) as f32,
+            db + prefs.number("播放增益（RG）/RG前置放大器", 0., -16., 16.) as f64,
             peak,
         ),
         None => (
-            prefs.number("播放增益（RG）/无增益信息使用前置放大器", 0., -16., 16.) as f32,
+            prefs.number("播放增益（RG）/无增益信息使用前置放大器", 0., -16., 16.) as f64,
             None,
         ),
     };
-    let mut gain = 10f32.powf(db.clamp(-40., 28.) / 20.);
+    let mut gain = 10f64.powf(db.clamp(-40., 28.) / 20.);
     if mode == "应用增益/根据峰值防止削波失真" {
         gain = gain.min(1. / peak.unwrap_or(1.));
     }

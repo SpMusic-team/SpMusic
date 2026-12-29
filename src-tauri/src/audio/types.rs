@@ -94,6 +94,7 @@ pub struct AudioPlaybackState {
     #[ts(type = "number")]
     pub position_ms: u64,
     pub playback_rate: f64,
+    pub gapless: bool,
     pub advance_ms: u32,
     pub gap_ms: u32,
     pub preload_ms: u32,
@@ -447,6 +448,7 @@ mod tests {
             current_track_id: Some("local-track".to_owned()),
             position_ms: 1_250,
             playback_rate: 1.5,
+            gapless: false,
             advance_ms: 0,
             gap_ms: 0,
             preload_ms: 0,

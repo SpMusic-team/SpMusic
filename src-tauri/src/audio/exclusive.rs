@@ -158,7 +158,10 @@ pub(super) fn probe(endpoint: &str) -> Result<Vec<String>, String> {
     }
     result
 }
-use super::preferences::{record, Settings};
+use super::{
+    preferences::{record, Settings},
+    render::{Clip, Mode, Pipeline, Shared},
+};
 use std::{
     path::Path,
     sync::{
@@ -168,10 +171,10 @@ use std::{
     thread,
     time::Duration,
 };
-#[derive(Default)]
-struct Control {
-    playing: AtomicBool,
-    stop: AtomicBool,
+pub(super) struct Control {
+    pub shared: Arc<Shared>,
+    pub playing: AtomicBool,
+    pub stop: AtomicBool,
     done: AtomicBool,
     error: Mutex<Option<String>>,
 }
@@ -197,14 +200,49 @@ impl Direct {
     pub fn error(&self) -> Option<String> {
         self.0.error.lock().unwrap().clone()
     }
+    pub fn shared(&self) -> Arc<Shared> {
+        self.0.shared.clone()
+    }
+    pub fn floating(&self) -> bool {
+        self.0.shared.spec.mode == Mode::Float
+    }
+    pub fn handoff(&self) -> Option<(std::path::PathBuf, std::time::Instant)> {
+        self.0
+            .shared
+            .plan
+            .lock()
+            .unwrap()
+            .crossed
+            .clone()
+            .filter(|(_, at)| *at <= std::time::Instant::now())
+    }
     #[cfg(not(windows))]
-    pub fn open(_: &Path, _: Duration, _: Settings) -> Result<Self, String> {
-        Err("仅 Windows 支持 WASAPI 独占输出".into())
+    pub fn configured(
+        _: &Path,
+        _: Duration,
+        _: Settings,
+        _: Arc<super::dsp::Bus>,
+        _: f64,
+    ) -> Result<Self, String> {
+        Err("此输出路径需要 Windows".into())
     }
     #[cfg(windows)]
-    pub fn open(path: &Path, pos: Duration, prefs: Settings) -> Result<Self, String> {
-        let path = path.to_owned();
-        let control = Arc::new(Control::default());
+    pub fn configured(
+        path: &Path,
+        pos: Duration,
+        prefs: Settings,
+        bus: Arc<super::dsp::Bus>,
+        volume: f64,
+    ) -> Result<Self, String> {
+        let clip = Clip::open(path, pos, &prefs).map_err(|e| e.to_string())?;
+        let shared = Arc::new(Shared::new(bus, clip.spec, volume));
+        let control = Arc::new(Control {
+            shared,
+            playing: false.into(),
+            stop: false.into(),
+            done: false.into(),
+            error: Mutex::default(),
+        });
         let state = control.clone();
         let (tx, rx) = mpsc::channel();
         let worker = thread::Builder::new()
@@ -216,14 +254,14 @@ impl Direct {
                     unsafe {
                         CoInitializeEx(None, COINIT_MULTITHREADED).ok()?;
                     }
-                    let result = render(&path, pos, &prefs, &state, &tx);
+                    let result = render(clip, &prefs, &state, &tx);
                     unsafe {
                         CoUninitialize();
                     }
                     result
                 };
                 if let Err(e) = run() {
-                    let message = format!("WASAPI 独占失败，已停止输出：{e}");
+                    let message = format!("独占失败，已停止输出：{e}");
                     record(message.clone());
                     *state.error.lock().unwrap() = Some(message.clone());
                     let _ = tx.send(Err(message));
@@ -245,77 +283,17 @@ fn pack(samples: &[i32], bytes: usize, out: &mut Vec<u8>) {
 }
 #[cfg(windows)]
 fn render(
-    path: &Path,
-    pos: Duration,
+    clip: Clip,
     prefs: &Settings,
     state: &Control,
     ready: &mpsc::Sender<Result<(), String>>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    use symphonia::core::{
-        audio::{AudioBufferRef, SampleBuffer},
-        codecs::*,
-        formats::{SeekMode, SeekTo},
-        io::MediaSourceStream,
-        probe::Hint,
-    };
-
-    let stream = MediaSourceStream::new(Box::new(std::fs::File::open(path)?), Default::default());
-    let mut fmt = symphonia::default::get_probe()
-        .format(
-            &Hint::new(),
-            stream,
-            &Default::default(),
-            &Default::default(),
-        )?
-        .format;
-    let track = fmt.default_track().ok_or("没有可用音轨")?;
-    let id = track.id;
-    let params = &track.codec_params;
-    if !matches!(
-        params.codec,
-        CODEC_TYPE_FLAC
-            | CODEC_TYPE_ALAC
-            | CODEC_TYPE_PCM_S16LE
-            | CODEC_TYPE_PCM_S24LE
-            | CODEC_TYPE_PCM_S32LE
-            | CODEC_TYPE_PCM_S16BE
-            | CODEC_TYPE_PCM_S24BE
-            | CODEC_TYPE_PCM_S32BE
-    ) {
-        return Err("仅支持无损 FLAC、ALAC 或有符号整数 PCM".into());
-    }
-    let rate = params
-        .sample_rate
-        .filter(|n| (8000..=768000).contains(n))
-        .ok_or("采样率无效")?;
-    let bits = params
-        .bits_per_sample
-        .filter(|n| matches!(n, 16 | 24 | 32))
-        .ok_or("需要明确的 16、24 或 32 位整数音源")? as u16;
-    let layout = params.channels.ok_or("声道布局未知")?;
-    if layout.bits() != 3 {
-        return Err("严格输出仅支持左右双声道".into());
-    }
-    let mut decoder = symphonia::default::get_codecs().make(params, &Default::default())?;
-    let mut skip = 0;
-    if !pos.is_zero() {
-        if params.time_base != Some(symphonia::core::units::TimeBase::new(1, rate)) {
-            return Err("无法精确定位此格式".into());
-        }
-        let seek = fmt.seek(
-            SeekMode::Accurate,
-            SeekTo::TimeStamp {
-                ts: (pos.as_secs_f64() * rate as f64).round() as u64,
-                track_id: id,
-            },
-        )?;
-        skip = seek
-            .required_ts
-            .checked_sub(seek.actual_ts)
-            .ok_or("定位失败")? as usize;
-    }
+    let spec = clip.spec;
+    let (rate, bits) = (spec.rate, spec.bits);
+    let mut pipeline = Pipeline::new(clip, state.shared.clone(), prefs);
     let allowed = prefs.text(&prefs.key("允许的采样率"), "");
-    if !allowed.is_empty()
+    if spec.mode != Mode::Native
+        && !allowed.is_empty()
         && !allowed.split('|').any(|s| {
             s.parse::<f64>()
                 .is_ok_and(|n| (n * 1000.).round() == rate as f64)
@@ -324,11 +302,20 @@ fn render(
         return Err(format!("{rate} Hz 不在允许列表中").into());
     }
     let limit = prefs.text(&prefs.key("采样位数"), "自动");
+    if prefs.asio() {
+        return super::asio::render(&mut pipeline, prefs, state, ready);
+    }
     let endpoint = prefs.endpoint()?;
     // Each candidate has the original valid precision. Wider containers add only zero LSBs.
     unsafe {
         let client = endpoint_client(endpoint)?;
-        let chosen = supported_format(&client, rate, bits, limit);
+        let chosen = if spec.mode == Mode::Float && limit == "自动" {
+            [32, 24, 16]
+                .into_iter()
+                .find_map(|width| supported_format(&client, rate, width, &format!("{width} bit")))
+        } else {
+            supported_format(&client, rate, bits, limit)
+        };
         let format =
             chosen.ok_or_else(|| format!("设备不支持 {rate} Hz / {bits} bit 双声道独占输出"))?;
         let width = format.Format.wBitsPerSample;
@@ -367,9 +354,14 @@ fn render(
                 } else {
                     endpoint
                 };
-                let description = format!(
-                    "{name} · {rate} Hz · {bits} 位源 / {width} 位容器 · 2 声道 · {frames} 帧"
-                );
+                let mode = match spec.mode {
+                    Mode::Integer => format!("{} 位源", bits),
+                    Mode::Float => "64 位浮点 DSP".into(),
+                    Mode::Dop => "DoP".into(),
+                    Mode::Native => unreachable!(),
+                };
+                let description =
+                    format!("{name} · {rate} Hz · {mode} / {width} 位容器 · 2 声道 · {frames} 帧");
                 record(format!("WASAPI 独占已协商 · {description}"));
                 ready.send(Ok(()))?;
                 announced = true;
@@ -393,45 +385,12 @@ fn render(
                 continue;
             }
             if cursor == data.len() {
-                let packet = match fmt.next_packet() {
-                    Ok(p) => p,
-                    Err(symphonia::core::errors::Error::IoError(e))
-                        if e.kind() == std::io::ErrorKind::UnexpectedEof =>
-                    {
-                        eof = true;
-                        continue;
-                    }
-                    Err(e) => return Err(e.into()),
-                };
-                if packet.track_id() != id {
+                if !pipeline.next(width, queued)? {
+                    eof = true;
                     continue;
-                }
-                let buf = decoder.decode(&packet)?;
-                let precision = match &buf {
-                    AudioBufferRef::S16(_) => 16,
-                    AudioBufferRef::S24(_) => 24,
-                    AudioBufferRef::S32(_) => 32,
-                    _ => 0,
-                };
-                if precision < bits || buf.spec().rate != rate || buf.spec().channels != layout {
-                    return Err("解码格式不匹配".into());
-                }
-                let mut pcm = SampleBuffer::<i32>::new(buf.frames() as u64, *buf.spec());
-                pcm.copy_interleaved_ref(buf);
-                let discard = skip.min(pcm.len() / 2);
-                skip -= discard;
-                let samples = &pcm.samples()[discard * 2..];
-                if samples.is_empty() {
-                    continue;
-                }
-                if samples
-                    .iter()
-                    .any(|x| x.trailing_zeros() < 32 - bits as u32)
-                {
-                    return Err("解码精度超出标称位深".into());
                 }
                 data.clear();
-                pack(samples, width as usize / 8, &mut data);
+                pack(&pipeline.words, width as usize / 8, &mut data);
                 cursor = 0;
             }
             let n = free.min((data.len() - cursor) / stride);
@@ -553,7 +512,14 @@ mod integration {
                 data.extend_from_slice(&size.to_le_bytes());
                 data.resize(44 + size as usize, 0);
                 std::fs::write(&path, &data).unwrap();
-                let direct = Direct::open(&path, Duration::ZERO, prefs.clone());
+                let direct =
+                    Direct::configured(&path, Duration::ZERO, prefs.clone(), Arc::default(), 1.);
+                if let Ok(output) = &direct {
+                    if std::env::var_os("SPMUSIC_TEST_DRAIN").is_some() {
+                        let second = Clip::open(&path, Duration::ZERO, &prefs).unwrap();
+                        output.shared().schedule(1, Some(second));
+                    }
+                }
                 std::fs::remove_file(&path).unwrap();
                 match direct {
                     Ok(direct) => {
@@ -566,6 +532,7 @@ mod integration {
                             }
                             assert!(direct.done(), "{rate} Hz did not drain");
                             assert_eq!(direct.error(), None);
+                            assert!(direct.shared().plan.lock().unwrap().crossed.is_some());
                         }
                         successes += 1;
                         eprintln!("{rate} Hz / {bits} bit accepted");

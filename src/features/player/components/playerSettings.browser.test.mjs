@@ -215,6 +215,15 @@ try {
   await wired.click()
   assert.equal(await page.evaluate(() =>
     JSON.parse(localStorage.getItem('spmusic.library.preferences.v1'))['耳机与设备/连接有线耳机时恢复']),true)
+  const mediaKeyPreferences = await activePane.evaluate(pane => {
+    for (const name of ['忽略重复/随机', '媒体键操作提示音']) {
+      const control = [...pane.querySelectorAll('[role=switch]')].find(button => button.textContent.startsWith(name))
+      control.click()
+    }
+    return JSON.parse(localStorage.getItem('spmusic.library.preferences.v1'))
+  })
+  assert.equal(mediaKeyPreferences['耳机与设备/忽略重复/随机'],true)
+  assert.equal(mediaKeyPreferences['耳机与设备/媒体键操作提示音'],true)
   await button('最近处理的命令').click()
   await activePane.getByText('暂无媒体键记录',{exact:true}).waitFor()
   await page.evaluate(async () => {

@@ -231,30 +231,47 @@ export function PlayerSettings({ searchRef, desktop, direct, initial, sidebar, i
     }
     return initial
   })
+  const latestValues = useRef(values)
   const audioRevision = useRef(0)
   useLayoutEffect(() => {
     let active = true
     const initial = audioRevision.current
     void loadAudio().then(saved => {
-      if (active && initial === audioRevision.current) setValues(old => ({...Object.fromEntries(Object.entries(old).filter(([k]) => !audioPages[k.split('/')[0]])), ...saved}))
+      if (active && initial === audioRevision.current) {
+        const next = {
+          ...Object.fromEntries(Object.entries(latestValues.current).filter(([key]) => !audioPages[key.split('/')[0]])),
+          ...saved,
+        }
+        latestValues.current = next
+        setValues(next)
+      }
     }).catch(error => toast.error('读取音频设置失败 '+String(error)))
     return () => { active = false }
   }, [])
-  const update = (next: PreviewValues) => {
+  const update = (proposed: PreviewValues) => {
+    const previous = latestValues.current
+    // A pane may dispatch multiple changes before React renders its next snapshot.
+    const next = { ...previous }
+    for (const key of new Set([...Object.keys(values), ...Object.keys(proposed)])) {
+      if (values[key] === proposed[key]) continue
+      if (Object.hasOwn(proposed,key)) next[key] = proposed[key]
+      else delete next[key]
+    }
     try {
-      if (Boolean(values[highKey]) !== Boolean(next[highKey])) setHighResolution(next[highKey] === true)
+      if (Boolean(previous[highKey]) !== Boolean(next[highKey])) setHighResolution(next[highKey] === true)
       for (const tool of ['播放列表','队列','下一首播放'] as const) {
         const key = (tool === '播放列表' ? '播放列表/' : '队列/') + tool + '插入位置'
-        if (next[key] !== values[key]) saveInsertion(tool, next[key] === '随机' ? 'random'
+        if (next[key] !== previous[key]) saveInsertion(tool, next[key] === '随机' ? 'random'
           : tool === '播放列表' && next[key] !== '添加到末尾' ? 'start' : 'end')
       }
       saveLibraryPreferences(next)
     } catch { toast.error('设置保存失败'); return }
     audioRevision.current++
-    saveAudio(values,next)
+    saveAudio(previous,next)
+    latestValues.current = next
     setValues(next)
-    const changed = [...Object.keys(values), ...Object.keys(next)].some(key =>
-      /^(网络与串流|专辑封面|歌词)\//.test(key) && values[key] !== next[key])
+    const changed = [...Object.keys(previous), ...Object.keys(next)].some(key =>
+      /^(网络与串流|专辑封面|歌词)\//.test(key) && previous[key] !== next[key])
     if (!changed) return
     const current = ++revision.current
     setNetworkError('')

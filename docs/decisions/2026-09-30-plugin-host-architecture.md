@@ -2,11 +2,11 @@
 doc_id: "DEC-2026-09-30-PLUGIN-HOST-ARCHITECTURE"
 title: "架构决策：插件宿主技术路线"
 doc_type: "decision"
-status: "done"
+status: "superseded"
 owner_agent: "lead"
 version_scope: "future"
 created: "2026-10-01"
-updated: "2026-10-01"
+updated: "2026-12-29"
 source_documents:
   - "docs/decisions/2026-07-09-document-metadata-standard.md"
   - "docs/decisions/2026-09-30-all-business-plugin-system-goal.md"
@@ -18,6 +18,8 @@ source_documents:
 ---
 
 # 架构决策：插件宿主技术路线
+
+> 2026-12-29 已归档。以下内容仅记录旧方案及当时结论。现行范围和验收以[本体与可选插件](../architecture/all-business-plugin-system.md)及[宿主契约](../architecture/plugin-host-design.md)为准。
 
 ## 状态
 

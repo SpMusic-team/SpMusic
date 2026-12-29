@@ -2,11 +2,11 @@
 doc_id: "DEC-2026-09-30-ALL-BUSINESS-PLUGIN-GOAL"
 title: "全业务插件化长期目标"
 doc_type: "decision"
-status: "done"
+status: "superseded"
 owner_agent: "lead"
 version_scope: "future"
 created: "2026-09-30"
-updated: "2026-09-30"
+updated: "2026-12-29"
 source_documents:
   - "user request: 所有业务能力都是插件，参考 dsh/Cordis 建立较完善的插件内核，不必追求最小内核；那我们定好目标"
   - "docs/requirements/all-business-plugin-system.md"
@@ -17,6 +17,8 @@ source_documents:
 ---
 
 # 全业务插件化长期目标
+
+> 2026-12-29 已归档。以下内容仅记录旧方案及当时结论。现行范围和验收以[本体与可选插件](../architecture/all-business-plugin-system.md)及[宿主契约](../architecture/plugin-host-design.md)为准。
 
 ## 决策状态与目标
 

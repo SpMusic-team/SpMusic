@@ -10,7 +10,8 @@ use lofty::{
 };
 
 use super::{
-    cover_cache::cover_art_from_tag,
+    cover_cache::{cover_art_from_tag, directory_cover_from_bytes},
+    encrypted::{open_decrypted_audio, ContainerMetadata, OpenOptions},
     lyrics_cache::LyricsCache,
     types::{AudioFormatMetadata, AudioTrackMetadata},
 };
@@ -132,39 +133,94 @@ pub(super) fn read_embedded_metadata(
     path: &Path,
     cover_cache_dir: Option<&Path>,
 ) -> Result<AudioTrackMetadata, lofty::error::LoftyError> {
-    let tagged_file = read_tagged_file(path)?;
-    let audio_format = Some(AudioFormatMetadata {
-        bit_depth: tagged_file.properties().bit_depth(),
-        sample_rate_hz: tagged_file.properties().sample_rate(),
-        bitrate_kbps: tagged_file.properties().audio_bitrate(),
-        codec: path
-            .extension()
-            .and_then(|extension| extension.to_str())
-            .map(|extension| extension.to_ascii_uppercase()),
-    });
+    let (tagged_opt, fallback_meta, inner_ext) = read_tagged_file_with_options(
+        path,
+        lofty::config::ParseOptions::default(),
+        OpenOptions::full(),
+    )?;
 
-    let Some(tag) = tagged_file
-        .primary_tag()
-        .or_else(|| tagged_file.first_tag())
-    else {
-        tracing::debug!(
-            operation = "audio.source.metadata",
-            path = %path.display(),
-            "audio file has no readable metadata tag",
-        );
-        return Ok(AudioTrackMetadata {
-            audio_format,
-            ..Default::default()
+    let mut metadata = if let Some(tagged_file) = tagged_opt {
+        let codec = inner_ext
+            .as_deref()
+            .or_else(|| fallback_meta.as_ref().and_then(|m| m.format.as_deref()))
+            .or_else(|| path.extension().and_then(|extension| extension.to_str()))
+            .map(|extension| extension.to_ascii_uppercase());
+        let audio_format = Some(AudioFormatMetadata {
+            bit_depth: tagged_file.properties().bit_depth(),
+            sample_rate_hz: tagged_file.properties().sample_rate(),
+            bitrate_kbps: tagged_file.properties().audio_bitrate(),
+            codec,
         });
+
+        if let Some(tag) = tagged_file
+            .primary_tag()
+            .or_else(|| tagged_file.first_tag())
+        {
+            let mut m = metadata_from_tag(tag, cover_cache_dir);
+            m.audio_format = audio_format;
+            if m.lyrics.is_none() {
+                m.lyrics = tagged_file.tags().iter().find_map(lyrics_from_tag);
+            }
+            m
+        } else {
+            AudioTrackMetadata {
+                audio_format,
+                ..Default::default()
+            }
+        }
+    } else {
+        AudioTrackMetadata {
+            audio_format: inner_ext
+                .as_deref()
+                .or_else(|| fallback_meta.as_ref().and_then(|m| m.format.as_deref()))
+                .map(|ext| AudioFormatMetadata {
+                    bit_depth: None,
+                    sample_rate_hz: None,
+                    bitrate_kbps: fallback_meta.as_ref().and_then(|m| m.bitrate_kbps),
+                    codec: Some(ext.to_ascii_uppercase()),
+                }),
+            ..Default::default()
+        }
     };
 
-    let mut metadata = metadata_from_tag(tag, cover_cache_dir);
-    metadata.audio_format = audio_format;
-    if metadata.lyrics.is_none() {
-        metadata.lyrics = tagged_file.tags().iter().find_map(lyrics_from_tag);
+    if let Some(fallback) = fallback_meta {
+        apply_fallback_metadata(&mut metadata, fallback, cover_cache_dir);
     }
 
     Ok(metadata)
+}
+
+fn apply_fallback_metadata(
+    metadata: &mut AudioTrackMetadata,
+    fallback: ContainerMetadata,
+    cover_cache_dir: Option<&Path>,
+) {
+    if metadata.title.as_deref().is_none_or(|v| v.trim().is_empty()) {
+        metadata.title = fallback.title;
+    }
+    if metadata.artist.as_deref().is_none_or(|v| v.trim().is_empty()) {
+        metadata.artist = fallback.artist;
+    }
+    if metadata.album.as_deref().is_none_or(|v| v.trim().is_empty()) {
+        metadata.album = fallback.album;
+    }
+    if metadata.cover_art.is_none() {
+        if let Some(bytes) = fallback.cover_bytes.as_deref() {
+            let mime = fallback
+                .cover_mime
+                .as_deref()
+                .unwrap_or("image/jpeg");
+            metadata.cover_art = directory_cover_from_bytes(bytes, mime, cover_cache_dir);
+        }
+    }
+    if let Some(format) = metadata.audio_format.as_mut() {
+        if format.bitrate_kbps.is_none() {
+            format.bitrate_kbps = fallback.bitrate_kbps;
+        }
+        if format.codec.is_none() {
+            format.codec = fallback.format.map(|f| f.to_ascii_uppercase());
+        }
+    }
 }
 
 fn metadata_from_tag(tag: &Tag, cover_cache_dir: Option<&Path>) -> AudioTrackMetadata {
@@ -199,7 +255,67 @@ pub(super) fn tag_text(tag: &Tag, key: ItemKey) -> Option<String> {
 pub(super) fn read_tagged_file(
     path: &Path,
 ) -> Result<lofty::file::TaggedFile, lofty::error::LoftyError> {
-    lofty::probe::Probe::open(path)?.guess_file_type()?.read()
+    let (tagged, _, _) =
+        read_tagged_file_with_options(path, lofty::config::ParseOptions::default(), OpenOptions::playback())?;
+    tagged.ok_or_else(|| lofty::error::LoftyError::new(lofty::error::ErrorKind::UnknownFormat))
+}
+
+/// 统一读取音频文件的 lofty 标签结果，对加密容器透明解密并返回外层回退元数据与内层扩展名。
+/// 当加密音频主体不含 lofty 标签但容器外层携带元数据（如 NCM）时，返回 `Ok((None, Some(meta), ext))`。
+pub(crate) fn read_tagged_file_with_options(
+    path: &Path,
+    parse_options: lofty::config::ParseOptions,
+    open_options: OpenOptions,
+) -> Result<
+    (
+        Option<lofty::file::TaggedFile>,
+        Option<ContainerMetadata>,
+        Option<String>,
+    ),
+    lofty::error::LoftyError,
+> {
+    let Some(decrypted) = open_decrypted_audio(path, open_options)? else {
+        let tagged = lofty::probe::Probe::open(path)?
+            .guess_file_type()?
+            .options(parse_options)
+            .read()?;
+        return Ok((Some(tagged), None, None));
+    };
+
+    let fallback_meta = decrypted.fallback_meta;
+    let inner_ext = decrypted.inner_extension;
+    let probe_result = (|| -> Result<lofty::file::TaggedFile, lofty::error::LoftyError> {
+        let mut probe = lofty::probe::Probe::new(decrypted.reader).guess_file_type()?;
+        if probe.file_type().is_none() {
+            if let Some(ft) = inner_ext.as_deref().and_then(file_type_from_extension) {
+                probe = probe.set_file_type(ft);
+            }
+        }
+        probe.options(parse_options).read()
+    })();
+
+    match probe_result {
+        Ok(tagged) => Ok((Some(tagged), fallback_meta, inner_ext)),
+        Err(_) if fallback_meta.is_some() => Ok((None, fallback_meta, inner_ext)),
+        Err(error) => Err(error),
+    }
+}
+
+fn file_type_from_extension(ext: &str) -> Option<lofty::file::FileType> {
+    use lofty::file::FileType;
+    match ext.to_ascii_lowercase().as_str() {
+        "mp3" => Some(FileType::Mpeg),
+        "flac" => Some(FileType::Flac),
+        "wav" => Some(FileType::Wav),
+        "aif" | "aiff" => Some(FileType::Aiff),
+        "m4a" | "m4b" | "mp4" => Some(FileType::Mp4),
+        "ogg" | "oga" => Some(FileType::Vorbis),
+        "opus" => Some(FileType::Opus),
+        "aac" => Some(FileType::Aac),
+        "ape" => Some(FileType::Ape),
+        "wv" => Some(FileType::WavPack),
+        _ => None,
+    }
 }
 
 /// Reads sidecar `.lrc` lyrics, returning only the content (thin wrapper

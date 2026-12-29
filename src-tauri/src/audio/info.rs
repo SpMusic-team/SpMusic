@@ -1,4 +1,4 @@
-use super::{metadata::read_tagged_file, tag_writer, AudioController};
+use super::{tag_writer, AudioController};
 use crate::{
     file_deletion::{checked_regular_file, path_key},
     library_folders::{track_is_selected, LibraryFolderRegistry},
@@ -101,54 +101,122 @@ fn year_key(tag: &Tag) -> ItemKey {
 
 pub(super) fn read(path: &Path) -> Result<Info, String> {
     let version = version(path)?;
-    let file = read_tagged_file(path).map_err(|e| e.to_string())?;
-    let p = file.properties();
-    let tag = file.primary_tag().or_else(|| file.first_tag());
-    let tags = KEYS
-        .into_iter()
-        .map(|(name, key)| {
-            let value = tag
-                .and_then(|t| t.get_string(if name == "year" { year_key(t) } else { key }))
+    let (file_opt, fallback_meta, _) = super::metadata::read_tagged_file_with_options(
+        path,
+        lofty::config::ParseOptions::default(),
+        super::encrypted::OpenOptions::full(),
+    )
+    .map_err(|e| e.to_string())?;
+
+    let (mut tags, duration, rate, bits, channels, bitrate, mut cover, gain) =
+        if let Some(file) = file_opt {
+            let p = file.properties();
+            let tag = file.primary_tag().or_else(|| file.first_tag());
+            let tags: Fields = KEYS
+                .into_iter()
+                .map(|(name, key)| {
+                    let value = tag
+                        .and_then(|t| t.get_string(if name == "year" { year_key(t) } else { key }))
+                        .unwrap_or_default();
+                    (name.to_owned(), value.to_owned())
+                })
+                .collect();
+            let cover = file
+                .tags()
+                .iter()
+                .flat_map(|t| t.pictures())
+                .next()
+                .map(|pic| {
+                    let mime = pic
+                        .mime_type()
+                        .map(|m| m.as_str().trim_start_matches("image/").to_uppercase())
+                        .unwrap_or_default();
+                    describe_cover(pic.data(), &mime)
+                })
                 .unwrap_or_default();
-            (name.to_owned(), value.to_owned())
-        })
-        .collect();
-    let cover = file
-        .tags()
-        .iter()
-        .flat_map(|t| t.pictures())
-        .next()
-        .map(|pic| {
-            let dim = image::ImageReader::new(std::io::Cursor::new(pic.data()))
-                .with_guessed_format()
-                .ok()
-                .and_then(|r| r.into_dimensions().ok())
-                .map(|(w, h)| format!("{w}×{h} "))
-                .unwrap_or_default();
-            let kind = pic
-                .mime_type()
-                .map(|m| m.as_str().trim_start_matches("image/").to_uppercase())
-                .unwrap_or_default();
-            format!("{dim}{kind} 已嵌入专辑封面 ({} 字节)", pic.data().len())
-        })
-        .unwrap_or_default();
+            (
+                tags,
+                p.duration().as_secs_f64(),
+                p.sample_rate(),
+                p.bit_depth(),
+                p.channels(),
+                p.audio_bitrate().or(p.overall_bitrate()),
+                cover,
+                tag.and_then(|t| t.get_string(ItemKey::ReplayGainTrackGain))
+                    .and_then(super::metadata::parse_replay_gain_db),
+            )
+        } else {
+            let tags: Fields = KEYS
+                .into_iter()
+                .map(|(name, _)| (name.to_owned(), String::new()))
+                .collect();
+            (tags, 0.0, None, None, None, None, String::new(), None)
+        };
+
+    let mut final_duration = duration;
+    let mut final_bitrate = bitrate;
+    if let Some(fallback) = fallback_meta {
+        for (field, value) in [
+            ("title", fallback.title),
+            ("artist", fallback.artist),
+            ("album", fallback.album),
+        ] {
+            if let Some(value) = value {
+                let entry = tags.entry(field.to_owned()).or_default();
+                if entry.trim().is_empty() {
+                    *entry = value;
+                }
+            }
+        }
+        if cover.is_empty() {
+            if let Some(bytes) = fallback.cover_bytes.as_deref() {
+                let mime = fallback
+                    .cover_mime
+                    .as_deref()
+                    .unwrap_or("image/jpeg")
+                    .trim_start_matches("image/")
+                    .to_uppercase();
+                cover = describe_cover(bytes, &mime);
+            }
+        }
+        if final_duration <= 0.0 {
+            if let Some(ms) = fallback.duration_ms {
+                final_duration = ms as f64 / 1000.0;
+            }
+        }
+        if final_bitrate.is_none() {
+            final_bitrate = fallback.bitrate_kbps;
+        }
+    }
+
     Ok(Info {
         version,
         tags,
         size: path.metadata().map_err(|e| e.to_string())?.len(),
-        duration: p.duration().as_secs_f64(),
-        rate: p.sample_rate(),
-        bits: p.bit_depth(),
-        channels: p.channels(),
-        bitrate: p.audio_bitrate().or(p.overall_bitrate()),
-        gain: tag
-            .and_then(|t| t.get_string(ItemKey::ReplayGainTrackGain))
-            .and_then(super::metadata::parse_replay_gain_db),
+        duration: final_duration,
+        rate,
+        bits,
+        channels,
+        bitrate: final_bitrate,
+        gain,
         cover,
     })
 }
 
+fn describe_cover(bytes: &[u8], kind: &str) -> String {
+    let dim = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()
+        .and_then(|r| r.into_dimensions().ok())
+        .map(|(w, h)| format!("{w}×{h} "))
+        .unwrap_or_default();
+    format!("{dim}{kind} 已嵌入专辑封面 ({} 字节)", bytes.len())
+}
+
 pub(super) fn save(path: &Path, expected: &str, changes: Fields) -> Result<Info, String> {
+    if super::encrypted::is_encrypted_audio_extension(path) {
+        return Err(super::encrypted::READ_ONLY_ENCRYPTED_ERROR.to_string());
+    }
     let check = || {
         if version(path)? == expected {
             Ok(())

@@ -21,7 +21,9 @@ pub(crate) fn default_filters() -> Vec<AudioFileFilter> {
         name: "Audio".to_string(),
         extensions: SUPPORTED_AUDIO_EXTENSIONS
             .iter()
-            .map(|extension| (*extension).to_string())
+            .copied()
+            .chain(super::encrypted::ENCRYPTED_AUDIO_EXTENSIONS.iter().copied())
+            .map(str::to_string)
             .collect(),
     }]
 }
@@ -30,6 +32,7 @@ pub(crate) fn source_filters() -> Vec<AudioFileFilter> {
     let mut extensions = SUPPORTED_AUDIO_EXTENSIONS
         .iter()
         .copied()
+        .chain(super::encrypted::ENCRYPTED_AUDIO_EXTENSIONS.iter().copied())
         .chain(SUPPORTED_M3U8_EXTENSIONS.iter().copied())
         .map(str::to_string)
         .collect::<Vec<_>>();
@@ -851,6 +854,7 @@ pub(crate) fn has_supported_audio_extension(path: &Path) -> bool {
         .is_some_and(|extension| {
             SUPPORTED_AUDIO_EXTENSIONS
                 .iter()
+                .chain(super::encrypted::ENCRYPTED_AUDIO_EXTENSIONS.iter())
                 .any(|supported| extension.eq_ignore_ascii_case(supported))
         })
 }

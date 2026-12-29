@@ -13,6 +13,16 @@ source_documents:
 
 # 架构文档索引
 
+## 加密音频只读解密播放
+
+音频管线在 `src-tauri/src/audio/encrypted/` 内置透明只读流式解密层，支持网易云 `.ncm`、QQ 音乐 QMCv1/QMCv2/Moo/微云（`.qmc0`、`.qmc2`、`.qmc3`、`.qmc4`、`.qmc6`、`.qmc8`、`.qmcflac`、`.qmcogg`、`.tkm`、`.mflac*`、`.mgg*`、`.mmp4`、`.bkc*` 及十六进制后缀）、QQ 音乐 iOS TM（`.tm0`、`.tm2`、`.tm3`、`.tm6`）、酷我 `.kwm`（v1 与明文直通）、酷狗 `.kgm`/`.kgma`/`.vpr`（v3）、虾米 `.xm`、喜马拉雅 `.x2m`/`.x3m`。
+
+- 解密读取器实现 `Read + Seek + symphonia::core::io::MediaSource`，仅在内存中按逻辑音频偏移实时解密，支持 O(1) 随机寻址，不产生明文磁盘副本。
+- 按需解析容器头信息：播放与时长探测跳过元数据与封面解析，播放列表摘要跳过封面字节读取，封面与曲目详情按需提取 NCM 外层 JSON 元数据与封面回退。
+- QMCv2 `MapCipher` 预计算旋转掩码表，`RC4Cipher` 缓存最近一个 5120 字节分片的密钥流并复用 scratch 缓冲，减少小块连续读取的重复计算与堆分配。
+- 无内嵌密钥的新版 QQ 音乐（`STag`/`musicex`）及需外部客户端数据库的酷狗 v5 返回明确中文错误。
+- 所有加密音频严格只读：`audio_save_tags` 与 `audio_embed_lyrics` 在入口直接拦截并返回只读错误，绝不拷贝或修改原文件。
+
 ## 启动扫描
 
 `library_scan_folder` 的筛选参数增加可选的 `startup` 标志。Rust 在应用缓存目录按根目录保存短音频筛选用的秒数，键由路径、大小和修改时间计算。只在启动扫描复用，手动扫描重新探测。每次仍遍历目录、检查视频和处理 CUE。未能确定的时长不写入缓存，缓存缺失或损坏时重新探测。播放时长与列表统计仍使用原来的独立数据源。

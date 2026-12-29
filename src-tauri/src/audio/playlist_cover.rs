@@ -13,7 +13,6 @@ use lofty::{
     config::ParseOptions,
     error::{ErrorKind, LoftyError},
     file::TaggedFileExt,
-    probe::Probe,
     tag::Tag,
 };
 use super::{
@@ -840,23 +839,50 @@ fn try_read_flac_picture_fast(path: &Path) -> Option<Vec<u8>> {
 }
 
 fn read_cover_tag(path: &Path) -> Result<Option<Tag>, AudioCommandError> {
-    let mut tagged = Probe::open(path)
-        .and_then(|probe| probe.guess_file_type().map_err(LoftyError::from))
-        .and_then(|probe| {
-            probe
-                .options(
-                    ParseOptions::new()
-                        .read_properties(false)
-                        .read_cover_art(true),
-                )
-                .read()
-        })
-        .map_err(tag_error)?;
-    let selected = tagged
-        .primary_tag()
-        .or_else(|| tagged.first_tag())
-        .map(Tag::tag_type);
-    Ok(selected.and_then(|kind| tagged.remove(kind)))
+    let (tagged_opt, fallback_meta, _) = super::metadata::read_tagged_file_with_options(
+        path,
+        ParseOptions::new()
+            .read_properties(false)
+            .read_cover_art(true),
+        super::encrypted::OpenOptions::full(),
+    )
+    .map_err(tag_error)?;
+
+    if let Some(mut tagged) = tagged_opt {
+        let selected = tagged
+            .primary_tag()
+            .or_else(|| tagged.first_tag())
+            .filter(|tag| !tag.pictures().is_empty())
+            .map(Tag::tag_type);
+        if let Some(kind) = selected {
+            return Ok(tagged.remove(kind));
+        }
+    }
+
+    if let Some(bytes) = fallback_meta
+        .and_then(|meta| meta.cover_bytes)
+        .filter(|bytes| !bytes.is_empty())
+    {
+        use lofty::picture::{MimeType, Picture, PictureType};
+        use lofty::tag::TagType;
+        let mime = match super::encrypted::sniff_image_mime(&bytes) {
+            Some("image/png") => MimeType::Png,
+            Some("image/webp") => MimeType::Unknown("image/webp".to_owned()),
+            Some("image/gif") => MimeType::Gif,
+            Some("image/bmp") => MimeType::Bmp,
+            _ => MimeType::Jpeg,
+        };
+        let mut tag = Tag::new(TagType::Id3v2);
+        tag.push_picture(
+            Picture::unchecked(bytes)
+                .pic_type(PictureType::CoverFront)
+                .mime_type(mime)
+                .build(),
+        );
+        return Ok(Some(tag));
+    }
+
+    Ok(None)
 }
 
 fn tag_error(error: LoftyError) -> AudioCommandError {

@@ -26,7 +26,6 @@ use lofty::{
     config::ParseOptions,
     error::{ErrorKind, LoftyError},
     file::{AudioFile, TaggedFileExt},
-    probe::Probe,
     tag::{Accessor, ItemKey},
 };
 use tauri::async_runtime::Mutex;
@@ -264,24 +263,27 @@ fn panic_message(payload: &(dyn Any + Send)) -> &str {
 /// duration stays authoritative on `audio_probe_playlist_durations` and the
 /// hydration path so a header estimate cannot flip a published total.
 fn read_track_tag_summary(path: &Path) -> Result<AudioPlaylistTrackTagSummary, AudioCommandError> {
-    let tagged_file = Probe::open(path)
-        .and_then(|probe| probe.guess_file_type().map_err(LoftyError::from))
-        .and_then(|probe| {
-            probe
-                .options(ParseOptions::new().read_cover_art(false))
-                .read()
-        })
-        .map_err(|error| {
-            tracing::debug!(
-                operation = OPERATION,
-                path = %path.display(),
-                error = %error,
-                "playlist track summary tag probe failed",
-            );
-            tag_read_error(&error)
-        })?;
+    let (tagged_opt, fallback_meta, inner_ext) = super::metadata::read_tagged_file_with_options(
+        path,
+        ParseOptions::new().read_cover_art(false),
+        super::encrypted::OpenOptions::summary(),
+    )
+    .map_err(|error| {
+        tracing::debug!(
+            operation = OPERATION,
+            path = %path.display(),
+            error = %error,
+            "playlist track summary tag probe failed",
+        );
+        tag_read_error(&error)
+    })?;
 
-    let properties = tagged_file.properties();
+    let codec = inner_ext
+        .as_deref()
+        .or_else(|| fallback_meta.as_ref().and_then(|m| m.format.as_deref()))
+        .or_else(|| path.extension().and_then(|extension| extension.to_str()))
+        .map(|extension| extension.to_ascii_uppercase());
+
     let mut summary = AudioPlaylistTrackTagSummary {
         title: None,
         artist: None,
@@ -292,36 +294,55 @@ fn read_track_tag_summary(path: &Path) -> Result<AudioPlaylistTrackTagSummary, A
         year: None,
         track_number: None,
         disc_number: None,
-        bit_depth: properties.bit_depth(),
-        sample_rate_hz: properties.sample_rate(),
-        bitrate_kbps: properties.audio_bitrate(),
-        codec: path
-            .extension()
-            .and_then(|extension| extension.to_str())
-            .map(|extension| extension.to_ascii_uppercase()),
+        bit_depth: None,
+        sample_rate_hz: None,
+        bitrate_kbps: None,
+        codec,
     };
 
-    // A readable file without tags is a valid outcome, not an error: the summary
-    // is returned with every text field left at `None`.
-    if let Some(tag) = tagged_file
-        .primary_tag()
-        .or_else(|| tagged_file.first_tag())
-    {
-        summary.title = tag.title().map(|value| value.into_owned());
-        summary.artist = tag.artist().map(|value| value.into_owned());
-        summary.album = tag.album().map(|value| value.into_owned());
-        summary.album_artist = tag_text(tag, ItemKey::AlbumArtist);
-        summary.composer = tag_text(tag, ItemKey::Composer);
-        summary.genre = tag
-            .genre()
-            .map(|value| value.trim().to_owned())
-            .filter(|value| !value.is_empty());
-        summary.year = tag
-            .date()
-            .map(|timestamp| u32::from(timestamp.year))
-            .filter(|year| *year > 0);
-        summary.track_number = tag.track().filter(|number| *number > 0);
-        summary.disc_number = tag.disk().filter(|number| *number > 0);
+    if let Some(tagged_file) = tagged_opt {
+        let properties = tagged_file.properties();
+        summary.bit_depth = properties.bit_depth();
+        summary.sample_rate_hz = properties.sample_rate();
+        summary.bitrate_kbps = properties.audio_bitrate();
+
+        // A readable file without tags is a valid outcome, not an error: the summary
+        // is returned with every text field left at `None`.
+        if let Some(tag) = tagged_file
+            .primary_tag()
+            .or_else(|| tagged_file.first_tag())
+        {
+            summary.title = tag.title().map(|value| value.into_owned());
+            summary.artist = tag.artist().map(|value| value.into_owned());
+            summary.album = tag.album().map(|value| value.into_owned());
+            summary.album_artist = tag_text(tag, ItemKey::AlbumArtist);
+            summary.composer = tag_text(tag, ItemKey::Composer);
+            summary.genre = tag
+                .genre()
+                .map(|value| value.trim().to_owned())
+                .filter(|value| !value.is_empty());
+            summary.year = tag
+                .date()
+                .map(|timestamp| u32::from(timestamp.year))
+                .filter(|year| *year > 0);
+            summary.track_number = tag.track().filter(|number| *number > 0);
+            summary.disc_number = tag.disk().filter(|number| *number > 0);
+        }
+    }
+
+    if let Some(fallback) = fallback_meta {
+        if summary.title.as_deref().is_none_or(|v| v.trim().is_empty()) {
+            summary.title = fallback.title;
+        }
+        if summary.artist.as_deref().is_none_or(|v| v.trim().is_empty()) {
+            summary.artist = fallback.artist;
+        }
+        if summary.album.as_deref().is_none_or(|v| v.trim().is_empty()) {
+            summary.album = fallback.album;
+        }
+        if summary.bitrate_kbps.is_none() {
+            summary.bitrate_kbps = fallback.bitrate_kbps;
+        }
     }
 
     Ok(summary)
@@ -607,7 +628,7 @@ mod tests {
         tag.insert_text(ItemKey::AlbumTitle, "摘要专辑".to_owned());
         tag.save_to_path(&fixture.wav, WriteOptions::default())
             .expect("lofty should write a RIFF INFO tag into a WAV file");
-        let reread = Probe::open(&fixture.wav)
+        let reread = lofty::probe::Probe::open(&fixture.wav)
             .unwrap()
             .read()
             .expect("written tag should be readable");

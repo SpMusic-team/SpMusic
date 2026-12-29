@@ -1,11 +1,11 @@
-use std::{fs::File, path::Path, time::Duration};
+use std::{fs::File, io::Read, path::Path, time::Duration};
 
 use lofty::file::AudioFile;
 use symphonia::core::{
     codecs::CODEC_TYPE_NULL,
     errors::Error as SymphoniaError,
     formats::{FormatOptions, Packet},
-    io::MediaSourceStream,
+    io::{MediaSource, MediaSourceStream},
     meta::MetadataOptions,
     probe::Hint,
     units::TimeBase,
@@ -121,19 +121,56 @@ pub(super) fn decode_duration(path: &Path) -> Result<Option<Duration>, AudioComm
     // Some MP4 files have a zero mdhd duration even though their sample table
     // contains a complete audio stream. Only after every cheap source has
     // failed to supply a positive duration, read packet timestamps (no decode).
-    symphonia_scanned_duration(path).map_err(|error| {
-        audio_error(
-            AudioErrorCode::UnsupportedFormat,
-            format!("Failed to scan audio duration: {error}"),
-            true,
-        )
-    })
+    match symphonia_scanned_duration(path) {
+        Ok(Some(duration)) => Ok(Some(duration)),
+        Ok(None) => Ok(fallback_container_duration(path)),
+        Err(error) => {
+            if let Some(duration) = fallback_container_duration(path) {
+                return Ok(Some(duration));
+            }
+            Err(audio_error(
+                AudioErrorCode::UnsupportedFormat,
+                format!("Failed to scan audio duration: {error}"),
+                true,
+            ))
+        }
+    }
+}
+
+fn open_media_source_for_probe(
+    path: &Path,
+) -> Result<(Box<dyn MediaSource>, Option<String>), SymphoniaError> {
+    if let Some(decrypted) =
+        super::encrypted::open_decrypted_audio(path, super::encrypted::OpenOptions::playback())?
+    {
+        return Ok((Box::new(decrypted.reader), decrypted.inner_extension));
+    }
+    let ext = path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .map(str::to_owned);
+    Ok((Box::new(File::open(path)?), ext))
+}
+
+fn fallback_container_duration(path: &Path) -> Option<Duration> {
+    super::encrypted::open_decrypted_audio(path, super::encrypted::OpenOptions::summary())
+        .ok()
+        .flatten()
+        .and_then(|audio| audio.fallback_meta)
+        .and_then(|meta| meta.duration_ms)
+        .filter(|&ms| ms > 0)
+        .map(Duration::from_millis)
 }
 
 fn is_adts_content(path: &Path) -> bool {
-    use std::io::Read;
-
     let mut header = [0_u8; 2];
+    if let Ok(Some(mut decrypted)) =
+        super::encrypted::open_decrypted_audio(path, super::encrypted::OpenOptions::playback())
+    {
+        return decrypted.reader.read_exact(&mut header).is_ok()
+            && header[0] == 0xff
+            && header[1] & 0xf6 == 0xf0;
+    }
     File::open(path)
         .and_then(|mut file| file.read_exact(&mut header))
         .is_ok()
@@ -142,10 +179,14 @@ fn is_adts_content(path: &Path) -> bool {
 }
 
 fn symphonia_scanned_duration(path: &Path) -> Result<Option<Duration>, SymphoniaError> {
-    let file = Box::new(File::open(path)?);
-    let media_source = MediaSourceStream::new(file, Default::default());
+    let (source, ext) = open_media_source_for_probe(path)?;
+    let media_source = MediaSourceStream::new(source, Default::default());
+    let mut hint = Hint::new();
+    if let Some(extension) = ext.as_deref() {
+        hint.with_extension(extension);
+    }
     let probed = symphonia::default::get_probe().format(
-        &Hint::new(),
+        &hint,
         media_source,
         &FormatOptions {
             enable_gapless: true,
@@ -213,11 +254,11 @@ fn lofty_duration(path: &Path) -> Result<Option<Duration>, lofty::error::LoftyEr
 }
 
 fn symphonia_duration(path: &Path) -> Result<Option<Duration>, SymphoniaError> {
-    let file = Box::new(File::open(path)?);
-    let media_source = MediaSourceStream::new(file, Default::default());
+    let (source, ext) = open_media_source_for_probe(path)?;
+    let media_source = MediaSourceStream::new(source, Default::default());
     let mut hint = Hint::new();
 
-    if let Some(extension) = path.extension().and_then(|extension| extension.to_str()) {
+    if let Some(extension) = ext.as_deref() {
         hint.with_extension(extension);
     }
 

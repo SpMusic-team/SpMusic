@@ -13,10 +13,11 @@ mod duration;
 // Process-local duration cache for the authoritative playlist duration channel.
 // Read and written only by `playlist_duration.rs`; it never persists to disk.
 mod duration_cache;
+pub(crate) mod encrypted;
 mod error;
 mod folder_cover;
 mod lyrics_cache;
-mod metadata;
+pub(crate) mod metadata;
 pub(crate) mod network;
 mod network_icy;
 mod playlist;

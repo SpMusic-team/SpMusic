@@ -1,4 +1,4 @@
-use lofty::{file::AudioFile, probe::Probe};
+use lofty::file::AudioFile;
 use serde::Deserialize;
 use std::{collections::HashMap, fs, path::PathBuf};
 use std::{
@@ -84,13 +84,21 @@ impl<'a> ScanFilter<'a> {
             .as_ref()
             .and_then(|k| self.previous.get(k).copied())
             .or_else(|| {
-                let duration = Probe::open(path)
-                    .ok()?
-                    .options(lofty::config::ParseOptions::new().read_tags(false))
-                    .read()
-                    .ok()?
-                    .properties()
-                    .duration();
+                let (tagged, fallback_meta, _) = crate::audio::metadata::read_tagged_file_with_options(
+                    path,
+                    lofty::config::ParseOptions::new().read_tags(false),
+                    crate::audio::encrypted::OpenOptions::playback(),
+                )
+                .ok()?;
+                let duration = tagged
+                    .map(|file| file.properties().duration())
+                    .filter(|d| !d.is_zero())
+                    .or_else(|| {
+                        fallback_meta
+                            .and_then(|m| m.duration_ms)
+                            .filter(|&ms| ms > 0)
+                            .map(std::time::Duration::from_millis)
+                    })?;
                 (!duration.is_zero()).then(|| duration.as_secs())
             });
         let Some(seconds) = seconds else { return true };

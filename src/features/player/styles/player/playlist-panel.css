@@ -109,7 +109,9 @@
   border-radius: inherit;
   content: '';
   pointer-events: none;
-  background: linear-gradient(to top, rgb(15 23 31 / 24%), transparent 42%);
+  /* Pre-render the 1×256 ramp (bottom #0f171f at 24%, clear at 42%)
+     so the first projection doesn't compile a rounded gradient shader. */
+  background: url('./hero-shade.png') center / 100% 100% no-repeat;
 }
 
 .playlist-hero-copy {
@@ -913,14 +915,14 @@
   border-radius: 16px;
 }
 
-/* Avoid a rounded ancestor clip for every animated image in the dense
-   grid. Keep clipping overlays in selection mode and on unavailable items. */
-.playlist-grid[data-layout-level="2"] .playlist-card:not([data-select-mode="true"], [data-unavailable="true"]) .playlist-card-cover {
+/* Round the fading image itself in both rows and tiles. A separate rounded
+   ancestor clip is only needed for selection and unavailable overlays. */
+.playlist-grid .playlist-card:not([data-select-mode="true"], [data-unavailable="true"]) .playlist-card-cover {
   overflow: visible;
   contain: layout style;
 }
 
-.playlist-grid[data-layout-level="2"] .playlist-card-cover-image {
+.playlist-grid .playlist-card-cover-image {
   border-radius: inherit;
 }
 

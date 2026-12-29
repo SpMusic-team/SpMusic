@@ -131,6 +131,16 @@ body[data-player-background] .ambient-cover {
     saturate(var(--player-background-saturation));
 }
 body[data-player-background="solid"] .ambient-cover { background: var(--app-accent-soft); }
+/* Once the library backdrop is opaque, keep the full-window blur and
+   vignette out of subsequent page composites. Restore them immediately
+   when leaving the library, before the backdrop starts fading out. */
+.player-shell[data-library-open]:has(.library-navigation-background) > .ambient-cover,
+.player-shell[data-library-open]:has(.library-navigation-background)::before,
+.player-shell[data-library-open]:has(.library-navigation-background)::after {
+  visibility: hidden;
+  transition: visibility 0s var(--app-motion-prototype-smart, 300ms);
+}
+
 .player-shell[data-playlist-detail-settled="true"] .ambient-cover,
 body[data-player-background="off"] .ambient-cover { display: none; }
 body[data-player-background="off"] .player-shell::before,

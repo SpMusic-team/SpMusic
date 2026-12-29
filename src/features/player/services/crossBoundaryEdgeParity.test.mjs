@@ -78,8 +78,8 @@ describe('path-lane edge whitelist parity', () => {
   })
 
   it('the player lane keeps its own superset', () => {
-    assert.deepEqual(rustEdgeList('ALLOWED_MAX_EDGES'), [256, 512, 768, 1024, 1536, 2048, 3072])
-    // 768 exists only for the player; it is not a list or hero tier.
+    assert.deepEqual(rustEdgeList('ALLOWED_MAX_EDGES'), [256, 512, 768, 1024, 1152, 1536, 2048, 3072])
+    assert.ok(!rustEdgeList('ALLOWED_PATH_MAX_EDGES').includes(1152))
     assert.ok(!rustEdgeList('ALLOWED_PATH_MAX_EDGES').includes(768))
   })
 

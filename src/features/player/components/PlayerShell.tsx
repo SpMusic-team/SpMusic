@@ -169,8 +169,6 @@ export function PlayerShell() {
   const player = useAudioPlayer(isPlaylistOpen && libraryRoute.view === 'tracks', playlistArtworkSettled, !isPlaylistOpen)
   useFolderMonitor(player.activeFolderPaths,player.libraryRestorePending || player.libraryImportPending || player.playlistRescanPending,
     player.rescanSelectedLibraryFolders,player.rescanPlaylists)
-  const memoryTargetVisible = player.startupRestoreReady
-    && (isSearchOpen || (isPlaylistOpen && (libraryRoute.view === 'tracks' || libraryRoute.view === 'category')))
   const memoryTargetRouteKey = isSearchOpen
     ? 'search'
     : !isPlaylistOpen
@@ -180,6 +178,11 @@ export function PlayerShell() {
         : libraryRoute.view === 'category'
           ? `category:${libraryRoute.categoryId}`
           : 'overview'
+  // Keep WebView2's low memory target for the full-size cover carousel.
+  // The key stays stable across songs, so swipes never toggle the policy.
+  const memoryTargetVisible = player.startupRestoreReady
+    && memoryTargetRouteKey !== 'overview'
+    && (memoryTargetRouteKey !== 'player' || Boolean(player.track))
   usePlaylistMemoryTarget(memoryTargetVisible, memoryTargetRouteKey)
   const committedFolderSettings = player.folderSelection.committed
   const [locationSettings, setLocationSettings] = useState(committedFolderSettings)

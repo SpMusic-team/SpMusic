@@ -708,7 +708,7 @@ export function useArtworkVisualResource(
   requestedArtwork: TrackArtwork | null,
   track: Track | null,
   detailsPending: boolean,
-  prefetchCandidates: readonly TrackArtworkPrefetchCandidate[],
+  allCandidates: readonly TrackArtworkPrefetchCandidate[],
   selectionActivitySequence: number,
   selectionVisualIntent: TrackSelectionVisualIntent | null,
   previewToken: TrackCardPreviewToken | null = null,
@@ -718,9 +718,17 @@ export function useArtworkVisualResource(
 ): UseArtworkVisualResourceResult {
   const [layers, setLayers] = useState<ArtworkVisualLayer[]>([])
   const [coverMaxEdge, setCoverMaxEdge] = useState(selectCoverMaxEdge)
+  // Even with the standard tier's 5% slack, 1152 covers every physical
+  // pixel of the smaller frames and leaves headroom for high quality.
   const effectiveCoverMaxEdge = maxEdgeCap !== undefined
     ? Math.min(coverMaxEdge, maxEdgeCap) as AudioLoadCoverPixelsInput['maxEdge']
-    : highResolution ? MAX_ARTWORK_BACKING_EDGE : coverMaxEdge
+    : highResolution && coverMaxEdge <= LARGE_COVER_BUCKET ? 1152 : coverMaxEdge
+  // A 1536px RGBA frame takes 9 MiB before IPC and compositing copies.
+  // Keep metadata lookahead, but decode only immediately reachable neighbours
+  // at this tier. The current track can still be in the previous window.
+  const prefetchCandidates = useMemo(() => effectiveCoverMaxEdge > 1024
+    ? allCandidates.filter(candidate => candidate.track.id === track?.id || (candidate.distance ?? 1) === 1)
+    : allCandidates, [allCandidates, effectiveCoverMaxEdge, track?.id])
   const [prefetchRetryRevision, setPrefetchRetryRevision] = useState(0)
   const [paintedPreviewTokenId, setPaintedPreviewTokenId] = useState<number | null>(null)
   const paintedLayerIdsRef = useRef(new Set<number>())
@@ -748,9 +756,10 @@ export function useArtworkVisualResource(
   const standbyWaitingForSlotRef = useRef(false)
   const layerIdRef = useRef(0)
   const exitCompletionsRef = useRef(new Map<number, Set<ArtworkLayerConsumer>>())
-  const reclaimIdleRegistryResource = useCallback(() => {
+  const reclaimRegistrySlot = useCallback(() => {
     const preparedResource = preparedArtworkRef.current?.resource
     const promotedResource = promotedArtworkRef.current?.resource
+    const departing: string[] = []
     for (const [identity, entry] of resourceRegistryRef.current) {
       // These refs carry their own promotion lifecycle. Let their explicit
       // eviction path clear both the ref and cache ownership together.
@@ -758,11 +767,20 @@ export function useArtworkVisualResource(
       if (pinnedIdentitiesRef.current.has(identity)) continue
       if (layersRef.current.some((layer) => layer.identity === identity)) continue
       if (queuedLayerRef.current?.identity === identity) continue
-      if (!entry.resource.releaseCacheIfIdle()) continue
+      if (!entry.resource.releaseCacheIfIdle()) {
+        departing.push(identity)
+        continue
+      }
       resourceRegistryRef.current.delete(identity)
-      return true
+      return
     }
-    return false
+    // The pool is full and every evictable entry still has a consumer.
+    // Drop only cache ownership. The first departing consumer to unmount
+    // can now release its lease and wake the waiting decode.
+    for (const identity of departing) {
+      resourceRegistryRef.current.get(identity)?.resource.releaseCache()
+      resourceRegistryRef.current.delete(identity)
+    }
   }, [])
   // `artwork` is optional in the public playback view model. Derive the same
   // stable artwork contract from Track so a cover-less/demo track still owns a
@@ -873,7 +891,7 @@ export function useArtworkVisualResource(
 
     const canvasPool = getCanvasPool()
     const acquireLease = async () => {
-      if (!canvasPool.hasAvailable()) reclaimIdleRegistryResource()
+      if (!canvasPool.hasAvailable()) reclaimRegistrySlot()
       while (!canvasPool.hasAvailable()) {
         if (!await canvasPool.waitForAvailable()) return null
       }
@@ -957,7 +975,7 @@ export function useArtworkVisualResource(
       if (!lease.isActive()) return null
       return loadImageFallback()
     }
-  }, [commitCanvasLease, effectiveCoverMaxEdge, getCanvasPool, reclaimIdleRegistryResource])
+  }, [commitCanvasLease, effectiveCoverMaxEdge, getCanvasPool, reclaimRegistrySlot])
 
   const loadArtworkResource = useCallback((
     artwork: TrackArtwork,
@@ -1040,13 +1058,14 @@ export function useArtworkVisualResource(
     const observer = new ResizeObserver(scheduleUpdate)
     for (const frame of document.querySelectorAll('.cover-frame')) observer.observe(frame)
     window.addEventListener('resize', scheduleUpdate)
+    // Returning from the list can mount a new frame without changing track.
     scheduleUpdate()
     return () => {
       observer.disconnect()
       window.removeEventListener('resize', scheduleUpdate)
       if (frameId !== null) cancelAnimationFrame(frameId)
     }
-  }, [track?.id])
+  }, [maxEdgeCap, track?.id])
 
   const replaceLayers = useCallback((nextLayers: ArtworkVisualLayer[]) => {
     layersRef.current = nextLayers
@@ -1095,7 +1114,9 @@ export function useArtworkVisualResource(
     if (previous && previous.resource !== entry.resource) previous.resource.releaseCache()
     registry.delete(identity)
     registry.set(identity, entry)
-    while (registry.size > ARTWORK_REGISTRY_LIMIT) {
+    // Keep one reusable staging slot in addition to the visible trio.
+    const limit = effectiveCoverMaxEdge > 1024 ? 3 : ARTWORK_REGISTRY_LIMIT
+    while (registry.size > limit) {
       const preparedResource = preparedArtworkRef.current?.resource
       const promotedResource = promotedArtworkRef.current?.resource
       const evictable = [...registry].find(([candidateIdentity, candidateEntry]) => (
@@ -1111,7 +1132,7 @@ export function useArtworkVisualResource(
       if (!evictable) break
       registry.delete(evictable[0])
     }
-  }, [])
+  }, [effectiveCoverMaxEdge])
 
   const releaseIfNotRegistered = useCallback((
     identity: string,

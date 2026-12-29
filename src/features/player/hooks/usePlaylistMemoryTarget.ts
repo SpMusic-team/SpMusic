@@ -50,6 +50,9 @@ export function usePlaylistMemoryTarget(visible: boolean, routeKey?: string) {
       timer = window.setTimeout(() => {
         timer = undefined
         reportVisible(true)
+        // The player may still be animating the shared cover. Leave collection
+        // to WebView2 instead of forcing a playlist GC during that transition.
+        if (routeKey === 'player') return
         // Schedule one idle GC after the route transition settles so detached
         // V8/Blink objects from the unmounted view are reclaimed before dragging.
         window.addEventListener('pointerdown', cancelCollection, true)

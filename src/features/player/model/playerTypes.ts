@@ -38,6 +38,7 @@ export type TrackArtwork = Pick<Track, 'id' | 'coverTone' | 'coverFilePath' | 'c
 }
 
 export type TrackArtworkPrefetchCandidate = Readonly<{
+  distance?: 1 | 2 | 3
   afterTrackId: string
   direction: -1 | 1
   track: Track

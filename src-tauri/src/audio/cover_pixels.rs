@@ -34,7 +34,7 @@ const PIXEL_FORMAT_RGBA8_UNPREMULTIPLIED: u32 = 1;
 const FLAG_ORIENTATION_APPLIED: u32 = 1 << 0;
 const FLAG_RESIZED: u32 = 1 << 1;
 
-const ALLOWED_MAX_EDGES: [u32; 7] = [256, 512, 768, 1024, 1536, 2048, 3072];
+const ALLOWED_MAX_EDGES: [u32; 8] = [256, 512, 768, 1024, 1152, 1536, 2048, 3072];
 const ALLOWED_PLAYLIST_MAX_EDGES: [u32; 3] = [128, 256, 512];
 /// Edges the PATH lane accepts, for playlist, track and folder alike.
 ///
@@ -3725,9 +3725,8 @@ fn decode_and_pack_with_strategy(
     // `image` exposes ICC bytes but does not apply arbitrary embedded ICC profiles
     // during DynamicImage decoding. The protocol therefore deliberately describes
     // channel layout only and does not claim the returned values were converted to sRGB.
-    let pixels = image.into_rgba8().into_raw();
     pack_rgba(
-        pixels,
+        image,
         width,
         height,
         source_width,
@@ -4105,11 +4104,14 @@ fn decode_image_with_order(
                 }
             }
         }
+        // Stream the Lanczos passes a row at a time on the player lane too.
+        // A full float intermediate costs 64 MiB for a 4096-wide source
+        // resized to 1024 rows, on top of the decoded frame and IPC output.
         image = match &image {
-            DynamicImage::ImageRgb8(rgb) if playlist => {
+            DynamicImage::ImageRgb8(rgb) => {
                 DynamicImage::ImageRgb8(playlist_resize::resize(rgb, width, height))
             }
-            DynamicImage::ImageRgba8(rgba) if playlist => {
+            DynamicImage::ImageRgba8(rgba) => {
                 DynamicImage::ImageRgba8(playlist_resize::resize_rgba(rgba, width, height))
             }
             _ => image.resize_exact(width, height, FilterType::Lanczos3),
@@ -4300,7 +4302,7 @@ fn scaled_dimensions(
 
 #[allow(clippy::too_many_arguments)]
 fn pack_rgba(
-    pixels: Vec<u8>,
+    image: DynamicImage,
     width: u32,
     height: u32,
     source_width: u32,
@@ -4323,7 +4325,7 @@ fn pack_rgba(
             )
         })?;
 
-    if expected_len > MAX_OUTPUT_BYTES || expected_len != pixels.len() as u64 {
+    if expected_len > MAX_OUTPUT_BYTES || image.dimensions() != (width, height) {
         return Err(CoverPixelsError::recoverable(
             CoverPixelsErrorCode::ImageTooLarge,
             "cover pixel buffer length is invalid or exceeds the safety limit",
@@ -4336,15 +4338,35 @@ fn pack_rgba(
         )
     })?;
 
-    let mut output = Vec::new();
-    output
-        .try_reserve_exact(usize::from(HEADER_LEN) + pixels.len())
-        .map_err(|_| {
-            CoverPixelsError::internal(
-                CoverPixelsErrorCode::AllocationFailed,
-                "not enough memory to build cover pixel response",
-            )
-        })?;
+    let allocation_failed = |_| {
+        CoverPixelsError::internal(
+            CoverPixelsErrorCode::AllocationFailed,
+            "not enough memory to build cover pixel response",
+        )
+    };
+    let header = usize::from(HEADER_LEN);
+    let length = header + pixel_len as usize;
+    // Expand JPEG RGB directly into the wire buffer. For RGBA, make room
+    // for the header in the owned allocation instead of cloning the frame.
+    let mut output = match image {
+        DynamicImage::ImageRgb8(rgb) => {
+            let mut output = Vec::new();
+            output.try_reserve_exact(length).map_err(allocation_failed)?;
+            output.resize(header, 0);
+            for pixel in rgb.as_raw().chunks_exact(3).take(pixel_len as usize / 4) {
+                output.extend_from_slice(&[pixel[0], pixel[1], pixel[2], 255]);
+            }
+            output
+        }
+        image => {
+            let mut pixels = image.into_rgba8().into_raw();
+            pixels.truncate(pixel_len as usize);
+            pixels.try_reserve_exact(header).map_err(allocation_failed)?;
+            pixels.resize(length, 0);
+            pixels.copy_within(..pixel_len as usize, header);
+            pixels
+        }
+    };
 
     let mut flags = 0;
     if orientation_applied {
@@ -4354,18 +4376,16 @@ fn pack_rgba(
         flags |= FLAG_RESIZED;
     }
 
-    output.extend_from_slice(&HEADER_MAGIC);
-    output.extend_from_slice(&HEADER_VERSION.to_le_bytes());
-    output.extend_from_slice(&HEADER_LEN.to_le_bytes());
-    output.extend_from_slice(&width.to_le_bytes());
-    output.extend_from_slice(&height.to_le_bytes());
-    output.extend_from_slice(&stride.to_le_bytes());
-    output.extend_from_slice(&PIXEL_FORMAT_RGBA8_UNPREMULTIPLIED.to_le_bytes());
-    output.extend_from_slice(&pixel_len.to_le_bytes());
-    output.extend_from_slice(&flags.to_le_bytes());
-    output.extend_from_slice(&source_width.to_le_bytes());
-    output.extend_from_slice(&source_height.to_le_bytes());
-    output.extend_from_slice(&pixels);
+    output[..4].copy_from_slice(&HEADER_MAGIC);
+    output[4..6].copy_from_slice(&HEADER_VERSION.to_le_bytes());
+    output[6..8].copy_from_slice(&HEADER_LEN.to_le_bytes());
+    let fields = [
+        width, height, stride, PIXEL_FORMAT_RGBA8_UNPREMULTIPLIED, pixel_len,
+        flags, source_width, source_height,
+    ];
+    for (chunk, value) in output[8..header].chunks_exact_mut(4).zip(fields) {
+        chunk.copy_from_slice(&value.to_le_bytes());
+    }
     Ok(output)
 }
 
@@ -6147,6 +6167,20 @@ mod tests {
     }
 
     #[test]
+    fn player_row_resize_matches_lanczos_for_rgb_and_alpha() {
+        for bytes in [jpeg_with_orientation(637, 421, 1), patterned_png(513, 319)] {
+            let source = image::load_from_memory(&bytes).unwrap();
+            let (image, w, h, _, _, _, resized) =
+                decode_image(&bytes, 256, DecodeTarget::Player).unwrap();
+            assert!(resized);
+            let reference = source.resize_exact(w, h, FilterType::Lanczos3);
+            assert_eq!(image.as_bytes(), reference.as_bytes());
+            let packed = decode_and_pack(&bytes, 256).unwrap();
+            assert_eq!(&packed[usize::from(HEADER_LEN)..], reference.to_rgba8().as_raw());
+        }
+    }
+
+    #[test]
     fn resize_sets_dimensions_and_resized_flag() {
         let response = decode_and_pack(&png_bytes(400, 200), 256).expect("decode fixture");
 
@@ -7138,14 +7172,14 @@ mod tests {
         );
     }
 
-    /// Correction (d): the player lane's accepted edges and output are unchanged.
+    /// The player and playlist pixel commands have independent size budgets.
     #[test]
     fn player_pixel_lane_edges_stay_separate_from_the_playlist_whitelist() {
-        // The player keeps its seven edges; nothing added for the path lane may
+        // The player keeps its own edges; nothing added for the path lane may
         // widen them, and the path lane must reject every player-only edge.
-        assert_eq!(ALLOWED_MAX_EDGES, [256, 512, 768, 1024, 1536, 2048, 3072]);
+        assert_eq!(ALLOWED_MAX_EDGES, [256, 512, 768, 1024, 1152, 1536, 2048, 3072]);
         assert_eq!(ALLOWED_PLAYLIST_MAX_EDGES, [128, 256, 512]);
-        for edge in [1024, 1536, 2048, 3072] {
+        for edge in [1024, 1152, 1536, 2048, 3072] {
             assert!(validate_max_edge(edge).is_ok(), "player edge {edge}");
             assert!(
                 validate_playlist_max_edge(edge).is_err(),

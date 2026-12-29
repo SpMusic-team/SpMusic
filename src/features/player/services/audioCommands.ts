@@ -113,7 +113,7 @@ export type AudioPlaylistCoverSource = {
  * 包含 512 / 768 是为了小窗口：播放页封面在 1120x720 窗口下只有 362 px，
  * 若最小档位是 1024，会为它分配 4 MB backing（约 8 倍像素浪费）。
  */
-export type AudioCoverPixelsMaxEdge = 256 | 512 | 768 | 1024 | 1536 | 2048 | 3072
+export type AudioCoverPixelsMaxEdge = 256 | 512 | 768 | 1024 | 1152 | 1536 | 2048 | 3072
 
 export type AudioLoadCoverPixelsInput = {
   filePath: string

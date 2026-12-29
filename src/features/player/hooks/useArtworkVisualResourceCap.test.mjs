@@ -12,7 +12,7 @@ const script = ts.transpileModule(source, {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
 }).outputText
 
-function createHarness() {
+function createHarness(frameWidth = 0, dpr = 1) {
   const canvases = []
   const requests = []
   const pendingLoads = []
@@ -90,7 +90,7 @@ function createHarness() {
   const windowObj = {
     innerWidth: 2560,
     innerHeight: 1440,
-    devicePixelRatio: 1,
+    devicePixelRatio: dpr,
     sessionStorage: { getItem: () => null, setItem: () => {} },
     addEventListener() {},
     removeEventListener() {},
@@ -103,7 +103,7 @@ function createHarness() {
   }
 
   const documentObj = {
-    querySelectorAll: () => [],
+    querySelectorAll: () => frameWidth ? [{ clientWidth: frameWidth, clientHeight: frameWidth }] : [],
     createElement(tag) {
       assert.equal(tag, 'canvas')
       const canvas = {
@@ -163,7 +163,7 @@ function createHarness() {
     },
   })
 
-  const render = (track, maxEdgeCap) => {
+  const render = (track, maxEdgeCap, candidates = [], highResolution = false) => {
     nowMs += 100
     stateIndex = 0
     refIndex = 0
@@ -181,12 +181,13 @@ function createHarness() {
       artwork,
       track,
       false,
-      [],
+      candidates,
       0,
       null,
       null,
       false,
       maxEdgeCap,
+      highResolution,
     )
     for (const slot of layoutEffects) {
       if (!slot.prev || !sameDeps(slot.prev.deps, slot.deps)) {
@@ -221,6 +222,38 @@ function makeTrack(id) {
     coverFilePath: `D:/music/${id}.mp3`,
   }
 }
+
+test('high resolution exceeds the frame size and promotes larger physical frames', async () => {
+  for (const [width, dpr, expected] of [[1062, 1, 1152], [531, 2, 1152], [720, 2, 1536]]) {
+    const h = createHarness(width, dpr)
+    h.render(makeTrack('current'), undefined, [], true)
+    await h.flushMicrotasks()
+    assert.equal(h.requests[0].maxEdge, expected)
+  }
+})
+
+test('1536px artwork keeps both neighbours without decoding distant lookahead', async () => {
+  const h = createHarness()
+  const current = makeTrack('current')
+  const candidates = [-1, 1, 2, 3].map(offset => {
+    const track = makeTrack(String(offset))
+    return {
+      afterTrackId: current.id, direction: Math.sign(offset), distance: Math.abs(offset),
+      track, artwork: { ...track, resourceKey: track.id },
+    }
+  })
+  let visual = h.render(current, undefined, candidates)
+  for (let i = 0; i < 8; i++) {
+    await h.flushMicrotasks()
+    h.pendingLoads.shift()?.resolve({ width: 1, height: 1, pixels: new Uint8ClampedArray(4) })
+    await h.flushMicrotasks()
+    visual = h.render(current, undefined, candidates)
+    for (const layer of visual.slots) if (layer?.phase === 'incoming') visual.markReady(layer.id)
+  }
+  assert.deepEqual([...new Set(h.requests.map(r => r.filePath))].sort(),
+    [current, ...candidates.slice(0, 2).map(c => c.track)].map(t => t.coverFilePath).sort())
+  assert.ok(h.requests.every(r => r.maxEdge === 1536))
+})
 
 test('useArtworkVisualResource clamps decode edge with maxEdgeCap, shrinks idle canvases, and upgrades seamlessly', async () => {
   const h = createHarness()

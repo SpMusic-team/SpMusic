@@ -19,6 +19,10 @@ pub(crate) struct Snapshot {
     active: bool,
     playing: bool,
     keys: bool,
+    #[serde(default)]
+    shuffle: bool,
+    #[serde(default)]
+    repeat: Option<String>,
     title: Option<String>,
     artist: Option<String>,
     album: Option<String>,
@@ -78,7 +82,9 @@ mod platform {
         core::{factory, HSTRING},
         Foundation::{EventRegistrationToken, TypedEventHandler},
         Media::{
+            AutoRepeatModeChangeRequestedEventArgs, MediaPlaybackAutoRepeatMode as Repeat,
             MediaPlaybackStatus, MediaPlaybackType, SystemMediaTransportControls as Controls,
+            ShuffleEnabledChangeRequestedEventArgs,
             SystemMediaTransportControlsButton as Button,
             SystemMediaTransportControlsButtonPressedEventArgs as Args,
         },
@@ -174,11 +180,19 @@ mod platform {
     struct Session {
         controls: Controls,
         token: EventRegistrationToken,
+        repeat_token: Option<EventRegistrationToken>,
+        shuffle_token: Option<EventRegistrationToken>,
     }
 
     impl Drop for Session {
         fn drop(&mut self) {
             let _ = self.controls.RemoveButtonPressed(self.token);
+            if let Some(token) = self.repeat_token {
+                let _ = self.controls.RemoveAutoRepeatModeChangeRequested(token);
+            }
+            if let Some(token) = self.shuffle_token {
+                let _ = self.controls.RemoveShuffleEnabledChangeRequested(token);
+            }
             let _ = self.controls.SetIsEnabled(false);
         }
     }
@@ -220,6 +234,7 @@ mod platform {
     fn attach(hwnd: HWND, app: tauri::AppHandle) -> windows::core::Result<Session> {
         let interop: ISystemMediaTransportControlsInterop = factory::<Controls, _>()?;
         let controls: Controls = unsafe { interop.GetForWindow(hwnd)? };
+        let button_app = app.clone();
         let token =
             controls.ButtonPressed(&TypedEventHandler::<Controls, Args>::new(move |_, args| {
                 if !KEYS.load(Ordering::Acquire) {
@@ -233,11 +248,35 @@ mod platform {
                         Button::Next => "next",
                         _ => return Ok(()),
                     };
-                    let _ = app.emit_to("main", "spmusic://media-key", action);
+                    let _ = button_app.emit_to("main", "spmusic://media-key", action);
                 }
                 Ok(())
             }))?;
-        Ok(Session { controls, token })
+        let repeat_app = app.clone();
+        let repeat_token = controls.AutoRepeatModeChangeRequested(&TypedEventHandler::<
+            Controls, AutoRepeatModeChangeRequestedEventArgs,
+        >::new(move |_, args| {
+            if let Some(args) = args.as_ref().filter(|_| KEYS.load(Ordering::Acquire)) {
+                let action = match args.RequestedAutoRepeatMode()? {
+                    Repeat::None => "repeat-none",
+                    Repeat::Track => "repeat-track",
+                    Repeat::List => "repeat-list",
+                    _ => return Ok(()),
+                };
+                let _ = repeat_app.emit_to("main", "spmusic://media-key", action);
+            }
+            Ok(())
+        })).map_err(|error| tracing::warn!(%error, "SMTC repeat requests unavailable")).ok();
+        let shuffle_token = controls.ShuffleEnabledChangeRequested(&TypedEventHandler::<
+            Controls, ShuffleEnabledChangeRequestedEventArgs,
+        >::new(move |_, args| {
+            if let Some(args) = args.as_ref().filter(|_| KEYS.load(Ordering::Acquire)) {
+                let action = if args.RequestedShuffleEnabled()? { "shuffle-on" } else { "shuffle-off" };
+                let _ = app.emit_to("main", "spmusic://media-key", action);
+            }
+            Ok(())
+        })).map_err(|error| tracing::warn!(%error, "SMTC shuffle requests unavailable")).ok();
+        Ok(Session { controls, token, repeat_token, shuffle_token })
     }
 
     pub(crate) fn install(window: &tauri::WebviewWindow) {
@@ -297,6 +336,16 @@ mod platform {
         c.SetIsPauseEnabled(keys)?;
         c.SetIsNextEnabled(keys)?;
         c.SetIsPreviousEnabled(keys)?;
+        if let Err(error) = c.SetShuffleEnabled(s.shuffle) {
+            tracing::debug!(%error, "SMTC shuffle state unavailable");
+        }
+        if let Err(error) = c.SetAutoRepeatMode(match s.repeat.as_deref() {
+            Some("repeat-one") => Repeat::Track,
+            Some("list-loop" | "repeat-all-categories") => Repeat::List,
+            _ => Repeat::None,
+        }) {
+            tracing::debug!(%error, "SMTC repeat state unavailable");
+        }
         let display = c.DisplayUpdater()?;
         display.ClearAll()?;
         if !s.active || (!keys && s.title.is_none()) {

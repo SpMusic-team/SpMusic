@@ -55,6 +55,12 @@ audio_output_info 追加 asioDrivers。播放状态追加 gapless 标记。audio
 
 关联的通知页沿用同一偏好存储。启用切歌通知时，system_media_notify 仅在播放新曲目时发送静音 Windows 通知，歌曲信息和封面受系统媒体发布开关限制。通知使用应用缩略图缓存，点击时通过 spmusic://media-notification 唤起播放器或当前播放列表。
 
+## 耳机与设备
+
+设备和媒体键选项沿用 spmusic.library.preferences.v1。system_media_policy 接受可选的设备暂停和恢复字段。Windows 监听活动播放端点变化，通过端点形态和 PnP 父链识别有线耳机、蓝牙和 USB 音频。断开策略针对当前输出，恢复仅认领由设备断开暂停且播放代次一致的播放。USB 音频接入可暂停。驱动未报告端点变化时无法识别插拔。
+
+Windows SMTC 将重复和随机目标状态与其他媒体命令一起发送到主窗口。SMTC 不提供命令的设备来源，因此 spmusic://bluetooth-audio-connected 触发的过滤窗口覆盖期间收到的系统播放命令。应用内播放及独立全局快捷键不受该窗口影响。近期命令记录仅保留当前应用会话的最近 30 条，包含时间、动作和处理结果。提示音由界面独立播放，不写入音乐输出流。
+
 ## 专辑封面设置
 
 专辑封面偏好随 spmusic.library.preferences.v1 保存，下载分辨率沿用 spmusic.art.high。播放或浏览时按需请求。audio_artwork_query 只在本机检查已授权的歌曲标签、内嵌图与目录图片，返回可用搜索词。手动指定和内嵌图优先。允许按标题搜索时可使用文件名主体，禁止发送完整路径和流地址。

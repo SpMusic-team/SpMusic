@@ -211,6 +211,18 @@ try {
   const modal = page.getByRole('dialog')
   await enter('耳机与设备')
   await mediaShot('headphones')
+  const wired = activePane.getByRole('switch',{name:/连接有线耳机时恢复/})
+  await wired.click()
+  assert.equal(await page.evaluate(() =>
+    JSON.parse(localStorage.getItem('spmusic.library.preferences.v1'))['耳机与设备/连接有线耳机时恢复']),true)
+  await button('最近处理的命令').click()
+  await activePane.getByText('暂无媒体键记录',{exact:true}).waitFor()
+  await page.evaluate(async () => {
+    const { recordMediaCommand } = await import('/src/features/player/model/mediaCommandHistory.ts')
+    recordMediaCommand('play', '蓝牙连接过滤')
+  })
+  await activePane.getByText(/播放 · 蓝牙连接过滤/).waitFor()
+  await back()
   await button('系统媒体控制').click()
   const respond = activePane.getByRole('switch',{name:/^响应媒体键/})
   await respond.click()

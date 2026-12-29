@@ -15,7 +15,7 @@ export const headsetPages: Record<string,Preference[]> = {
     link('音频输出','选择输出设备和驱动'),
     heading('媒体键'),link('系统媒体控制','媒体键响应与播放信息'),
     toggle('严格区分播放和暂停','收到明确的播放或暂停命令时，不切换到相反状态',true),
-    {kind:'range',title:'忽略蓝牙命令',description:'连接后暂时忽略蓝牙设备发送的播放命令',initial:1,range:[0,20,1,'0','20',' 秒']},
+    {kind:'range',title:'忽略蓝牙命令',description:'蓝牙音频接入后暂时忽略系统播放命令',initial:1,range:[0,20,1,'0','20',' 秒']},
     toggle('忽略重复/随机','忽略设备发送的重复和随机播放命令'),
     toggle('媒体键操作提示音'),link('全局快捷键'),link('最近处理的命令'),reset,
   ],

@@ -71,6 +71,8 @@ export type PlayerPlaybackViewModel = {
   onPlayToggle: (request: PlayerPlaybackTransitionRequest) => Promise<PlayerPlaybackTransitionResult>
   onShuffleCycle: () => void
   onRepeatCycle: () => void
+  onMediaShuffle?: (mode: ShuffleMode) => void
+  onMediaRepeat?: (mode: RepeatMode) => void
 }
 
 export type PlayerMoreActions = PlaylistAddCallbacks & {

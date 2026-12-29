@@ -12,13 +12,32 @@ enum CallMode {
     Pause,
 }
 
-#[derive(Debug, Default, Clone, Copy, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Copy, serde::Deserialize)]
+#[serde(default, rename_all = "camelCase")]
 pub(crate) struct Policy {
     pause_locked: bool,
     resume_unlocked: bool,
     call: CallMode,
     percent: u8,
+    resume_wired: bool,
+    resume_bluetooth: bool,
+    pause_disconnect: bool,
+    pause_usb: bool,
+}
+
+impl Default for Policy {
+    fn default() -> Self {
+        Self {
+            pause_locked: false,
+            resume_unlocked: false,
+            call: CallMode::Ignore,
+            percent: 25,
+            resume_wired: false,
+            resume_bluetooth: false,
+            pause_disconnect: true,
+            pause_usb: true,
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -26,6 +45,10 @@ pub(crate) enum Event {
     Policy(Policy),
     Locked(bool),
     Calling(bool),
+    #[cfg(windows)]
+    DeviceDisconnected,
+    #[cfg(windows)]
+    DevicesConnected { wired: bool, bluetooth: bool, usb: bool },
 }
 
 #[derive(Default)]
@@ -34,6 +57,10 @@ pub(super) struct Interruptions {
     locked: bool,
     calling: bool,
     resume_generation: Option<u64>,
+    #[cfg(windows)]
+    device_resume: Option<u64>,
+    #[cfg(windows)]
+    device_ready: bool,
 }
 
 #[derive(PartialEq, Debug)]
@@ -46,6 +73,11 @@ enum Action {
 impl Interruptions {
     pub(super) fn cancel_resume(&mut self) {
         self.resume_generation = None;
+        #[cfg(windows)]
+        {
+            self.device_resume = None;
+            self.device_ready = false;
+        }
     }
 
     fn blocked(&self) -> bool {
@@ -73,12 +105,36 @@ impl Interruptions {
             Event::Policy(p) => self.policy = p,
             Event::Locked(active) => self.locked = active,
             Event::Calling(active) => self.calling = active,
+            #[cfg(windows)]
+            Event::DeviceDisconnected => {
+                self.device_ready = false;
+                if self.policy.pause_disconnect {
+                    if phase == AudioPlaybackPhase::Playing {
+                        self.device_resume = generation;
+                        return Action::Pause;
+                    }
+                    if self.resume_generation.is_some() {
+                        self.device_resume = self.resume_generation.take();
+                    }
+                }
+            }
+            #[cfg(windows)]
+            Event::DevicesConnected { wired, bluetooth, usb } => {
+                if usb && self.policy.pause_usb {
+                    self.cancel_resume();
+                    if phase == AudioPlaybackPhase::Playing {
+                        return Action::Pause;
+                    }
+                }
+                self.device_ready |= (wired && self.policy.resume_wired)
+                    || (bluetooth && self.policy.resume_bluetooth);
+            }
         }
         if was_locked
             && !(self.locked && self.policy.pause_locked)
             && (!self.policy.resume_unlocked || !self.policy.pause_locked)
         {
-            self.cancel_resume();
+            self.resume_generation = None;
         }
         if !blocked && self.blocked() && phase == AudioPlaybackPhase::Playing {
             self.resume_generation = generation;
@@ -86,6 +142,14 @@ impl Interruptions {
         }
         if blocked && !self.blocked() {
             let owner = self.resume_generation.take();
+            if owner.is_some() && owner == generation && phase == AudioPlaybackPhase::Paused {
+                return Action::Resume;
+            }
+        }
+        #[cfg(windows)]
+        if self.device_ready && !self.blocked() {
+            self.device_ready = false;
+            let owner = self.device_resume.take();
             if owner.is_some() && owner == generation && phase == AudioPlaybackPhase::Paused {
                 return Action::Resume;
             }
@@ -131,6 +195,7 @@ mod tests {
                 resume_unlocked: true,
                 call: CallMode::Pause,
                 percent: 25,
+                ..Default::default()
             },
             ..Default::default()
         }
@@ -183,5 +248,38 @@ mod tests {
         assert_eq!(p.gain(), 0.0);
         p.handle(Calling(false), &mut runtime);
         assert_eq!(p.gain(), 1.0);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn reconnect_resumes_only_the_device_owned_pause_after_other_interruptions() {
+        let mut p = player();
+        p.policy.resume_wired = true;
+        let wired = || Event::DevicesConnected { wired: true, bluetooth: false, usb: false };
+        assert_eq!(p.update(wired(), Some(7), Paused), Action::None);
+        assert_eq!(p.update(Event::DeviceDisconnected, Some(7), Playing), Action::Pause);
+        assert_eq!(p.update(Locked(true), Some(7), Paused), Action::None);
+        assert_eq!(p.update(wired(), Some(7), Paused), Action::None);
+        assert_eq!(p.update(Locked(false), Some(7), Paused), Action::Resume);
+        assert_eq!(p.update(Event::DeviceDisconnected, Some(7), Playing), Action::Pause);
+        p.cancel_resume();
+        assert_eq!(p.update(wired(), Some(7), Paused), Action::None);
+        assert_eq!(p.update(Event::DeviceDisconnected, Some(7), Playing), Action::Pause);
+        assert_eq!(p.update(wired(), Some(8), Paused), Action::None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn usb_pause_does_not_create_resume_ownership() {
+        let mut p = player();
+        p.policy.resume_bluetooth = true;
+        assert_eq!(p.update(
+            Event::DevicesConnected { wired: false, bluetooth: false, usb: true },
+            Some(3), Playing,
+        ), Action::Pause);
+        assert_eq!(p.update(
+            Event::DevicesConnected { wired: false, bluetooth: true, usb: false },
+            Some(3), Paused,
+        ), Action::None);
     }
 }

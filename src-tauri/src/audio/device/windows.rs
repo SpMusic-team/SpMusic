@@ -8,21 +8,25 @@ use std::{
 };
 
 use ::windows::{
-    core::{implement, PCWSTR},
+    core::{implement, GUID, HSTRING, PCWSTR},
     Win32::{
+        Devices::DeviceAndDriverInstallation::{
+            CM_Get_Device_IDW, CM_Get_Parent, CM_Locate_DevNodeW, CR_SUCCESS, CM_LOCATE_DEVNODE_NORMAL,
+        },
         Media::Audio::{
             eRender, EDataFlow, ERole, IMMDeviceEnumerator, IMMNotificationClient,
             IMMNotificationClient_Impl, MMDeviceEnumerator, DEVICE_STATE, DEVICE_STATE_ACTIVE,
+            Headphones, Headset, PKEY_AudioEndpoint_FormFactor,
         },
         System::Com::{
             CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_ALL,
-            COINIT_MULTITHREADED,
+            COINIT_MULTITHREADED, STGM_READ,
         },
         UI::Shell::PropertiesSystem::PROPERTYKEY,
     },
 };
 
-use super::{AudioDeviceEvent, AudioDeviceWatcherHandle};
+use super::{AudioDeviceEvent, AudioDeviceWatcherHandle, Endpoint, EndpointKind, EndpointSnapshot};
 
 #[implement(IMMNotificationClient)]
 struct WindowsAudioDeviceNotificationClient {
@@ -84,6 +88,7 @@ impl IMMNotificationClient_Impl for WindowsAudioDeviceNotificationClient {
         pwstrdeviceid: &PCWSTR,
         dwnewstate: DEVICE_STATE,
     ) -> windows::core::Result<()> {
+        let _ = self.tx.send(AudioDeviceEvent::EndpointListChanged);
         if dwnewstate == DEVICE_STATE_ACTIVE {
             tracing::trace!(
                 operation = "audio.device.changed",
@@ -113,6 +118,7 @@ impl IMMNotificationClient_Impl for WindowsAudioDeviceNotificationClient {
     }
 
     fn OnDeviceAdded(&self, _pwstrdeviceid: &PCWSTR) -> windows::core::Result<()> {
+        let _ = self.tx.send(AudioDeviceEvent::EndpointListChanged);
         // A newly enumerated endpoint does not affect the stream unless Windows also
         // promotes it to the default eRender/eConsole endpoint. That promotion has
         // its own OnDefaultDeviceChanged callback.
@@ -126,6 +132,7 @@ impl IMMNotificationClient_Impl for WindowsAudioDeviceNotificationClient {
     }
 
     fn OnDeviceRemoved(&self, pwstrdeviceid: &PCWSTR) -> windows::core::Result<()> {
+        let _ = self.tx.send(AudioDeviceEvent::EndpointListChanged);
         if let Some(device_id) = borrowed_device_id(pwstrdeviceid) {
             if self.mark_default_output_unavailable(&device_id) {
                 self.notify(
@@ -218,6 +225,84 @@ unsafe fn current_default_output_device_id(enumerator: &IMMDeviceEnumerator) -> 
     result
 }
 
+fn transport(instance_id: &str) -> Option<EndpointKind> {
+    let mut node = 0;
+    let id = HSTRING::from(instance_id);
+    unsafe {
+        if CM_Locate_DevNodeW(&mut node, &id, CM_LOCATE_DEVNODE_NORMAL) != CR_SUCCESS {
+            return None;
+        }
+        for _ in 0..32 {
+            let mut buffer = [0; 512];
+            if CM_Get_Device_IDW(node, &mut buffer, 0) != CR_SUCCESS {
+                return None;
+            }
+            let id = String::from_utf16_lossy(buffer.split(|value| *value == 0).next()?);
+            let bus = id.split('\\').next()?;
+            if bus.starts_with("BTH") || bus.starts_with("BLUETOOTH") {
+                return Some(EndpointKind::Bluetooth);
+            }
+            if bus == "USB" {
+                return Some(EndpointKind::Usb);
+            }
+            let mut parent = 0;
+            if CM_Get_Parent(&mut parent, node, 0) != CR_SUCCESS {
+                break;
+            }
+            node = parent;
+        }
+    }
+    None
+}
+
+unsafe fn read_endpoints(enumerator: &IMMDeviceEnumerator) -> windows::core::Result<EndpointSnapshot> {
+    const FRIENDLY_NAME: PROPERTYKEY = PROPERTYKEY {
+        fmtid: GUID::from_u128(0xa45c254e_df1c_4efd_8020_67d146a850e0),
+        pid: 14,
+    };
+    const INSTANCE_ID: PROPERTYKEY = PROPERTYKEY {
+        fmtid: GUID::from_u128(0x78c34fc8_104a_4aca_9ea4_524d52996e57),
+        pid: 256,
+    };
+    let devices = enumerator.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE)?;
+    let mut active = Vec::new();
+    for index in 0..devices.GetCount()? {
+        let device = devices.Item(index)?;
+        let pointer = device.GetId()?;
+        let id = pointer.to_string();
+        CoTaskMemFree(Some(pointer.as_ptr().cast()));
+        let id = id?;
+        let store = device.OpenPropertyStore(STGM_READ)?;
+        let name = store.GetValue(&FRIENDLY_NAME).map(|v| v.to_string()).unwrap_or_default();
+        let instance_id = store.GetValue(&INSTANCE_ID).map(|v| v.to_string())
+            .unwrap_or_else(|_| format!(r"SWD\MMDEVAPI\{id}"));
+        let form = store.GetValue(&PKEY_AudioEndpoint_FormFactor).ok()
+            .and_then(|value| u32::try_from(&value).ok());
+        let kind = transport(&instance_id).unwrap_or_else(|| {
+            if form == Some(Headphones.0 as u32) || form == Some(Headset.0 as u32) {
+                EndpointKind::Wired
+            } else {
+                EndpointKind::Other
+            }
+        });
+        active.push(Endpoint { id, name, kind });
+    }
+    Ok(EndpointSnapshot { default_id: current_default_output_device_id(enumerator), active })
+}
+
+pub(in crate::audio) fn endpoint_snapshot() -> Option<EndpointSnapshot> {
+    unsafe {
+        if let Err(error) = CoInitializeEx(None, COINIT_MULTITHREADED).ok() {
+            tracing::warn!(%error, "audio endpoint classification COM initialization failed");
+            return None;
+        }
+        let result = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)
+            .and_then(|enumerator| read_endpoints(&enumerator));
+        CoUninitialize();
+        result.map_err(|error| tracing::warn!(%error, "failed to read active audio endpoints")).ok()
+    }
+}
+
 pub(super) fn start_audio_device_watcher(
     tx: Sender<AudioDeviceEvent>,
     runtime: Sender<crate::audio::runtime::AudioRuntimeRequest>,
@@ -250,6 +335,9 @@ pub(super) fn start_audio_device_watcher(
                     format!("CoCreateInstance(MMDeviceEnumerator) failed: {error}")
                 })?;
             let default_output_device_id = current_default_output_device_id(&enumerator);
+            if let Ok(snapshot) = read_endpoints(&enumerator) {
+                let _ = tx.send(AudioDeviceEvent::EndpointBaseline(snapshot));
+            }
             let rebind = Arc::new(AtomicBool::new(false));
             let callback: IMMNotificationClient = WindowsAudioDeviceNotificationClient {
                 tx,

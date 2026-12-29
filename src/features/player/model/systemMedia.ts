@@ -29,8 +29,17 @@ export function mediaSnapshot(values: PreviewValues, track: TrackSummary | null,
   }
 }
 
-export function mediaAction(action: string, enabled: boolean, playing: boolean) {
+export function devicePolicy(values: PreviewValues) {
+  return {
+    resumeWired: values['耳机与设备/连接有线耳机时恢复'] === true,
+    resumeBluetooth: values['耳机与设备/连接蓝牙耳机时恢复'] === true,
+    pauseDisconnect: values['耳机与设备/耳机断开时暂停'] !== false,
+    pauseUsb: values['耳机与设备/USB DAC 连接时暂停'] !== false,
+  }
+}
+
+export function mediaAction(action: string, enabled: boolean, playing: boolean, strict = true) {
   if (!enabled) return
   if (action === 'previous' || action === 'next') return action
-  if (action === 'play' && !playing || action === 'pause' && playing) return 'toggle'
+  if (action === 'play' && (!strict || !playing) || action === 'pause' && (!strict || playing)) return 'toggle'
 }

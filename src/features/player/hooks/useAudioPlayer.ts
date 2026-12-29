@@ -8593,7 +8593,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
     discardTrackCardPreview,
     togglePlayback,
     transitionPlayback,
-    cycleShuffleMode: () => {
+    cycleShuffleMode: (mode?: ShuffleMode) => {
       pageShuffleSessionRef.current = null
       categoryShuffleSessionRef.current = null
       globalFlatShuffleSessionRef.current = null
@@ -8604,15 +8604,15 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
       artworkPrefetchGenerationRef.current += 1
       artworkPrefetchKeyRef.current = null
       setArtworkPrefetchCandidates([])
-      setShuffleMode((value) => nextShuffleMode[value])
+      setShuffleMode((value) => typeof mode === 'string' ? mode : nextShuffleMode[value])
     },
-    cycleRepeatMode: () => {
+    cycleRepeatMode: (mode?: RepeatMode) => {
       trackCardPreviewIdRef.current += 1
       preparedTrackCardPreviewRef.current = null
       artworkPrefetchGenerationRef.current += 1
       artworkPrefetchKeyRef.current = null
       setArtworkPrefetchCandidates([])
-      setRepeatMode((value) => nextRepeatMode[value])
+      setRepeatMode((value) => typeof mode === 'string' ? mode : nextRepeatMode[value])
     },
     toggleTrackFeedback,
     changeVolume,

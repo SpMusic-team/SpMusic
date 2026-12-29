@@ -108,14 +108,14 @@ Tauri managed state 保存 `AudioController`。`AudioController` 通过 channel 
 - Windows：优先使用原生 Core Audio `IMMNotificationClient`，注册到 `IMMDeviceEnumerator`，响应 `OnDefaultDeviceChanged`、`OnDeviceAdded`、`OnDeviceRemoved`、`OnDeviceStateChanged` 和 `OnPropertyValueChanged`。
 - Fallback：非 Windows 平台，或 Windows 原生 watcher 初始化失败时，退回 500ms 输出设备签名轮询。
 
-Watcher 只发送内部 `OutputDeviceChanged` 消息，不直接修改播放状态。所有播放状态变更仍在专用音频线程内完成。
+Watcher 把设备通知交给独立的桥接线程。Windows 合并同一轮端点通知并比较活动的播放端点，音频线程先执行「耳机与设备」的暂停策略，再完成必要的输出重建和恢复。属性变化不会触发重建。轮询回退只跟踪默认输出签名，无法识别耳机连接类型。
 
 当检测到输出设备变化时：
 
-- 如果正在播放，后端保存当前位置并切换为 `paused`。
+- 如果正在播放，后端保存当前位置。设备策略要求暂停时保留暂停状态，否则是否自动恢复由音频输出配置决定。
 - 后端停止并释放旧 `Sink`、`OutputStreamHandle` 和 `OutputStream`。
-- 后端立即发送 `audio_state_changed` 事件，payload 为当前 `AudioPlaybackState`。
-- 下一次 `audio_play` 会用当前系统默认输出设备重新创建输出流，并从保存的位置继续播放。
+- 后端发送 `audio_state_changed` 事件，payload 为当前 `AudioPlaybackState`。
+- 启用了有线或蓝牙恢复时，只有设备断开造成的暂停才会在对应类型成为当前输出后恢复。手动暂停和切歌不会触发恢复。
 
 这可以避免耳机插拔后继续绑定旧输出设备。残余限制是：部分 3.5mm 模拟耳机可能在 Windows / 声卡驱动层仍表现为同一个 WASAPI endpoint；如果系统没有触发 Core Audio endpoint 事件，也没有暴露任何可检测的设备或配置变化，后端只能在下一次重建输出流时跟随系统路由。
 

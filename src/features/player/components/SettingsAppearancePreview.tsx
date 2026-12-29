@@ -31,7 +31,8 @@ import {
   type SettingsFontChoice,
   type VolumeStepChoice,
 } from '../model/playerSettingsPreferences'
-import { lazy, Suspense, useEffect, useRef, useState, type CSSProperties } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react'
+import { mediaCommands, subscribeMediaCommands } from '../model/mediaCommandHistory'
 import { PressFeedbackButton } from './PressFeedbackButton'
 import { Dialog } from '@base-ui/react/dialog'
 import { AudioLines, TriangleAlert, Disc, Folder, Guitar, Info, Mic, type LucideIcon } from 'lucide-react'
@@ -208,7 +209,10 @@ export function SettingsPreview({ desktop, active, back, close, theme, page, val
   const [sheet, setSheet] = useState<Preference>()
   const RowButton = still ? 'button' : PressFeedbackButton
   const info = useOutputInfo(devices.includes(page) || page==='音频输出检测日志')
-  const rows = page==='音频输出检测日志' && info?.history.length
+  const commands = useSyncExternalStore(subscribeMediaCommands, mediaCommands)
+  const rows = page==='最近处理的命令' && commands.length
+    ? commands.map(({id,time,action,result}):Preference=>({kind:'hint',id:String(id),title:time+' · '+action+' · '+result}))
+    : page==='音频输出检测日志' && info?.history.length
     ? info.history.map((line,i):Preference=>({kind:'hint',title:(i+1)+' · '+line}))
     : devices.includes(page) ? deviceRows(page,outputValues(page,values),info?.devices,info?.asioDrivers) : audioPages[page] ?? appearancePages[page] ?? visualizationPages[page] ?? backgroundPages[page] ?? coverPages[page] ?? libraryPages[page] ?? additionalPages[page] ?? behaviorPages[page]
   const keyOf = (item: Preference) => item.id ?? page + '/' + item.title
@@ -534,7 +538,7 @@ export function SettingsPreview({ desktop, active, back, close, theme, page, val
     {page==='全局快捷键' ? <GlobalShortcutSettings active={active} onSaved={title=>desktop.record(page,title)}/>
       : page==='接入 AI 操作' ? <AiControlSettings active={active} still={still} onSaved={title=>desktop.record(page,title)}/>
       : page==='主题管理' ? <Suspense fallback={null}><ThemeStudioPanel onApplied={()=>desktop.record('皮肤','主题管理')} onCancel={back}/></Suspense>
-      : rows.map((item,index) => <div className={'appearance-' + item.kind} key={item.kind === 'note' ? index : item.title} data-setting={item.title}>{render(item)}</div>)}
+      : rows.map((item,index) => <div className={'appearance-' + item.kind} key={item.id ?? (item.kind === 'note' ? index : item.title)} data-setting={item.title}>{render(item)}</div>)}
     {sheet && <Sheet theme={sheetTheme} item={sheet} values={values} navigate={navigate} value={valueOf(sheet)} still={still}
       dismiss={() => setSheet(undefined)} change={value => change(sheet, value)} />}
   </div>

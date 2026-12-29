@@ -15,11 +15,42 @@ use rodio::cpal::{
 
 use super::types::AudioOutputInfo;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub(crate) enum AudioDeviceEvent {
     DefaultOutputChanged,
     DefaultOutputUnavailable,
+    #[cfg(windows)]
+    EndpointListChanged,
+    #[cfg(windows)]
+    EndpointBaseline(EndpointSnapshot),
 }
+
+#[cfg(windows)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum EndpointKind {
+    Wired,
+    Bluetooth,
+    Usb,
+    Other,
+}
+
+#[cfg(windows)]
+#[derive(Clone, Debug)]
+pub(super) struct Endpoint {
+    pub id: String,
+    pub name: String,
+    pub kind: EndpointKind,
+}
+
+#[cfg(windows)]
+#[derive(Clone, Debug)]
+pub(crate) struct EndpointSnapshot {
+    pub(super) default_id: Option<String>,
+    pub(super) active: Vec<Endpoint>,
+}
+
+#[cfg(windows)]
+pub(super) use windows::endpoint_snapshot;
 
 pub(crate) struct AudioDeviceWatcherHandle {
     stop_tx: Option<Sender<()>>,

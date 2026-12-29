@@ -94,6 +94,12 @@ impl RebuiltSink for Sink {
 
 pub(crate) enum AudioRuntimeRequest {
     Interrupt(super::interruption::Event),
+    #[cfg(windows)]
+    EndpointsChanged {
+        previous: super::device::EndpointSnapshot,
+        current: super::device::EndpointSnapshot,
+        route: Option<Option<String>>,
+    },
     LoadFile {
         path: PathBuf,
         reply: Sender<Result<AudioTrackRef, AudioCommandError>>,
@@ -1641,15 +1647,25 @@ impl AudioRuntime {
         }
     }
 
+    #[cfg(windows)]
+    pub(super) fn selected_endpoint(&self) -> Option<&str> {
+        if self.settings.driver() == "ASIO" {
+            return None;
+        }
+        self.settings.endpoint().ok().or_else(|| self.settings.fallback().then_some(""))
+    }
+
     pub(crate) fn handle_output_device_interruption(&mut self) -> AudioPlaybackState {
         let started_at = Instant::now();
+        let pausing = self.transport_envelope.as_ref()
+            .is_some_and(|envelope| envelope.transition.target == AudioTransportTarget::Paused);
         self.cancel_transport_transition(true);
         let had_output = self.direct.is_some()
             || self.sink.is_some()
             || self.stream_handle.is_some()
             || self.stream.is_some();
         let was_playing = matches!(self.phase, AudioPlaybackPhase::Playing);
-        self.resume_output = was_playing && self.should_resume_output();
+        self.resume_output = was_playing && !pausing && self.should_resume_output();
         self.output_device_change_pending = true;
         tracing::info!(
             operation = "audio.runtime.output_device_interrupted",
@@ -1700,7 +1716,7 @@ impl AudioRuntime {
             "handling output device change",
         );
 
-        if current_signature == previous_signature {
+        if current_signature == previous_signature && !interruption_already_handled {
             let state = self.state();
             tracing::info!(
                 operation = "audio.runtime.output_device_change",

@@ -159,8 +159,9 @@ impl AudioController {
         let device_watcher = start_audio_device_watcher(device_tx, tx.clone());
         let runtime_tx = tx.clone();
 
+        let device_app = app_handle.clone();
         thread::spawn(move || {
-            run_audio_device_bridge(device_rx, runtime_tx);
+            run_audio_device_bridge(device_rx, runtime_tx, device_app);
         });
 
         let cover_cache_dir = cache_dir.join("audio");
@@ -250,6 +251,59 @@ impl AudioController {
                         if interruptions.handle(event, &mut runtime) {
                             emit_state_changed(&app_handle, runtime.get_state());
                         }
+                    }
+                    #[cfg(windows)]
+                    AudioRuntimeRequest::EndpointsChanged { previous, current, route } => {
+                        use super::device::EndpointKind;
+                        use super::interruption::Event;
+                        let disconnected = runtime.selected_endpoint().and_then(|name| {
+                            previous.active.iter().find(|endpoint| {
+                                if name.is_empty() {
+                                    previous.default_id.as_deref() == Some(&endpoint.id)
+                                } else {
+                                    endpoint.name == name
+                                }
+                            })
+                        }).is_some_and(|endpoint| {
+                            endpoint.kind != EndpointKind::Other
+                                && !current.active.iter().any(|active| active.id == endpoint.id)
+                        });
+                        if disconnected {
+                            interruptions.handle(Event::DeviceDisconnected, &mut runtime);
+                        }
+                        let connected = |kind| current.active.iter().any(|endpoint| {
+                            endpoint.kind == kind
+                                && !previous.active.iter().any(|old| old.id == endpoint.id)
+                        });
+                        let selected_connection = |name: &str, kind| {
+                            current.active.iter().any(|endpoint| {
+                                endpoint.kind == kind
+                                    && if name.is_empty() {
+                                        current.default_id.as_deref() == Some(&endpoint.id)
+                                    } else {
+                                        endpoint.name == name
+                                    }
+                                    && !previous.active.iter().any(|old| old.id == endpoint.id)
+                            })
+                        };
+                        if connected(EndpointKind::Usb) {
+                            interruptions.handle(Event::DevicesConnected {
+                                wired: false, bluetooth: false, usb: true,
+                            }, &mut runtime);
+                        }
+                        if disconnected || route.is_some() {
+                            runtime.handle_output_device_interruption();
+                            runtime.handle_output_device_change(route.unwrap_or_else(current_output_device_signature));
+                        }
+                        let selected = runtime.selected_endpoint();
+                        let wired = selected.is_some_and(|name| selected_connection(name, EndpointKind::Wired));
+                        let bluetooth = selected.is_some_and(|name| selected_connection(name, EndpointKind::Bluetooth));
+                        interruptions.handle(Event::DevicesConnected {
+                            wired,
+                            bluetooth,
+                            usb: false,
+                        }, &mut runtime);
+                        emit_state_changed(&app_handle, runtime.get_state());
                     }
                     AudioRuntimeRequest::LoadFile { path, reply } => {
                         tracing::info!(
@@ -1198,6 +1252,7 @@ fn emit_track_details_changed(app_handle: &AppHandle, event: AudioTrackDetailsCh
 fn run_audio_device_bridge(
     device_rx: Receiver<AudioDeviceEvent>,
     runtime_tx: Sender<AudioRuntimeRequest>,
+    _app: AppHandle,
 ) {
     tracing::info!(
         operation = "audio.controller.device_bridge",
@@ -1206,13 +1261,23 @@ fn run_audio_device_bridge(
         "started audio device watcher bridge thread",
     );
 
-    let mut last_forwarded_signature: Option<Option<String>> = None;
+    #[cfg(windows)]
+    let mut endpoints = None;
 
     while let Ok(event) = device_rx.recv() {
+        #[cfg(windows)]
+        if let AudioDeviceEvent::EndpointBaseline(snapshot) = event {
+            endpoints = Some(snapshot);
+            continue;
+        }
         let batch_started_at = Instant::now();
         let mut event_count = 1_u64;
         log_raw_device_event(event_count, &event);
-        if runtime_tx
+        let mut route_changed = is_route_event(&event);
+        let mut interrupted = route_changed;
+        #[cfg(windows)]
+        { interrupted &= endpoints.is_none(); }
+        if interrupted && runtime_tx
             .send(AudioRuntimeRequest::OutputDeviceInterrupted)
             .is_err()
         {
@@ -1239,6 +1304,7 @@ fn run_audio_device_bridge(
                 Ok(event) => {
                     event_count += 1;
                     log_raw_device_event(event_count, &event);
+                    route_changed |= is_route_event(&event);
                 }
                 Err(RecvTimeoutError::Timeout) => break,
                 Err(RecvTimeoutError::Disconnected) => {
@@ -1251,46 +1317,36 @@ fn run_audio_device_bridge(
             }
         }
 
-        let probe_started_at = Instant::now();
-        let signature = current_output_device_signature();
-        let signature_probe_elapsed_ms = probe_started_at.elapsed().as_millis() as u64;
-        let coalesce_elapsed_ms = batch_started_at.elapsed().as_millis() as u64;
-        let should_forward = match &last_forwarded_signature {
-            Some(last_signature) => last_signature != &signature,
-            None => true,
-        };
-
-        if !should_forward {
-            tracing::debug!(
-                operation = "audio.controller.device_bridge",
-                event_count,
-                signature = signature.as_deref(),
-                signature_probe_elapsed_ms,
-                coalesce_elapsed_ms,
-                "suppressed unchanged output device signature",
-            );
-            continue;
+        #[cfg(windows)]
+        if let Some(current) = super::device::endpoint_snapshot() {
+            if let Some(previous) = endpoints.replace(current) {
+                let current = endpoints.as_ref().expect("snapshot just inserted");
+                if current.active.iter().any(|endpoint| {
+                    endpoint.kind == super::device::EndpointKind::Bluetooth
+                        && !previous.active.iter().any(|old| old.id == endpoint.id)
+                }) {
+                    let timestamp = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
+                    let _ = _app.emit_to("main", "spmusic://bluetooth-audio-connected", timestamp);
+                }
+                if runtime_tx.send(AudioRuntimeRequest::EndpointsChanged {
+                    previous,
+                    current: current.clone(),
+                    route: route_changed.then(current_output_device_signature),
+                }).is_err() {
+                    break;
+                }
+                continue;
+            }
         }
-
-        tracing::info!(
-            operation = "audio.controller.device_bridge",
-            event_count,
-            signature = signature.as_deref(),
-            signature_probe_elapsed_ms,
-            coalesce_elapsed_ms,
-            "coalesced output device events",
-        );
-        last_forwarded_signature = Some(signature.clone());
-
-        if runtime_tx
-            .send(AudioRuntimeRequest::OutputDeviceChanged { signature })
-            .is_err()
-        {
-            tracing::warn!(
-                operation = "audio.controller.device_bridge",
-                "audio runtime channel closed while forwarding device event",
-            );
-            break;
+        if route_changed {
+            if !interrupted && runtime_tx.send(AudioRuntimeRequest::OutputDeviceInterrupted).is_err() {
+                break;
+            }
+            let signature = current_output_device_signature();
+            if runtime_tx.send(AudioRuntimeRequest::OutputDeviceChanged { signature }).is_err() {
+                break;
+            }
         }
     }
 
@@ -1298,6 +1354,10 @@ fn run_audio_device_bridge(
         operation = "audio.controller.device_bridge",
         "audio device watcher bridge thread stopped",
     );
+}
+
+fn is_route_event(event: &AudioDeviceEvent) -> bool {
+    matches!(event, AudioDeviceEvent::DefaultOutputChanged | AudioDeviceEvent::DefaultOutputUnavailable)
 }
 
 fn log_raw_device_event(event_count: u64, event: &AudioDeviceEvent) {
@@ -1314,6 +1374,8 @@ fn log_raw_device_event(event_count: u64, event: &AudioDeviceEvent) {
             event_count,
             "received default output unavailable event",
         ),
+        #[cfg(windows)]
+        AudioDeviceEvent::EndpointListChanged | AudioDeviceEvent::EndpointBaseline(_) => {}
     }
 }
 

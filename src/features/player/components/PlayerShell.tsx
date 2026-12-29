@@ -1065,6 +1065,8 @@ export function PlayerShell() {
       onPlayToggle: player.transitionPlayback,
       onShuffleCycle: player.cycleShuffleMode,
       onRepeatCycle: player.cycleRepeatMode,
+      onMediaShuffle: player.cycleShuffleMode,
+      onMediaRepeat: player.cycleRepeatMode,
     },
     timeline: {
       positionSeconds: player.progress,

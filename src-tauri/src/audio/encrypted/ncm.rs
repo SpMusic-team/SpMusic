@@ -136,7 +136,19 @@ pub(super) fn open(mut file: File, file_len: u64, options: OpenOptions) -> io::R
     let audio_offset_by_cover = cover_frame_start
         .saturating_add(4)
         .saturating_add(cover_len);
-    let data_offset = if audio_offset_by_frame <= file_len {
+    let data_offset = if audio_offset_by_frame <= file_len
+        && audio_offset_by_frame > audio_offset_by_cover
+    {
+        // 兼容部分非标 NCM 封面帧长度字段：优先验证按 frame 对齐的音频头，
+        // 若不命中已知音频魔数而按 cover_len 对齐命中，则自动纠偏。
+        if sniff_at(&mut file, &cipher, audio_offset_by_frame, file_len).is_some() {
+            audio_offset_by_frame
+        } else if sniff_at(&mut file, &cipher, audio_offset_by_cover, file_len).is_some() {
+            audio_offset_by_cover
+        } else {
+            audio_offset_by_frame
+        }
+    } else if audio_offset_by_frame <= file_len {
         audio_offset_by_frame.max(audio_offset_by_cover)
     } else {
         audio_offset_by_cover
@@ -157,6 +169,23 @@ pub(super) fn open(mut file: File, file_len: u64, options: OpenOptions) -> io::R
         inner_extension,
         fallback_meta: meta,
     })
+}
+
+fn sniff_at(
+    file: &mut File,
+    cipher: &NcmCipher,
+    offset: u64,
+    file_len: u64,
+) -> Option<&'static str> {
+    if offset >= file_len {
+        return None;
+    }
+    let len = ((file_len - offset).min(16)) as usize;
+    let mut probe = [0u8; 16];
+    file.seek(SeekFrom::Start(offset)).ok()?;
+    file.read_exact(&mut probe[..len]).ok()?;
+    cipher.decrypt(0, &mut probe[..len]);
+    super::sniff_audio_extension(&probe[..len])
 }
 
 fn read_u32_le(file: &mut File) -> io::Result<u32> {

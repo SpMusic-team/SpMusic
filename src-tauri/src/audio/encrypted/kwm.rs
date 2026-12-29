@@ -84,7 +84,7 @@ pub(super) fn open(mut file: File, file_len: u64) -> io::Result<DecryptedAudio> 
     })
 }
 
-fn parse_format_extension(field: &[u8]) -> Option<String> {
+pub(super) fn parse_format_extension(field: &[u8]) -> Option<String> {
     let trimmed = field
         .iter()
         .copied()
@@ -92,6 +92,14 @@ fn parse_format_extension(field: &[u8]) -> Option<String> {
         .collect::<Vec<_>>();
     let text = std::str::from_utf8(&trimmed).ok()?;
     let idx = text.find(|c: char| !c.is_ascii_digit())?;
-    let ext = text[idx..].trim().to_ascii_lowercase();
-    (!ext.is_empty() && ext.chars().all(|c| c.is_ascii_alphanumeric())).then_some(ext)
+    let mut ext = text[idx..].trim().to_ascii_lowercase();
+    if let Some(stripped) = ext.strip_prefix("kbps") {
+        ext = stripped.to_owned();
+    } else if let Some(stripped) = ext.strip_prefix('k') {
+        ext = stripped.to_owned();
+    }
+    match ext.as_str() {
+        "mp3" | "flac" | "wav" | "ogg" | "m4a" | "aac" | "opus" | "ape" | "wma" => Some(ext),
+        _ => None,
+    }
 }

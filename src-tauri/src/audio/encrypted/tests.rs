@@ -456,3 +456,350 @@ fn qmc_reference_vectors_match_byte_for_byte_when_available() {
         }
     }
 }
+
+/// 纯 Rust 32 轮（16 双轮）大端序 TEA 单块加密，用于构造真实 QMCv2 EKey 端到端测试样本。
+fn tea_encrypt_block(src: &[u8], key: &[u8; 16]) -> [u8; 8] {
+    let mut v0 = u32::from_be_bytes([src[0], src[1], src[2], src[3]]);
+    let mut v1 = u32::from_be_bytes([src[4], src[5], src[6], src[7]]);
+    let k0 = u32::from_be_bytes([key[0], key[1], key[2], key[3]]);
+    let k1 = u32::from_be_bytes([key[4], key[5], key[6], key[7]]);
+    let k2 = u32::from_be_bytes([key[8], key[9], key[10], key[11]]);
+    let k3 = u32::from_be_bytes([key[12], key[13], key[14], key[15]]);
+    const DELTA: u32 = 0x9e37_79b9;
+    let mut sum = 0u32;
+    for _ in 0..16 {
+        sum = sum.wrapping_add(DELTA);
+        v0 = v0.wrapping_add(
+            v1.wrapping_shl(4).wrapping_add(k0)
+                ^ v1.wrapping_add(sum)
+                ^ v1.wrapping_shr(5).wrapping_add(k1),
+        );
+        v1 = v1.wrapping_add(
+            v0.wrapping_shl(4).wrapping_add(k2)
+                ^ v0.wrapping_add(sum)
+                ^ v0.wrapping_shr(5).wrapping_add(k3),
+        );
+    }
+    let mut dst = [0u8; 8];
+    dst[0..4].copy_from_slice(&v0.to_be_bytes());
+    dst[4..8].copy_from_slice(&v1.to_be_bytes());
+    dst
+}
+
+fn encrypt_tencent_tea(plain: &[u8], key: &[u8; 16]) -> Vec<u8> {
+    let pad_len = (8 - ((plain.len() + 10) % 8)) % 8;
+    let mut padded = Vec::with_capacity(1 + pad_len + 2 + plain.len() + 7);
+    padded.push(pad_len as u8);
+    padded.resize(1 + pad_len + 2, 0x33);
+    padded.extend_from_slice(plain);
+    padded.resize(padded.len() + 7, 0);
+
+    let mut out = vec![0u8; padded.len()];
+    let mut prev_plain = [0u8; 8];
+    let mut prev_cipher = [0u8; 8];
+    for (i, chunk) in padded.chunks_exact(8).enumerate() {
+        let mut xored = [0u8; 8];
+        for j in 0..8 {
+            xored[j] = chunk[j] ^ prev_cipher[j];
+        }
+        let mut enc = tea_encrypt_block(&xored, key);
+        for j in 0..8 {
+            enc[j] ^= prev_plain[j];
+        }
+        out[i * 8..i * 8 + 8].copy_from_slice(&enc);
+        prev_plain = xored;
+        prev_cipher = enc;
+    }
+    out
+}
+
+fn pack_qmc2_ekey(decoded_key: &[u8]) -> Vec<u8> {
+    assert!(decoded_key.len() >= 8);
+    let prefix = &decoded_key[..8];
+    let mut simple_key = [0u8; 8];
+    for (i, slot) in simple_key.iter_mut().enumerate() {
+        let tmp = (106.0_f64 + (i as f64) * 0.1).tan();
+        *slot = (tmp.abs() * 100.0) as u8;
+    }
+    let mut tea_key = [0u8; 16];
+    for i in 0..8 {
+        tea_key[i * 2] = simple_key[i];
+        tea_key[i * 2 + 1] = prefix[i];
+    }
+    let mut raw = Vec::with_capacity(8 + decoded_key.len() + 16);
+    raw.extend_from_slice(prefix);
+    raw.extend_from_slice(&encrypt_tencent_tea(&decoded_key[8..], &tea_key));
+    STANDARD.encode(raw).into_bytes()
+}
+
+fn pack_qmc2_file(audio: &[u8], decoded_key: &[u8], use_qtag: bool) -> Vec<u8> {
+    let mut cipher = QmcCipher::from_decoded_key(decoded_key.to_vec()).unwrap();
+    let mut out = audio.to_vec();
+    cipher.decrypt(0, &mut out);
+    let ekey = pack_qmc2_ekey(decoded_key);
+    if use_qtag {
+        let meta = format!("{},123456,2", std::str::from_utf8(&ekey).unwrap());
+        let meta_bytes = meta.as_bytes();
+        out.extend_from_slice(meta_bytes);
+        out.extend_from_slice(&(meta_bytes.len() as u32).to_be_bytes());
+        out.extend_from_slice(b"QTag");
+    } else {
+        out.extend_from_slice(&ekey);
+        out.extend_from_slice(&(ekey.len() as u32).to_le_bytes());
+    }
+    out
+}
+
+#[test]
+fn kwm_format_extension_strips_bitrate_unit_prefix() {
+    assert_eq!(super::kwm::parse_format_extension(b"128kmp3\0").as_deref(), Some("mp3"));
+    assert_eq!(super::kwm::parse_format_extension(b"320kmp3\0").as_deref(), Some("mp3"));
+    assert_eq!(super::kwm::parse_format_extension(b"2000kflac").as_deref(), Some("flac"));
+    assert_eq!(super::kwm::parse_format_extension(b"128kwav\0").as_deref(), Some("wav"));
+    assert_eq!(super::kwm::parse_format_extension(b"320kbpsmp3"), Some("mp3".to_owned()));
+    assert_eq!(super::kwm::parse_format_extension(b"invalid\0"), None);
+    assert_eq!(super::kwm::parse_format_extension(b"\0\0\0\0\0\0\0\0"), None);
+}
+
+#[test]
+fn qmcv1_static_falls_back_when_tail_bytes_look_like_key_len() {
+    let dir = TempDir::new("qmcv1-tail");
+    let mut wav = synth_wav(8_000, 3);
+    // Append 4 trailing bytes whose encrypted form decodes to 0x0000_0020 (in 1..=0xFFFF)
+    let fake_tail = 0x0000_0020u32.to_le_bytes();
+    let mut enc = wav.clone();
+    enc.extend_from_slice(&fake_tail);
+    let plain_path = dir.write("plain.wav", &wav);
+    QmcCipher::Static.decrypt(0, &mut enc);
+    // Make sure the encrypted tail literally looks like a small LE u32 length
+    let mut tail_override = 0x0000_0020u32.to_le_bytes();
+    let tail_offset = (wav.len()) as u64;
+    let enc_len = enc.len();
+    enc[enc_len - 4..].copy_from_slice(&tail_override);
+    QmcCipher::Static.decrypt(tail_offset, &mut tail_override);
+    wav.extend_from_slice(&tail_override);
+    // Write plain wav without the extra trailing bytes in header data_size (Symphonia stops at data chunk size)
+    let qmc_path = dir.write("tail.qmc0", &enc);
+    assert_pcm_and_seek_equal(&plain_path, &qmc_path, 1500);
+}
+
+#[test]
+fn ncm_automatic_art_respects_outer_cover_and_metadata() {
+    let dir = TempDir::new("ncm-art");
+    let wav = synth_wav(8_000, 2);
+    let meta = r#"{"format":"wav","musicName":"无封面测试","artist":[["测试歌手",1]],"album":"测试专辑","bitrate":128000,"duration":2000}"#;
+
+    let with_cover = dir.write("with_cover.ncm", &pack_ncm(&wav, meta, TINY_PNG, 0));
+    assert_eq!(
+        crate::audio::automatic_art::artwork_query_for_path(&with_cover, true, true).unwrap(),
+        None,
+        "NCM with outer embedded cover must not trigger online artwork lookup"
+    );
+
+    let without_cover = dir.write("no_cover.ncm", &pack_ncm(&wav, meta, &[], 0));
+    assert_eq!(
+        crate::audio::automatic_art::artwork_query_for_path(&without_cover, true, true).unwrap(),
+        Some("测试歌手 测试专辑".to_owned())
+    );
+}
+
+#[test]
+fn qmcv2_tea_map_rc4_and_qtag_roundtrip() {
+    let dir = TempDir::new("qmcv2-rt");
+    let wav = synth_wav(8_000, 3);
+    let plain_path = dir.write("plain.wav", &wav);
+
+    let map_key: Vec<u8> = (1..=64u8).collect();
+    let map_path = dir.write("map.mflac", &pack_qmc2_file(&wav, &map_key, false));
+    assert_pcm_and_seek_equal(&plain_path, &map_path, 1750);
+
+    let rc4_key: Vec<u8> = (0..320u32).map(|i| ((i * 37 + 13) % 251 + 1) as u8).collect();
+    let rc4_path = dir.write("rc4.mflac", &pack_qmc2_file(&wav, &rc4_key, false));
+    assert_pcm_and_seek_equal(&plain_path, &rc4_path, 2100);
+
+    let qtag_path = dir.write("qtag.mgg", &pack_qmc2_file(&wav, &map_key, true));
+    assert_pcm_and_seek_equal(&plain_path, &qtag_path, 1300);
+}
+
+#[test]
+fn real_ffmpeg_multi_codec_encrypted_matrix_end_to_end() {
+    let samples_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .join(".local-handoff/encrypted-e2e-samples");
+    if !samples_dir.is_dir() {
+        return;
+    }
+
+    let mp3_tagged = fs::read(samples_dir.join("src_tagged.mp3")).unwrap();
+    let mp3_bare = fs::read(samples_dir.join("src_bare.mp3")).unwrap();
+    let flac_tagged = fs::read(samples_dir.join("src_tagged.flac")).unwrap();
+    let ogg_tagged = fs::read(samples_dir.join("src_tagged.ogg")).unwrap();
+    let m4a_tagged = fs::read(samples_dir.join("src_tagged.m4a")).unwrap();
+    let cover_png = fs::read(samples_dir.join("cover.png")).unwrap();
+
+    let dir = TempDir::new("real-e2e");
+    let plain_mp3_tagged = dir.write("ref_tagged.mp3", &mp3_tagged);
+    let plain_mp3_bare = dir.write("ref_bare.mp3", &mp3_bare);
+    let plain_flac = dir.write("ref_tagged.flac", &flac_tagged);
+    let plain_ogg = dir.write("ref_tagged.ogg", &ogg_tagged);
+    let plain_m4a = dir.write("ref_tagged.m4a", &m4a_tagged);
+
+    let cache_dir = dir.0.join("cache");
+    let lib_dir = dir.0.join("library");
+    fs::create_dir_all(&cache_dir).unwrap();
+    fs::create_dir_all(&lib_dir).unwrap();
+    let write_lib = |name: &str, bytes: &[u8]| {
+        let p = lib_dir.join(name);
+        fs::write(&p, bytes).unwrap();
+        p
+    };
+
+    let map_key: Vec<u8> = (1..=64u8).collect();
+    let rc4_key: Vec<u8> = (0..320u32).map(|i| ((i * 29 + 7) % 251 + 1) as u8).collect();
+
+    let mut qmc0 = mp3_tagged.clone();
+    QmcCipher::Static.decrypt(0, &mut qmc0);
+    let mut qmcflac = flac_tagged.clone();
+    QmcCipher::Static.decrypt(0, &mut qmcflac);
+    let mut qmcogg = ogg_tagged.clone();
+    QmcCipher::Static.decrypt(0, &mut qmcogg);
+
+    let mut tm6 = m4a_tagged.clone();
+    tm6[..8].copy_from_slice(b"QQMU\x11\x22\x33\x44");
+
+    let ncm_meta_bare = r#"{"format":"mp3","musicName":"网易云外层曲名","artist":[["林俊杰",3684],["阿信",11127]],"album":"外层专辑","bitrate":128000,"duration":4000}"#;
+    let ncm_meta_flac = r#"{"format":"flac","musicName":"外层FLAC名","artist":[["无损歌手",1]],"album":"外层FLAC辑","bitrate":900000,"duration":4000}"#;
+
+    struct Case {
+        name: &'static str,
+        path: PathBuf,
+        plain: PathBuf,
+        expected_codec: &'static str,
+        expect_cover: bool,
+        expected_title: &'static str,
+    }
+
+    let cases = vec![
+        Case { name: "01_ncm_flac", path: write_lib("01_ncm_flac.ncm", &pack_ncm(&flac_tagged, ncm_meta_flac, &cover_png, 0)), plain: plain_flac.clone(), expected_codec: "FLAC", expect_cover: true, expected_title: "无损测试" },
+        Case { name: "02_ncm_bare_mp3_fallback", path: write_lib("02_ncm_bare_mp3.ncm", &pack_ncm(&mp3_bare, ncm_meta_bare, &cover_png, 0)), plain: plain_mp3_bare.clone(), expected_codec: "MP3", expect_cover: true, expected_title: "网易云外层曲名" },
+        Case { name: "03_ncm_padded_mp3", path: write_lib("03_ncm_padded.ncm", &pack_ncm(&mp3_tagged, ncm_meta_bare, &cover_png, 64)), plain: plain_mp3_tagged.clone(), expected_codec: "MP3", expect_cover: true, expected_title: "晴天测试" },
+        Case { name: "04_qmc0_mp3", path: write_lib("04_qmc0.qmc0", &qmc0), plain: plain_mp3_tagged.clone(), expected_codec: "MP3", expect_cover: true, expected_title: "晴天测试" },
+        Case { name: "05_qmcflac", path: write_lib("05_qmcflac.qmcflac", &qmcflac), plain: plain_flac.clone(), expected_codec: "FLAC", expect_cover: true, expected_title: "无损测试" },
+        Case { name: "06_qmcogg", path: write_lib("06_qmcogg.qmcogg", &qmcogg), plain: plain_ogg.clone(), expected_codec: "OGG", expect_cover: false, expected_title: "OGG测试" },
+        Case { name: "07_mflac_map", path: write_lib("07_mflac_map.mflac", &pack_qmc2_file(&flac_tagged, &map_key, false)), plain: plain_flac.clone(), expected_codec: "FLAC", expect_cover: true, expected_title: "无损测试" },
+        Case { name: "08_mflac_rc4", path: write_lib("08_mflac_rc4.mflac", &pack_qmc2_file(&flac_tagged, &rc4_key, false)), plain: plain_flac.clone(), expected_codec: "FLAC", expect_cover: true, expected_title: "无损测试" },
+        Case { name: "09_mgg_qtag", path: write_lib("09_mgg_qtag.mgg", &pack_qmc2_file(&ogg_tagged, &map_key, true)), plain: plain_ogg.clone(), expected_codec: "OGG", expect_cover: false, expected_title: "OGG测试" },
+        Case { name: "10_kwm_mp3", path: write_lib("10_kwm_mp3.kwm", &pack_kwm(&mp3_tagged, 123456789, "128kmp3")), plain: plain_mp3_tagged.clone(), expected_codec: "MP3", expect_cover: true, expected_title: "晴天测试" },
+        Case { name: "11_kwm_flac", path: write_lib("11_kwm_flac.kwm", &pack_kwm(&flac_tagged, 987654321, "2000kflac")), plain: plain_flac.clone(), expected_codec: "FLAC", expect_cover: true, expected_title: "无损测试" },
+        Case { name: "12_kgm_flac", path: write_lib("12_kgm_flac.kgm", &pack_kgm_v3(&flac_tagged, false)), plain: plain_flac.clone(), expected_codec: "FLAC", expect_cover: true, expected_title: "无损测试" },
+        Case { name: "13_vpr_mp3", path: write_lib("13_vpr_mp3.vpr", &pack_kgm_v3(&mp3_tagged, true)), plain: plain_mp3_tagged.clone(), expected_codec: "MP3", expect_cover: true, expected_title: "晴天测试" },
+        Case { name: "14_xm_flac", path: write_lib("14_xm_flac.xm", &pack_xm(&flac_tagged, b"FLAC", 128, 0x7a)), plain: plain_flac.clone(), expected_codec: "FLAC", expect_cover: true, expected_title: "无损测试" },
+        Case { name: "15_x2m_m4a", path: write_lib("15_x2m_m4a.x2m", &pack_ximalaya(&m4a_tagged, false)), plain: plain_m4a.clone(), expected_codec: "M4A", expect_cover: false, expected_title: "M4A测试" },
+        Case { name: "16_x3m_mp3", path: write_lib("16_x3m_mp3.x3m", &pack_ximalaya(&mp3_tagged, true)), plain: plain_mp3_tagged.clone(), expected_codec: "MP3", expect_cover: true, expected_title: "晴天测试" },
+        Case { name: "17_tm6_m4a", path: write_lib("17_tm6_m4a.tm6", &tm6), plain: plain_m4a.clone(), expected_codec: "M4A", expect_cover: false, expected_title: "M4A测试" },
+        Case { name: "18_tm0_mp3", path: write_lib("18_tm0_mp3.tm0", &mp3_tagged), plain: plain_mp3_tagged.clone(), expected_codec: "MP3", expect_cover: true, expected_title: "晴天测试" },
+    ];
+
+    // 1. Library scan + short-track filter (minimum_seconds = 2)
+    let filters: crate::library_settings::Filters =
+        serde_json::from_str(r#"{"minimumSeconds":2,"ignoreVideo":true}"#).unwrap();
+    let scanned = crate::audio::playlist::scan_library_tree(&lib_dir, Some(filters)).unwrap();
+    assert_eq!(scanned.tracks.len(), cases.len(), "all 18 encrypted tracks must pass scan + short filter");
+
+    // 2. Full pipeline checks on every single real encrypted track
+    for case in &cases {
+        let summary = crate::audio::playlist_summary::read_track_tag_summary(&case.path)
+            .unwrap_or_else(|e| panic!("{}: summary failed: {:?}", case.name, e));
+        assert_eq!(summary.codec.as_deref(), Some(case.expected_codec), "{}: wrong summary codec", case.name);
+        assert_eq!(summary.title.as_deref(), Some(case.expected_title), "{}: wrong summary title", case.name);
+
+        let dur = decode_duration(&case.path)
+            .unwrap_or_else(|e| panic!("{}: duration failed: {:?}", case.name, e))
+            .expect("expected positive duration");
+        assert!(
+            (3500..=4500).contains(&dur.as_millis()),
+            "{}: unexpected duration {}ms",
+            case.name,
+            dur.as_millis()
+        );
+
+        let thumb = crate::audio::cover_pixels::load_track_thumbnail_blocking(
+            &cache_dir,
+            case.path.to_str().unwrap(),
+            128,
+            || true,
+        )
+        .unwrap_or_else(|e| panic!("{}: thumbnail failed: {:?}", case.name, e));
+        if case.expect_cover {
+            assert!(!thumb.is_empty(), "{}: expected non-empty thumbnail", case.name);
+        }
+
+        // Exact PCM decode + multi-point seek across codecs
+        let plain_pcm: Vec<i16> = SymphoniaAudioSource::open_path(&case.plain).unwrap().collect();
+        let enc_pcm: Vec<i16> = SymphoniaAudioSource::open_path(&case.path).unwrap().collect();
+        assert_eq!(enc_pcm.len(), plain_pcm.len(), "{}: PCM length mismatch", case.name);
+        assert_eq!(enc_pcm, plain_pcm, "{}: PCM sample mismatch", case.name);
+
+        for seek_ms in [500u64, 2000, 3200] {
+            let mut ps = SymphoniaAudioSource::open_path(&case.plain).unwrap();
+            let mut es = SymphoniaAudioSource::open_path(&case.path).unwrap();
+            ps.try_seek(Duration::from_millis(seek_ms)).unwrap();
+            es.try_seek(Duration::from_millis(seek_ms)).unwrap();
+            let pt: Vec<i16> = ps.take(2048).collect();
+            let et: Vec<i16> = es.take(2048).collect();
+            assert_eq!(et, pt, "{}: seek mismatch at {seek_ms}ms", case.name);
+        }
+
+        let track_info = info::read(&case.path)
+            .unwrap_or_else(|e| panic!("{}: info::read failed: {e}", case.name));
+        assert_eq!(
+            track_info.tags.get("title").map(String::as_str),
+            Some(case.expected_title),
+            "{}: info title mismatch",
+            case.name
+        );
+
+        let before = fs::read(&case.path).unwrap();
+        let mut changes = BTreeMap::new();
+        changes.insert("title".to_owned(), "hack".to_owned());
+        assert_eq!(
+            info::save(&case.path, &track_info.version, changes).err().as_deref(),
+            Some(READ_ONLY_ENCRYPTED_ERROR)
+        );
+        assert_eq!(
+            tag_writer::embed_lyrics(&case.path, "[00:00.00]x").err().as_deref(),
+            Some(READ_ONLY_ENCRYPTED_ERROR)
+        );
+        assert_eq!(fs::read(&case.path).unwrap(), before, "{}: file modified!", case.name);
+    }
+
+    // 3. EBU R128 loudness & FFT spectrum analysis on representative encrypted formats
+    for rel in ["01_ncm_flac.ncm", "08_mflac_rc4.mflac", "06_qmcogg.qmcogg", "12_kgm_flac.kgm"] {
+        crate::audio::analysis::analyze(&lib_dir.join(rel))
+            .unwrap_or_else(|e| panic!("{rel}: analysis failed: {e}"));
+    }
+
+    // 4. Negative / unsupported cases return clean errors without panicking
+    let mut stag = flac_tagged.clone();
+    stag.extend_from_slice(b"STag");
+    assert_eq!(
+        open_decrypted_audio(&dir.write("bad_stag.mflac", &stag), OpenOptions::playback())
+            .err()
+            .unwrap()
+            .kind(),
+        std::io::ErrorKind::Unsupported
+    );
+    let mut kgm_v5 = pack_kgm_v3(&flac_tagged, false);
+    kgm_v5[0x14..0x18].copy_from_slice(&5u32.to_le_bytes());
+    assert_eq!(
+        open_decrypted_audio(&dir.write("bad_v5.kgm", &kgm_v5), OpenOptions::playback())
+            .err()
+            .unwrap()
+            .kind(),
+        std::io::ErrorKind::Unsupported
+    );
+    assert!(open_decrypted_audio(&dir.write("corrupt.ncm", b"NOTANCMFILE123456"), OpenOptions::playback()).is_err());
+
+    eprintln!("REAL_E2E_MATRIX_PASSED: {} normal tracks + 4 analysis + 3 negative cases", cases.len());
+}

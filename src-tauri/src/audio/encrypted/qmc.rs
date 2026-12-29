@@ -168,6 +168,9 @@ impl Rc4Cipher {
     fn get_segment_skip(&self, id: u64) -> usize {
         let n = self.key.len();
         let seed = self.key[(id as usize) % n] as f64;
+        if seed == 0.0 {
+            return 0;
+        }
         let denom = (id.wrapping_add(1) as f64) * seed;
         let idx = (f64::from(self.hash) / denom * 100.0) as i64;
         (idx.rem_euclid(n as i64)) as usize
@@ -229,61 +232,64 @@ impl Rc4Cipher {
     }
 }
 
-pub(super) fn open(mut file: File, file_len: u64, ext: &str) -> io::Result<DecryptedAudio> {
+pub(super) fn open(mut file: File, file_len: u64, _ext: &str) -> io::Result<DecryptedAudio> {
     if file_len < 16 {
         return Err(invalid_data("QMC 文件过短"));
     }
-    let (data_len, decoded_key) = parse_footer_and_key(&mut file, file_len)?;
+    let (data_len, decoded_key, allow_static_fallback) = parse_footer_and_key(&mut file, file_len)?;
     if data_len == 0 {
         return Err(invalid_data("QMC 文件不包含有效音频数据"));
     }
 
     let mut cipher = QmcCipher::from_decoded_key(decoded_key)?;
+    if let Some(sniffed) = verify_cipher_header(&mut file, &mut cipher, data_len)? {
+        let reader = DecryptedReader::new(file, Cipher::Qmc(cipher), 0, data_len)?;
+        return Ok(DecryptedAudio {
+            reader,
+            inner_extension: Some(sniffed.to_owned()),
+            fallback_meta: None,
+        });
+    }
 
-    // 用解密后前 64 字节验证密钥与格式有效性
+    // QMCv1 静态加密文件没有 footer，文件末尾 4 字节偶然落在 1..=0xFFFF 时
+    // 不能误判为无效 QMCv2 EKey，需回退尝试静态密钥并校验音频头魔数。
+    if allow_static_fallback {
+        let mut static_cipher = QmcCipher::Static;
+        if let Some(sniffed) = verify_cipher_header(&mut file, &mut static_cipher, file_len)? {
+            let reader = DecryptedReader::new(file, Cipher::Qmc(static_cipher), 0, file_len)?;
+            return Ok(DecryptedAudio {
+                reader,
+                inner_extension: Some(sniffed.to_owned()),
+                fallback_meta: None,
+            });
+        }
+    }
+
+    Err(invalid_data(
+        "QMC 解密校验失败：文件头不是受支持的音频格式",
+    ))
+}
+
+fn verify_cipher_header(
+    file: &mut File,
+    cipher: &mut QmcCipher,
+    data_len: u64,
+) -> io::Result<Option<&'static str>> {
     let mut probe = [0u8; 64];
     let probe_len = (data_len as usize).min(probe.len());
     file.seek(SeekFrom::Start(0))?;
     file.read_exact(&mut probe[..probe_len])?;
     cipher.decrypt(0, &mut probe[..probe_len]);
-    let inner_extension = sniff_audio_extension(&probe[..probe_len])
-        .map(str::to_owned)
-        .or_else(|| infer_ext_from_qmc_suffix(ext).map(str::to_owned));
-
-    if sniff_audio_extension(&probe[..probe_len]).is_none() {
-        return Err(invalid_data(
-            "QMC 解密校验失败：文件头不是受支持的音频格式",
-        ));
-    }
-
-    let reader = DecryptedReader::new(file, Cipher::Qmc(cipher), 0, data_len)?;
-    Ok(DecryptedAudio {
-        reader,
-        inner_extension,
-        fallback_meta: None,
-    })
+    Ok(sniff_audio_extension(&probe[..probe_len]))
 }
 
-fn infer_ext_from_qmc_suffix(ext: &str) -> Option<&'static str> {
-    match ext {
-        "qmc0" | "qmc3" | "bkcmp3" | "6d7033" => Some("mp3"),
-        "qmcflac" | "bkcflac" | "666c6163" => Some("flac"),
-        "qmcogg" | "bkcogg" | "6f6767" => Some("ogg"),
-        "qmc2" | "qmc4" | "qmc6" | "qmc8" | "tkm" | "bkcm4a" | "6d3461" | "mmp4" => Some("m4a"),
-        "bkcwav" | "776176" => Some("wav"),
-        _ if ext.starts_with("mflac") => Some("flac"),
-        _ if ext.starts_with("mgg") => Some("ogg"),
-        _ => None,
-    }
-}
-
-fn parse_footer_and_key(file: &mut File, file_len: u64) -> io::Result<(u64, Vec<u8>)> {
+fn parse_footer_and_key(file: &mut File, file_len: u64) -> io::Result<(u64, Vec<u8>, bool)> {
     file.seek(SeekFrom::Start(file_len - 4))?;
     let mut suffix = [0u8; 4];
     file.read_exact(&mut suffix)?;
 
     match &suffix {
-        b"QTag" => read_qtag_footer(file, file_len),
+        b"QTag" => read_qtag_footer(file, file_len).map(|(len, key)| (len, key, false)),
         b"STag" => Err(unsupported(
             "该 QQ 音乐加密文件（STag）未内嵌密钥，暂不支持直接解密播放",
         )),
@@ -293,10 +299,14 @@ fn parse_footer_and_key(file: &mut File, file_len: u64) -> io::Result<(u64, Vec<
         _ => {
             let size = u32::from_le_bytes(suffix) as u64;
             if size > 0 && size <= MAX_KEY_FOOTER_LEN && size + 4 < file_len {
-                read_raw_key_footer(file, file_len, size)
+                match read_raw_key_footer(file, file_len, size) {
+                    Ok((len, key)) => Ok((len, key, true)),
+                    // 末尾 4 字节只是偶然小于 0xFFFF 的 QMCv1 音频数据时，回退静态密钥。
+                    Err(_) => Ok((file_len, Vec::new(), false)),
+                }
             } else {
                 // QMCv1 静态密钥无 footer
-                Ok((file_len, Vec::new()))
+                Ok((file_len, Vec::new(), false))
             }
         }
     }

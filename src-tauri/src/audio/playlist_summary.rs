@@ -262,7 +262,7 @@ fn panic_message(payload: &(dyn Any + Send)) -> &str {
 /// cover cache are never consulted here, and no duration is reported: playback
 /// duration stays authoritative on `audio_probe_playlist_durations` and the
 /// hydration path so a header estimate cannot flip a published total.
-fn read_track_tag_summary(path: &Path) -> Result<AudioPlaylistTrackTagSummary, AudioCommandError> {
+pub(super) fn read_track_tag_summary(path: &Path) -> Result<AudioPlaylistTrackTagSummary, AudioCommandError> {
     let (tagged_opt, fallback_meta, inner_ext) = super::metadata::read_tagged_file_with_options(
         path,
         ParseOptions::new().read_cover_art(false),

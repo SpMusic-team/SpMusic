@@ -1,8 +1,8 @@
-use super::{folder_cover, info, metadata::read_tagged_file};
+use super::{encrypted::OpenOptions, folder_cover, info, metadata::read_tagged_file_with_options};
 use base64::{engine::general_purpose::STANDARD, Engine};
-use lofty::{file::TaggedFileExt, tag::ItemKey};
+use lofty::{config::ParseOptions, file::TaggedFileExt, tag::ItemKey};
 use reqwest::{blocking::Client, Url};
-use std::io::Read;
+use std::{io::Read, path::Path};
 
 #[tauri::command]
 pub(crate) async fn audio_clear_artwork_thumbnails(
@@ -23,38 +23,84 @@ pub(crate) async fn audio_artwork_query(
 ) -> Result<Option<String>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let path = info::authorized(&app, &path)?;
-        let file = read_tagged_file(&path).map_err(|e| e.to_string())?;
-        if file.tags().iter().any(|tag| !tag.pictures().is_empty()) {
-            return Ok(None);
-        }
-        if !prefer
-            && folder_cover::sibling_cover_art(&path.to_string_lossy(), None)
-                .map_err(|_| "无法检查目录封面")?
-                .is_some()
-        {
-            return Ok(None);
-        }
-        let tag = file.primary_tag().or_else(|| file.first_tag());
-        let field = |key| {
-            tag.and_then(|t| t.get_string(key))
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-        };
-        let album = field(ItemKey::AlbumTitle);
-        let title = album.or_else(|| {
-            fallback
-                .then(|| field(ItemKey::TrackTitle).or_else(|| path.file_stem()?.to_str()))
-                .flatten()
-        });
-        let artist = field(ItemKey::AlbumArtist).or_else(|| field(ItemKey::TrackArtist));
-        Ok(title.map(|name| {
-            format!("{} {}", artist.unwrap_or_default(), name)
-                .trim()
-                .to_owned()
-        }))
+        artwork_query_for_path(&path, fallback, prefer)
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+pub(super) fn artwork_query_for_path(
+    path: &Path,
+    fallback: bool,
+    prefer: bool,
+) -> Result<Option<String>, String> {
+    let (file_opt, fallback_meta, _) =
+        read_tagged_file_with_options(path, ParseOptions::default(), OpenOptions::full())
+            .map_err(|e| e.to_string())?;
+    if file_opt
+        .as_ref()
+        .is_some_and(|file| file.tags().iter().any(|tag| !tag.pictures().is_empty()))
+    {
+        return Ok(None);
+    }
+    if fallback_meta
+        .as_ref()
+        .and_then(|meta| meta.cover_bytes.as_deref())
+        .is_some_and(|bytes| !bytes.is_empty())
+    {
+        return Ok(None);
+    }
+    if !prefer
+        && folder_cover::sibling_cover_art(&path.to_string_lossy(), None)
+            .map_err(|_| "无法检查目录封面")?
+            .is_some()
+    {
+        return Ok(None);
+    }
+    let tag = file_opt
+        .as_ref()
+        .and_then(|file| file.primary_tag().or_else(|| file.first_tag()));
+    let field = |key| {
+        tag.and_then(|t| t.get_string(key))
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    };
+    let album = field(ItemKey::AlbumTitle).or_else(|| {
+        fallback_meta
+            .as_ref()
+            .and_then(|m| m.album.as_deref())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    });
+    let title = album.or_else(|| {
+        fallback
+            .then(|| {
+                field(ItemKey::TrackTitle)
+                    .or_else(|| {
+                        fallback_meta
+                            .as_ref()
+                            .and_then(|m| m.title.as_deref())
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                    })
+                    .or_else(|| path.file_stem()?.to_str())
+            })
+            .flatten()
+    });
+    let artist = field(ItemKey::AlbumArtist)
+        .or_else(|| field(ItemKey::TrackArtist))
+        .or_else(|| {
+            fallback_meta
+                .as_ref()
+                .and_then(|m| m.artist.as_deref())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        });
+    Ok(title.map(|name| {
+        format!("{} {}", artist.unwrap_or_default(), name)
+            .trim()
+            .to_owned()
+    }))
 }
 
 #[cfg(windows)]

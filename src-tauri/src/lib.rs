@@ -1138,6 +1138,10 @@ pub fn run() {
             audio_transition_playback,
             audio_stop,
             audio_seek,
+            audio::preferences::audio_preload,
+            audio::preferences::audio_preferences,
+            audio::preferences::audio_output_info,
+            audio::preferences::audio_probe_formats,
             audio_set_equalizer,
             audio_set_volume,
             audio_get_state,
@@ -1158,6 +1162,7 @@ pub fn run() {
             audio_load_playlist_cover_thumbnail_path,
         ])
         .setup(move |app| {
+            audio::preferences::init(app.handle()).map_err(std::io::Error::other)?;
             #[cfg(target_os = "windows")]
             let pending_navigation = main_window_config
                 .as_ref()

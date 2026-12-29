@@ -21,6 +21,7 @@ import { appearancePages } from './appearancePages'
 import { aboutPages, changelog, headsetPages, networkPages, rootActions, supportPages } from './additionalSettingsPages'
 import { PressFeedbackButton } from './PressFeedbackButton'
 import { SettingsPreview, Sheet } from './SettingsAppearancePreview'
+import { cachedAudio, loadAudio, saveAudio } from '../services/audioPreferences'
 import { audioPages, audioParent, outputAdvanced } from './audioPages'
 import { useSettingsPalette } from './useSettingsPalette'
 import type { Preference, PreviewValues } from './settingsPreferences'
@@ -222,7 +223,7 @@ export function PlayerSettings({ searchRef, desktop, direct, initial, sidebar, i
   const revision = useRef(0)
   const highKey = '专辑封面/高分辨率'
   const [values, setValues] = useState<PreviewValues>(() => {
-    const initial: PreviewValues = { ...libraryPreferences(), ...readNetworkValues(), [highKey]: readHighResolution() }
+    const initial: PreviewValues = { ...cachedAudio(), ...libraryPreferences(), ...readNetworkValues(), [highKey]: readHighResolution() }
     for (const tool of ['播放列表','队列','下一首播放'] as const) {
       const position = readInsertion(tool)
       initial[(tool === '播放列表' ? '播放列表/' : '队列/') + tool + '插入位置'] =
@@ -230,6 +231,15 @@ export function PlayerSettings({ searchRef, desktop, direct, initial, sidebar, i
     }
     return initial
   })
+  const audioRevision = useRef(0)
+  useLayoutEffect(() => {
+    let active = true
+    const initial = audioRevision.current
+    void loadAudio().then(saved => {
+      if (active && initial === audioRevision.current) setValues(old => ({...Object.fromEntries(Object.entries(old).filter(([k]) => !audioPages[k.split('/')[0]])), ...saved}))
+    }).catch(error => toast.error('读取音频设置失败 '+String(error)))
+    return () => { active = false }
+  }, [])
   const update = (next: PreviewValues) => {
     try {
       if (Boolean(values[highKey]) !== Boolean(next[highKey])) setHighResolution(next[highKey] === true)
@@ -240,6 +250,8 @@ export function PlayerSettings({ searchRef, desktop, direct, initial, sidebar, i
       }
       saveLibraryPreferences(next)
     } catch { toast.error('设置保存失败'); return }
+    audioRevision.current++
+    saveAudio(values,next)
     setValues(next)
     const changed = [...Object.keys(values), ...Object.keys(next)].some(key =>
       /^(网络与串流|专辑封面|歌词)\//.test(key) && values[key] !== next[key])

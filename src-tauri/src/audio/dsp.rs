@@ -205,12 +205,12 @@ impl Default for Chain {
     }
 }
 impl Chain {
-    fn build(input: &Input, rate: f64) -> Self {
+    fn build(input: &Input, rate: f64, tuning: &Tuning) -> Self {
         let mut out = Self::default();
         let c = &input.curve;
         let m = &input.mix;
-        let gain = if input.eq {
-            10f64.powf(c.gain / 20.0)
+        let gain = if input.eq && !tuning.disabled {
+            10f64.powf((c.gain + tuning.headroom) / 20.0)
         } else {
             1.0
         };
@@ -225,7 +225,7 @@ impl Chain {
                 out.len += 1;
             }
         };
-        if input.eq {
+        if input.eq && !tuning.disabled {
             for &b in &c.bands {
                 if c.graphic {
                     if b.hz < rate * 0.5 {
@@ -242,13 +242,17 @@ impl Chain {
                 }
             }
         }
-        if input.tone {
-            for (filter, hz, level) in [(4, 100., c.bass), (5, 10000., c.treble)] {
+        if input.tone && !tuning.disabled {
+            for (filter, (hz, q), level) in [(4, tuning.bass, c.bass), (5, tuning.treble, c.treble)]
+            {
+                if hz >= rate / 2. {
+                    continue;
+                }
                 push(Band {
                     filter,
                     hz,
                     gain: level * 0.15,
-                    q: 0.707,
+                    q,
                     channel: 0,
                 })
             }
@@ -329,7 +333,15 @@ impl Room {
     }
 }
 
+#[derive(Default)]
+struct Tuning {
+    disabled: bool,
+    bass: (f64, f64),
+    treble: (f64, f64),
+    headroom: f64,
+}
 struct DspSource {
+    tuning: Tuning,
     inner: AudioSource,
     bus: Arc<Bus>,
     revision: u64,
@@ -348,9 +360,30 @@ struct DspSource {
     level: f64,
     release: f64,
 }
+#[cfg(test)]
 pub(super) fn wrap(inner: AudioSource, bus: Arc<Bus>) -> AudioSource {
+    configured(inner, bus, &super::preferences::Settings::default())
+}
+pub(super) fn configured(
+    inner: AudioSource,
+    bus: Arc<Bus>,
+    prefs: &super::preferences::Settings,
+) -> AudioSource {
+    let tuning = Tuning {
+        disabled: prefs.flag(&prefs.key("禁用 均衡器/音调 效果"), false),
+        bass: (
+            prefs.number("音调/低音频率", 90., 20., 500.),
+            prefs.number("音调/低音 Q", 0.8, 0.1, 3.),
+        ),
+        treble: (
+            prefs.number("音调/高音频率", 10000., 1000., 20000.),
+            prefs.number("音调/高音 Q", 0.6, 0.1, 3.),
+        ),
+        headroom: prefs.number("均衡器/前级预留余量", 0., -10., 0.),
+    };
     let rate = inner.sample_rate().clamp(1000, 768000) as f64;
     Box::new(DspSource {
+        tuning,
         inner,
         bus,
         revision: u64::MAX,
@@ -383,7 +416,7 @@ impl DspSource {
         self.speed = input.speed();
         self.limiter = input.limiter;
         self.params = if input.reverb { input.room } else { [0.; 7] };
-        let mut next = Chain::build(&input, self.rate);
+        let mut next = Chain::build(&input, self.rate, &self.tuning);
         for (a, b) in self.chain.filters[..self.chain.len]
             .iter()
             .zip(&mut next.filters[..next.len])
@@ -421,8 +454,7 @@ impl DspSource {
             // Signed PCM has one more negative value. Preserve both full-scale
             // endpoints without unnecessarily attenuating the other channel.
             let peak = (x[0].max(x[1]) / 32767.0).max(-x[0].min(x[1]) / 32768.0);
-            self.level =
-                (self.level + (1.0 - self.level) * self.release).min(1.0 / peak.max(1.0));
+            self.level = (self.level + (1.0 - self.level) * self.release).min(1.0 / peak.max(1.0));
         } else {
             self.level = 1.0
         }

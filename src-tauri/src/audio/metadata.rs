@@ -19,6 +19,55 @@ use super::{
 const REPLAY_GAIN_MIN_DB: f32 = -24.0;
 const REPLAY_GAIN_MAX_DB: f32 = 12.0;
 
+pub(super) fn configured_gain(
+    path: &Path,
+    prefs: &super::preferences::Settings,
+    stream: bool,
+) -> f32 {
+    let mode = prefs.text("播放增益（RG）/播放增益", "不应用");
+    if mode == "不应用" {
+        return 1.;
+    }
+    let album = prefs.text("播放增益（RG）/来源", "专辑") == "专辑";
+    let tagged = if stream {
+        None
+    } else {
+        read_tagged_file(path).ok()
+    };
+    let values = tagged
+        .as_ref()
+        .and_then(|file| file.primary_tag().or_else(|| file.first_tag()))
+        .and_then(|tag| {
+            [album, !album].into_iter().find_map(|album| {
+                let (db, peak) = if album {
+                    (ItemKey::ReplayGainAlbumGain, ItemKey::ReplayGainAlbumPeak)
+                } else {
+                    (ItemKey::ReplayGainTrackGain, ItemKey::ReplayGainTrackPeak)
+                };
+                let gain = parse_replay_gain_db(&tag_text(tag, db)?)?;
+                let peak = tag_text(tag, peak)
+                    .and_then(|s| s.trim().parse::<f32>().ok())
+                    .filter(|p| p.is_finite() && *p > 0.);
+                Some((gain, peak))
+            })
+        });
+    let (db, peak) = match values {
+        Some((db, peak)) => (
+            db + prefs.number("播放增益（RG）/RG前置放大器", 0., -16., 16.) as f32,
+            peak,
+        ),
+        None => (
+            prefs.number("播放增益（RG）/无增益信息使用前置放大器", 0., -16., 16.) as f32,
+            None,
+        ),
+    };
+    let mut gain = 10f32.powf(db.clamp(-40., 28.) / 20.);
+    if mode == "应用增益/根据峰值防止削波失真" {
+        gain = gain.min(1. / peak.unwrap_or(1.));
+    }
+    gain
+}
+
 pub(super) fn replay_gain_multiplier(path: &Path) -> Option<f32> {
     let tagged_file = read_tagged_file(path).ok()?;
     let tag = tagged_file
@@ -195,21 +244,30 @@ fn apply_fallback_metadata(
     fallback: ContainerMetadata,
     cover_cache_dir: Option<&Path>,
 ) {
-    if metadata.title.as_deref().is_none_or(|v| v.trim().is_empty()) {
+    if metadata
+        .title
+        .as_deref()
+        .is_none_or(|v| v.trim().is_empty())
+    {
         metadata.title = fallback.title;
     }
-    if metadata.artist.as_deref().is_none_or(|v| v.trim().is_empty()) {
+    if metadata
+        .artist
+        .as_deref()
+        .is_none_or(|v| v.trim().is_empty())
+    {
         metadata.artist = fallback.artist;
     }
-    if metadata.album.as_deref().is_none_or(|v| v.trim().is_empty()) {
+    if metadata
+        .album
+        .as_deref()
+        .is_none_or(|v| v.trim().is_empty())
+    {
         metadata.album = fallback.album;
     }
     if metadata.cover_art.is_none() {
         if let Some(bytes) = fallback.cover_bytes.as_deref() {
-            let mime = fallback
-                .cover_mime
-                .as_deref()
-                .unwrap_or("image/jpeg");
+            let mime = fallback.cover_mime.as_deref().unwrap_or("image/jpeg");
             metadata.cover_art = directory_cover_from_bytes(bytes, mime, cover_cache_dir);
         }
     }
@@ -255,8 +313,11 @@ pub(super) fn tag_text(tag: &Tag, key: ItemKey) -> Option<String> {
 pub(super) fn read_tagged_file(
     path: &Path,
 ) -> Result<lofty::file::TaggedFile, lofty::error::LoftyError> {
-    let (tagged, _, _) =
-        read_tagged_file_with_options(path, lofty::config::ParseOptions::default(), OpenOptions::playback())?;
+    let (tagged, _, _) = read_tagged_file_with_options(
+        path,
+        lofty::config::ParseOptions::default(),
+        OpenOptions::playback(),
+    )?;
     tagged.ok_or_else(|| lofty::error::LoftyError::new(lofty::error::ErrorKind::UnknownFormat))
 }
 

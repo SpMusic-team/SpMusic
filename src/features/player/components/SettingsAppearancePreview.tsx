@@ -41,7 +41,9 @@ import { MediaEditor, MediaSummary } from './MediaSettingsControls'
 import { visualizationPages } from './visualizationPages'
 import { appearancePages, languages, layouts } from './appearancePages'
 import { audioPages, deviceRows, devices, driverFor, gain, outputValues } from './audioPages'
-import { AudioDetail, AudioInfo, AudioKnob, DeviceIcon } from './AudioSettingsControls'
+import { parsePresets, presetAction } from '../model/audioPresets'
+import { useOutputInfo } from '../services/audioPreferences'
+import { AutoEqSuggestion, FormatProbe, AudioDetail, AudioInfo, AudioKnob, DeviceIcon } from './AudioSettingsControls'
 import type { Preference, PreviewValues, Value } from './settingsPreferences'
 import { useSettingsPalette } from './useSettingsPalette'
 import '../styles/player/settings-appearance.css'
@@ -145,7 +147,18 @@ export function Sheet({ item, value, change, dismiss, still, theme, values, navi
             onClick={() => setDraft((selected.includes(option) ? selected.filter(x => x !== option) : [...selected, option]).join('、'))}>{option}</button>)}
         </div> : title === '自定义网址' ? <input aria-label={title} value={draft} onChange={e => setDraft(e.target.value)} /> : <p data-slot="dialog-description" className="playlist-selection-delete-description">{message}</p>}
         {item.editor || item.panel ? null : title === '导入 AutoEq 预设' ? <>
-          <input type="file" hidden accept=".zip" ref={file} onChange={() => setOpen(false)} />
+          <input type="file" hidden accept=".txt,.json" ref={file} onChange={async event => {
+            const input = event.target
+            const selected = input.files?.[0]
+            if (!selected) return
+            try {
+              if (selected.size > 4*1024*1024) throw Error('预设文件超过 4 MB')
+              const entries = parsePresets(await selected.text(),selected.name)
+              presetAction('import',entries)
+              toast.success('已导入 '+entries.length+' 个预设')
+              setOpen(false)
+            } catch (error) { input.value=''; toast.error(String(error)) }
+          }} />
           <button className="audio-import" onClick={() => file.current?.click()}>选择文件</button>
         </> : !info && <footer>
           <Dialog.Close>{choices || (title.startsWith('重置') && !item.action) ? '关闭' : '取消'}</Dialog.Close>
@@ -194,7 +207,10 @@ export function SettingsPreview({ desktop, active, back, close, theme, page, val
   }
   const [sheet, setSheet] = useState<Preference>()
   const RowButton = still ? 'button' : PressFeedbackButton
-  const rows = devices.includes(page) ? deviceRows(page,outputValues(page,values)) : audioPages[page] ?? appearancePages[page] ?? visualizationPages[page] ?? backgroundPages[page] ?? coverPages[page] ?? libraryPages[page] ?? additionalPages[page] ?? behaviorPages[page]
+  const info = useOutputInfo(devices.includes(page) || page==='音频输出检测日志')
+  const rows = page==='音频输出检测日志' && info?.history.length
+    ? info.history.map((line,i):Preference=>({kind:'hint',title:(i+1)+' · '+line}))
+    : devices.includes(page) ? deviceRows(page,outputValues(page,values),info?.devices) : audioPages[page] ?? appearancePages[page] ?? visualizationPages[page] ?? backgroundPages[page] ?? coverPages[page] ?? libraryPages[page] ?? additionalPages[page] ?? behaviorPages[page]
   const keyOf = (item: Preference) => item.id ?? page + '/' + item.title
   const prefs = desktop.preferences
   function updateAppearance(mutate: (draft: AppearancePreset) => void) {
@@ -344,6 +360,9 @@ export function SettingsPreview({ desktop, active, back, close, theme, page, val
       }).catch(error => toast.error('导出失败：' + String(error)))
       return
     }
+    if (item.panel==='presetExport') return presetAction('export',String(value))
+    if (item.action==='重置建议') { localStorage.removeItem('spmusic.autoeq.dismissed'); toast.success('已重置建议'); return }
+    if (item.action==='恢复预设') return presetAction(title)
     if (item.action) return
     const next = { ...values }
     if (page === '队列' && value && item.title.startsWith('添加时')) {
@@ -485,6 +504,8 @@ export function SettingsPreview({ desktop, active, back, close, theme, page, val
           </RowButton>
         })}
       </div>}
+      {title==='推荐 AutoEq 预设' && value===true && <AutoEqSuggestion values={values}/>}
+      {title==='输出驱动' && info?.exclusive && <FormatProbe key={String(values[page+'/绑定设备'] ?? info.default)} endpoint={page==='系统默认'?'':String(values[page+'/绑定设备'] ?? '未绑定')}/>}
       {title==='播放记录同步' && (value==='Last.fm' || value==='Libre.fm') && <ScrobbleAccount key={value} service={value}/>}
       {kind === 'range' && <Slider item={{...item, disabled}} value={Number(value)} change={v => change(item, v)} />}
       {extra && <div className="appearance-extra">

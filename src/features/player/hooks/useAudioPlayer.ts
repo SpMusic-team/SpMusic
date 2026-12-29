@@ -137,6 +137,7 @@ import {
   editLibraryStream,
   removeLibraryStreams,
   getAudioState,
+  preloadAudio,
   getAudioOutputInfo,
   getCurrentAudioTrack,
   hydrateAudioTrack,
@@ -5940,7 +5941,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
       }
       if (libraryQueuePendingCursorRef.current === queueOccurrence) libraryQueuePendingCursorRef.current = null
       if (selectionRequestIdRef.current !== expectedSelectionRequestId) return false
-      if (playlist.sourceKind === 'folder' || !skipMissing) return false
+      if (audioErrorRef.current?.code==='PLAYBACK_INIT_FAILED' || playlist.sourceKind === 'folder' || !skipMissing) return false
 
       const nextIndex = index + step
       if (nextIndex < 0 || nextIndex >= playlist.tracks.length) {
@@ -6924,6 +6925,32 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
     }
   }, [ensureTrackDetailsListener])
 
+  const advanced = useRef<number | null>(null)
+  const preloaded = useRef<number | null>(null)
+  useEffect(() => {
+    if (audioState?.phase !== 'playing' || !folderPlaylist || !currentTrackId || !audioState.durationMs
+      || audioState.transportTransition || timelineInteraction !== 'following' || repeatMode==='single-song') return
+    const {generation,advanceMs=0,preloadMs=0,durationMs,positionMs,playbackRate=1} = audioState
+    if (generation===null || (!advanceMs && !preloadMs)) return
+    const remaining = (durationMs-positionMs)/playbackRate
+    const advance = Math.min(advanceMs,durationMs/(2*playbackRate))
+    const active = () => latestAudioStateRef.current?.generation===generation && latestAudioStateRef.current.phase==='playing'
+    const prime = preloadMs && preloaded.current!==generation ? window.setTimeout(() => {
+      if (!active()) return
+      const index = folderPlaylist.tracks.findIndex(t=>t.id===currentTrackId)
+      const next = folderPlaylist.tracks[index+1]?.sourcePath
+      if (index<0 || !next || isStreamSource({sourcePath:next})) return
+      preloaded.current = generation
+      void preloadAudio(next).catch(error => console.warn('音轨预读失败',error))
+    }, Math.max(0,remaining-advance-preloadMs)) : undefined
+    const next = advance && advanced.current!==generation ? window.setTimeout(() => {
+      if (!active() || advanced.current===generation) return
+      advanced.current = generation
+      void changeFolderTrack(1,true)
+    }, Math.max(0,remaining-advance)) : undefined
+    return () => { window.clearTimeout(next); window.clearTimeout(prime) }
+  },[audioState,changeFolderTrack,currentTrackId,folderPlaylist,repeatMode,timelineInteraction])
+
   useEffect(() => {
     if (
       audioState?.phase !== 'ended'
@@ -6932,9 +6959,14 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
       || endingTrackRef.current === currentTrackId
     ) return
 
-    endingTrackRef.current = currentTrackId
-    void changeFolderTrack(1, true)
-  }, [audioState?.phase, changeFolderTrack, currentTrackId, folderPlaylist])
+    const advance = () => {
+      endingTrackRef.current = currentTrackId
+      void changeFolderTrack(1, true)
+    }
+    if (!audioState.gapMs) { advance(); return }
+    const timer = window.setTimeout(advance,audioState.gapMs)
+    return () => window.clearTimeout(timer)
+  }, [audioState?.phase, audioState?.gapMs, changeFolderTrack, currentTrackId, folderPlaylist])
 
   useEffect(() => {
     if (audioState?.phase !== 'playing' || timelineInteraction !== 'following') return
@@ -6974,7 +7006,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
         durationSeconds,
       )
       timelinePositionRef.current = positionSeconds
-      visualTimelineClock.setPositionSeconds(positionSeconds)
+      visualTimelineClock.setPositionSeconds(Math.max(0,positionSeconds-(currentState.outputDelayMs ?? 0)/1000))
     }
 
     const stopPublishing = () => {

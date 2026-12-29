@@ -9,10 +9,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use rodio::{
-    cpal::{self, traits::HostTrait},
-    OutputStream, OutputStreamHandle, Sink,
+use super::{
+    exclusive::Direct,
+    preferences::{self, Settings},
 };
+use rodio::{cpal::traits::DeviceTrait, OutputStream, OutputStreamHandle, Sink};
 
 use super::{
     device::current_output_device_signature,
@@ -20,8 +21,8 @@ use super::{
     error::{audio_error, superseded_error, AudioCommandError, AudioErrorCode},
     lyrics_cache::LyricsCache,
     source::{
-        hydrate_track_ref, open_source, open_source_fast, playback_track_ref,
-        validate_existing_file, AudioSource,
+        hydrate_track_ref, open_source_fast, playback_track_ref, validate_existing_file,
+        AudioSource,
     },
     types::{
         AudioLoadAndPlayResult, AudioPlayInput, AudioPlaybackPhase, AudioPlaybackState,
@@ -341,6 +342,12 @@ pub(crate) struct AudioRuntime {
     playback_rate: f64,
     stream: Option<OutputStream>,
     stream_handle: Option<OutputStreamHandle>,
+    crossfade: Option<(Option<Sink>, Instant, Duration)>,
+    muted_pause: bool,
+    direct: Option<Direct>,
+    settings: Settings,
+    output_rate: u32,
+    endpoint: String,
     sink: Option<Sink>,
     current_track: Option<AudioTrackRef>,
     current_path: Option<PathBuf>,
@@ -358,6 +365,7 @@ pub(crate) struct AudioRuntime {
     transport_settled_request_id: Option<u64>,
     error: Option<AudioCommandError>,
     output_device_signature: Option<String>,
+    resume_output: bool,
     output_device_change_pending: bool,
     pending_load_generation: Option<u64>,
     load_generation: u64,
@@ -374,6 +382,12 @@ impl Default for AudioRuntime {
             playback_rate: 1.0,
             stream: None,
             stream_handle: None,
+            crossfade: None,
+            muted_pause: false,
+            direct: None,
+            settings: Settings::default(),
+            output_rate: 0,
+            endpoint: String::new(),
             sink: None,
             current_track: None,
             current_path: None,
@@ -391,6 +405,7 @@ impl Default for AudioRuntime {
             transport_settled_request_id: None,
             error: None,
             output_device_signature: current_output_device_signature(),
+            resume_output: false,
             output_device_change_pending: false,
             pending_load_generation: None,
             load_generation: 0,
@@ -533,11 +548,18 @@ impl AudioRuntime {
                     })?
                 }
             };
+            let prefs = preferences::current();
+            if prefs.strict() && (is_stream || super::virtual_track::physical(&path) != path) {
+                return Err(output_error("独占模式不支持网络流和虚拟音轨".into()));
+            }
             let (source, stream_status) = if is_stream {
                 let (source, status) = super::network::open_with_status(&normalized_path, || {
                     latest_intent.ensure_latest(request_id).is_err()
                 })?;
-                (source, Some(status))
+                (
+                    shared_source(source, &normalized_path, &prefs, true),
+                    Some(status),
+                )
             } else {
                 (open_source_fast(&normalized_path)?, None)
             };
@@ -563,7 +585,26 @@ impl AudioRuntime {
                 "audio source ready for playback",
             );
 
-            let handle = self.ensure_output()?;
+            self.direct = None;
+            if prefs.strict() {
+                let direct = self.open_direct(&normalized_path, initial_position, &prefs)?;
+                return Ok((
+                    normalized_path,
+                    track,
+                    None,
+                    None,
+                    initial_position,
+                    stream_status,
+                    Some(direct),
+                    prefs,
+                ));
+            }
+            let source = if is_stream {
+                source
+            } else {
+                shared_source(source, &normalized_path, &prefs, false)
+            };
+            let handle = self.ensure_configured_output(&prefs)?;
             let sink = Sink::try_new(handle).map_err(|error| {
                 audio_error(
                     AudioErrorCode::PlaybackInitFailed,
@@ -571,10 +612,14 @@ impl AudioRuntime {
                     true,
                 )
             })?;
-            apply_volume_to_sink(Some(&sink), self.volume * self.transport_gain * self.communication_gain);
+            apply_volume_to_sink(
+                Some(&sink),
+                self.volume * self.transport_gain * self.communication_gain,
+            );
             // Keep the replacement paused until the latest-intent commit point.
             // A superseded preparation can then be dropped without leaking audio.
-            let source = super::dsp::wrap(source, Arc::clone(&self.dsp));
+            let source = super::dsp::configured(source, Arc::clone(&self.dsp), &prefs);
+            let source = super::resample::convert(source, &prefs, self.output_rate);
             let (source, visualization_revision) = if let Some(tx) = &self.visualization_tx {
                 let revision = self.visualization_session.next_revision();
                 let (source, source_revision) =
@@ -593,10 +638,12 @@ impl AudioRuntime {
             Ok::<_, AudioCommandError>((
                 normalized_path,
                 track,
-                sink,
+                Some(sink),
                 visualization_revision,
                 initial_position,
                 stream_status,
+                None,
+                prefs,
             ))
         })();
 
@@ -604,7 +651,34 @@ impl AudioRuntime {
             self.clear_error();
             self.pending_load_generation = None;
             self.current_generation = Some(generation);
+            let mut outgoing = None;
+            if matches!(self.phase, AudioPlaybackPhase::Playing)
+                && self.current_stream_status.is_none()
+            {
+                if let Ok((_, _, Some(_), _, _, None, _, prefs)) = &preparation {
+                    let remaining = self
+                        .current_track
+                        .as_ref()
+                        .and_then(|t| t.duration_ms)
+                        .unwrap_or(u64::MAX)
+                        .saturating_sub(duration_ms(self.position()));
+                    let automatic = self.settings.automatic(self.is_segment());
+                    let ms = if automatic > 0 && remaining <= automatic as u64 + 300 {
+                        remaining as u32
+                    } else {
+                        prefs.manual()
+                    };
+                    if ms > 0 && self.sink.is_some() {
+                        outgoing = Some((
+                            self.sink.take(),
+                            Instant::now(),
+                            Duration::from_millis(ms as u64),
+                        ));
+                    }
+                }
+            }
             self.invalidate_loaded_audio();
+            self.crossfade = outgoing;
 
             let (
                 normalized_path,
@@ -613,6 +687,8 @@ impl AudioRuntime {
                 visualization_revision,
                 initial_position,
                 stream_status,
+                direct,
+                prefs,
             ) = match preparation {
                 Ok(prepared) => prepared,
                 Err(error) => {
@@ -639,7 +715,14 @@ impl AudioRuntime {
             self.current_stream_status = stream_status;
             self.network_epoch = super::network::cancellation_epoch();
             self.current_track = Some(track);
-            self.install_prepared_sink(sink);
+            self.settings = prefs;
+            self.direct = direct;
+            if let Some(direct) = &self.direct {
+                direct.play();
+            }
+            if let Some(sink) = sink {
+                self.install_prepared_sink(sink);
+            }
             if let Some((revision, source_revision)) = visualization_revision {
                 self.visualization_source_revision = Some(source_revision);
                 self.visualization_session.activate(revision);
@@ -710,7 +793,11 @@ impl AudioRuntime {
             }
             // ICY is live session data. A late static metadata result must not
             // erase an observed author, including an explicit author clear.
-            if let Some(artist) = self.current_stream_status.as_ref().and_then(|status| status.artist()) {
+            if let Some(artist) = self
+                .current_stream_status
+                .as_ref()
+                .and_then(|status| status.artist())
+            {
                 track.metadata.artist = artist;
             }
             self.current_track = Some(track);
@@ -809,6 +896,11 @@ impl AudioRuntime {
         if restart {
             self.accumulated = Duration::ZERO;
             self.rebuild_sink(self.accumulated, true)?;
+        } else if let Some(direct) = &self.direct {
+            if self.communication_gain < 1. {
+                return Err(output_error("通话衰减期间无法恢复独占播放".into()));
+            }
+            direct.play();
         } else if self.sink.is_none()
             || matches!(
                 self.phase,
@@ -866,6 +958,15 @@ impl AudioRuntime {
             );
         }
         self.accumulated = self.position();
+        if let Some(direct) = &self.direct {
+            direct.pause();
+            if self
+                .settings
+                .flag(&self.settings.key("暂停时释放独占设备"), true)
+            {
+                self.direct = None;
+            }
+        }
         if let Some(sink) = &self.sink {
             sink.pause();
         }
@@ -933,6 +1034,27 @@ impl AudioRuntime {
         self.advance_transport_transition(Instant::now());
         self.transport_envelope = None;
 
+        if self.direct.is_some() || (self.sink.is_none() && preferences::current().strict()) {
+            match input.target {
+                AudioTransportTarget::Playing => self.play(None)?,
+                AudioTransportTarget::Paused => self.pause()?,
+            };
+            self.settle_transport_request(input.request_id);
+            return Ok(self.state());
+        }
+        let mut input = input;
+        let settings = preferences::current();
+        let page = "交叉淡入淡出、淡入淡出与无间隙";
+        if !settings.flag(&format!("{page}/播放/暂停/停止时淡入淡出"), true) {
+            input.duration_ms = 0;
+        } else if input.duration_ms > 0 {
+            input.duration_ms = settings.number(
+                &format!("{page}/播放/暂停/停止 时的淡入淡出长度"),
+                input.duration_ms as f64,
+                10.,
+                1000.,
+            ) as u64;
+        }
         match input.target {
             AudioTransportTarget::Playing => self.start_play_transition(input),
             AudioTransportTarget::Paused => self.start_pause_transition(input),
@@ -1055,12 +1177,18 @@ impl AudioRuntime {
     }
 
     pub(crate) fn has_transport_transition(&self) -> bool {
-        self.transport_envelope.is_some()
+        self.transport_envelope.is_some() || self.crossfade.is_some()
     }
 
     /// Advances the envelope on the runtime owner thread. Returns true only
     /// when a transition completed and callers should emit the final state.
     pub(crate) fn advance_transport_transition(&mut self, now: Instant) -> bool {
+        if let Some((_, start, length)) = &self.crossfade {
+            if now.saturating_duration_since(*start) >= *length {
+                self.crossfade = None;
+            }
+            self.apply_effective_volume();
+        }
         let Some(envelope) = self.transport_envelope.as_ref() else {
             return false;
         };
@@ -1123,8 +1251,24 @@ impl AudioRuntime {
         );
         self.visualization_session.clear();
         self.visualization_source_revision = None;
+        self.direct = None;
         if let Some(sink) = self.sink.take() {
-            sink.stop();
+            let prefs = preferences::current();
+            if matches!(self.phase, AudioPlaybackPhase::Playing)
+                && self.current_stream_status.is_none()
+                && prefs.flag(
+                    "交叉淡入淡出、淡入淡出与无间隙/播放/暂停/停止时淡入淡出",
+                    true,
+                )
+            {
+                let ms = prefs
+                    .fade_ms("播放/暂停/停止 时的淡入淡出长度", 400., 1000.)
+                    .max(1);
+                self.crossfade =
+                    Some((Some(sink), Instant::now(), Duration::from_millis(ms as u64)));
+            } else {
+                sink.stop();
+            }
         }
         self.accumulated = Duration::ZERO;
         self.started_at = None;
@@ -1235,6 +1379,20 @@ impl AudioRuntime {
             self.rebuild_sink(target, false)?;
         }
 
+        let prefs = preferences::current();
+        if should_play
+            && self.direct.is_none()
+            && prefs.flag(
+                "交叉淡入淡出、淡入淡出与无间隙/调整播放进度时启用淡入淡出效果",
+                true,
+            )
+        {
+            let ms = prefs.fade_ms("调整歌曲进度时的淡入淡出长度", 100., 500.);
+            if ms > 0 {
+                self.crossfade = Some((None, Instant::now(), Duration::from_millis(ms as u64)));
+                self.apply_effective_volume();
+            }
+        }
         self.accumulated = target;
         self.started_at = should_play.then(Instant::now);
         self.phase = if should_play {
@@ -1256,7 +1414,10 @@ impl AudioRuntime {
         Ok(state)
     }
 
-    pub(crate) fn set_equalizer(&mut self, input: super::dsp::Input) -> Result<bool, AudioCommandError> {
+    pub(crate) fn set_equalizer(
+        &mut self,
+        input: super::dsp::Input,
+    ) -> Result<bool, AudioCommandError> {
         let speed = input.speed();
         self.dsp.publish(input)?;
         let rate_changed = self.playback_rate != speed;
@@ -1275,6 +1436,7 @@ impl AudioRuntime {
         input: AudioSetVolumeInput,
     ) -> Result<AudioPlaybackState, AudioCommandError> {
         let volume = input.volume;
+
         tracing::info!(
             operation = "audio.runtime.set_volume",
             requested_volume = volume,
@@ -1299,8 +1461,26 @@ impl AudioRuntime {
             return Err(error);
         }
 
+        if self.direct.is_some() && volume < 1.0 {
+            self.pause()?;
+            self.direct = None;
+            preferences::record("软件音量已更改，独占输出已暂停".into());
+        }
         self.volume = volume;
         self.apply_effective_volume();
+        if preferences::current().flag("高级选项/根据音量暂停/恢复", false)
+            && !self.settings.strict()
+        {
+            if volume == 0. && matches!(self.phase, AudioPlaybackPhase::Playing) {
+                self.pause()?;
+                self.muted_pause = true;
+            } else if volume > 0.
+                && std::mem::take(&mut self.muted_pause)
+                && matches!(self.phase, AudioPlaybackPhase::Paused)
+            {
+                self.play(None)?;
+            }
+        }
         let state = self.state();
         tracing::info!(
             operation = "audio.runtime.set_volume",
@@ -1321,14 +1501,23 @@ impl AudioRuntime {
 
     /// Polled on the existing runtime owner thread; never from an audio callback.
     pub(crate) fn refresh_stream_artist(&mut self) -> Option<(u64, u64, AudioTrackRef)> {
-        if !matches!(self.phase, AudioPlaybackPhase::Playing | AudioPlaybackPhase::Paused) {
+        if !matches!(
+            self.phase,
+            AudioPlaybackPhase::Playing | AudioPlaybackPhase::Paused
+        ) {
             return None;
         }
         let artist = self.current_stream_status.as_ref()?.artist()?;
         let track = self.current_track.as_mut()?;
-        if track.metadata.artist == artist { return None; }
+        if track.metadata.artist == artist {
+            return None;
+        }
         track.metadata.artist = artist;
-        Some((self.current_stream_request_id?, self.current_generation?, track.clone()))
+        Some((
+            self.current_stream_request_id?,
+            self.current_generation?,
+            track.clone(),
+        ))
     }
 
     pub(crate) fn unload_for_deletion(
@@ -1355,12 +1544,15 @@ impl AudioRuntime {
     }
 
     fn invalidate_loaded_audio(&mut self) {
+        self.resume_output = false;
+        self.muted_pause = false;
         self.visualization_session.clear();
         self.visualization_source_revision = None;
         self.cancel_transport_transition(false);
         self.transport_gain = 1.0;
         self.latest_transport_request_id = None;
         self.transport_settled_request_id = None;
+        self.direct = None;
         stop_and_take_sink(&mut self.sink);
         if let Some(status) = self.current_stream_status.take() {
             status.cancel();
@@ -1380,18 +1572,25 @@ impl AudioRuntime {
     }
 
     pub(super) fn set_communication_gain(&mut self, gain: f32) {
+        if self.direct.is_some() && gain < 1. {
+            let _ = self.pause();
+        }
         self.communication_gain = gain.clamp(0.0, 1.0);
         self.apply_effective_volume();
     }
 
     fn apply_effective_volume(&self) {
-        apply_volume_to_sink(
-            self.sink.as_ref(),
-            (self.volume * self.transport_gain * self.communication_gain).clamp(0.0, 1.0),
-        );
+        let volume = (self.volume * self.transport_gain * self.communication_gain).clamp(0., 1.);
+        let mut gain = 1.;
+        if let Some((outgoing, start, length)) = &self.crossfade {
+            gain = (start.elapsed().as_secs_f32() / length.as_secs_f32()).min(1.);
+            apply_volume_to_sink(outgoing.as_ref(), volume * (1. - gain));
+        }
+        apply_volume_to_sink(self.sink.as_ref(), volume * gain);
     }
 
     fn cancel_transport_transition(&mut self, restore_gain: bool) {
+        self.crossfade = None;
         self.transport_envelope = None;
         if restore_gain {
             self.transport_gain = 1.0;
@@ -1402,9 +1601,12 @@ impl AudioRuntime {
     pub(crate) fn handle_output_device_interruption(&mut self) -> AudioPlaybackState {
         let started_at = Instant::now();
         self.cancel_transport_transition(true);
-        let had_output =
-            self.sink.is_some() || self.stream_handle.is_some() || self.stream.is_some();
+        let had_output = self.direct.is_some()
+            || self.sink.is_some()
+            || self.stream_handle.is_some()
+            || self.stream.is_some();
         let was_playing = matches!(self.phase, AudioPlaybackPhase::Playing);
+        self.resume_output = was_playing && self.should_resume_output();
         self.output_device_change_pending = true;
         tracing::info!(
             operation = "audio.runtime.output_device_interrupted",
@@ -1427,6 +1629,15 @@ impl AudioRuntime {
             "handled immediate output device interruption",
         );
         state
+    }
+
+    fn should_resume_output(&self) -> bool {
+        !self.settings.strict()
+            && (self.settings.fallback()
+                || (self.settings.profile() == "系统默认"
+                    && self
+                        .settings
+                        .flag("音频输出高级选项/连接新设备时自动切换", false)))
     }
 
     pub(crate) fn handle_output_device_change(
@@ -1461,11 +1672,24 @@ impl AudioRuntime {
             return state;
         }
 
+        let resume = std::mem::take(&mut self.resume_output)
+            || (matches!(self.phase, AudioPlaybackPhase::Playing) && self.should_resume_output());
         self.output_device_signature = current_signature;
         if !interruption_already_handled
-            && (self.sink.is_some() || self.stream_handle.is_some() || self.stream.is_some())
+            && (self.direct.is_some()
+                || self.sink.is_some()
+                || self.stream_handle.is_some()
+                || self.stream.is_some())
         {
             self.release_output_for_device_change();
+        }
+        if resume
+            && matches!(self.phase, AudioPlaybackPhase::Paused)
+            && !preferences::current().strict()
+        {
+            if let Err(error) = self.play(None) {
+                self.error = Some(error);
+            }
         }
         let state = self.state();
         tracing::info!(
@@ -1494,6 +1718,7 @@ impl AudioRuntime {
         self.visualization_source_revision = None;
         let sink_release_started_at = Instant::now();
         let had_sink = self.sink.is_some();
+        self.direct = None;
         if let Some(sink) = self.sink.take() {
             sink.stop();
         }
@@ -1518,7 +1743,41 @@ impl AudioRuntime {
         );
     }
 
+    fn open_direct(
+        &mut self,
+        path: &Path,
+        position: Duration,
+        prefs: &Settings,
+    ) -> Result<Direct, AudioCommandError> {
+        if self.volume != 1.0 || self.communication_gain != 1.0 {
+            return Err(output_error("独占模式不应用软件音量。请先调低硬件音量，确认无通话衰减后手动将播放器音量设为 100%".into()));
+        }
+        self.crossfade = None;
+        self.direct = None;
+        stop_and_take_sink(&mut self.sink);
+        self.stream_handle = None;
+        self.stream = None;
+        thread::sleep(Duration::from_millis(
+            prefs.number(&prefs.key("重新配置延迟"), 0., 0., 1000.) as u64,
+        ));
+        Direct::open(path, position, prefs.clone()).map_err(output_error)
+    }
+
+    #[cfg(test)]
     fn ensure_output(&mut self) -> Result<&OutputStreamHandle, AudioCommandError> {
+        self.ensure_configured_output(&Settings::default())
+    }
+
+    fn ensure_configured_output(
+        &mut self,
+        prefs: &Settings,
+    ) -> Result<&OutputStreamHandle, AudioCommandError> {
+        let endpoint = prefs.endpoint().map_err(output_error)?;
+        if endpoint != self.endpoint {
+            self.stream_handle = None;
+            self.stream = None;
+            self.endpoint = endpoint.to_owned();
+        }
         if self.stream_handle.is_none() {
             let started_at = Instant::now();
             tracing::info!(
@@ -1526,26 +1785,20 @@ impl AudioRuntime {
                 "initializing default output stream",
             );
             let device_lookup_started_at = Instant::now();
-            let device = cpal::default_host()
-                .default_output_device()
-                .ok_or_else(|| {
-                    tracing::warn!(
-                        operation = "audio.runtime.ensure_output",
-                        elapsed_ms = started_at.elapsed().as_millis() as u64,
-                        device_lookup_elapsed_ms =
-                            device_lookup_started_at.elapsed().as_millis() as u64,
-                        "default output device is unavailable",
-                    );
-                    audio_error(
-                        AudioErrorCode::PlaybackInitFailed,
-                        "No default audio output device is available",
-                        true,
-                    )
-                })?;
+            thread::sleep(Duration::from_millis(prefs.number(
+                &prefs.key("重新配置延迟"),
+                0.,
+                0.,
+                1000.,
+            ) as u64));
+            let device = prefs.device().map_err(output_error)?;
             let device_lookup_elapsed_ms = device_lookup_started_at.elapsed().as_millis() as u64;
             let stream_init_started_at = Instant::now();
+            let config = device
+                .default_output_config()
+                .map_err(|e| output_error(e.to_string()))?;
             let (stream, stream_handle) =
-                OutputStream::try_from_device(&device).map_err(|error| {
+                OutputStream::try_from_device_config(&device, config.clone()).map_err(|error| {
                     tracing::warn!(
                         operation = "audio.runtime.ensure_output",
                         elapsed_ms = started_at.elapsed().as_millis() as u64,
@@ -1562,6 +1815,14 @@ impl AudioRuntime {
                     )
                 })?;
             let stream_init_elapsed_ms = stream_init_started_at.elapsed().as_millis() as u64;
+            self.output_rate = config.sample_rate().0;
+            preferences::record(format!(
+                "共享输出 · {} · {} Hz · {} 声道 · {:?}",
+                device.name().unwrap_or_default(),
+                self.output_rate,
+                config.channels(),
+                config.sample_format()
+            ));
             self.stream = Some(stream);
             self.stream_handle = Some(stream_handle);
             tracing::info!(
@@ -1607,7 +1868,26 @@ impl AudioRuntime {
             play,
             "rebuilding audio sink",
         );
-        let handle = self.ensure_output()?;
+        let prefs = if self.direct.is_some() || self.sink.is_some() {
+            self.settings.clone()
+        } else {
+            preferences::current()
+        };
+        self.settings = prefs.clone();
+        if prefs.strict() {
+            if super::network::is_stream(&path.to_string_lossy())
+                || super::virtual_track::physical(&path) != path
+            {
+                return Err(output_error("独占模式不支持网络流和虚拟音轨".into()));
+            }
+            let direct = self.open_direct(&path, position, &prefs)?;
+            if play {
+                direct.play();
+            }
+            self.direct = Some(direct);
+            return Ok(());
+        }
+        let handle = self.ensure_configured_output(&prefs)?;
         let sink = Sink::try_new(handle).map_err(|error| {
             tracing::warn!(
                 operation = "audio.runtime.rebuild_sink",
@@ -1626,11 +1906,15 @@ impl AudioRuntime {
             let (source, status) = super::network::open_with_status(&path, || {
                 super::network::cancellation_epoch() != epoch
             })?;
-            (source, Some(status))
+            (shared_source(source, &path, &prefs, true), Some(status))
         } else {
-            (open_source(&path)?, None)
+            (
+                shared_source(open_source_fast(&path)?, &path, &prefs, false),
+                None,
+            )
         };
-        let source = super::dsp::wrap(source, Arc::clone(&self.dsp));
+        let source = super::dsp::configured(source, Arc::clone(&self.dsp), &prefs);
+        let source = super::resample::convert(source, &prefs, self.output_rate);
         let (source, visualization_revision) = if let (Some(tx), Some(generation), Some(track)) = (
             &self.visualization_tx,
             self.current_generation,
@@ -1649,7 +1933,10 @@ impl AudioRuntime {
         if let Some(previous) = self.sink.take() {
             previous.stop();
         }
-        apply_volume_to_sink(Some(&sink), self.volume * self.transport_gain * self.communication_gain);
+        apply_volume_to_sink(
+            Some(&sink),
+            self.volume * self.transport_gain * self.communication_gain,
+        );
         configure_rebuilt_sink(&sink, source, position, play).map_err(|error| {
             tracing::warn!(
                 operation = "audio.runtime.rebuild_sink",
@@ -1688,7 +1975,24 @@ impl AudioRuntime {
         Ok(())
     }
 
+    fn is_segment(&self) -> bool {
+        self.current_path
+            .as_ref()
+            .is_some_and(|path| super::virtual_track::physical(path) != path)
+    }
+
     fn state(&mut self) -> AudioPlaybackState {
+        if self.direct.as_ref().is_some_and(Direct::done) {
+            self.accumulated = self.position();
+            let direct = self.direct.take().unwrap();
+            self.started_at = None;
+            if let Some(error) = direct.error() {
+                self.error = Some(output_error(error));
+                self.phase = AudioPlaybackPhase::Error;
+            } else {
+                self.phase = AudioPlaybackPhase::Ended;
+            }
+        }
         if matches!(
             self.phase,
             AudioPlaybackPhase::Playing | AudioPlaybackPhase::Paused
@@ -1698,6 +2002,7 @@ impl AudioRuntime {
                 .as_ref()
                 .and_then(|status| status.error());
             if let Some(error) = network_error {
+                self.direct = None;
                 if let Some(sink) = self.sink.take() {
                     sink.stop();
                 }
@@ -1731,7 +2036,28 @@ impl AudioRuntime {
             generation: self.current_generation,
             current_track_id: self.current_track.as_ref().map(|track| track.id.clone()),
             position_ms: duration_ms(position),
-            playback_rate: self.playback_rate,
+            playback_rate: if self.settings.strict() {
+                1.0
+            } else {
+                self.playback_rate
+            },
+            advance_ms: self.settings.automatic(self.is_segment()),
+            gap_ms: if self.settings.strict() || self.is_segment() {
+                0
+            } else {
+                self.settings.fade_ms("音轨间静音", 0., 5000.)
+            },
+            preload_ms: if self.settings.strict() {
+                0
+            } else {
+                self.settings.fade_ms("预先加载无间隙音轨", 0., 5000.)
+            },
+            output_delay_ms: self.settings.number(
+                &self.settings.key("可视化、歌词时延"),
+                0.,
+                0.,
+                2500.,
+            ) as u32,
             duration_ms: self
                 .current_track
                 .as_ref()
@@ -1750,7 +2076,13 @@ impl AudioRuntime {
         let base = self.accumulated;
         let playing_delta = if matches!(self.phase, AudioPlaybackPhase::Playing) {
             self.started_at
-                .map(|started_at| started_at.elapsed().mul_f64(self.playback_rate))
+                .map(|started_at| {
+                    started_at.elapsed().mul_f64(if self.direct.is_some() {
+                        1.0
+                    } else {
+                        self.playback_rate
+                    })
+                })
                 .unwrap_or_default()
         } else {
             Duration::ZERO
@@ -1788,6 +2120,27 @@ impl AudioRuntime {
 
     fn clear_error(&mut self) {
         self.error = None;
+    }
+}
+
+fn output_error(message: String) -> AudioCommandError {
+    preferences::record(message.clone());
+    audio_error(AudioErrorCode::PlaybackInitFailed, message, true)
+}
+
+fn shared_source(source: AudioSource, path: &Path, prefs: &Settings, stream: bool) -> AudioSource {
+    use rodio::Source;
+    let gain = super::metadata::configured_gain(path, prefs, stream);
+    preferences::record(format!(
+        "解码 · {} Hz · {} 声道 · 共享链路 16 位 · 增益 {:.2} dB",
+        source.sample_rate(),
+        source.channels(),
+        20. * gain.log10()
+    ));
+    if gain == 1. {
+        source
+    } else {
+        Box::new(source.amplify(gain))
     }
 }
 
@@ -1939,11 +2292,14 @@ mod tests {
             started_at: Some(Instant::now() - Duration::from_secs(2)),
             ..AudioRuntime::default()
         };
-        let speed = |speed| serde_json::from_value::<super::super::dsp::Input>(serde_json::json!({
-            "curve":{"graphic":false,"gain":0,"bass":0,"treble":0,"bands":[]},
-            "mix":{"balance":0,"stereo":0,"mono":false,"tempo":true,"speed":speed},
-            "eq":true,"tone":true,"limiter":true,"reverb":false,"room":[0,0,0,0,0,0,0]
-        })).unwrap();
+        let speed = |speed| {
+            serde_json::from_value::<super::super::dsp::Input>(serde_json::json!({
+                "curve":{"graphic":false,"gain":0,"bass":0,"treble":0,"bands":[]},
+                "mix":{"balance":0,"stereo":0,"mono":false,"tempo":true,"speed":speed},
+                "eq":true,"tone":true,"limiter":true,"reverb":false,"room":[0,0,0,0,0,0,0]
+            }))
+            .unwrap()
+        };
         assert!(runtime.set_equalizer(speed(0.5)).unwrap());
         assert!((6000..6200).contains(&runtime.get_state().position_ms));
         runtime.started_at = Some(Instant::now() - Duration::from_secs(4));
@@ -2840,27 +3196,67 @@ mod tests {
         let (request_id, generation, track) = runtime.refresh_stream_artist().unwrap();
         assert_eq!((request_id, generation), (7, 4));
         assert_eq!(track.metadata.artist.as_deref(), Some("First artist"));
-        assert!(runtime.refresh_stream_artist().is_none(), "unchanged artist cannot emit repeatedly");
+        assert!(
+            runtime.refresh_stream_artist().is_none(),
+            "unchanged artist cannot emit repeatedly"
+        );
         assert!(runtime.apply_track_details(4, &initial.id, &Ok(initial.clone())));
-        assert_eq!(runtime.get_current_track().unwrap().metadata.artist.as_deref(), Some("First artist"));
+        assert_eq!(
+            runtime
+                .get_current_track()
+                .unwrap()
+                .metadata
+                .artist
+                .as_deref(),
+            Some("First artist")
+        );
         status.set_artist(Some("Second artist".into()));
-        assert_eq!(runtime.refresh_stream_artist().unwrap().2.metadata.artist.as_deref(), Some("Second artist"));
+        assert_eq!(
+            runtime
+                .refresh_stream_artist()
+                .unwrap()
+                .2
+                .metadata
+                .artist
+                .as_deref(),
+            Some("Second artist")
+        );
         status.set_artist(None);
-        assert!(runtime.refresh_stream_artist().unwrap().2.metadata.artist.is_none());
+        assert!(runtime
+            .refresh_stream_artist()
+            .unwrap()
+            .2
+            .metadata
+            .artist
+            .is_none());
         let mut stale = initial.clone();
         stale.metadata.artist = Some("Outdated artist".into());
         assert!(runtime.apply_track_details(4, &initial.id, &Ok(stale.clone())));
-        assert!(runtime.get_current_track().unwrap().metadata.artist.is_none());
+        assert!(runtime
+            .get_current_track()
+            .unwrap()
+            .metadata
+            .artist
+            .is_none());
         assert!(!runtime.apply_track_details(3, &initial.id, &Ok(stale)));
         runtime.phase = AudioPlaybackPhase::Stopped;
         status.set_artist(Some("After stop".into()));
         assert!(runtime.refresh_stream_artist().is_none());
         runtime.invalidate_loaded_audio();
-        runtime.current_track = Some(playback_track_ref(Path::new("https://example.invalid/other"), None));
+        runtime.current_track = Some(playback_track_ref(
+            Path::new("https://example.invalid/other"),
+            None,
+        ));
         runtime.phase = AudioPlaybackPhase::Playing;
-        runtime.current_stream_status = Some(Arc::new(super::super::network::StreamStatus::default()));
+        runtime.current_stream_status =
+            Some(Arc::new(super::super::network::StreamStatus::default()));
         assert!(runtime.refresh_stream_artist().is_none());
-        assert!(runtime.get_current_track().unwrap().metadata.artist.is_none());
+        assert!(runtime
+            .get_current_track()
+            .unwrap()
+            .metadata
+            .artist
+            .is_none());
     }
 
     #[test]

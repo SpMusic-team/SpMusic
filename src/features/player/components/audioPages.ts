@@ -2,10 +2,8 @@ import { choice, dialog, heading, hint, link, reset, toggle, type Preference, ty
 
 export const fade = '交叉淡入淡出、淡入淡出与无间隙'
 export const gain = '播放增益（RG）'
-export const chain = '64-bit 音频输出链路'
 export const perfect = '极致比特完美'
 export const followRate = '跟随音轨采样率'
-export const remaster = 'DSD 重制'
 export const outputAdvanced = '音频输出高级选项'
 export const drivers: Record<string, string> = {
   系统默认:'自动', 有线耳机:'自动', 扬声器:'自动', 蓝牙:'自动', 'USB DAC':'自动', 其他输出设备:'自动',
@@ -14,7 +12,7 @@ export const devices = Object.keys(drivers)
 export const driverFor = (device: string, values: PreviewValues) => String(values[device + '/输出驱动'] ?? drivers[device])
 
 const custom = (title: string, target?: string): Preference => ({ kind: 'audio', title, target })
-const action = (title: string, message: string, description?: string): Preference => ({ ...dialog(title, description), message })
+const action = (title: string, message: string, description?: string): Preference => ({ ...dialog(title, description), message, action:title.startsWith('恢复')?'恢复预设':undefined })
 const select = (title: string, options: string[], initial = options[0]): Preference => ({ ...dialog(title), options, initial })
 function slider(title: string, initial: number, min: number, max: number, step: number, description?: string, unit = 'ms'): Preference {
   return { kind: 'range', title, description, initial, range: [min,max,step,'','',unit] }
@@ -22,34 +20,32 @@ function slider(title: string, initial: number, min: number, max: number, step: 
 function knob(title: string, initial: number, min: number, max: number, step: number, unit = 'dB', description?: string): Preference {
   return { ...slider(title, initial, min, max, step, description, unit), kind: 'knob' }
 }
-const restoreEq = action('恢复均衡器预设','内置和 AutoEq 均衡器预设将会恢复成默认状态','内置和 AutoEq 均衡器预设将会恢复成默认状态')
-const override = '。输出驱动可以覆盖本设定'
-const chainDescription = '启用从解码器到输出端的 64-bit 浮点音频处理链路'
-const perfectDescription = '从解码器直接传送至输出端。DSD 音轨启用 DSD 输出。无均衡器、无 DSP、无软件音量控制'
-const dither = ['无抖动（最快）','矩形抖动（快）','三角抖动（快）','三角高通滤波抖动（快）','F加权降噪抖动（慢）','修改过的e加权降噪抖动（慢）','改进的e加权降噪抖动（慢）','柴田降噪抖动（慢）','低柴田降噪抖动（慢）']
+const restoreEq = action('恢复均衡器预设','清除导入的 AutoEq 预设并恢复内置曲线，保留个人预设','内置和 AutoEq 均衡器预设将会恢复成默认状态')
+const perfectDescription = '仅 Windows · WASAPI 独占。先调低硬件音量，再将播放器设为 100%。不支持原格式时停止播放。'
+const dither = ['无抖动（最快）','矩形抖动（快）','三角抖动（快）','三角高通滤波抖动（快）']
 const root = [
-  dialog('音频信息','预览音频处理链与设备配置'),
+  dialog('音频信息','查看实际输出记录与设备配置'),
   link(fade,'交叉淡入淡出选项、淡入淡出类型与时长、无间隙'),
   link(gain,'启用播放增益、设置来源、前置放大器值'),
     link('系统媒体控制','通话和锁定时的播放行为'),link('启动与恢复'),
   link('均衡器','均衡器设置、频段数量、频率'),
   link('重采样','重采样/抖动 设置'),
     link('音频输出','输出设备、驱动、采样率和缓冲区'),
-  link('比特完美','64位音频处理链路，极致比特完美'),
+  link('比特完美','WASAPI 独占、原始采样率与验证范围'),
   link('高级选项','音量步长、重置均衡器/混响预设'),
 ]
 
 export const audioPages: Record<string, Preference[]> = {
   音频: root,
   [fade]: [
-    choice('自动前进淡入淡出',['无淡入淡出','为所有歌曲应用交叉淡入淡出 (除了CUE列表歌曲)','交叉淡入淡出所有歌曲','交叉淡入淡出歌曲'],0,'当歌曲自动切换时应用'),
-    { ...choice('手动改变音轨时淡入淡出',['无淡入淡出','短时交叉渐隐','交叉淡入淡出'],1,'当歌曲手动切换时应用'), supplemental: override },
-    hint('极致比特完美模式会禁用所有淡入淡出效果\n\n在采样率不同的轨道间切换时，不会应用淡入淡出效果'),
+    choice('自动前进淡入淡出',['无淡入淡出','为所有歌曲应用交叉淡入淡出 (除了CUE列表歌曲)','交叉淡入淡出所有歌曲'],0,'当歌曲自动切换时应用'),
+    { ...choice('手动改变音轨时淡入淡出',['无淡入淡出','短时交叉渐隐','交叉淡入淡出'],1,'当歌曲手动切换时应用'), supplemental: '。独占输出不应用淡入淡出' },
+    hint('极致比特完美模式会禁用所有淡入淡出效果。共享输出会先转换到同一输出采样率。'),
     toggle('播放/暂停/停止时淡入淡出',undefined,true),
     toggle('调整播放进度时启用淡入淡出效果',undefined,true),
-    { ...slider('预先加载无间隙音轨',0,0,5000,100,'增加（到正常或更多）以改善无间隙播放在慢速存储上的表现'), range: [0,5000,100,'无','更多','ms'] },
+    { ...slider('预先加载无间隙音轨',0,0,5000,100,'按顺序预读下一首的开头，减少慢速存储等待，无法保证采样级无缝。'), range: [0,5000,100,'无','更多','ms'] },
     hint('采样率不同的音轨可能无法实现无缝拼接'),
-    slider('音轨间静音',0,0,5000,100,'应用到所有音轨除了 CUE 音轨。已播放时间可能会超过音轨时长。'),
+    slider('音轨间静音',0,0,5000,100,'自动切换时优先于交叉淡入淡出，CUE 分轨与独占输出除外。'),
     slider('交叉淡入淡出的长度',5000,100,15000,50),
     slider('短时手动交叉淡入淡出长度',400,10,1000,10),
     slider('播放/暂停/停止 时的淡入淡出长度',400,10,1000,1),
@@ -65,86 +61,84 @@ export const audioPages: Record<string, Preference[]> = {
     link('图形均衡器频段','设置频段数量，配置频率'),link('音调','设置低音、高音的频率和Q值'),
     choice('均衡器值',['隐藏','分贝','%'],1),choice('音调值',['隐藏','分贝','%'],2),
     toggle('自动保存','自动保存当前预设',true),
-    toggle('平滑 均衡器/音调 增益','自动减少均衡器/音调频段增益到接近最大音量以避免过载',true),
-    toggle('推荐 AutoEq 预设','为已连接的蓝牙/USB 设备显示分配 AutoEq 预设的建议',true),
-    action('重置已禁用的 AutoEq 建议','为所有设备提供的 AutoEq 预设建议将重新显示'),
-    knob('前级预留余量',-6,-10,0,.5,'dB'),
+    toggle('平滑 均衡器/音调 增益','音量超过 80% 后逐渐降低正增益，满音量时正增益为零',false),
+
+    toggle('推荐 AutoEq 预设','打开均衡器设置时，按已绑定设备名称匹配本机预设。',true),
+    {...action('重置已禁用的 AutoEq 建议','允许重新显示所有设备的建议。'),action:'重置建议'},
+    knob('前级预留余量',0,-10,0,.5,'dB'),
     {...dialog('导出均衡器预设'),panel:'presetExport'},
-    action('导入 AutoEq 预设','从包含整个 AutoEq 压缩项目（包括 AutoEq/文件夹）的 zip 文件导入预设\n\n导入的预设将覆盖已有 AutoEq 预设中的同名预设','从 zip 文件导入预设'),restoreEq,reset,
+    action('导入 AutoEq 预设','选择 AutoEq 的 ParametricEQ.txt 或已导出的 JSON 文件\n\n导入的预设将覆盖已有 AutoEq 预设中的同名预设','从 TXT 或 JSON 文件导入'),restoreEq,reset,
   ],
   图形均衡器频段: [
     choice('频段数量',['5','8','10','12','15','16','24','31','32'],2),toggle('自定义频段'),
-    slider('自定义频段数量',10,5,32,1,undefined,''),slider('起始频率',20,5,200,1,undefined,' Hz'),slider('结束频率',16000,14000,20000,500,undefined,' Hz'),reset,
+    slider('自定义频段数量',10,5,32,1,undefined,''),slider('起始频率',20,10,200,1,undefined,' Hz'),slider('结束频率',16000,14000,20000,500,undefined,' Hz'),reset,
   ],
   音调: [
     heading('低音'),knob('低音频率',90,20,500,1,' Hz'),knob('低音 Q',.8,.1,3,.01,''),
     heading('高音'),knob('高音频率',10000,1000,20000,100,' Hz'),knob('高音 Q',.6,.1,3,.01,''),reset,
   ],
   重采样: [
-    { ...hint('启用 比特完美 选项，可避免或尽量减少重采样\n\n仅在使用了相应的 SPMusic 重采样阶段时，重采样选项才会生效'), target:'比特完美' },
-    choice('重采样类型',['软件重采样','SoX重采样']),
-    knob('重采样频率截止比率',97,80,99,.1,'%'),{ ...select('抖动',dither), supplemental:override },reset,
+    { ...hint('仅共享输出与音源采样率不同时生效。严格独占不重采样。'), target:'比特完美' },
+    choice('重采样类型',['高质量 Sinc','线性插值']),
+    knob('重采样频率截止比率',97,80,99,.1,'%','Sinc 低通截止频率相对于较低奈奎斯特频率的比例'),
+    select('抖动',dither),hint('仅在 Sinc 重采样后量化为 16 位时添加抖动。'),reset,
   ],
   音频输出: [
-    hint('仅预览配置，实际播放设备与驱动保持不变。'),
+    hint('输出设置在下次打开音轨时生效。先为设备类别绑定系统中的实际输出，再选择该类别。'),
     select('输出设备',['跟随系统默认',...devices.slice(1)]),
     ...devices.map(name => ({ ...link(name), device:true })),heading('其他'),{...link('高级选项'),target:outputAdvanced},reset,
   ],
   [outputAdvanced]: [
-    toggle('连接新设备时自动切换'),choice('设备断开时',['暂停播放','切回系统默认']),
+    toggle('连接新设备时自动切换','使用系统默认输出时，在默认设备改变后恢复共享播放。'),
+    choice('设备断开时',['暂停播放','切回系统默认'],0,'严格独占始终暂停。'),
     link('音频输出检测日志'),reset,
   ],
   音频输出检测日志: [hint('尚无设备检测记录')],
   比特完美: [
-    hint('此处为全局配置预览，可在每个输出设备中单独覆盖。'),
-    toggle(chain,chainDescription),custom('64-bit 输出',chain),
-    hint('64-bit 浮点格式对任何采样格式均完全透明，无任何位数据丢失\n\n增加功耗。均衡器和 DSP 切换至 64-bit 模式。'),
-    toggle(followRate),custom('采样率输出',followRate),
-    hint('在跟随音轨模式下，SPMusic 会尝试将音轨采样率匹配为允许列表中设备支持的采样率，或者将其上采样至下一个更高且受支持的允许采样率'),
-    toggle(remaster,'PCM 重制为 DSD'),custom('DSD 输出',remaster),
-    hint('支持播放任意格式（包括 DSD），在 PCM 域进行 DSP 处理，并重新转换为 DSD 格式输出'),
-    toggle(perfect,perfectDescription),custom('极致输出',perfect),
-    hint('适用于具备硬件音量控制功能的 DAP 和 USB-DAC\n\n对于采样率不受输出设备支持或不符合其他用户设置的音轨，SPMusic 仍可能会对其进行转换或重采样\n\n如果支持或允许，DSD 比特流将直接发送至输出端'),reset,
+    hint('全局默认值 · 各设备可以单独覆盖。更改在下次打开音轨时生效。'),
+    toggle(perfect,perfectDescription),
+    hint('支持明确标注 16、24 或 32 位的双声道整数 PCM、FLAC 和 ALAC。跳过软件音量、增益、均衡器、变速、混响、淡入淡出和重采样。降低软件音量会暂停独占播放。'),
+    custom('极致输出',perfect),
+    heading('采样率与位深'),
+    hint('独占时始终跟随原采样率。可以用更宽的整数容器补零，绝不降位。共享模式经过 16 位样本和系统混音，部分 DSP 使用 64 位浮点运算。'),
+    custom('采样率输出',followRate),
+    heading('验证范围'),
+    hint('音频信息记录驱动协商结果。设备内部处理需要外部回录验证。当前不支持 DSD 重制、DoP 或原生 DSD。'),reset,
   ],
   高级选项: [
     heading('音量'),choice('音量调节步长',['1%','2%','5%','10%'],2),
-    toggle('音量面板'),toggle('根据音量暂停/恢复','静音时暂停，恢复音量时继续播放'),link('全局快捷键'),heading('其他'),
-    knob('声道解码器额外增益',3,-10,10,1,'dB','应用于Tracker格式的额外增益，例如 .mod, *.s3c, *.xm, *.it'),
-    knob('Tracker 解码器立体声分离',100,0,200,10,'%'),
-    choice('Tracker 解码器插值',['默认','无','线性','三次','Sinc（8 抽头）'],0,'Tracker 格式的采样插值'),
+    toggle('音量面板','音量变化时短暂显示音量面板'),toggle('根据音量暂停/恢复','静音时暂停，恢复音量时继续播放'),link('全局快捷键'),heading('其他'),
+    hint('当前解码器不支持 Tracker 模块。'),
     restoreEq,action('恢复混响预设','内置混响预设将会恢复成默认值','内置混响预设将会恢复成默认值'),reset,
   ],
 }
 
-const rates = ['44.1','48','88.2','96','176.4','192','352.8','384','705.6','768']
-const dsdRates = ['64','128','256','512','1024'].flatMap(n => ['DSD'+n,'DSD'+n+'x48'])
+const rates = ['32','44.1','48','88.2','96','176.4','192','352.8','384','705.6','768']
 const outputModes = ['自动','启用','禁用']
-const desktopDrivers = /Linux/i.test(globalThis.navigator?.userAgent ?? '')
-  ? ['自动','PipeWire','PulseAudio','ALSA','JACK']
-  : ['自动','WASAPI 共享','WASAPI 独占','ASIO','DirectSound']
-
-export function deviceRows(device: string, values: PreviewValues) {
+export function isExclusive(device:string,values:PreviewValues) {
   const driver = driverFor(device,values)
-  const usb = device === 'USB DAC'
-  const allowed = usb ? [...rates,...dsdRates] : rates
+  const override = values[device+'/'+driver+'/'+perfect] ?? '自动'
+  return driver==='WASAPI 独占' || driver==='自动' &&
+    (override==='启用' || override==='自动' && values['比特完美/'+perfect]===true)
+}
+export function deviceRows(device: string, values: PreviewValues, endpoints:string[] = []) {
+  const driver = driverFor(device,values)
+  const strict = isExclusive(device,values)
   const rows:Preference[] = [
-    hint('仅预览设备参数，切换驱动后可分别调整。'),
-    choice('输出驱动',desktopDrivers),
-    choice('采样率',['自动','跟随音轨',...rates.map(r=>r+' kHz')]),
-    {...choice('允许的采样率',allowed),initial:allowed.join('|'),description:'选择跟随音轨后可调整。PCM 单位为 kHz，至少保留一项。',disabled:values[device+'/采样率']!=='跟随音轨'},
-    {...toggle('基准速率同步缩放'),disabled:values[device+'/采样率']!=='跟随音轨'},choice('采样位数',['自动','16 bit','24 bit','32 bit','32 位浮点']),
-    choice(chain,outputModes,0,chainDescription),choice(perfect,outputModes,0,perfectDescription),
+    hint(strict?'此配置将使用 WASAPI 独占。先调低硬件音量，播放器音量需为 100%。':'此配置将使用共享输出。选择自动驱动可继承全局比特完美设置。'),
+    ...(device==='系统默认'?[]:[select('绑定设备',['未绑定',...new Set(endpoints)])]),
+    choice('输出驱动',['自动','WASAPI 共享','WASAPI 独占']),
+    {...choice(perfect,outputModes,0,perfectDescription),disabled:driver!=='自动'},
+    {...choice('采样率',['自动','跟随音轨'],strict?1:0,strict?'按源文件输出，格式不受支持时停止。':'共享输出固定为系统混音采样率。'),disabled:true},
+    {...choice('允许的采样率',rates),initial:rates.join('|'),description:'仅独占 · 单位为 kHz，至少保留一项。',disabled:!strict},
+    {...choice('采样位数',['自动','16 bit','24 bit','32 bit'],0,'仅独占 · 指定容器宽度，不允许降位。'),disabled:!strict},
+    {...select('缓冲区大小',['自动','低延迟','大','超大']),disabled:!strict},
+    {...toggle('暂停时释放独占设备','恢复时重新协商原格式。',true),disabled:!strict},
+    slider('重新配置延迟',0,0,1000,10),
+    slider('可视化、歌词时延',0,0,2500,10),
+    {...toggle('禁用 均衡器/音调 效果'),disabled:strict},link('均衡器'),reset,
   ]
-  if (usb) rows.push(
-    choice(remaster,outputModes),toggle('允许 DSD DoP',undefined,true),toggle('优先选择 DSD Raw'),
-    choice('音量类型',['自动/硬件','软件']),...['同步硬件音量','释放时恢复硬件音量'].map(title=>({...toggle(title),disabled:values[device+'/音量类型']==='软件'})),
-    {...toggle('暂停时释放独占设备',undefined,true),disabled:!['WASAPI 独占','ASIO','ALSA'].includes(driver)},
-  )
-  rows.push(select('缓冲区大小',['自动','低延迟','普通','大','超大']),
-    slider('重新配置延迟',0,0,1000,10),slider('可视化、歌词时延',0,0,2500,10),
-    toggle('禁用 均衡器/音调 效果'),link('均衡器'),reset)
-  // Keep the device selector separate from the per-driver preview values.
-  return rows.map(row => row.title === '输出驱动' ? {...row,initial:drivers[device]} : {...row,id:device+'/'+driver+'/'+row.title})
+  return rows.map(row => ['输出驱动','绑定设备'].includes(row.title) ? row : {...row,id:device+'/'+driver+'/'+row.title})
 }
 
 export function outputValues(device: string, values: PreviewValues): PreviewValues {

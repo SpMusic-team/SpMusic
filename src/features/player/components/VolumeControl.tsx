@@ -9,6 +9,7 @@ import {
 import { Slider } from '@/components/ui/slider'
 import { useSystemIcons } from '@/features/appearance/hooks/useAppearance'
 import { appCopy } from '@/features/player/model/playerCopy'
+import { cachedAudio } from '../services/audioPreferences'
 import { IconButton } from './IconButton'
 
 type VolumeControlProps = {
@@ -44,6 +45,15 @@ export function VolumeControl({
   const [sliderDragging, setSliderDragging] = useState(false)
   const [overscroll, setOverscroll] = useState<VolumeOverscroll>(null)
   const panelOpen = open && !disabled
+  const shownVolume=useRef(volume)
+  useEffect(() => {
+    const previous=shownVolume.current
+    shownVolume.current=volume
+    if (previous===volume || disabled || !cachedAudio()['高级选项/音量面板']) return
+    const show=window.setTimeout(()=>setOpen(true),0)
+    const hide=window.setTimeout(()=>{ if (activeSliderPointerRef.current===null) setOpen(false) },1500)
+    return ()=>{window.clearTimeout(show); window.clearTimeout(hide)}
+  },[volume,disabled])
   const muted = volume === 0
   const volumeIcon = volume >= 50
     ? systemIcons.volume

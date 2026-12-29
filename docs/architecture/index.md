@@ -17,6 +17,10 @@ source_documents:
 
 桌面端在 `src-tauri/src/ai_control/` 提供仅绑定 `127.0.0.1` 的本地控制服务（`POST /rpc` 与可独立开关的 Streamable HTTP `POST /mcp`），并通过定向事件 `spmusic://ai-control-request` 与主窗口桥接队列、搜索、切歌、评分、均衡器与视图状态。同一 Cargo 工程提供独立控制台 CLI `spm`（含 `spm mcp` Stdio MCP Server 与客户端配置打印）。主开关与 13 个细项权限默认持久化在 `config_dir/ai-control-settings.json`，高风险文件写入权限默认关闭并延续加密音频只读限制。详见 [接入 AI 操作（CLI 与 MCP）架构契约](./ai-control-cli-and-mcp.md)。
 
+## 音频设置与独占输出
+
+桌面端通过 audio_preferences 读取或原子替换应用配置目录 audio-v1.json 中的音频偏好（页面/项目到标量的映射），通过 audio_output_info 读取设备和运行记录。audio_probe_formats 在指定端点仅查询 WASAPI 独占双声道 PCM 容器格式，不启动播放。audio_preload 仅读取本地下一首前 2 MiB，利用系统文件缓存，不承诺采样级无缝。共享播放按打开音源时的配置应用增益和输出策略。Windows 严格模式仅允许已识别的无损整数 PCM，独立解码并以原采样率、声道和有效位深请求 WASAPI 独占，绕过共享混音、软件增益、变速和 DSP。拒绝不支持的格式或设备，禁止静默回退。独占协商成功只证明应用到驱动的路径，不证明硬件端逐位一致。播放快照追加 advanceMs（共享自动交叉播放提前量）、gapMs（曲间等待）、preloadMs（顺序预读提前量）与 outputDelayMs（显示补偿），单位均为毫秒。严格模式前三项恒为零。
+
 ## 加密音频只读解密播放
 
 音频管线在 `src-tauri/src/audio/encrypted/` 内置透明只读流式解密层，支持网易云 `.ncm`、QQ 音乐 QMCv1/QMCv2/Moo/微云（`.qmc0`、`.qmc2`、`.qmc3`、`.qmc4`、`.qmc6`、`.qmc8`、`.qmcflac`、`.qmcogg`、`.tkm`、`.mflac*`、`.mgg*`、`.mmp4`、`.bkc*` 及十六进制后缀）、QQ 音乐 iOS TM（`.tm0`、`.tm2`、`.tm3`、`.tm6`）、酷我 `.kwm`（v1 与明文直通）、酷狗 `.kgm`/`.kgma`/`.vpr`（v3）、虾米 `.xm`、喜马拉雅 `.x2m`/`.x3m`。

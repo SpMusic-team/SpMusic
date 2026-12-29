@@ -361,6 +361,10 @@ export async function probeAudioPlaylistDurations(paths: string[]): Promise<Audi
 
 export type AudioPlaybackState = {
   playbackRate?: number
+  advanceMs?: number
+  gapMs?: number
+  preloadMs?: number
+  outputDelayMs?: number
   phase: AudioPlaybackPhase
   generation: number | null
   currentTrackId: string | null
@@ -472,6 +476,10 @@ export async function openAudioSource(): Promise<AudioOpenSourceResult> {
 
 export async function loadAudioFile(path: string): Promise<AudioTrackRef> {
   return invoke<AudioTrackRef>('audio_load_file', { input: { path } })
+}
+
+export async function preloadAudio(path:string):Promise<void> {
+  await invoke('audio_preload',{path})
 }
 
 export async function loadAndPlayAudio(input: AudioLoadAndPlayInput): Promise<AudioLoadAndPlayResult> {

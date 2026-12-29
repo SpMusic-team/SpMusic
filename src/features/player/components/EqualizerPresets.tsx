@@ -14,8 +14,8 @@ export function EqualizerPresets({bank,current,choose}:{bank:Preset[];current:st
   const [filters,setFilters]=useState(['用户','内置','AutoEq','图形均衡器模式','参数均衡器模式'])
   const match = (p:Preset) => filters.includes(p.graphic?'图形均衡器模式':'参数均衡器模式') &&
     (!filters.includes('分配的预设') || p.assigned) && p.name.toLowerCase().includes(query.trim().toLowerCase())
-  const users = filters.includes('用户')?bank.filter(match):[]
-  const builtIn = filters.includes('内置')?presets.filter(match):[]
+  const users = bank.filter(p=>filters.includes(p.name.startsWith('AutoEq · ')?'AutoEq':'用户') && match(p))
+  const builtIn = filters.includes('内置')?presets.filter(p=>match(p) && !users.some(u=>u.name===p.name)):[]
   const list = [...users,...builtIn].sort((a,b)=>Number(b.name===current)-Number(a.name===current))
   return <>
     <label className="eq-search"><Search/><input placeholder="搜索" aria-label="搜索预设" value={query} onChange={e=>setQuery(e.target.value)}/>

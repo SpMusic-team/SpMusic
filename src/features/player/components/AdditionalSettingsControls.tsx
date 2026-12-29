@@ -37,7 +37,7 @@ export function AdditionalPanel({item,value,confirm,close,visit}:Props) {
     case 'logs':
     case 'presetExport':
     case 'backup': return <>
-      <p>预览导出内容，不写入文件或发送数据</p>
+      <p>{item.panel==='presetExport'?'导出所选类型的内置和个人预设为 JSON 文件':'预览导出内容，不写入文件或发送数据'}</p>
       <div className="media-scroll settings-backup">{options.map((label)=>
         <button key={label} role="checkbox" aria-checked={checked.includes(label)} onClick={()=>setChecked(checked.includes(label)?checked.filter(x=>x!==label):[...checked,label])}>
           <span>{label}</span>

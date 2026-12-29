@@ -1,4 +1,6 @@
 import type { PlayerVolumeViewModel } from '../model/playerUiViewModel'
+import { layout } from '../model/audioPresets'
+import { cachedAudio } from '../services/audioPreferences'
 import { useEqualizer } from '../hooks/useEqualizer'
 import type { Track } from '../model/playerTypes'
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
@@ -23,7 +25,7 @@ type EditorProps = { close: () => void; paused: boolean; track?: Track | null; v
 
 // Keep the processing session alive while the editor is closed.
 export function Equalizer({ visible, ...props }: EditorProps & { visible: boolean }) {
-  const session = useEqualizer(props.track?.id)
+  const session = useEqualizer(props.track?.id,props.volume.valuePercent)
   return <AnimatePresence>
     {visible && <Editor {...props} {...session} />}
   </AnimatePresence>
@@ -89,7 +91,8 @@ function Editor({close,paused,track,volume,s,set,failed,retry}: EditorProps & Re
     setAssign(Boolean(curve.assigned && curve.assigned===track?.id))
   }
   function choose(p:Preset) {
-    set({...s,curve:p})
+    const values = cachedAudio()
+    set({...s,curve:Object.keys(values).some(k=>k.startsWith('图形均衡器频段/'))?layout(p,values):p})
     select(null)
     setPanel('')
     if(strip.current) strip.current.scrollLeft=0

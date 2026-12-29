@@ -55,7 +55,18 @@ try {
   await page.evaluate(() => window.viewModel.playback.onOpenAudio())
   await page.waitForFunction(() => window.viewModel.playback.track?.id === 'a-0' && !window.viewModel.playback.isAudioBusy)
   await page.locator('.media-library-category[data-category-id="playlists"]').click()
-  await page.getByRole('button', { name: '打开播放列表 Playlist a', exact: true }).click()
+  const playlistButton = page.getByRole('button', { name: '打开播放列表 Playlist a', exact: true })
+  const managementCover = playlistButton.locator('.playlist-management-cover img')
+  await managementCover.waitFor()
+  for (const aspect of ['默认', '保持纵横比', '正方形']) {
+    await page.evaluate(async value => {
+      const { libraryPreferences, saveLibraryPreferences } = await import('/src/features/player/model/libraryPreferences.ts')
+      saveLibraryPreferences({ ...libraryPreferences(), '专辑封面/纵横比': value })
+    }, aspect)
+    await page.waitForFunction(value => document.documentElement.dataset.artAspect === value, aspect)
+    assert.equal(await managementCover.evaluate(el => getComputedStyle(el).objectFit), 'cover', aspect)
+  }
+  await playlistButton.click()
   await page.locator('.playlist-playback-track[data-swipe-plane="current"]').waitFor()
   await page.waitForFunction(() => document.querySelector('.playlist-playback-track[data-swipe-plane="current"]')?.textContent.includes('Song a 0'))
   const assertBackground = async selector => {

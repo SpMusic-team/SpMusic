@@ -18,7 +18,7 @@ export function ArtworkProvider({ paths, children }: { paths: Map<string, string
   const prefs = useArtPreferences()
   useEffect(() => {
     const root = document.documentElement
-    root.dataset.artAspect = String(prefs['专辑封面/纵横比'] ?? '保持纵横比')
+    root.dataset.artAspect = String(prefs['专辑封面/纵横比'] ?? '默认')
     root.dataset.defaultArt = String(prefs['专辑封面/强制默认图像'] === true)
     return () => { delete root.dataset.artAspect; delete root.dataset.defaultArt }
   }, [prefs])

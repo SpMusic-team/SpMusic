@@ -57,7 +57,12 @@
 .art-picker[data-slot][data-still], .art-picker[data-still] img { transition:none; animation:none }
 @media (prefers-reduced-motion:reduce) { .art-picker[data-slot], .art-options img { transition:none; animation:none } }
 
-/* Wide collection banners keep their own centered crop, including manual covers. */
-:root[data-art-aspect="保持纵横比"] :is(.chosen-art:not(.playlist-hero-artwork > *),.folder-cover-image,.playlist-card-cover-image,.playlist-library-cover-image,.playlist-playback-cover-image) { object-fit: contain; }
-:root[data-art-aspect="正方形"] :is(.chosen-art:not(.playlist-hero-artwork > *),.folder-cover-image,.playlist-card-cover-image,.playlist-library-cover-image,.playlist-playback-cover-image) { object-fit: fill; }
+:root[data-art-aspect="保持纵横比"] { --artwork-fit: contain; }
+:root[data-art-aspect="正方形"] { --artwork-fit: fill; }
+
+/* Wide banners and management cards share a centered crop during navigation. */
+.playlist-hero-artwork, .playlist-management-cover { --artwork-fit: cover; }
+:root[data-art-aspect] :is(.chosen-art, .folder-cover-image, .playlist-card-cover-image, .playlist-library-cover-image, .playlist-playback-cover-image) {
+  object-fit: var(--artwork-fit, cover);
+}
 :root[data-default-art="true"] :is(.folder-cover-image,.playlist-playback-cover-image,.playlist-library-cover-image,.playlist-hero-image) { visibility: hidden; }

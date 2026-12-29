@@ -398,7 +398,7 @@ try {
   await back()
   await button('恢复默认值').click()
   await button('确定').click()
-  await page.waitForFunction(()=>document.documentElement.dataset.artAspect==='保持纵横比')
+  await page.waitForFunction(()=>document.documentElement.dataset.artAspect==='默认')
   assert(!Object.keys(await savedCover()).some(name=>name.startsWith('专辑封面/')))
   assert.equal(await downloadPolicy.getByRole('button',{name:'仅非计量网络'}).getAttribute('aria-pressed'),'true')
   await back()

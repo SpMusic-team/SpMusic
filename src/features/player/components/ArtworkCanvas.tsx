@@ -84,7 +84,8 @@ export function ArtworkCanvas({
   onError,
 }: ArtworkCanvasProps) {
   const prefs = useArtPreferences()
-  const aspect = className === 'ambient-cover-image' ? '默认' : String(prefs['专辑封面/纵横比'] ?? '保持纵横比')
+  const aspect = className === 'ambient-cover-image' || className === 'panel-background-image'
+    ? '默认' : String(prefs['专辑封面/纵横比'] ?? '默认')
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const contentRevision = source?.contentRevision
   const callbacksRef = useRef({ onReady, onError, standby })

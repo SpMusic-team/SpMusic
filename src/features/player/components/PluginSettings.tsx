@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react'
+import { Check, ChevronRight, X } from 'lucide-react'
 import { emptyRegistry, fileLimit, install, parsePack, type AccentPack, type InstalledPack, type Registry } from '@/features/plugins/accentPack'
 import { changePlugins, useAccentPlugins } from '@/features/plugins/useAccentPlugins'
 import { PressFeedbackButton } from './PressFeedbackButton'
@@ -111,10 +112,16 @@ export function PluginSettings({ page, packId, navigate, still }: { page: string
             <Button className="appearance-line" aria-label={pack.name + ' 配置'} onClick={() => navigate('插件配置 › ' + pack.id)}>
               <Swatch pack={pack}/>
               <span className="appearance-label"><span className="appearance-title">{pack.name}</span>
-                <small>{pack.id} · 配置 ›</small></span>
+                <small>{pack.id}</small></span>
+              <ChevronRight className="plugin-chevron" aria-hidden size={30}/>
             </Button>
+            <span className="plugin-divider" aria-hidden/>
             <Button className="appearance-line" role="switch" aria-checked={active === pack} aria-label={pack.name}
-              onClick={() => toggle(pack)}><i/></Button>
+              onClick={() => toggle(pack)}>
+              <span className="plugin-track" aria-hidden>
+                {active === pack ? <Check size={16}/> : <X size={16}/>}
+              </span>
+            </Button>
           </div>
           {removing === pack.id ? confirmRemoval(`卸载「${pack.name}」？`, () => save(current => ({
             packages: current.packages.filter(item => item.id !== pack.id),

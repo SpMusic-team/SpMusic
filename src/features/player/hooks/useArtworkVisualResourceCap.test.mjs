@@ -12,7 +12,7 @@ const script = ts.transpileModule(source, {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
 }).outputText
 
-function createHarness(frameWidth = 0, dpr = 1) {
+function createHarness(frameWidth = 0, dpr = 1, fullLayout = false) {
   const canvases = []
   const requests = []
   const pendingLoads = []
@@ -103,6 +103,7 @@ function createHarness(frameWidth = 0, dpr = 1) {
   }
 
   const documentObj = {
+    querySelector: selector => fullLayout && selector === '.responsive-player-layout[data-player-layout="full"]' ? {} : null,
     querySelectorAll: () => frameWidth ? [{ clientWidth: frameWidth, clientHeight: frameWidth }] : [],
     createElement(tag) {
       assert.equal(tag, 'canvas')
@@ -222,6 +223,22 @@ function makeTrack(id) {
     coverFilePath: `D:/music/${id}.mp3`,
   }
 }
+
+test('full layout avoids oversized startup frames and releases the IPC pixels after painting', async () => {
+  for (const [dpr, high, edge] of [[1, false, 1024], [1, true, 1152], [1.5, true, 1536]]) {
+    const h = createHarness(0, dpr, true)
+    const track = makeTrack('opening')
+    h.render(track, undefined, [], high)
+    await h.flushMicrotasks()
+    assert.equal(h.requests[0].maxEdge, edge)
+    const pixels = new Uint8ClampedArray(4)
+    h.pendingLoads.shift().resolve({ width: 1, height: 1, pixels })
+    await h.flushMicrotasks()
+    const visual = h.render(track, undefined, [], high)
+    assert.equal(visual.slots.find(Boolean).resource.view.contentWidth, 1)
+    if ('transfer' in pixels.buffer) assert.equal(pixels.buffer.byteLength, 0)
+  }
+})
 
 test('high resolution exceeds the frame size and promotes larger physical frames', async () => {
   for (const [width, dpr, expected] of [[1062, 1, 1152], [531, 2, 1152], [720, 2, 1536]]) {

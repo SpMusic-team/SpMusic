@@ -3961,6 +3961,16 @@ fn decode_image_with_order(
     let orientation = decoder.orientation().map_err(invalid_image)?;
     let orientation_applied = orientation != Orientation::NoTransforms;
     #[cfg(windows)]
+    if !playlist && !orientation_applied && decoded_bytes >= 8 * 1024 * 1024
+        && encoded_width.max(encoded_height) > max_edge && max_edge >= 768
+    {
+        let size = (encoded_width, encoded_height);
+        let (w, h) = scaled_dimensions(size.0, size.1, max_edge)?;
+        if let Some(rgb) = playlist_resize::stream_player_jpeg(bytes, size, (w, h)) {
+            return Ok((DynamicImage::ImageRgb8(rgb), w, h, size.0, size.1, false, true, false));
+        }
+    }
+    #[cfg(windows)]
     // Oversized sources can reach this point only under the reduced-only
     // playlist JPEG checks above. A rejected transform still goes through
     // scaled_jpeg and the full_size guard below.
@@ -6164,6 +6174,30 @@ mod tests {
         assert_eq!(scaled_dimensions(2000, 4000, 1024).unwrap(), (512, 1024));
         assert_eq!(scaled_dimensions(320, 200, 1024).unwrap(), (320, 200));
         assert_eq!(scaled_dimensions(1, 16_384, 256).unwrap(), (1, 256));
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn player_streams_full_resolution_jpeg_rows_and_preserves_color() {
+        let source = image::RgbImage::from_fn(2101, 1541, |x, y| {
+            image::Rgb([(x / 9) as u8, (y / 7) as u8, ((x + y) / 16) as u8])
+        });
+        let mut encoded = Cursor::new(Vec::new());
+        source.write_to(&mut encoded, ImageFormat::Jpeg).unwrap();
+        let bytes = encoded.into_inner();
+        let target = scaled_dimensions(2101, 1541, 1024).unwrap();
+        let streamed = playlist_resize::stream_player_jpeg(&bytes, source.dimensions(), target).unwrap();
+        let reference = image::load_from_memory(&bytes).unwrap()
+            .resize_exact(target.0, target.1, FilterType::Lanczos3).to_rgb8();
+        assert_eq!(streamed.dimensions(), reference.dimensions());
+        let error: u64 = streamed.as_raw().iter().zip(reference.as_raw())
+            .map(|(a, b)| u64::from(a.abs_diff(*b))).sum();
+        assert!(error < reference.as_raw().len() as u64);
+        let result = decode_image(&bytes, 1024, DecodeTarget::Player).unwrap();
+        assert!(result.0.as_bytes() == streamed.as_raw());
+        assert_eq!((result.3, result.4, result.5, result.6), (2101, 1541, false, true));
+        assert!(playlist_resize::stream_player_jpeg(&bytes, (2100, 1541), target).is_none());
+        assert!(playlist_resize::stream_player_jpeg(&bytes[..bytes.len()-2], source.dimensions(), target).is_none());
     }
 
     #[test]

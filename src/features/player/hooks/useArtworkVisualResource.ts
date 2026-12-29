@@ -618,7 +618,14 @@ function selectCoverMaxEdge(): AudioLoadCoverPixelsInput['maxEdge'] {
     (largest, frame) => Math.max(largest, frame.clientWidth, frame.clientHeight),
     0,
   )
-  const estimatedCssEdge = measuredCssEdge || Math.min(window.innerWidth, window.innerHeight) * 0.8
+  // Before the shared cover mounts, use the full layout's CSS upper bound
+  // (responsive.css). A generic 80% estimate promotes a 1062px cover to
+  // 1536px and leaves those oversized neighbour canvases pinned after entry.
+  const estimatedCssEdge = measuredCssEdge || (
+    document.querySelector('.responsive-player-layout[data-player-layout="full"]')
+      ? window.innerHeight * (1062 / 1440)
+      : Math.min(window.innerWidth, window.innerHeight) * 0.8
+  )
   const physicalEdge = Math.ceil(estimatedCssEdge * Math.max(1, window.devicePixelRatio || 1))
   // The smaller tiers must cover the full physical edge.
   const smallBucket = SMALL_COVER_EDGE_BUCKETS.find((bucket) => bucket >= physicalEdge)
@@ -662,6 +669,15 @@ function writePixelsToCanvas(
   if (!context) throw new Error('Canvas 2D context is unavailable')
   context.putImageData(new ImageData(pixels.pixels, pixels.width, pixels.height), 0, 0)
   return { contentX: 0, contentY: 0, contentWidth: pixels.width, contentHeight: pixels.height }
+}
+
+// The player owns the binary command response. putImageData copies it
+// synchronously, so subsequent decodes need not wait for GC to free it.
+function discardPixelBuffer({ pixels }: AudioCoverPixels) {
+  const buffer = pixels.buffer
+  if ('transfer' in buffer && typeof buffer.transfer === 'function') {
+    buffer.transfer(0)
+  }
 }
 
 async function writeImageToCanvas(
@@ -954,10 +970,16 @@ export function useArtworkVisualResource(
       // 这条检查发生在像素已经过 IPC 之后：丢弃它省不下这次传输，
       // 但能避免继续写 canvas、提交资源、进而让落点无人消费的上层状态。
       if (!lease.isActive() || !isWanted()) {
+        discardPixelBuffer(pixels)
         lease.release()
         return null
       }
-      const contentRect = writePixelsToCanvas(lease, pixels)
+      let contentRect: ArtworkContentRect
+      try {
+        contentRect = writePixelsToCanvas(lease, pixels)
+      } finally {
+        discardPixelBuffer(pixels)
+      }
       if (!lease.isActive()) {
         lease.release()
         return null

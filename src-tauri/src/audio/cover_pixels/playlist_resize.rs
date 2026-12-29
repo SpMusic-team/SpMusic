@@ -684,7 +684,118 @@ fn rounded_channel(value: f32) -> u8 {
     (f64::from(value) + 0.5) as u8
 }
 
+// The Lanczos passes only need a monotonically advancing band of source rows.
+trait RgbRows {
+    fn dimensions(&self) -> (u32, u32);
+    fn band(&mut self, start: usize, count: usize) -> Option<&[u8]>;
+}
+
+impl RgbRows for &RgbImage {
+    fn dimensions(&self) -> (u32, u32) {
+        RgbImage::dimensions(self)
+    }
+
+    fn band(&mut self, start: usize, count: usize) -> Option<&[u8]> {
+        let stride = self.width() as usize * 3;
+        self.as_raw().get(start * stride..(start + count) * stride)
+    }
+}
+
+#[cfg(windows)]
+struct JpegRows {
+    frame: windows::Win32::Graphics::Imaging::IWICBitmapFrameDecode,
+    size: (u32, u32),
+    first: usize,
+    end: usize,
+    pixels: Vec<u8>,
+}
+
+#[cfg(windows)]
+impl RgbRows for JpegRows {
+    fn dimensions(&self) -> (u32, u32) {
+        self.size
+    }
+
+    fn band(&mut self, start: usize, count: usize) -> Option<&[u8]> {
+        use windows::Win32::Graphics::Imaging::WICRect;
+
+        let stride = self.size.0 as usize * 3;
+        let needed = start + count;
+        if start < self.first || needed > self.size.1 as usize {
+            return None;
+        }
+        if needed > self.end {
+            // Reuse the overlapping filter taps and batch sequential reads.
+            let keep = self.end.saturating_sub(start) * stride;
+            if keep > 0 {
+                self.pixels.copy_within((start - self.first) * stride.., 0);
+            }
+            let next = self.end.max(start);
+            let end = needed.max(next + 32).min(self.size.1 as usize);
+            self.pixels.resize((end - start) * stride, 0);
+            let rect = WICRect {
+                X: 0,
+                Y: next as i32,
+                Width: self.size.0 as i32,
+                Height: (end - next) as i32,
+            };
+            // SAFETY: the frame is live on its COM thread. The destination
+            // contains exactly rect.Height rows of 24-bit BGR.
+            unsafe {
+                self.frame.CopyPixels(&rect, stride as u32, &mut self.pixels[keep..]).ok()?;
+            }
+            self.first = start;
+            self.end = end;
+        }
+        let offset = (start - self.first) * stride;
+        self.pixels.get(offset..offset + count * stride)
+    }
+}
+
+/// Stream baseline player JPEGs without reducing the source resolution.
+/// WIC failure (including a short read) falls back to the regular decoder.
+#[cfg(windows)]
+pub(super) fn stream_player_jpeg(
+    bytes: &[u8],
+    size: (u32, u32),
+    target: (u32, u32),
+) -> Option<RgbImage> {
+    use windows::Win32::Graphics::Imaging::{
+        GUID_ContainerFormatJpeg, GUID_WICPixelFormat24bppBGR, IWICBitmapDecoder,
+        WICDecodeMetadataCacheOnDemand,
+    };
+    if !bytes.ends_with(&[0xff, 0xd9]) || !is_sequential_rgb24_jpeg(bytes, size) {
+        return None;
+    }
+    let factory = wic_com::imaging_factory()?;
+    // SAFETY: bytes outlive the stream, decoder and frame. The factory
+    // initialized COM on this thread and nothing escapes the synchronous call.
+    let mut image = unsafe {
+        let stream = factory.CreateStream().ok()?;
+        stream.InitializeFromMemory(bytes).ok()?;
+        let decoder: IWICBitmapDecoder = factory
+            .CreateDecoder(&GUID_ContainerFormatJpeg, std::ptr::null()).ok()?;
+        decoder.Initialize(&stream, WICDecodeMetadataCacheOnDemand).ok()?;
+        let frame = decoder.GetFrame(0).ok()?;
+        let (mut w, mut h) = (0, 0);
+        frame.GetSize(&mut w, &mut h).ok()?;
+        if (w, h) != size || frame.GetPixelFormat().ok()? != GUID_WICPixelFormat24bppBGR {
+            return None;
+        }
+        let rows = JpegRows { frame, size, first: 0, end: 0, pixels: Vec::new() };
+        resize_source(rows, target.0, target.1)?
+    };
+    for pixel in image.as_mut().chunks_exact_mut(3) {
+        pixel.swap(0, 2);
+    }
+    Some(image)
+}
+
 pub(super) fn resize(source: &RgbImage, width: u32, height: u32) -> RgbImage {
+    resize_source(source, width, height).expect("in-memory RGB image has all rows")
+}
+
+fn resize_source(source: impl RgbRows, width: u32, height: u32) -> Option<RgbImage> {
     #[cfg(target_arch = "x86_64")]
     if std::is_x86_feature_detected!("avx2") {
         // SAFETY: the runtime check covers the CPU and OS vector state.
@@ -727,7 +838,7 @@ fn accum_row_scalar(dst: &mut [f32], src: &[u8], weight: f32) {
 
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
-fn resize_avx2(source: &RgbImage, width: u32, height: u32) -> RgbImage {
+fn resize_avx2(source: impl RgbRows, width: u32, height: u32) -> Option<RgbImage> {
     use std::arch::x86_64::*;
 
     resize_rows(
@@ -759,7 +870,7 @@ fn resize_avx2(source: &RgbImage, width: u32, height: u32) -> RgbImage {
     )
 }
 
-fn resize_rgb(source: &RgbImage, width: u32, height: u32) -> RgbImage {
+fn resize_rgb(source: impl RgbRows, width: u32, height: u32) -> Option<RgbImage> {
     resize_rows(source, width, height, accum_row_scalar, |samples, weights| {
         let mut rgb = [0.0f32; 3];
         for (sample, &weight) in samples.chunks_exact(3).zip(weights) {
@@ -775,25 +886,26 @@ fn resize_rgb(source: &RgbImage, width: u32, height: u32) -> RgbImage {
 // RGB bytes in parallel without reassociating the taps of any one channel.
 #[inline(always)]
 fn resize_rows(
-    source: &RgbImage,
+    mut source: impl RgbRows,
     width: u32,
     height: u32,
     vertical_accum: impl Fn(&mut [f32], &[u8], f32),
     horizontal: impl Fn(&[f32], &[f32]) -> [u8; 3],
-) -> RgbImage {
-    let columns = spans(source.width(), width);
+) -> Option<RgbImage> {
+    let (source_width, source_height) = source.dimensions();
+    let columns = spans(source_width, width);
     // Square covers have identical sample positions and weights on both axes.
-    let distinct_rows = (source.width() != source.height() || width != height)
-        .then(|| spans(source.height(), height));
+    let distinct_rows = (source_width != source_height || width != height)
+        .then(|| spans(source_height, height));
     let vertical_spans = distinct_rows.as_ref().unwrap_or(&columns);
-    let stride = source.width() as usize * 3;
+    let stride = source_width as usize * 3;
     // Accumulate contiguous source rows, then consume each float row immediately.
     // Pad the final RGB triplet for a four-lane load at the right edge.
     let mut row = vec![0.0f32; stride + 1];
     let mut output = RgbImage::new(width, height);
     for (dest, vertical) in output.rows_mut().zip(vertical_spans) {
         row.fill(0.0);
-        let rows = source.as_raw()[vertical.start * stride..].chunks_exact(stride);
+        let rows = source.band(vertical.start, vertical.weights.len())?.chunks_exact(stride);
         for (pixels, &weight) in rows.zip(&vertical.weights) {
             vertical_accum(&mut row[..stride], pixels, weight);
         }
@@ -803,7 +915,7 @@ fn resize_rows(
             pixel.0 = horizontal(samples, &span.weights);
         }
     }
-    output
+    Some(output)
 }
 
 #[test]
@@ -945,7 +1057,7 @@ fn playlist_rgb_handles_edge_taps_and_saturated_channels() {
             let stripe = if y % 3 == 0 { 255 } else { 0 };
             image::Rgb([edge, stripe, 255 - edge])
         });
-        let expected = resize_rgb(&source, tw, th);
+        let expected = resize_rgb(&source, tw, th).unwrap();
         assert_eq!(resize(&source, tw, th).as_raw(), expected.as_raw());
     }
 }
@@ -1077,7 +1189,7 @@ fn playlist_rgb_matches_reference_bytes() {
             image::Rgb([hash as u8, (hash >> 12) as u8, (hash >> 24) as u8])
         });
         let reference = image::imageops::resize(&source, tw, th, image::imageops::Lanczos3);
-        assert!(resize_rgb(&source, tw, th) == reference, "portable {w}x{h}");
+        assert!(resize_rgb(&source, tw, th).unwrap() == reference, "portable {w}x{h}");
         assert!(resize(&source, tw, th) == reference, "dispatched {w}x{h}");
     }
 }

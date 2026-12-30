@@ -704,7 +704,7 @@ export function ControlDock({
         <div className="control-auxiliary control-auxiliary-end">
           {desktopLyrics.enabled && desktopLyrics.locked && desktopLyrics.setLocked && (
             <IconButton
-              className="control-optional"
+              className="control-optional desktop-lyrics-unlock-button"
               icon={LockOpen}
               label="解锁桌面歌词穿透（Ctrl+Alt+L）"
               selected

@@ -1248,6 +1248,9 @@ export function PlayerSurface({
     setTrackCardSession(session)
   }, [])
   const [coverDragActive, setCoverDragActive] = useState(false)
+  // Low during rapid high-resolution swipes increases frame intervals.
+  const useDragMemoryTarget = (quality ?? '标准') === '标准'
+  const [hasDraggedCover, setHasDraggedCover] = useState(false)
   // Keep the normal loading state across consecutive flicks. Mounting and
   // measuring a full lyrics list for every intermediate song blocks input.
   const [deferredLyricsTrackId, setDeferredLyricsTrackId] = useState<string | null>(null)
@@ -1309,10 +1312,15 @@ export function PlayerSurface({
   // player has painted, keep its canvas through subsequent route changes.
   const [playerMountedOnce, setPlayerMountedOnce] = useState(!playlist.isOpen)
   if (!playerMountedOnce && !playlist.isOpen) setPlayerMountedOnce(true)
-  // AnimatePresence retains the outgoing player through its last paint.
+  // Enter the player at Normal so the shared layout can paint all its tiles.
+  // After the first direction lock, keep Low across adjacent songs. Reset on
+  // navigation so AnimatePresence can finish the outgoing stage at Normal.
+  const carouselTarget = useDragMemoryTarget && hasDraggedCover && startupReady
+    && stageMounted && !libraryRouteKey && Boolean(track)
+  if (hasDraggedCover && !carouselTarget) setHasDraggedCover(false)
   usePlaylistMemoryTarget(
-    memoryTargetVisible && (searchOpen || !stageMounted),
-    libraryRouteKey?.startsWith('tracks:') ? 'tracks' : libraryRouteKey ?? undefined,
+    carouselTarget || (memoryTargetVisible && (searchOpen || !stageMounted)),
+    carouselTarget ? 'player' : libraryRouteKey?.startsWith('tracks:') ? 'tracks' : libraryRouteKey ?? undefined,
   )
   const [startupArtworkTimedOut, setStartupArtworkTimedOut] = useState(false)
   const [startupSurfaceSettled, setStartupSurfaceSettled] = useState(false)
@@ -2488,6 +2496,7 @@ export function PlayerSurface({
   // Called inside the direction-lock commit. A hydrated neighbour can take
   // ownership immediately, without rendering a pending pair for one frame.
   const beginDragPreview = useCallback((gesture: CoverDragGesture, requestedDirection: -1 | 1) => {
+    if (useDragMemoryTarget) setHasDraggedCover(true)
     setCoverDragActive(true)
     gesture.moved = true
     suppressCoverClickRef.current = true
@@ -2544,7 +2553,7 @@ export function PlayerSurface({
     if (!preview) return
     if ('then' in preview) void preview.then(token => flushSync(() => accept(token)))
     else accept(preview)
-  }, [attachDragPreview, bindPaintedPreview, commitCoverDrag, discardCoverDrag, discardTrackPreview, prepareTrackPreview])
+  }, [attachDragPreview, bindPaintedPreview, commitCoverDrag, discardCoverDrag, discardTrackPreview, prepareTrackPreview, useDragMemoryTarget])
 
   const handleCoverPointerMove = useCallback((event: CoverPointerSample) => {
     if (isPlayerDragDiagnosticsRecording() && performance.now() - diagnosticPointerSampleAtRef.current >= 75) {

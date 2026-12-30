@@ -997,3 +997,20 @@
   border-color: var(--player-blue);
   color: var(--app-text-strong);
 }
+.dl-settings-notice {
+  margin: 12px var(--gutter) 4px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--player-blue) 28%, transparent);
+  background: color-mix(in srgb, var(--player-blue) 9%, var(--app-surface));
+  color: var(--app-text);
+  font-size: calc(13px * var(--app-font-scale));
+  line-height: 1.5;
+}
+.dl-settings-preset-hint {
+  display: block;
+  margin-top: -2px;
+  color: var(--player-muted);
+  font-size: calc(13px * var(--app-font-scale));
+  line-height: 1.45;
+}

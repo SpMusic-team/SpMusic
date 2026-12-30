@@ -91,8 +91,9 @@ const aliases:Record<string,string> = {
   时间与时长等宽数字:'tabular-nums 等宽数字 跳秒',
   圆角风格:'圆角 圆滑度',
   播放器界面:'播放界面 封面圆角 控制器圆角 进度条 阴影',
-  歌词:'歌词大小 歌词间距 歌词强调 歌词时间偏移 未找到歌词时 桌面歌词',
-  桌面歌词设置:'桌面歌词 悬浮歌词 鼠标穿透 锁定 双行预告 扫色 描边 磨砂 字号 配色',
+  歌词:'歌词大小 歌词行间距 歌词间距 歌词强调 歌词时间偏移 未找到歌词时 桌面歌词',
+  桌面歌词:'桌面歌词 悬浮歌词 鼠标穿透 锁定 置顶 双行预告 扫色 描边 磨砂 字号 配色 自适应防融合',
+  桌面歌词设置:'桌面歌词 悬浮歌词 鼠标穿透 锁定 置顶 双行预告 扫色 描边 磨砂 字号 配色 自适应防融合',
   通知:'系统通知 切歌通知 桌面通知',
   音乐文件夹:'歌曲文件夹 清空歌曲选择',关闭窗口时:'托盘 退出应用',启动页面:'所有歌曲 播放列表 媒体库 播放界面',
   系统媒体控制:'锁屏 媒体键 SMTC MPRIS',技术支持:'帮助',
@@ -131,6 +132,7 @@ const VISUAL_PREVIEW_PAGES = new Set([
   '播放器界面',
   '手势操作',
   '歌词',
+  '桌面歌词',
   '背景',
   '可视化',
   '主题管理',
@@ -708,7 +710,7 @@ export function PlayerSettings({ searchRef, desktop, direct, initial, sidebar, i
               </button>
             </>}
             <button aria-label="搜索设置" aria-keyshortcuts="Control+f" onClick={search}><Glyph name="Search" /></button>
-            {!sidebar && <button aria-label="关闭设置" onClick={close}><Glyph name="Size32ThemeRegular" /></button>}
+            {(!sidebar || liveDrawer) && <button type="button" aria-label="关闭设置" title="关闭设置" onClick={close}><Glyph name="Size32ThemeRegular" /></button>}
             {name==='最近处理的命令' && <button aria-label="命令选项" aria-expanded={commandsMenu} onClick={()=>setCommandsMenu(!commandsMenu)}><EllipsisVertical/></button>}
           </div>
           {name==='最近处理的命令' && commandsMenu && <button className="settings-command-clear" onClick={closeCommands}>清空</button>}

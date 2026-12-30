@@ -66,6 +66,12 @@ export function DesktopLyricsSettingsControl({
 
   return (
     <div className="dl-settings-block">
+      {controller && !controller.enabled && (
+        <div className="dl-settings-notice" role="status">
+          当前未开启桌面歌词窗口；下方布局、对齐、配色与字号仅作用于悬浮桌面歌词，点击下方「开启桌面歌词」即可实时预览。
+        </div>
+      )}
+
       <div className="dl-settings-actions" role="group" aria-label="桌面歌词窗口操作">
         <button
           type="button"
@@ -229,7 +235,8 @@ export function DesktopLyricsSettingsControl({
       </div>
 
       <div className="dl-settings-presets">
-        <div className="appearance-title">歌词配色方案</div>
+        <div className="appearance-title">桌面歌词配色方案</div>
+        <small className="dl-settings-preset-hint">「自适应防融合」自动结合高亮度核心、深色护边轮廓与 WCAG 亮度校准，压在纯白微信或深色终端上都能清晰辨认</small>
         <div className="dl-preset-grid" role="group" aria-label="桌面歌词配色方案">
           {DESKTOP_LYRICS_COLOR_PRESETS.map(preset => (
             <button

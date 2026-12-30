@@ -3,6 +3,7 @@ export type DesktopLyricsAlign = 'left' | 'center' | 'right'
 export type DesktopLyricsBackgroundMode = 'hover' | 'frosted' | 'none'
 export type DesktopLyricsOutlineStyle = 'soft-shadow' | 'crisp-stroke' | 'none'
 export type DesktopLyricsColorPreset =
+  | 'auto-contrast'
   | 'pure-white'
   | 'theme-accent'
   | 'warm-gold'
@@ -36,6 +37,7 @@ export type DesktopLyricsColorPresetMeta = {
 }
 
 export const DESKTOP_LYRICS_COLOR_PRESETS: readonly DesktopLyricsColorPresetMeta[] = [
+  { id: 'auto-contrast', label: '自适应防融合', swatch: 'linear-gradient(135deg, #ffffff 0%, #ffffff 50%, #0f172a 50%, #0f172a 100%)', accent: '#38bdf8' },
   { id: 'pure-white', label: '纯净柔白', swatch: '#ffffff', accent: '#cbd5e1' },
   { id: 'theme-accent', label: '跟随主题色', swatch: '#ffffff', accent: '#38bdf8' },
   { id: 'warm-gold', label: '暖金微光', swatch: '#fffbeb', accent: '#fbbf24' },
@@ -49,7 +51,7 @@ export const DEFAULT_DESKTOP_LYRICS_PREFERENCES: DesktopLyricsPreferences = {
   showTranslation: true,
   align: 'center',
   backgroundMode: 'hover',
-  colorPreset: 'pure-white',
+  colorPreset: 'auto-contrast',
   customPrimaryColor: '#ffffff',
   customSecondaryColor: '#38bdf8',
   fontSize: 38,
@@ -68,7 +70,7 @@ const layouts: readonly DesktopLyricsLayout[] = ['single', 'double']
 const aligns: readonly DesktopLyricsAlign[] = ['left', 'center', 'right']
 const backgrounds: readonly DesktopLyricsBackgroundMode[] = ['hover', 'frosted', 'none']
 const outlines: readonly DesktopLyricsOutlineStyle[] = ['soft-shadow', 'crisp-stroke', 'none']
-const presets: readonly DesktopLyricsColorPreset[] = ['pure-white', 'theme-accent', 'warm-gold', 'aurora', 'ink-dark', 'custom']
+const presets: readonly DesktopLyricsColorPreset[] = ['auto-contrast', 'pure-white', 'theme-accent', 'warm-gold', 'aurora', 'ink-dark', 'custom']
 
 function clampNumber(value: unknown, fallback: number, min: number, max: number): number {
   if (typeof value !== 'number' || !Number.isFinite(value)) return fallback
@@ -112,8 +114,55 @@ export function sanitizeDesktopLyricsPreferences(input: unknown): DesktopLyricsP
   }
 }
 
+function srgbChannelToLinear(channel: number): number {
+  const normalized = channel / 255
+  return normalized <= 0.04045
+    ? normalized / 12.92
+    : Math.pow((normalized + 0.055) / 1.055, 2.4)
+}
+
+function relativeLuminanceRgb(r: number, g: number, b: number): number {
+  return 0.2126 * srgbChannelToLinear(r)
+    + 0.7152 * srgbChannelToLinear(g)
+    + 0.0722 * srgbChannelToLinear(b)
+}
+
+function toHex2(value: number): string {
+  return Math.round(Math.min(255, Math.max(0, value))).toString(16).padStart(2, '0')
+}
+
+/**
+ * Lifts an arbitrary theme accent hex toward white until it achieves high
+ * WCAG relative luminance (>= 0.74, ~13:1+ contrast inside the dark protective
+ * stroke), keeping theme harmony while guaranteeing legibility over both pure
+ * white and pure black desktop windows.
+ */
+export function computeAdaptiveDesktopAccent(primaryHex: string): string {
+  const clean = HEX6.test(primaryHex.trim()) ? primaryHex.trim() : '#38bdf8'
+  const baseR = parseInt(clean.slice(1, 3), 16)
+  const baseG = parseInt(clean.slice(3, 5), 16)
+  const baseB = parseInt(clean.slice(5, 7), 16)
+  if (relativeLuminanceRgb(baseR, baseG, baseB) >= 0.74) {
+    return clean.toLowerCase()
+  }
+  let low = 0
+  let high = 1
+  for (let step = 0; step < 12; step += 1) {
+    const mid = (low + high) / 2
+    const r = baseR + (255 - baseR) * mid
+    const g = baseG + (255 - baseG) * mid
+    const b = baseB + (255 - baseB) * mid
+    if (relativeLuminanceRgb(r, g, b) < 0.74) low = mid
+    else high = mid
+  }
+  const r = baseR + (255 - baseR) * high
+  const g = baseG + (255 - baseG) * high
+  const b = baseB + (255 - baseB) * high
+  return `#${toHex2(r)}${toHex2(g)}${toHex2(b)}`
+}
+
 export function nextDesktopLyricsColorPreset(current: DesktopLyricsColorPreset): DesktopLyricsColorPreset {
-  const cycle: readonly DesktopLyricsColorPreset[] = ['pure-white', 'theme-accent', 'warm-gold', 'aurora', 'ink-dark']
+  const cycle: readonly DesktopLyricsColorPreset[] = ['auto-contrast', 'pure-white', 'theme-accent', 'warm-gold', 'aurora', 'ink-dark']
   const index = cycle.indexOf(current)
   return cycle[(index + 1) % cycle.length]
 }

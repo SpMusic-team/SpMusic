@@ -1038,8 +1038,17 @@ export function PlayerSurface({
   // transports need the local fallback for lyrics. Spectrum frames are raw.
   const visualization = useMemo(() => timeline.outputDelayMs == null ? visualSettings
     : { ...visualSettings, delay: timeline.outputDelayMs }, [visualSettings, timeline.outputDelayMs])
+  const handleNudgeLyricsOffset = useCallback((deltaMs: number) => {
+    setSettingsPreferences(previous => {
+      const nextOffset = Math.max(-5000, Math.min(5000, previous.lyricsOffsetMs + deltaMs))
+      if (nextOffset === previous.lyricsOffsetMs) return previous
+      const next = { ...previous, lyricsOffsetMs: nextOffset }
+      persistPlayerSettingsPreferences(next)
+      return next
+    })
+  }, [])
   const lyricsOffset = settingsPreferences.lyricsOffsetMs - (timeline.outputDelayMs == null ? visualSettings.delay : 0)
-  const desktopLyrics = useDesktopLyrics(playback.track, timeline, lyricsOffset, playback.isPlaying)
+  const desktopLyrics = useDesktopLyrics(playback.track, timeline, lyricsOffset, playback.isPlaying, handleNudgeLyricsOffset)
   // The hero hold survives the panel's remount key on purpose: a track click can
   // change `deleteScope` on the queue/all-songs paths, and an owner handover is
   // exactly when the incoming owner has no hero image yet. See `useHeroDisplayHold`.

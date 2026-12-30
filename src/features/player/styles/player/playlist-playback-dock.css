@@ -11,7 +11,13 @@
 .playlist-management-actions[data-selection-hidden="true"],
 .playlist-management-selection-more[data-selection-hidden="true"] { opacity: 0 !important; pointer-events: none; }
 .playlist-selection-playback-layer { position: relative; }
-.playlist-playback-dock > .controller-shared-background { opacity: var(--selection-playback-opacity, 1) !important; }
+.playlist-playback-dock > .controller-shared-background {
+  opacity: var(--selection-playback-opacity, 1) !important;
+  background: color-mix(in srgb, var(--playlist-dock-surface) 94%, transparent);
+  -webkit-backdrop-filter: blur(18px) saturate(1.12);
+  backdrop-filter: blur(18px) saturate(1.12);
+  box-shadow: var(--playlist-dock-shadow);
+}
 .playlist-playback-dock[data-selection-active="true"] .playlist-selection-playback-layer { pointer-events: none; }
 .playlist-selection-panel {
   position: absolute;
@@ -26,8 +32,8 @@
   gap: 10px;
   padding: 10px 0;
   border-radius: calc(var(--playlist-controller-swipe-radius) * .75);
-  background: var(--player-dock);
-  box-shadow: var(--controller-background-shadow);
+  background: var(--playlist-dock-surface, var(--player-dock));
+  box-shadow: var(--playlist-dock-shadow, var(--controller-background-shadow));
   color: var(--player-blue);
   container-type: inline-size;
 }
@@ -244,6 +250,20 @@
   --player-progress-track-thickness: 6px;
   --player-progress-thumb-size: 23px;
   --playlist-dock-inline-padding: 24px;
+  --playlist-dock-surface: color-mix(in srgb, #ffffff 72%, var(--app-surface) 28%);
+  --playlist-dock-shadow:
+    0 8px 28px rgb(15 23 42 / 10%),
+    0 2px 8px rgb(15 23 42 / 5%),
+    inset 0 0 0 1px rgb(15 23 42 / 5%);
+}
+
+body[data-color-scheme="dark"] .playlist-playback-dock,
+body[data-color-scheme="dark"] .settings-popup-playback {
+  --playlist-dock-surface: var(--app-surface);
+  --playlist-dock-shadow:
+    0 12px 32px rgb(0 0 0 / 48%),
+    0 2px 8px rgb(0 0 0 / 28%),
+    inset 0 0 0 1px rgb(255 255 255 / 7%);
 }
 
 .playlist-playback-dock {

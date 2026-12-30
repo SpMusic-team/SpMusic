@@ -64,12 +64,18 @@
   --player-lyrics-color: rgb(255 255 255 / 78%);
   --player-active-lyric-color: #ffffff;
 }
+body[data-player-lyric-emphasis="accent"] .player-shell[data-lyrics-contrast="light"] .player-stage .lyrics-panel {
+  --player-active-lyric-color: color-mix(in srgb, var(--player-blue) 45%, #ffffff);
+}
 .player-shell[data-lyrics-contrast="light"] .player-stage .lyrics-panel li {
   text-shadow: 0 1px 6px rgb(0 0 0 / 34%);
 }
 .player-shell[data-lyrics-contrast="dark"] .player-stage .lyrics-panel {
   --player-lyrics-color: rgb(15 23 42 / 72%);
   --player-active-lyric-color: #0f172a;
+}
+body[data-player-lyric-emphasis="accent"] .player-shell[data-lyrics-contrast="dark"] .player-stage .lyrics-panel {
+  --player-active-lyric-color: color-mix(in srgb, var(--player-blue) 84%, #0f172a);
 }
 .player-shell[data-lyrics-contrast="dark"] .player-stage .lyrics-panel li {
   text-shadow: 0 1px 4px rgb(255 255 255 / 32%);

@@ -58,8 +58,9 @@
   inset: auto 0 0;
   height: var(--settings-footer);
   padding: 8px var(--playlist-dock-inline-padding) 0;
-  background: var(--player-dock);
+  background: var(--playlist-dock-surface, var(--player-dock));
   border-radius: 30px;
+  box-shadow: var(--playlist-dock-shadow);
 }
 .settings-popup-nav {
   position: absolute;

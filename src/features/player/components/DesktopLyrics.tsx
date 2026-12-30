@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { emitTo, listen } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import {
@@ -21,6 +21,7 @@ import { syncCustomFontFaces } from '@/features/appearance/services/customFonts'
 import type { DesktopLine, DesktopLyricsCommand } from '../hooks/useDesktopLyrics'
 import { computeWordProgress } from '../model/lyricTimeline'
 import {
+  computeAdaptiveDesktopAccent,
   DEFAULT_DESKTOP_LYRICS_PREFERENCES,
   nextDesktopLyricsBackgroundMode,
   nextDesktopLyricsColorPreset,
@@ -51,14 +52,72 @@ export function DesktopLyrics() {
   const dragOrigin = useRef<{ x: number; y: number; target: Element } | null>(null)
   const [line, setLine] = useState<DesktopLine>()
   const [locked, setLocked] = useState(false)
+  const [controlsVisible, setControlsVisible] = useState(false)
   const [offsetToast, setOffsetToast] = useState<string>('')
   const [smoothTime, setSmoothTime] = useState(0)
   const clockAnchorRef = useRef<{ lyricTime: number; perfMs: number } | null>(null)
   const offsetTimerRef = useRef<number | undefined>(undefined)
+  const hideTimerRef = useRef<number | undefined>(undefined)
+  const toolbarHoverRef = useRef(false)
   const shown = useRef(false)
   const stageRef = useRef<HTMLDivElement>(null)
   const textRef = useRef<HTMLDivElement>(null)
   const groupRef = useRef<HTMLDivElement>(null)
+
+  const clearHideTimer = useCallback(() => {
+    window.clearTimeout(hideTimerRef.current)
+    hideTimerRef.current = undefined
+  }, [])
+
+  const hideControlsNow = useCallback(() => {
+    clearHideTimer()
+    toolbarHoverRef.current = false
+    setControlsVisible(false)
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur()
+    }
+  }, [clearHideTimer])
+
+  const scheduleHideControls = useCallback((delayMs: number) => {
+    clearHideTimer()
+    hideTimerRef.current = window.setTimeout(() => {
+      if (toolbarHoverRef.current) return
+      setControlsVisible(false)
+      if (document.activeElement instanceof HTMLElement) {
+        document.activeElement.blur()
+      }
+    }, delayMs)
+  }, [clearHideTimer])
+
+  const revealControls = useCallback((idleDelayMs = 2200) => {
+    if (locked) return
+    setControlsVisible(true)
+    if (!toolbarHoverRef.current) {
+      scheduleHideControls(idleDelayMs)
+    } else {
+      clearHideTimer()
+    }
+  }, [clearHideTimer, locked, scheduleHideControls])
+
+  useEffect(() => {
+    if (locked) {
+      clearHideTimer()
+      toolbarHoverRef.current = false
+      return
+    }
+    const handleWindowBlur = () => hideControlsNow()
+    const handleDocLeave = () => {
+      toolbarHoverRef.current = false
+      scheduleHideControls(220)
+    }
+    window.addEventListener('blur', handleWindowBlur)
+    document.documentElement.addEventListener('mouseleave', handleDocLeave)
+    return () => {
+      clearHideTimer()
+      window.removeEventListener('blur', handleWindowBlur)
+      document.documentElement.removeEventListener('mouseleave', handleDocLeave)
+    }
+  }, [clearHideTimer, hideControlsNow, locked, scheduleHideControls])
 
   useEffect(() => {
     let active = true
@@ -81,6 +140,7 @@ export function DesktopLyrics() {
       const nextLocked = Boolean(event.payload?.locked)
       setLocked(nextLocked)
       if (nextLocked) {
+        setControlsVisible(false)
         setOffsetToast('已锁定穿透 · 按 Ctrl+Alt+L 或点播放器底栏解锁按钮解除')
         window.clearTimeout(offsetTimerRef.current)
         offsetTimerRef.current = window.setTimeout(() => setOffsetToast(''), 2800)
@@ -172,6 +232,7 @@ export function DesktopLyrics() {
   }
 
   const presetLabelMap: Record<DesktopLyricsPreferences['colorPreset'], string> = {
+    'auto-contrast': '自适应防融合',
     'pure-white': '纯净柔白',
     'theme-accent': '跟随主题色',
     'warm-gold': '暖金微光',
@@ -179,6 +240,7 @@ export function DesktopLyrics() {
     'ink-dark': '深墨浅底',
     custom: '自定义',
   }
+  const adaptiveAccent = computeAdaptiveDesktopAccent(line?.primary ?? '#38bdf8')
 
   const bgLabelMap: Record<DesktopLyricsPreferences['backgroundMode'], string> = {
     hover: '悬停微底',
@@ -195,9 +257,11 @@ export function DesktopLyrics() {
       data-align={prefs.align}
       data-layout={prefs.layout}
       data-locked={locked || undefined}
+      data-controls-visible={(controlsVisible && !locked) || undefined}
       data-still={line?.still || undefined}
       style={{
         '--primary': line?.primary ?? '#38bdf8',
+        '--dl-adaptive-accent': adaptiveAccent,
         '--desktop-lyrics-font-family': line?.fontFamily,
         '--desktop-lyrics-font-weight': line?.fontWeight,
         '--desktop-lyrics-translation-weight': line?.fontWeight ? Math.max(400, line.fontWeight - 100) : undefined,
@@ -206,25 +270,51 @@ export function DesktopLyrics() {
         '--dl-opacity': prefs.opacity / 100,
         '--dl-progress': progress,
       } as CSSProperties}
+      onPointerEnter={() => revealControls(2200)}
+      onPointerLeave={() => {
+        toolbarHoverRef.current = false
+        scheduleHideControls(240)
+      }}
+      onFocusCapture={event => {
+        if (event.target instanceof HTMLElement && event.target.matches(':focus-visible')) {
+          revealControls(3200)
+        }
+      }}
       onPointerDown={event => {
         if (locked) return
+        revealControls(2200)
         const target = event.target as Element
         if (event.button !== 0 || target.closest('button')) return
         dragOrigin.current = { x: event.clientX, y: event.clientY, target }
         target.setPointerCapture(event.pointerId)
       }}
       onPointerMove={event => {
+        revealControls(2200)
         const origin = dragOrigin.current
         if (!origin || !(event.buttons & 1)) return
         if (Math.hypot(event.clientX - origin.x, event.clientY - origin.y) < 4) return
         dragOrigin.current = null
         origin.target.releasePointerCapture(event.pointerId)
+        scheduleHideControls(1600)
         void getCurrentWindow().startDragging()
       }}
       onLostPointerCapture={() => { dragOrigin.current = null }}
     >
       {!locked && (
-        <div className="dl-toolbar" role="toolbar" aria-label="桌面歌词控制栏">
+        <div
+          className="dl-toolbar"
+          role="toolbar"
+          aria-label="桌面歌词控制栏"
+          onPointerEnter={() => {
+            toolbarHoverRef.current = true
+            clearHideTimer()
+            setControlsVisible(true)
+          }}
+          onPointerLeave={() => {
+            toolbarHoverRef.current = false
+            scheduleHideControls(1200)
+          }}
+        >
           <span className="dl-drag-grip" aria-hidden="true" title="按住空白处拖动位置">
             <GripHorizontal size={15} />
           </span>

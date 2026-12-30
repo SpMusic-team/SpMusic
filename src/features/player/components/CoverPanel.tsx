@@ -1,5 +1,5 @@
 import type { PlayerMoreActions } from '@/features/player/model/playerUiViewModel'
-import { memo, useCallback, useEffect, useState } from 'react'
+import { memo, useCallback, useEffect } from 'react'
 import { createPortal } from 'react-dom'
 import { motion } from 'motion/react'
 import { Button } from '@/components/ui/button'
@@ -16,6 +16,7 @@ import { IconButton } from './IconButton'
 import { MoreActionsMenu } from './MoreActionsMenu'
 
 type CoverPanelProps = {
+  canvasHost: HTMLDivElement
   layer: ArtworkVisualLayer | null
   likeIcon: SystemIcon
   dislikeIcon: SystemIcon
@@ -36,6 +37,7 @@ type CoverPanelProps = {
 }
 
 export const CoverPanel = memo(function CoverPanel({
+  canvasHost,
   layer,
   likeIcon,
   dislikeIcon,
@@ -63,7 +65,6 @@ export const CoverPanel = memo(function CoverPanel({
   // Motion needs a new projection node when the shared layout owner changes.
   // Keep the painted canvas with the card across those remounts. The ref runs
   // before the sibling portal's layout effect measures the visible canvas.
-  const [canvasHost] = useState(() => document.createElement('div'))
   const attachCanvas = useCallback((node: HTMLDivElement | null) => {
     if (node) node.appendChild(canvasHost)
   }, [canvasHost])

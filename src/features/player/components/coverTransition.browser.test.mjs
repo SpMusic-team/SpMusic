@@ -437,10 +437,25 @@ async function coverlessLocalDrag() {
 async function regress() {
   await coverlessLocalDrag()
   const {page,errors}=await open(compile(currentText,180),2,true)
+  await page.evaluate(()=>{
+    const hosts = new Set()
+    window.countCoverHosts = () => {
+      for (const canvas of document.querySelectorAll('.cover-frame canvas.cover-image')) {
+        hosts.add(canvas.parentElement)
+      }
+      return hosts.size
+    }
+    window.countCoverHosts()
+  })
   await drag(page);await assertRest(page,1)
+  await page.evaluate(()=>window.countCoverHosts())
   await drag(page,-1);await assertRest(page,0)
+  await page.evaluate(()=>window.countCoverHosts())
   await drag(page);await assertRest(page,1)
+  await page.evaluate(()=>window.countCoverHosts())
   await drag(page);await assertRest(page,2)
+  const hosts = await page.evaluate(()=>window.countCoverHosts())
+  assert(hosts > 0 && hosts <= 3, 'cover portals are bounded by the three artwork slots')
   assert.equal(await page.evaluate(()=>window.coverCommits.length),4)
   console.log('PASS forward, reverse and repeated committed drags')
   await page.evaluate(()=>{window.coverConfig.reject=true})

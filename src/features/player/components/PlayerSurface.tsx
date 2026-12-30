@@ -458,6 +458,7 @@ const ArtworkReadinessProbe = memo(function ArtworkReadinessProbe({
 })
 
 type TrackCardMotionLayerProps = {
+  canvasHost: HTMLDivElement
   layer: ArtworkVisualLayer
   ratingMode: RatingMode
   rating: TrackRating
@@ -542,6 +543,7 @@ const CategoryBoundaryPill = memo(function CategoryBoundaryPill({
 })
 
 const TrackCardMotionLayer = memo(function TrackCardMotionLayer({
+  canvasHost,
   layer,
   ratingMode,
   rating,
@@ -729,6 +731,7 @@ const TrackCardMotionLayer = memo(function TrackCardMotionLayer({
         style={{ opacity: role ? contentOpacity : isStandaloneActive ? 1 : 0 }}
       >
         <CoverPanel
+          canvasHost={canvasHost}
           layer={layer}
           likeIcon={LikeIcon}
           dislikeIcon={DislikeIcon}
@@ -1250,6 +1253,9 @@ export function PlayerSurface({
     setTrackCardSession(session)
   }, [])
   const [coverDragActive, setCoverDragActive] = useState(false)
+  // Each portal container gets its own set of delegated React listeners.
+  // Reuse the three containers across songs, not the card state or pixels.
+  const [coverHosts] = useState(() => Array.from({ length: 3 }, () => document.createElement('div')))
   // Low during rapid high-resolution swipes increases frame intervals.
   const useDragMemoryTarget = (quality ?? '标准') === '标准'
   const [hasDraggedCover, setHasDraggedCover] = useState(false)
@@ -3852,6 +3858,7 @@ export function PlayerSurface({
                   {artworkSlots.filter((layer): layer is ArtworkVisualLayer => (
                     layer !== null && !(layer.phase === 'exiting' && retiredExitingLayerIds.has(layer.id))
                   )).map((layer) => {
+                    if (layer.slot === null) return null
                     const pendingOutgoing = renderedTrackCardSession?.incomingLayerId === -1
                       && renderedTrackCardSession.outgoingLayerId === layer.id
                       && renderedTrackCardSession.key.startsWith('pending:')
@@ -3867,6 +3874,7 @@ export function PlayerSurface({
                     return (
                       <TrackCardMotionLayer
                         key={`track-card:${layer.id}`}
+                        canvasHost={coverHosts[layer.slot]}
                         layer={layer}
                         onCollapse={collapsePlayer}
                         ratingMode={ratingMode}

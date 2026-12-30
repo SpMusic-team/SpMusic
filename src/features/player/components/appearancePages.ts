@@ -1,18 +1,6 @@
 import { defaultLyricsSearch } from '../services/networkSettings'
-import { choice, dialog, heading, hint, link, note, radio, reset, toggle, type Preference } from './settingsPreferences'
+import { choice, dialog, heading, hint, link, reset, toggle, type Preference } from './settingsPreferences'
 import type { AppearanceColors } from '@/features/appearance/model/appearanceTypes'
-
-const lyricsOptions = ['已禁用', '当本地歌词可用', '总是']
-const lyricsButton = { ...choice('歌词按钮', lyricsOptions, 1, '按钮在主屏幕/封面上'), id: 'lyricsButton' }
-const trackActions = ['已禁用', '艺术家', '专辑', '文件夹', '流派']
-const layoutHint = '适用于替代布局、完整封面和融合布局'
-const visibility = '您可能还想调整背景以便按钮和标签始终可见'
-export const languages = ['自动','العربية','বাংলা','Bahasa Indonesia','Čeština','中文(简体)','中文(繁體)','Dansk','Deutsch','English','Español','فارسی','Français','Ελληνικά','עברית','हिन्दी','Italiano','Limba română','Magyar','Nederlands','日本語','한국어','Polski','Português brasileiro','Русский','Slovenčina','Српски','ไทย','Tiếng Việt','Türkçe','Українська мова']
-export const layouts = [
-  '音轨文本和按键显示于封面上。最适用于小或宽的屏幕',
-  '音轨标签文本移动到封面下方，让封面上的按钮更小并且变淡',
-  '将所有音轨标题和按钮移动至封面的下方。适用于窄窗口',
-]
 
 function themeRange(title: string, initial: number, min: number, max: number, step = 1, unit = '%', description?: string): Preference {
   return { kind: 'range', title, description, initial, range: [min, max, step, '', '', unit] }
@@ -77,42 +65,27 @@ export const themeLibraryColorEntries: Array<[keyof AppearanceColors, string]> =
 
 export const appearancePages: Record<string, Preference[]> = {
   外观: [
-    link('皮肤', '改变 SPMusic 的视觉主题。调整皮肤选项（比如调整曲目和分类切换按钮、静态进度条等）'),
+    { kind: 'desktop', title: '主题预设' },
     choice('主题模式', ['跟随系统', '亮色', '暗色'], 0, '切换应用与设置界面的亮色、暗色或跟随系统模式'),
-    choice('设置字体', ['默认', '备选字体', '粗体', '粗体+'], 2),
-    heading('常规'), link('播放器界面'), link('歌词'), link('通知'),
-    note('点击此处来列出更多的界面选项，如：标题显示文件名、显示音轨号等'),
-    heading('其他'), { ...dialog('语言'), initial: '自动' },
-    choice('窗口布局',['自动','窄窗口','宽窗口']),
-    choice('动画', ['已禁用', '快', '默认'], 2, '尽可能禁用/启用或更改 UI 动画速度'),
-    { kind: 'range', title: '界面缩放', initial: 100, range: [75,150,5,'更小','更大','%'] },
-    link('启动页面'),toggle('全屏时隐藏标题栏'),link('防止显示器休眠'),
-    { kind: 'range', title: '主菜单中显示设置', initial: 5, range: [0,10,1,'已禁用','最大',''] }, reset,
-  ],
-  皮肤: [
-    {kind:'desktop',title:'主题预设'},
-    link('主题管理','重命名、复制、导入导出主题包，编辑配色与自定义 CSS'),
+    link('主题管理', '重命名、复制、导入导出主题包，编辑色板与自定义 CSS'),
     heading('组件与风格'),
     choice('图标包', ['SpMusic', 'Fluent', 'iOS'], 0),
-    choice('字体', ['Geist', '系统字体', '衬线字体', '等宽字体'], 0),
+    choice('全局字体', ['Geist', '系统字体', '衬线字体', '等宽字体'], 0),
     choice('表面风格', ['玻璃', '实色', '扁平'], 0),
     choice('按钮风格', ['柔和', '描边', '极简'], 0),
     choice('窗口按钮', ['标准', '紧凑', '交通灯'], 0),
-    choice('圆角', ['圆滑度更高','圆滑度更低']),
-    choice('播放控制器背景',['默认','半透明','无背景']),
-    heading('播放器外观'),
-    radio('布局', ['默认','备选界面布局','完整封面'], 1),
-    { ...toggle('融合'), extra: '将无边框封面平滑融入背景\n仅在窄窗口时应用\n使用背景选项调整背景虚化和颜色' },
-    { ...toggle('融合列表'), extra: '将列表头部图片平滑融入背景\n使用背景选项调整背景虚化和颜色' },
-    note('使用播放器界面和歌词选项来隐藏或显示菜单、歌词和星级'),
-    { ...choice('音轨标题', ['默认','居中']), extra: '居中\n' + layoutHint },
-    { ...choice('文本背景', ['已启用','隐藏']), extra: '隐藏\n' + layoutHint + '\n应用于主屏幕\n' + visibility },
-    { ...choice('播放按钮背景', ['已启用','隐藏']), extra: '隐藏\n' + visibility },
-    choice('从封面提取强调色', ['已禁用','更明显','更不明显'], 1),
-    choice('进度条样式', ['默认','静态进度条','简化版进度条（带曲目和分类切换按钮）']),
-    toggle('显示曲目和分类切换按钮', '显示曲目切换与分类切换按钮。在简化版进度条上本功能将强制启用', true),
-    choice('旋钮高亮', ['无','单色','彩色'], 2),
-    choice('均衡器图形模式曲线', ['单色','彩色'], 1),
+    choice('圆角风格', ['圆滑度更高', '圆滑度更低']),
+    choice('播放控制器背景', ['默认', '半透明', '无背景']),
+    heading('界面与动效'),
+    { kind: 'range', title: '界面缩放', initial: 100, range: [75, 150, 5, '更小', '更大', '%'] },
+    choice('动画', ['已禁用', '快', '默认'], 2, '尽可能禁用/启用或更改 UI 动画速度'),
+    choice('设置页字重', ['默认', '备选字体', '粗体', '粗体+'], 2, '调整设置界面的默认字体粗细'),
+    toggle('全屏时隐藏标题栏'),
+    { kind: 'range', title: '主菜单中显示设置', initial: 5, range: [0, 10, 1, '已禁用', '最大', ''] },
+    heading('精细样式'),
+    link('播放器界面', '封面与控制栏圆角阴影、按钮样式、进度条与评分模式'),
+    link('歌词', '歌词字号、当前行强调、行距、时间偏移与搜索方式'),
+    link('背景', '主屏、列表与歌词背景效果、虚化、亮度、遮罩与暗角'),
     reset,
   ],
   主题管理: [
@@ -124,7 +97,6 @@ export const appearancePages: Record<string, Preference[]> = {
     { kind: 'desktop', title: '删除当前主题' },
     heading('深度定制'),
     link('主题颜色', '自定义浅色或深色下的背景、表面、强调色与媒体库色板'),
-    link('圆角与播放器微调', '精细调节封面、控制栏、进度条尺寸与歌词排版间距'),
     link('高级自定义 CSS', '编写受控自定义 CSS、实验布局覆盖与资源声明'),
     heading('导入与导出'),
     { kind: 'desktop', title: '导入主题文件' },
@@ -141,14 +113,18 @@ export const appearancePages: Record<string, Preference[]> = {
     ...themeLibraryColorEntries.map(([key, label]) => colorRow(key, label)),
     reset,
   ],
-  圆角与播放器微调: [
-    heading('背景与封面'),
-    choice('播放器背景效果', ['封面氛围', '主题渐变', '纯色', '关闭'], 0),
+  '高级自定义 CSS': [
+    hint('自定义 CSS 使用 @scope 限制在应用内，实验模式可覆盖全局布局；均不执行任何脚本。'),
+    choice('主题权限等级', ['标准模式', '自定义 CSS', '实验模式'], 0),
+    toggle('我了解风险并启用自定义样式', '切换到自定义 CSS 或实验模式后，需开启此项才会生效'),
+    { kind: 'desktop', title: '自定义 CSS 编辑器' },
+  ],
+  播放器界面: [
+    heading('封面'),
     themeRange('封面圆角', 100, 0, 100, 1, '%'),
     themeRange('封面阴影', 100, 0, 100, 1, '%'),
-    themeRange('背景遮罩强度', 14, 0, 100, 1, '%'),
-    themeRange('暗角强度', 0, 0, 100, 1, '%'),
     heading('播放控制器'),
+    toggle('紧凑间距', '缩小播放控制器内边距与按钮间距'),
     themeRange('控制器圆角', 50, 0, 100, 1, '%'),
     themeRange('控制器阴影', 50, 0, 100, 1, '%'),
     choice('播放按钮样式', ['填充', '柔和', '描边'], 0),
@@ -158,56 +134,22 @@ export const appearancePages: Record<string, Preference[]> = {
     themeRange('进度滑块尺寸', 27, 12, 36, 1, ''),
     toggle('显示进度时间', '在进度条两端显示当前时间与总时长', true),
     toggle('显示音量百分比', '在音量滑块旁显示当前音量百分比', true),
-    heading('歌词排版'),
+    heading('交互与评分'),
+    choice('评价类型', ['已禁用', '顶/踩', '5 星级总分评价', '5 星（仅菜单和列表）'], 1),
+    reset,
+  ],
+  歌词: [
+    heading('显示与排版'),
+    choice('歌词大小', ['小字体', '默认', '大字体'], 1),
     choice('当前歌词强调方式', ['加粗', '放大', '强调色', '组合'], 3),
     themeRange('紧密判定阈值', 15.5, 0, 30, 0.5, ' 秒'),
     themeRange('紧密歌词间距', 48, 0, 48, 1, ''),
     themeRange('普通歌词间距', 53, 0, 120, 1, ''),
-    reset,
-  ],
-  '高级自定义 CSS': [
-    hint('自定义 CSS 使用 @scope 限制在应用内，实验模式可覆盖全局布局；均不执行任何脚本。'),
-    choice('主题权限等级', ['标准模式', '自定义 CSS', '实验模式'], 0),
-    toggle('我了解风险并启用自定义样式', '切换到自定义 CSS 或实验模式后，需开启此项才会生效'),
-    { kind: 'desktop', title: '自定义 CSS 编辑器' },
-  ],
-  播放器界面: [
-    link('皮肤','调整进度条样式、曲目和分类切换按钮'),
-    toggle('专辑封面动画', '切换音轨时显示动画，此选项同时适用于底部栏', true),
-    toggle('长文本动画显示', '较长的曲目标题、专辑与艺术家文本将动画显示', true),
-    toggle('在所有地方动画显示长文本', '在列表和迷你播放器中也动画显示长音轨标签'),
-    heading('播放器屏幕按钮'),
-    hint('选择封面下方的播放按钮，按窗口宽度自动排列'),
-    dialog('自定义播放按钮'),
-    toggle('紧凑间距'),toggle('锁定按钮布局'),dialog('恢复按钮布局'),
-    heading('其他按钮'),
-    choice('评价类型', ['已禁用','顶/踩','5 星级总分评价','5 星（仅菜单和列表）'], 1),
-    note('滑动星星进行评价。点击某个星星立刻设置对应的星级。长按切换 5 星或 0 星'),
-    choice('菜单按钮', ['已禁用','已启用'], 1, '可以通过长按专辑封面打开菜单'),
-    choice('长按菜单按钮', ['已禁用','删除','添加至播放列表','信息/标签','专辑封面','艺术家','专辑','文件夹','流派','分享','赞','不喜欢'], 0, '长按音轨菜单按钮的操作'),
-    lyricsButton,
-    choice('第二行点击', trackActions, 0, '处理第二个音轨文本行上的点击'),
-    choice('第二行长按', trackActions, 1, '处理第二个音轨文本行上的长按'),
-    hint('音轨计数器可以通过播放器界面按钮自定义'),
-    toggle('<< 按钮重放当前音轨', '单击时重放音轨，双击时切换上一曲。包括线控、蓝牙按键和系统媒体控制中的按钮'),
-    note('在主屏幕上长按已播放时间（位于播放按钮左侧）可以回到曲目开头。'),
-    link('长音轨前后跳转 10 秒'),
-    toggle('导航至文件夹', '音轨菜单 / 文件夹按钮将把导航至文件夹层次替换为导航至文件夹分类'), reset,
-  ],
-  歌词: [
-    choice('歌词向上划动', lyricsOptions, 2, '在主屏幕或封面上做划动动作'),
-    lyricsButton,choice('音轨菜单中的歌词',['打开歌词界面','浏览器搜索']),link('防止显示器休眠'),
-    { kind: 'range', title: '歌词时间偏移', description: '除了偏移标签外，还应用于同步歌词', initial: 0, range: [-5000,5000,50,'-5000','5000','ms'], extra: '正值使歌词文字更早出现\n\n负值使歌词文字更迟出现\n\n也应用于每个输出的可视化/歌词延迟' },
-    choice('歌词大小', ['小字体','默认','大字体'], 1),
+    heading('同步与搜索'),
+    { kind: 'range', title: '歌词时间偏移', description: '除了偏移标签外，还应用于同步歌词', initial: 0, range: [-5000, 5000, 50, '-5000', '5000', 'ms'], extra: '正值使歌词文字更早出现\n\n负值使歌词文字更迟出现\n\n也应用于每个输出的可视化/歌词延迟' },
     hint('优先读取曲目标签或本地 LRC 文件'),
-    choice('未找到歌词时',['不处理','用默认浏览器搜索','自定义搜索网址']),
+    choice('未找到歌词时', ['不处理', '用默认浏览器搜索', '自定义搜索网址']),
     { ...dialog('自定义网址', '使用 HTTPS，%TITLE% 代表歌名，%ARTIST% 代表艺人'), initial: defaultLyricsSearch },
-    heading('扫描器'), dialog('重新扫描歌词标签', '强制重新扫描可能包含歌词标签的音轨，包含SYLT'),
-    toggle('扫描 LRC 文件', '如果开启，SPMusic 在音乐文件夹搜索 LRC 文件，通过 LRC 文件的标签、名字和文件夹进行匹配', true),
-    toggle('总是使用 UTF-8', '如果关闭，标签编码设置将使用非 Unicode 文件', true), reset,
-  ],
-  通知: [
-    toggle('切歌时显示系统通知'),toggle('通知显示封面',undefined,true),
-    choice('点击通知打开',['播放器','当前播放列表']),link('系统媒体控制'),reset,
+    reset,
   ],
 }

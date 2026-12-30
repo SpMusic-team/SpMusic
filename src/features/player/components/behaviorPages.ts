@@ -19,7 +19,9 @@ export const behaviorPages:Record<string,Preference[]> = {
     link('启动与恢复','启动、从托盘恢复、等待存储就绪'),
     choice('托盘图标',['默认','浅色','深色']),
     choice('防止显示器休眠',['从不','显示歌词时','全屏可视化时','播放时']),
-    heading('系统集成'),
+    heading('播放与系统集成'),
+    toggle('<< 按钮重放当前音轨', '单击时重放音轨，双击时切换上一曲。包括线控、蓝牙按键和系统媒体控制中的按钮'),
+    link('通知','切歌系统通知、封面显示与点击行为'),
     link('系统媒体控制','媒体键、歌曲信息、锁定与通话'),
     link('全局快捷键','在后台切换歌曲、播放或暂停、调整音量'),
     link('接入 AI 操作','CLI、MCP 服务、权限细项与客户端配置'),
@@ -45,6 +47,10 @@ export const behaviorPages:Record<string,Preference[]> = {
     heading('播放中断'),choice('通话期间',['不处理','降低音量','暂停']),
     {kind:'range',title:'通话时音量',initial:25,range:[0,100,5,'静音','原音量','%']},
     link('通知','切歌通知与点击行为'),reset,
+  ],
+  通知: [
+    toggle('切歌时显示系统通知'),toggle('通知显示封面',undefined,true),
+    choice('点击通知打开',['播放器','当前播放列表']),link('系统媒体控制'),reset,
   ],
   全局快捷键: shortcutActions.map(action=>({kind:'desktop',title:shortcutLabels[action]+'快捷键'})),
   '接入 AI 操作': [

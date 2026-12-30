@@ -57,7 +57,7 @@ export function DesktopPreference({title,desktop,close,onRequestDeleteTheme}:{ti
       </div>
     case '关闭窗口时': return <WindowCloseBehaviorSettingsField onSaved={()=>desktop.record('行为',title)}/>
     case '低内存模式': return <WebviewMemorySettingsField onSaved={()=>desktop.record('行为',title)}/>
-    case '主题预设': return <ThemePresetGallery onSelect={()=>desktop.record('皮肤',title)}/>
+    case '主题预设': return <ThemePresetGallery onSelect={()=>desktop.record('外观',title)}/>
     case '复制当前主题':
     case '删除当前主题':
     case '导入主题文件':

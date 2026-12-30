@@ -463,14 +463,12 @@ try {
   assert.equal(await backgroundValue('--player-background-saturation'),'99%')
   assert.equal(await backgroundValue('--list-detail'),'0.4')
   for (const field of ['blur','brightness','saturation']) assert.equal(await backgroundValue('--list-'+field),'0.5')
-  for (const name of ['主屏幕背景效果','列表背景','歌词背景','渐变背景列表']) {
+  for (const name of ['主屏幕背景效果','列表背景','渐变背景列表']) {
     await activePane.getByRole('switch',{name:new RegExp('^'+name)}).click()
   }
   assert.equal(await page.locator('body').getAttribute('data-player-background'),'off')
   assert.equal(await shell.getAttribute('data-list-background'),'true')
   assert.equal(await backgroundValue('--list-gradient'),'none')
-  const savedBackground = () => page.evaluate(()=>JSON.parse(localStorage.getItem('spmusic.library.preferences.v1')))
-  assert.equal((await savedBackground())['背景/歌词背景'],false)
   await button('恢复默认值').click()
   await button('确定').click()
   assert.equal(await backgroundValue('--background-color-stop'),'#000000')

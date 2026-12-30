@@ -59,6 +59,22 @@
 .lyrics-panel li .translation-line { color: var(--player-lyrics-color); font-size: var(--player-lyrics-translation-font-size); line-height: var(--player-lyrics-translation-line-height); }
 .lyrics-panel li[data-active="true"] .translation-line { color: var(--player-active-lyric-color); font-weight: var(--player-active-lyric-font-weight); }
 
+/* Adaptive high-contrast lyrics over live cover-ambient backgrounds (WCAG luminance). */
+.player-shell[data-lyrics-contrast="light"] .player-stage .lyrics-panel {
+  --player-lyrics-color: rgb(255 255 255 / 78%);
+  --player-active-lyric-color: #ffffff;
+}
+.player-shell[data-lyrics-contrast="light"] .player-stage .lyrics-panel li {
+  text-shadow: 0 1px 6px rgb(0 0 0 / 34%);
+}
+.player-shell[data-lyrics-contrast="dark"] .player-stage .lyrics-panel {
+  --player-lyrics-color: rgb(15 23 42 / 72%);
+  --player-active-lyric-color: #0f172a;
+}
+.player-shell[data-lyrics-contrast="dark"] .player-stage .lyrics-panel li {
+  text-shadow: 0 1px 4px rgb(255 255 255 / 32%);
+}
+
 .track-card-deck[data-vertical-swipe] .cover-frame { touch-action: none; }
 .gesture-lyrics[data-slot="dialog-content"] {
   width: min(880px, 96vw);

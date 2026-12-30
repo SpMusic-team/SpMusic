@@ -48,8 +48,7 @@ body:not([data-player-background="cover-ambient"]) .ambient-cover-image { visibi
 
 .player-shell[data-list-background] :is(.playlist-panel, .search-page) { background: transparent; }
 .player-shell .library-navigation-background { overflow: hidden; }
-.list-background,
-.lyrics-background {
+.list-background {
   position: absolute;
   inset: 0;
   overflow: hidden;
@@ -58,25 +57,7 @@ body:not([data-player-background="cover-ambient"]) .ambient-cover-image { visibi
   --panel-gradient: var(--list-gradient);
   --panel-shade: color-mix(in srgb, var(--player-dock) 82%, transparent);
 }
-.debug-queue-panel > .list-background,
-.lyrics-background { z-index: -1; }
-.lyrics-panel:has(.lyrics-background) { isolation: isolate; }
-.lyrics-background {
-  --list-detail: var(--background-detail);
-  --list-brightness: 1;
-  --list-saturation: 1;
-  --panel-blur: calc(var(--player-background-blur) * 1.4);
-  --panel-gradient: none;
-  --panel-shade: color-mix(in srgb, var(--app-bg) 16%, transparent);
-  -webkit-mask-image: radial-gradient(ellipse 80% 72% at 50% 50%, rgb(0 0 0 / 78%) 0%, rgb(0 0 0 / 30%) 58%, transparent 100%);
-  mask-image: radial-gradient(ellipse 80% 72% at 50% 50%, rgb(0 0 0 / 78%) 0%, rgb(0 0 0 / 30%) 58%, transparent 100%);
-}
-body[data-color-scheme="dark"] .lyrics-background {
-  --panel-shade: color-mix(in srgb, var(--app-bg) 22%, transparent);
-}
-.lyrics-background .panel-background-art {
-  opacity: 0.14;
-}
+.debug-queue-panel > .list-background { z-index: -1; }
 .panel-background-art {
   position: absolute;
   inset: calc(-2 * var(--panel-blur));
@@ -88,8 +69,7 @@ body[data-color-scheme="dark"] .lyrics-background {
 }
 [data-panel-mode="solid"] .panel-background-art { background: var(--app-accent-soft); }
 .panel-background-image { display: block; width: 100%; height: 100%; }
-.list-background::after,
-.lyrics-background::after {
+.list-background::after {
   content: "";
   position: absolute;
   inset: 0;

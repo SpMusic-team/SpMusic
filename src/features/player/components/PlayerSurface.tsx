@@ -1,6 +1,7 @@
 import { useSystemMedia } from '../hooks/useSystemMedia'
 import { usePlaylistMemoryTarget } from '../hooks/usePlaylistMemoryTarget'
 import { activeBackgroundMode, backgroundPreferences } from '../model/backgroundPreferences'
+import { computeZoneContrast, sampleCoverZoneRgb } from '../model/ambientContrast'
 import { useArtPreferences, useDisplayedArt } from '../hooks/useDisplayedArt'
 import { Equalizer } from './Equalizer'
 import { ArtworkPicker } from './ArtworkPicker'
@@ -414,12 +415,11 @@ const AmbientArtwork = memo(function AmbientArtwork({ layer, role, progress, max
   )
 })
 
-const PanelBackground = memo(function PanelBackground({ resource, lyrics = false }: {
+const PanelBackground = memo(function PanelBackground({ resource }: {
   resource?: ArtworkVisualLayer['resource']
-  lyrics?: boolean
 }) {
   useArtworkResourceConsumer(resource)
-  return <div aria-hidden="true" className={lyrics ? 'lyrics-background' : 'list-background'}>
+  return <div aria-hidden="true" className="list-background">
     <div className="panel-background-art">
       {resource?.view && <ArtworkCanvas source={resource.view} className="panel-background-image" hidden maxBackingEdge={512} />}
     </div>
@@ -1087,7 +1087,7 @@ export function PlayerSurface({
     }).slice(0, 16)
   }, [preloadAllSongs, playlist.isOpen, playlist.library?.allSongs, playlist.currentTrackId])
   useAllSongsWindow(warmSongs, preloadPanelRef, preloadListRef, preloadAllSongs && !playlist.isOpen, true, allSongsCoverStore, 16)
-  const { appearance } = useAppearance()
+  const { appearance, resolvedColorScheme } = useAppearance()
   // The default heavily blurred decoration can use a small backing store.
   // A weaker blur or user CSS can expose detail from that store.
   const ambientBackingEdge = appearance.player.backgroundEffect === 'cover-ambient'
@@ -1368,6 +1368,46 @@ export function PlayerSurface({
   const panelResource = panelMode === 'cover-ambient' ? dockArtworkLayer?.resource : undefined
   const listBackground = useMemo(() => background.lists
     ? <PanelBackground resource={panelResource} /> : null, [background.lists, panelResource])
+  const ambientArtworkView = appearance.player.backgroundEffect === 'cover-ambient'
+    ? dockArtworkLayer?.resource.view
+    : undefined
+  const ambientArtworkRevision = ambientArtworkView?.contentRevision
+  const ambientZoneRgb = useMemo(() => {
+    if (!ambientArtworkView) return null
+    void ambientArtworkRevision
+    const aspect = typeof window !== 'undefined' && window.innerHeight > 0
+      ? window.innerWidth / window.innerHeight
+      : 16 / 9
+    return sampleCoverZoneRgb(ambientArtworkView, aspect)
+  }, [ambientArtworkRevision, ambientArtworkView])
+  const ambientContrast = useMemo(() => {
+    if (!ambientZoneRgb) return null
+    const schemeColors = appearance.colorSchemes[resolvedColorScheme]
+    return computeZoneContrast(ambientZoneRgb, {
+      brightnessPercent: appearance.player.backgroundBrightness,
+      contrastFactor: background.style['--background-detail'],
+      overlayColor: schemeColors.playerOverlay,
+      overlayOpacity: appearance.player.backgroundMaskOpacity / 100,
+      vignetteOpacity: appearance.player.backgroundVignette / 100,
+      gradientStrength: background.style['--background-gradient-strength'],
+      gradientColor: background.style['--background-color-stop'],
+      darkScheme: resolvedColorScheme === 'dark',
+    })
+  }, [
+    ambientZoneRgb,
+    appearance.colorSchemes,
+    appearance.player.backgroundBrightness,
+    appearance.player.backgroundMaskOpacity,
+    appearance.player.backgroundVignette,
+    background.style,
+    resolvedColorScheme,
+  ])
+  const showAmbientContrast = Boolean(ambientContrast)
+    && appearance.player.backgroundEffect === 'cover-ambient'
+    && !playlist.isOpen
+    && !blocksUnderlying
+    && !searchOpen
+    && !eqOpen
   const dockPreviewLayer = dockPreviewToken
     ? artworkSlots.find((layer) => layer?.previewTokenId === dockPreviewToken.id) ?? null
     : null
@@ -3696,7 +3736,6 @@ export function PlayerSurface({
   const lyricPanel = track ? (
     <LyricsPanel
       onSettings={trigger => { setLyricsOpen(false); setSettingsEntry({label:'歌词',target:'未找到歌词时',trigger,direct:true}) }}
-      background={background.lyrics && <PanelBackground resource={panelResource} lyrics />}
       track={track}
       detailsPending={playback.detailsPending || deferredLyricsTrackId === track.id}
       positionSeconds={timeline.positionSeconds}
@@ -3721,6 +3760,9 @@ export function PlayerSurface({
         data-progress-style={displaySettings['皮肤/进度条样式'] || undefined}
         data-hide-player-rating={(displaySettings['播放器界面/评价类型'] === '已禁用' || displaySettings['播放器界面/评价类型'] === '5 星（仅菜单和列表）') || undefined}
         data-disable-rating={(displaySettings['播放器界面/评价类型'] === '已禁用') || undefined}
+        data-window-leading-contrast={showAmbientContrast ? ambientContrast?.topLeft : undefined}
+        data-window-actions-contrast={showAmbientContrast ? ambientContrast?.topRight : undefined}
+        data-lyrics-contrast={showAmbientContrast ? ambientContrast?.lyrics : undefined}
         data-startup-ready={firstSurfaceReady}
         data-list-background={background.lists || undefined}
         data-panel-mode={panelMode}

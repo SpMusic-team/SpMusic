@@ -218,7 +218,6 @@ try {
       firstMainMs: ambientMain.find(frame => frame.mainTarget)?.time ?? null }))
     assert(ambientMain.some(frame => frame.ambientTarget && frame.mainTarget), 'cold target eventually paints both ambient and main canvas')
     assert.equal(ambientAhead.length, 0, 'new ambient pixels never precede visible target cover pixels')
-    await assertBackground('.lyrics-background')
   }
   assert.deepEqual(errors, [])
 } finally {

@@ -9,8 +9,8 @@ export const backgroundPages: Record<string,Preference[]> = {
   背景: [
     toggle('主屏幕背景效果',undefined,true),
     choice('播放器背景效果',['封面氛围','主题渐变','纯色','关闭'],0,'选择主屏播放器的背景呈现方式'),
-    toggle('列表背景','使用播放封面或主题渐变作为列表背景',false), toggle('歌词背景',undefined,true),
-    hint('主题可能覆盖、变更或完全禁用背景\n\n将歌词和列表背景变暗以提升文本的可读性'),
+    toggle('列表背景','使用播放封面或主题渐变作为列表背景',false),
+    hint('主题可能覆盖、变更或完全禁用背景\n\n将列表背景变暗以提升文本的可读性'),
     slider('渐变背景',4,10,'无','最大'),
     {...dialog('背景渐变色'), editor:'color', initial:'#000000'},
     {...toggle('渐变背景列表','同时为列表背景应用渐变效果',true),extra:'主题可能会覆盖和禁用此选项'},

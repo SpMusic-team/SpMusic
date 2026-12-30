@@ -592,7 +592,7 @@ body[data-player-controls-time-labels="false"] .responsive-player-layout[data-pl
 }
 
 .responsive-player-layout[data-player-layout="horizontal"] .playback-info-button[data-playback-state="paused"] {
-  color: var(--player-blue-soft);
+  color: color-mix(in srgb, var(--player-blue) 68%, var(--player-muted));
 }
 
 .responsive-player-layout[data-player-layout="horizontal"] .playback-info-button[data-playback-state="paused"] .playback-info-button-text {
@@ -1786,7 +1786,7 @@ body[data-player-controls-time-labels="false"] .responsive-player-layout[data-pl
 }
 
 .responsive-player-layout[data-player-layout="quarter"]:not([data-player-short="true"]) .playback-info-button[data-playback-state="paused"] {
-  color: var(--player-blue-soft);
+  color: color-mix(in srgb, var(--player-blue) 68%, var(--player-muted));
 }
 
 .responsive-player-layout[data-player-layout="quarter"]:not([data-player-short="true"]) .playback-info-button[data-playback-state="paused"] .playback-info-button-content > svg {
@@ -1867,7 +1867,7 @@ body[data-player-controls-time-labels="false"] .responsive-player-layout[data-pl
 }
 
 .responsive-player-layout[data-player-layout="vertical"] .playback-info-button[data-playback-state="paused"] {
-  color: var(--player-blue-soft);
+  color: color-mix(in srgb, var(--player-blue) 68%, var(--player-muted));
 }
 
 .responsive-player-layout[data-player-layout="vertical"] .playback-info-button[data-playback-state="paused"] .playback-info-button-content > svg {
@@ -2509,7 +2509,7 @@ body[data-player-controls-time-labels="false"] .responsive-player-layout[data-pl
 }
 
 .responsive-player-layout[data-player-layout="compact"] .playback-info-button[data-playback-state="paused"] {
-  color: var(--player-blue-soft);
+  color: color-mix(in srgb, var(--player-blue) 68%, var(--player-muted));
 }
 
 .responsive-player-layout[data-player-layout="compact"] .playback-info-button[data-playback-state="paused"] .playback-info-button-content > svg {

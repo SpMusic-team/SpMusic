@@ -850,3 +850,150 @@
   line-height: 1.45;
   resize: vertical;
 }
+
+/* Desktop Lyrics Advanced Settings */
+.dl-settings-block {
+  display: flex;
+  flex-direction: column;
+}
+.dl-settings-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 12px var(--gutter) 6px;
+}
+.dl-settings-action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 38px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 1.5px solid var(--player-outline-variant);
+  background: var(--app-surface);
+  color: var(--app-text-strong);
+  font-size: calc(14px * var(--app-font-scale));
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
+}
+.dl-settings-action-btn:hover:not(:disabled) {
+  border-color: var(--player-blue);
+}
+.dl-settings-action-btn[data-active="true"] {
+  background: var(--player-blue);
+  border-color: var(--player-blue);
+  color: var(--player-dock);
+}
+.dl-settings-action-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.dl-settings-presets {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px var(--gutter);
+}
+.dl-preset-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+@media (width < 560px) {
+  .dl-preset-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.player-settings[data-live-drawer] .dl-preset-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.dl-preset-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  border: 1.5px solid var(--player-outline-variant);
+  background: var(--app-surface);
+  color: var(--app-text-strong);
+  font-size: calc(14px * var(--app-font-scale));
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+.dl-preset-card:hover {
+  border-color: var(--player-blue);
+}
+.dl-preset-card[aria-pressed="true"] {
+  border-color: var(--player-blue);
+  background: color-mix(in srgb, var(--player-blue) 12%, var(--app-surface));
+  box-shadow: 0 0 0 1px var(--player-blue);
+}
+.dl-preset-swatch {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 1px solid rgb(0 0 0 / 18%);
+}
+.dl-custom-colors {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 1px solid var(--player-outline-variant);
+  background: color-mix(in srgb, var(--app-surface) 75%, var(--player-dock));
+}
+.dl-custom-color-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: calc(14px * var(--app-font-scale));
+  color: var(--app-text-strong);
+}
+.dl-settings-sliders {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 10px var(--gutter) 14px;
+}
+.dl-settings-slider {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 6px 10px;
+  font-size: calc(15px * var(--app-font-scale));
+  color: var(--app-text-strong);
+}
+.dl-settings-slider output {
+  font-size: calc(14px * var(--app-font-scale));
+  color: var(--player-blue);
+  font-variant-numeric: tabular-nums;
+}
+.dl-settings-slider input[type="range"] {
+  grid-column: 1 / -1;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  accent-color: var(--player-blue);
+  cursor: pointer;
+}
+.dl-settings-footer {
+  padding: 6px var(--gutter) 14px;
+}
+.dl-settings-reset-btn {
+  padding: 8px 16px;
+  border-radius: 999px;
+  border: 1.5px solid var(--player-outline-variant);
+  background: transparent;
+  color: var(--player-muted);
+  font-size: calc(14px * var(--app-font-scale));
+  cursor: pointer;
+}
+.dl-settings-reset-btn:hover {
+  border-color: var(--player-blue);
+  color: var(--app-text-strong);
+}

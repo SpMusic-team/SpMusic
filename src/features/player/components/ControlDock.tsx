@@ -1,6 +1,6 @@
 import { usePlayerHold, useSeekHold } from '../hooks/usePlayerHold'
 import { playbackControls } from '../model/desktopAppearance'
-import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type FocusEvent, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type FocusEvent, type KeyboardEvent, type PointerEvent, type ReactNode, type SVGProps } from 'react'
 import { AnimatePresence, animate, motion, type Easing } from 'motion/react'
 import { Button } from '@/components/ui/button'
 import { VisualizationMenu } from './VisualizationMenu'
@@ -24,6 +24,23 @@ import { VolumeControl } from './VolumeControl'
 
 export type VisualizationMode = 'off' | 'fade' | 'fullscreen'
 
+function DesktopLyricsUnlockIcon(props: SVGProps<SVGSVGElement>) {
+  return (
+    <svg
+      viewBox="0 0 48 48"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2.7}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      {...props}
+    >
+      <rect x="14" y="23" width="20" height="13" rx="3" />
+      <path d="M18.5 23v-4.5a5.5 5.5 0 0 1 10.6-2" />
+    </svg>
+  )
+}
+
 type ControlDockProps = Pick<PlayerUiViewModel, 'playback' | 'timeline' | 'volume'> & {
   visualIsPlaying: boolean
   playbackTransitionPending: boolean
@@ -31,7 +48,13 @@ type ControlDockProps = Pick<PlayerUiViewModel, 'playback' | 'timeline' | 'volum
   onPlayToggle: () => void
   onHoldAction?: (action: string) => void
   settingsMenu: ReactNode
-  desktopLyrics: { enabled: boolean; busy: boolean; toggle: () => void }
+  desktopLyrics: {
+    enabled: boolean
+    busy: boolean
+    locked?: boolean
+    toggle: () => void
+    setLocked?: (locked: boolean) => void
+  }
   visualizationMode: VisualizationMode
   onVisualizationSettings: () => void
   onVisualizationModeChange: (mode: VisualizationMode) => void
@@ -164,7 +187,22 @@ export const ProgressControl = memo(function ProgressControl({
   }, [])
 
   const updateVisualProgress = useCallback(() => {
-    if (hiddenRef.current || !timeline.visualClock || timelineInteractionRef.current !== 'following' || switchVisualOwnerRef.current) return
+    if (hiddenRef.current || !timeline.visualClock || switchVisualOwnerRef.current) return
+    const interaction = timelineInteractionRef.current
+    if (interaction === 'previewing') {
+      if (pointerPreviewRef.current || keyboardPreviewRef.current) return
+      const durationSeconds = timelineDurationRef.current
+      const positionSeconds = Math.min(
+        Math.max(timeline.visualClock.getPositionSeconds(), 0),
+        durationSeconds > 0 ? durationSeconds : 0,
+      )
+      previewValueRef.current = positionSeconds
+      setSemanticPosition((previous) => previous === positionSeconds ? previous : positionSeconds)
+      lastVisualSecondRef.current = Math.floor(positionSeconds)
+      if (progressTimeRef.current) progressTimeRef.current.textContent = formatDuration(positionSeconds)
+      return
+    }
+    if (interaction !== 'following') return
     const durationSeconds = timelineDurationRef.current
     const positionSeconds = Math.min(
       Math.max(timeline.visualClock.getPositionSeconds(), 0),
@@ -268,11 +306,14 @@ export const ProgressControl = memo(function ProgressControl({
     let cancelled = false
     queueMicrotask(() => {
       if (!cancelled && !pointerPreviewRef.current && !keyboardPreviewRef.current) {
-        setSemanticPosition(timeline.positionSeconds)
+        const nextPosition = timeline.interaction === 'previewing' && timeline.visualClock
+          ? Math.min(Math.max(timeline.visualClock.getPositionSeconds(), 0), timeline.durationSeconds > 0 ? timeline.durationSeconds : 0)
+          : timeline.positionSeconds
+        setSemanticPosition(nextPosition)
       }
     })
     return () => { cancelled = true }
-  }, [timeline.interaction, timeline.positionSeconds])
+  }, [timeline.durationSeconds, timeline.interaction, timeline.positionSeconds, timeline.visualClock])
 
   useEffect(() => {
     const visualClock = timeline.visualClock
@@ -677,13 +718,27 @@ export function ControlDock({
           {buttons.modes && <IconButton className="control-optional" icon={repeatPresentation.icon} label={repeatPresentation.label} selected={repeatPresentation.pressed} disabled={disabled} onClick={handleRepeatCycle} />}
         </div>
         <div className="control-auxiliary control-auxiliary-end">
+          {desktopLyrics.enabled && desktopLyrics.locked && desktopLyrics.setLocked && (
+            <IconButton
+              className="control-optional desktop-lyrics-unlock-button"
+              icon={DesktopLyricsUnlockIcon}
+              label="解锁桌面歌词穿透（Ctrl+Alt+L）"
+              selected
+              onClick={() => desktopLyrics.setLocked?.(false)}
+            />
+          )}
           {buttons.lyrics && <IconButton
             className="control-optional"
             icon={desktopLyrics.enabled ? systemIcons.captionsSelected : systemIcons.captions}
-            label={appCopy.controls.desktopLyrics}
+            label={desktopLyrics.locked ? '桌面歌词（已锁定穿透 · 右键可解锁）' : appCopy.controls.desktopLyrics}
             selected={desktopLyrics.enabled}
             disabled={desktopLyrics.busy}
             onClick={desktopLyrics.toggle}
+            onContextMenu={event => {
+              if (!desktopLyrics.enabled || !desktopLyrics.setLocked) return
+              event.preventDefault()
+              desktopLyrics.setLocked(!desktopLyrics.locked)
+            }}
           />}
           {buttons.volume && <VolumeControl
             volume={volume.valuePercent}

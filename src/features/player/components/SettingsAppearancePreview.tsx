@@ -117,7 +117,8 @@ function Slider({ item, value, change }: { item: Preference, value: number, chan
   </div>
 }
 
-export function Sheet({ item, value, change, dismiss, still, theme, values, navigate }: {
+export function Sheet({ backupTracks, item, value, change, dismiss, still, theme, values, navigate }: {
+  backupTracks?: NonNullable<DesktopSettings['librarySettings']>['backupTracks']
   item: Preference
   values: PreviewValues
   navigate: Props['navigate']
@@ -162,7 +163,7 @@ export function Sheet({ item, value, change, dismiss, still, theme, values, navi
       ) ?? true} data-slot="dialog-content" className="appearance-sheet" style={colors} data-info={info || undefined} data-theme={palette} data-dialog={title} data-panel={item.panel} data-still={still || undefined} aria-describedby={undefined}
         onKeyDown={event => { moveSettingsFocus(event,event.currentTarget); event.stopPropagation() }} onPointerDown={event => event.stopPropagation()}>
         <Dialog.Title data-slot="dialog-title" className="playlist-selection-delete-title">{info && <Info/>}{item.caption ?? title}</Dialog.Title>
-        {item.panel ? <AdditionalPanel item={item} value={String(value)} confirm={confirm} close={()=>setOpen(false)} visit={name=>{destination.current=name;setOpen(false)}}/> : item.editor ? <MediaEditor item={item} value={String(value)} confirm={confirm} close={() => setOpen(false)} /> : info ? <AudioInfo values={values} navigate={name => { destination.current = name; setOpen(false) }} /> : choices ? <div className="appearance-sheet-list" role="radiogroup" aria-label={title}>
+        {item.panel ? <AdditionalPanel backupTracks={backupTracks} item={item} value={String(value)} confirm={confirm} close={()=>setOpen(false)} visit={name=>{destination.current=name;setOpen(false)}}/> : item.editor ? <MediaEditor item={item} value={String(value)} confirm={confirm} close={() => setOpen(false)} /> : info ? <AudioInfo values={values} navigate={name => { destination.current = name; setOpen(false) }} /> : choices ? <div className="appearance-sheet-list" role="radiogroup" aria-label={title}>
           {choices.map(option => <button key={option} role="radio" aria-checked={value === option} onClick={() => confirm(option)}><span dir="auto">{option}</span></button>)}
         </div> : buttons ? <div className="appearance-sheet-list">
           {buttonOptions.map(option => <button key={option} role="checkbox" aria-checked={selected.includes(option)}
@@ -791,7 +792,7 @@ export function SettingsPreview({ desktop, active, close, theme, page, values, u
     {page==='全局快捷键' ? <GlobalShortcutSettings active={active} onSaved={title=>desktop.record(page,title)}/>
       : page==='接入 AI 操作' ? <AiControlSettings active={active} still={still} onSaved={title=>desktop.record(page,title)}/>
       : rows.map((item,index) => <div className={'appearance-' + item.kind} key={item.id ?? (item.kind === 'note' ? index : item.title)} data-setting={item.title}>{render(item)}</div>)}
-    {sheet && <Sheet theme={sheetTheme} item={sheet} values={values} navigate={navigate} value={valueOf(sheet)} still={still}
+    {sheet && <Sheet backupTracks={desktop.librarySettings?.backupTracks} theme={sheetTheme} item={sheet} values={values} navigate={navigate} value={valueOf(sheet)} still={still}
       dismiss={() => setSheet(undefined)} change={value => change(sheet, value)} />}
   </div>
 }

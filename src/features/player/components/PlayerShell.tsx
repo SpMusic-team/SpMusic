@@ -1353,6 +1353,16 @@ export function PlayerShell() {
                 if (player.activeFolderPaths.length) await player.rescanSelectedLibraryFolders()
                 if (full) await player.rescanPlaylists()
               },
+            backupTracks: () => {
+              const tracks = player.backupTracks()
+              const selected = new Set(tracks.map(t=>t.sourcePath))
+              const songs = allSongDescriptors.filter(s=>selected.has(s.sourcePath)).map(song=>{
+                const row = summariesByScope[song.scope]?.[song.trackId] ?? song.track
+                const duration = durationData.durationsByScope.get(song.scope)?.get(song.sourcePath)
+                return {...song,track:{...row,grouping:libraryPrefs,durationSeconds:duration == null ? row.durationSeconds : duration/1000}}
+              })
+              return {tracks,albums:albumEntries(songs),durations:new Map(songs.map(s=>[s.sourcePath,(s.track.durationSeconds ?? 0)*1000]))}
+            },
             exportLists: player.exportLists,
             resetStatistics: player.resetStatistics,
             counts: libraryCounts,

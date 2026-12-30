@@ -2,7 +2,9 @@ import { appCopy } from '../model/playerCopy'
 import { ThemePresetGallery } from './ThemePresetGallery'
 import { ThemeActionControl, ThemeCssEditorControl } from './ThemeSettingsControls'
 import { CustomFontManagerControl, FontPreviewCard, FontSlotControl } from './FontSettingsControls'
+import { DesktopLyricsSettingsControl } from './DesktopLyricsSettingsControls'
 import { IconPackGalleryControl, IconPackTransferControl, IconSlotGridControl } from './IconSettingsControls'
+import type { DesktopLyricsController } from '../hooks/useDesktopLyrics'
 import { WebviewMemorySettingsField } from './WebviewMemorySettingsField'
 import { WindowCloseBehaviorSettingsField } from './WindowCloseBehaviorSettingsField'
 import { startupPageItems } from './behaviorPages'
@@ -25,12 +27,14 @@ export type DesktopSettings = {
   onStartupPageChange: (page:StartupPage) => void
   preferences: PlayerSettingsPreferences
   onPreferencesChange: (next: PlayerSettingsPreferences) => void
+  desktopLyrics?: DesktopLyricsController
   debugToolsEnabled: boolean
   debugToolsOpen?: boolean
   onDebugToolsOpenChange?: (open:boolean) => void
   librarySettings?: {
     scanning?: boolean
     scan?: (full:boolean) => Promise<void>
+    backupTracks?: () => import('../services/poweramp').BackupLibrary
     exportLists?: (include:boolean) => {name:string, tracks:[string,number][]}[]
     resetStatistics?: () => void
     counts?: { folders:number, playlists:number, songs:number }
@@ -82,6 +86,7 @@ export function DesktopPreference({
     case '图标包选择': return <IconPackGalleryControl onSelect={()=>desktop.record('图标与风格','图标包')}/>
     case '图标槽位自定义': return <IconSlotGridControl theme={theme} still={still} onChanged={()=>desktop.record('图标与风格',title)}/>
     case '图标包导入导出': return <IconPackTransferControl onChanged={()=>desktop.record('图标与风格',title)}/>
+    case '桌面歌词设置': return <DesktopLyricsSettingsControl controller={desktop.desktopLyrics} onChanged={()=>desktop.record('歌词',title)}/>
     case '复制当前主题':
     case '删除当前主题':
     case '导入主题文件':

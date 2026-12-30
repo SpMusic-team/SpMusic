@@ -96,7 +96,7 @@ export const appearancePages: Record<string, Preference[]> = {
     heading('精细样式'),
     link('播放器界面', '封面与控制栏背景、圆角阴影、按钮样式、进度条与评分模式'),
     link('歌词', '歌词字号、当前行强调、行距、时间偏移与搜索方式'),
-    link('背景', '主屏、列表与歌词背景效果、虚化、亮度、遮罩与暗角'),
+    link('背景', '主屏与列表背景效果、虚化、亮度、遮罩与暗角'),
     reset,
   ],
   图标与风格: [
@@ -194,6 +194,8 @@ export const appearancePages: Record<string, Preference[]> = {
     themeRange('紧密判定阈值', 15.5, 0, 30, 0.5, ' 秒'),
     themeRange('紧密歌词间距', 48, 0, 48, 1, ''),
     themeRange('普通歌词间距', 53, 0, 120, 1, ''),
+    heading('桌面歌词'),
+    { kind: 'desktop', title: '桌面歌词设置' },
     heading('同步与搜索'),
     { kind: 'range', title: '歌词时间偏移', description: '除了偏移标签外，还应用于同步歌词', initial: 0, range: [-5000, 5000, 50, '-5000', '5000', 'ms'], extra: '正值使歌词文字更早出现\n\n负值使歌词文字更迟出现\n\n也应用于每个输出的可视化/歌词延迟' },
     hint('优先读取曲目标签或本地 LRC 文件'),

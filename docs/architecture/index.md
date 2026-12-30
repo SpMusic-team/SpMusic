@@ -113,11 +113,11 @@ scrobble_account 支持 status、register、begin、finish、disconnect。Last.f
 
 ## 桌面歌词
 
-播放页的 CC 按钮调用 desktop_lyrics_set_visible，Rust 在主窗口所在屏幕创建或销毁唯一的 desktop-lyrics 透明置顶窗口。浮窗订阅 desktop-lyrics-line 后向主窗口发送 desktop-lyrics-ready，主窗口按播放时间与歌词偏移发送当前原文、译文，无歌词时发送曲名与艺人。浮窗销毁时 Rust 发送 desktop-lyrics-closed 重置按钮。浮窗不创建音频会话，不读取文件，开关和位置仅在本次打开期间有效。
+播放页的 CC 按钮与「外观 → 歌词 → 桌面歌词」设置区调用 `desktop_lyrics_set_visible`，Rust 在主窗口所在屏幕创建或销毁唯一的 `desktop-lyrics` 透明置顶可调宽窗口（最小 `480×124`，最大 `1360×280`）。浮窗在移动、调整宽度或销毁时将逻辑坐标与尺寸持久化至 `<config_dir>/desktop-lyrics-state.json`，下次打开自动钳制在当前显示器工作区内恢复；`desktop_lyrics_reset_position` 清除缓存并复位到底部居中，`desktop_lyrics_set_width` 同步调整窗口宽度。
 
-悬停浮窗时显示应用徽标和切歌按钮。左右按钮与歌词双击通过 emitTo 定向向主窗口发送已有的 spmusic://tray-action 事件，action 分别为 previous、next 和 togglePlayback。主窗口统一处理队列与暂停、继续播放。按住歌词或背景移动超过拖动阈值后才启动原生窗口拖动。
+鼠标穿透锁定通过 `desktop_lyrics_set_locked` 调用原生 `set_ignore_cursor_events`，同步更新系统托盘菜单的「锁定桌面歌词 / 解锁桌面歌词」项、在锁定时动态注册 `Ctrl+Alt+L` 原生解锁快捷键（解锁或销毁时自动注销），并向主窗口与浮窗广播 `desktop-lyrics-lock-changed`；主窗口底栏在锁定态直接显示一键解锁按钮，并支持右键 `CC` 按钮切换锁定。始终置顶由 `desktop_lyrics_set_always_on_top` 控制并广播 `desktop-lyrics-always-on-top-changed`（同时上报 Linux 原生 Wayland 下的合成器置顶限制标志 `waylandLimited`）。
 
-desktop-lyrics-line 的可选 primary、fontFamily 与 fontWeight 字段携带当前配色强调色及歌词字体排版，随主题、明暗模式与字体设置实时更新，供浮窗同步使用。
+浮窗订阅 `desktop-lyrics-line` 后向主窗口发送 `desktop-lyrics-ready`，主窗口按播放时间与歌词偏移发送当前原文、译文、下一句预告（`nextOriginal`/`nextTranslation`）、逐字时间戳切片（`words` / `hasWordTiming` / `lyricTimeSeconds`，支持 ELRC / 网易云 YRC / QRC 逐字格式）、可选行级模拟进度（`progress`）、播放态（`isPlaying`）、当前偏移（`offsetMs`）、主题色与字体排版及前端持久化于 `spmusic.desktop-lyrics.v1` 的桌面歌词样式偏好（单/双行、对齐、悬停/常驻磨砂/极简无底板、6 套配色含自定义色、字号、描边质感、逐字卡拉 OK 扫色与普通 LRC 模拟扫色开关、固定最顶层与不透明度）。悬停浮窗时仅在顶部浮出紧凑毛玻璃控制胶囊，通过 `spmusic://tray-action` 控制播放切歌、通过 `desktop-lyrics-command` 实时同步字号、偏移、布局、配色、置顶与锁定状态。浮窗销毁时 Rust 发送 `desktop-lyrics-closed` 重置状态。浮窗不创建音频会话，不读取音频文件。
 
 ## 字体与排版系统
 
@@ -220,3 +220,9 @@ Poweramp 与 foobar2000 的逆向取证已独立到 [../corpus/index.md](../corp
 - [内部 PCM 精度分层契约（P1-E）](pcm-precision-contract.md) · `ARCH-PCM-PRECISION-CONTRACT` · draft
 - [重采样改造方案对比与决策依据（P1-D）](resampler-options.md) · `ARCH-RESAMPLER-OPTIONS` · draft
 - [分轨身份三层模型契约（P2-A）](subsong-identity-contract.md) · `ARCH-SUBSONG-IDENTITY-CONTRACT` · draft
+
+## 设置与数据备份
+
+设置页按类别导出 UTF-8 JSON（.spmusic-backup，format 为 spmusic，version 为 1），包含白名单本地偏好、用户歌单、统计、书签和可选的目录规则、流地址。桌面端通过 save_settings_backup 命令弹出保存对话框，浏览器使用下载。导入由用户选择文件，确认后覆盖所选偏好和目录规则，通过 library_restore_streams 一次校验并合并流，刷新窗口加载新状态。音频、缓存图片、账号凭据不随包迁移。
+
+Poweramp 仅作为输入。独立 Worker 在本地读取 ZIP 的 lists-export SQLite 表，按已扫描曲库匹配路径，导入为自建歌单和播放记录，不修改源文件。未匹配的歌单项保留为不可用引用，未匹配统计跳过。将 last_pos 中有效且有本机时长的记录合并到既有长音轨进度，保留本机进度和触发时长设置。按歌单、专辑或唯一曲名匹配 selected_playlist 和 selected_aa 图片，使用 spmusic-artwork 的 choices 事务批量保存，保留手动指定的封面。仅处理包内可读数据，不解析加密的 settings-export，不生成 Poweramp 包。

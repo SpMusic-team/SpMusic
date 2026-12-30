@@ -53,6 +53,41 @@
 }
 .window-bar button:hover svg, .window-bar button:focus-visible svg, .window-bar button:active svg { transform: scale(1.2); }
 
+/* Adaptive high-contrast window chrome over live cover-ambient backgrounds (WCAG luminance). */
+.player-shell[data-window-leading-contrast="light"] .window-leading button {
+  color: rgb(255 255 255 / 88%);
+  filter: drop-shadow(0 1px 3px rgb(0 0 0 / 45%));
+}
+.player-shell[data-window-leading-contrast="light"] .window-leading button:is(:hover, :focus-visible, :active) {
+  color: #ffffff;
+}
+.player-shell[data-window-leading-contrast="dark"] .window-leading button {
+  color: rgb(15 23 42 / 84%);
+  filter: drop-shadow(0 1px 2px rgb(255 255 255 / 45%));
+}
+.player-shell[data-window-leading-contrast="dark"] .window-leading button:is(:hover, :focus-visible, :active) {
+  color: #090d16;
+}
+
+body:not([data-window-controls="traffic-lights"]) .player-shell[data-window-actions-contrast="light"] .window-actions button,
+.player-shell[data-window-actions-contrast="light"] .window-actions .window-settings-trigger {
+  color: rgb(255 255 255 / 88%);
+  filter: drop-shadow(0 1px 3px rgb(0 0 0 / 45%));
+}
+body:not([data-window-controls="traffic-lights"]) .player-shell[data-window-actions-contrast="light"] .window-actions button:is(:hover, :focus-visible, :active),
+.player-shell[data-window-actions-contrast="light"] .window-actions .window-settings-trigger:is(:hover, :focus-visible, :active) {
+  color: #ffffff;
+}
+body:not([data-window-controls="traffic-lights"]) .player-shell[data-window-actions-contrast="dark"] .window-actions button,
+.player-shell[data-window-actions-contrast="dark"] .window-actions .window-settings-trigger {
+  color: rgb(15 23 42 / 84%);
+  filter: drop-shadow(0 1px 2px rgb(255 255 255 / 45%));
+}
+body:not([data-window-controls="traffic-lights"]) .player-shell[data-window-actions-contrast="dark"] .window-actions button:is(:hover, :focus-visible, :active),
+.player-shell[data-window-actions-contrast="dark"] .window-actions .window-settings-trigger:is(:hover, :focus-visible, :active) {
+  color: #090d16;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .window-bar button svg { transition: none; }
 }

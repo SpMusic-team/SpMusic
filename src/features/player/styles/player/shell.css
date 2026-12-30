@@ -48,8 +48,7 @@ body:not([data-player-background="cover-ambient"]) .ambient-cover-image { visibi
 
 .player-shell[data-list-background] :is(.playlist-panel, .search-page) { background: transparent; }
 .player-shell .library-navigation-background { overflow: hidden; }
-.list-background,
-.lyrics-background {
+.list-background {
   position: absolute;
   inset: 0;
   overflow: hidden;
@@ -58,18 +57,7 @@ body:not([data-player-background="cover-ambient"]) .ambient-cover-image { visibi
   --panel-gradient: var(--list-gradient);
   --panel-shade: color-mix(in srgb, var(--player-dock) 82%, transparent);
 }
-.debug-queue-panel > .list-background,
-.lyrics-background { z-index: -1; }
-.lyrics-panel:has(.lyrics-background) { isolation: isolate; }
-.lyrics-background {
-  --list-detail: var(--background-detail);
-  --list-brightness: 1;
-  --list-saturation: 1;
-  --panel-blur: var(--player-background-blur);
-  --panel-gradient: var(--background-gradient);
-  --panel-shade: color-mix(in srgb, var(--app-bg) 60%, transparent);
-  mask-image: radial-gradient(ellipse closest-side, black 50%, transparent 100%);
-}
+.debug-queue-panel > .list-background { z-index: -1; }
 .panel-background-art {
   position: absolute;
   inset: calc(-2 * var(--panel-blur));
@@ -81,13 +69,11 @@ body:not([data-player-background="cover-ambient"]) .ambient-cover-image { visibi
 }
 [data-panel-mode="solid"] .panel-background-art { background: var(--app-accent-soft); }
 .panel-background-image { display: block; width: 100%; height: 100%; }
-/* Keep cover repaints local to the frame (including its shadow) and the
-   filtered lyrics artwork, without promoting library or playlist images. */
-.player-shell:not([data-library-open]) :is(.cover-frame, .lyrics-background .panel-background-image) {
+/* Keep cover repaints local without promoting library or playlist images. */
+.player-shell:not([data-library-open]) .cover-frame {
   will-change: transform;
 }
-.list-background::after,
-.lyrics-background::after {
+.list-background::after {
   content: "";
   position: absolute;
   inset: 0;

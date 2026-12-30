@@ -134,7 +134,7 @@
 }
 
 .responsive-player-layout[data-player-layout="full"] .playback-info-button[data-playback-state="paused"] {
-  color: var(--player-blue-soft);
+  color: color-mix(in srgb, var(--player-blue) 68%, var(--player-muted));
 }
 
 .responsive-player-layout[data-player-layout="full"] .playback-info-button[data-playback-state="paused"] .playback-info-button-content > svg {

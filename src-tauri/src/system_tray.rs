@@ -31,6 +31,8 @@ const MENU_PREVIOUS: &str = "tray_previous";
 #[cfg(desktop)]
 const MENU_NEXT: &str = "tray_next";
 #[cfg(desktop)]
+const MENU_TOGGLE_DESKTOP_LYRICS_LOCK: &str = "tray_toggle_desktop_lyrics_lock";
+#[cfg(desktop)]
 const MENU_QUIT: &str = "tray_quit";
 
 const STATE_UNKNOWN: u8 = 0;
@@ -78,6 +80,8 @@ pub struct SystemTrayState {
     toggle_window_item: Mutex<Option<tauri::menu::MenuItem<tauri::Wry>>>,
     #[cfg(desktop)]
     toggle_playback_item: Mutex<Option<tauri::menu::MenuItem<tauri::Wry>>>,
+    #[cfg(desktop)]
+    toggle_desktop_lyrics_lock_item: Mutex<Option<tauri::menu::MenuItem<tauri::Wry>>>,
 }
 
 impl SystemTrayState {
@@ -93,6 +97,8 @@ impl SystemTrayState {
             toggle_window_item: Mutex::new(None),
             #[cfg(desktop)]
             toggle_playback_item: Mutex::new(None),
+            #[cfg(desktop)]
+            toggle_desktop_lyrics_lock_item: Mutex::new(None),
         }
     }
 
@@ -252,13 +258,16 @@ pub fn initialize(app: &tauri::App, config_dir: &Path) {
     #[cfg(desktop)]
     {
         match install_desktop_tray(app) {
-            Ok((toggle_window_item, toggle_playback_item)) => {
+            Ok((toggle_window_item, toggle_playback_item, toggle_desktop_lyrics_lock_item)) => {
                 state.tray_available.store(true, Ordering::Release);
                 if let Ok(mut guard) = state.toggle_window_item.lock() {
                     *guard = Some(toggle_window_item);
                 }
                 if let Ok(mut guard) = state.toggle_playback_item.lock() {
                     *guard = Some(toggle_playback_item);
+                }
+                if let Ok(mut guard) = state.toggle_desktop_lyrics_lock_item.lock() {
+                    *guard = Some(toggle_desktop_lyrics_lock_item);
                 }
                 tracing::info!(
                     operation = "system_tray.init",
@@ -286,6 +295,7 @@ fn install_desktop_tray(
     (
         tauri::menu::MenuItem<tauri::Wry>,
         tauri::menu::MenuItem<tauri::Wry>,
+        tauri::menu::MenuItem<tauri::Wry>,
     ),
     String,
 > {
@@ -305,6 +315,14 @@ fn install_desktop_tray(
         .map_err(|error| format!("create previous item: {error}"))?;
     let next = MenuItem::with_id(app, MENU_NEXT, "下一首", true, None::<&str>)
         .map_err(|error| format!("create next item: {error}"))?;
+    let toggle_desktop_lyrics_lock = MenuItem::with_id(
+        app,
+        MENU_TOGGLE_DESKTOP_LYRICS_LOCK,
+        "锁定桌面歌词",
+        false,
+        None::<&str>,
+    )
+    .map_err(|error| format!("create desktop lyrics lock item: {error}"))?;
     let sep_bottom = PredefinedMenuItem::separator(app)
         .map_err(|error| format!("create bottom separator: {error}"))?;
     let quit = MenuItem::with_id(app, MENU_QUIT, "退出 SpMusic", true, None::<&str>)
@@ -317,6 +335,7 @@ fn install_desktop_tray(
             &toggle_playback,
             &previous,
             &next,
+            &toggle_desktop_lyrics_lock,
             &sep_bottom,
             &quit,
         ])
@@ -335,6 +354,7 @@ fn install_desktop_tray(
             MENU_TOGGLE_PLAYBACK => emit_tray_action(app, SystemTrayAction::TogglePlayback),
             MENU_PREVIOUS => emit_tray_action(app, SystemTrayAction::Previous),
             MENU_NEXT => emit_tray_action(app, SystemTrayAction::Next),
+            MENU_TOGGLE_DESKTOP_LYRICS_LOCK => crate::desktop_lyrics::toggle_lock(app),
             MENU_QUIT => quit_application(app),
             _ => {}
         })
@@ -351,7 +371,7 @@ fn install_desktop_tray(
         .build(app)
         .map_err(|error| format!("build tray icon: {error}"))?;
 
-    Ok((toggle_window, toggle_playback))
+    Ok((toggle_window, toggle_playback, toggle_desktop_lyrics_lock))
 }
 
 #[cfg(desktop)]
@@ -549,6 +569,30 @@ fn quit_application(app: &AppHandle) {
         "exiting application from system tray menu",
     );
     app.exit(0);
+}
+
+pub fn sync_desktop_lyrics_lock(app: &AppHandle, visible: bool, locked: bool) {
+    let Some(state) = app.try_state::<SystemTrayState>() else {
+        return;
+    };
+    #[cfg(desktop)]
+    {
+        let item = state
+            .toggle_desktop_lyrics_lock_item
+            .lock()
+            .ok()
+            .and_then(|guard| guard.clone());
+        if let Some(item) = item {
+            let label = if locked { "解锁桌面歌词" } else { "锁定桌面歌词" };
+            let enabled = visible || locked;
+            tauri::async_runtime::spawn(async move {
+                let _ = item.set_text(label);
+                let _ = item.set_enabled(enabled);
+            });
+        }
+    }
+    #[cfg(not(desktop))]
+    let _ = (state, visible, locked);
 }
 
 pub fn sync_window_visibility(app: &AppHandle, visible: bool) {

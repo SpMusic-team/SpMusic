@@ -18,7 +18,6 @@ export function backgroundPreferences(values: PreviewValues) {
   const detail = number('背景细节设定', 5, 10) / 5
   return {
     lists: values['背景/列表背景'] === true,
-    lyrics: values['背景/歌词背景'] !== false,
     style: {
       '--background-color-stop': typeof color === 'string' && /^#[0-9a-f]{6}$/i.test(color) ? color : '#000000',
       '--background-gradient-strength': number('渐变背景', 4, 10) / 10,

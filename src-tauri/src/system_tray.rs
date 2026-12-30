@@ -576,13 +576,21 @@ pub fn sync_desktop_lyrics_lock(app: &AppHandle, visible: bool, locked: bool) {
         return;
     };
     #[cfg(desktop)]
-    if let Ok(guard) = state.toggle_desktop_lyrics_lock_item.lock() {
-        if let Some(item) = guard.as_ref() {
+    {
+        let item = state
+            .toggle_desktop_lyrics_lock_item
+            .lock()
+            .ok()
+            .and_then(|guard| guard.clone());
+        if let Some(item) = item {
             let label = if locked { "解锁桌面歌词" } else { "锁定桌面歌词" };
-            let _ = item.set_text(label);
-            let _ = item.set_enabled(visible || locked);
+            let enabled = visible || locked;
+            tauri::async_runtime::spawn(async move {
+                let _ = item.set_text(label);
+                let _ = item.set_enabled(enabled);
+            });
         }
-    };
+    }
     #[cfg(not(desktop))]
     let _ = (state, visible, locked);
 }

@@ -3,9 +3,10 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         Mutex,
     },
+    time::Duration,
 };
 
 use serde::{Deserialize, Serialize};
@@ -35,6 +36,7 @@ pub struct SavedBounds {
 pub struct DesktopLyricsState {
     config_path: PathBuf,
     locked: AtomicBool,
+    bounds_seq: AtomicU64,
     bounds: Mutex<Option<SavedBounds>>,
 }
 
@@ -45,8 +47,17 @@ impl DesktopLyricsState {
         Self {
             config_path,
             locked: AtomicBool::new(false),
+            bounds_seq: AtomicU64::new(0),
             bounds: Mutex::new(bounds),
         }
+    }
+
+    fn next_bounds_seq(&self) -> u64 {
+        self.bounds_seq.fetch_add(1, Ordering::AcqRel) + 1
+    }
+
+    fn current_bounds_seq(&self) -> u64 {
+        self.bounds_seq.load(Ordering::Acquire)
     }
 
     pub fn is_locked(&self) -> bool {
@@ -113,7 +124,6 @@ fn persist_bounds(path: &Path, bounds: SavedBounds) -> Result<(), String> {
             .write(true)
             .open(&temporary)?;
         file.write_all(&bytes)?;
-        file.sync_all()?;
         drop(file);
         fs::rename(&temporary, path)
     })();
@@ -357,22 +367,43 @@ pub(crate) fn set_visible(main: WebviewWindow, visible: bool) -> tauri::Result<(
     broadcast_lock_state(app, true, false);
 
     let app_handle = app.clone();
-    let overlay_ref = overlay.clone();
     overlay.on_window_event(move |event| match event {
         WindowEvent::Moved(_) | WindowEvent::Resized(_) => {
-            if let (Some(bounds), Some(state)) = (
-                capture_logical_bounds(&overlay_ref),
-                app_handle.try_state::<DesktopLyricsState>(),
-            ) {
-                state.update_bounds(bounds);
-            }
+            let Some(seq) = app_handle
+                .try_state::<DesktopLyricsState>()
+                .map(|state| state.next_bounds_seq())
+            else {
+                return;
+            };
+            let handle = app_handle.clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(250)).await;
+                let still_latest = handle
+                    .try_state::<DesktopLyricsState>()
+                    .is_some_and(|state| state.current_bounds_seq() == seq);
+                if !still_latest {
+                    return;
+                }
+                if let (Some(overlay), Some(state)) = (
+                    handle.get_webview_window(LABEL),
+                    handle.try_state::<DesktopLyricsState>(),
+                ) {
+                    if let Some(bounds) = capture_logical_bounds(&overlay) {
+                        state.update_bounds(bounds);
+                    }
+                }
+            });
         }
         WindowEvent::Destroyed => {
             if let Some(state) = app_handle.try_state::<DesktopLyricsState>() {
                 state.set_locked_flag(false);
             }
-            broadcast_lock_state(&app_handle, false, false);
-            let _ = main.emit_to("main", "desktop-lyrics-closed", ());
+            let handle = app_handle.clone();
+            let main_handle = main.clone();
+            tauri::async_runtime::spawn(async move {
+                broadcast_lock_state(&handle, false, false);
+                let _ = main_handle.emit_to("main", "desktop-lyrics-closed", ());
+            });
         }
         _ => {}
     });

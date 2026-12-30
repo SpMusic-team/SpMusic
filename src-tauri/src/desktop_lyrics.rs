@@ -14,6 +14,7 @@ use tauri::{
     AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, WebviewUrl, WebviewWindow,
     WebviewWindowBuilder, WindowEvent,
 };
+use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut};
 
 const LABEL: &str = "desktop-lyrics";
 const STATE_FILE: &str = "desktop-lyrics-state.json";
@@ -36,6 +37,8 @@ pub struct SavedBounds {
 pub struct DesktopLyricsState {
     config_path: PathBuf,
     locked: AtomicBool,
+    always_on_top: AtomicBool,
+    unlock_shortcut_registered: AtomicBool,
     bounds_seq: AtomicU64,
     bounds: Mutex<Option<SavedBounds>>,
 }
@@ -47,6 +50,8 @@ impl DesktopLyricsState {
         Self {
             config_path,
             locked: AtomicBool::new(false),
+            always_on_top: AtomicBool::new(true),
+            unlock_shortcut_registered: AtomicBool::new(false),
             bounds_seq: AtomicU64::new(0),
             bounds: Mutex::new(bounds),
         }
@@ -64,8 +69,16 @@ impl DesktopLyricsState {
         self.locked.load(Ordering::Acquire)
     }
 
+    pub fn is_always_on_top(&self) -> bool {
+        self.always_on_top.load(Ordering::Acquire)
+    }
+
     fn set_locked_flag(&self, locked: bool) {
         self.locked.store(locked, Ordering::Release);
+    }
+
+    fn set_always_on_top_flag(&self, always_on_top: bool) {
+        self.always_on_top.store(always_on_top, Ordering::Release);
     }
 
     fn saved_bounds(&self) -> Option<SavedBounds> {
@@ -206,7 +219,78 @@ struct LockChangedPayload {
     locked: bool,
 }
 
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AlwaysOnTopStatus {
+    pub always_on_top: bool,
+    pub wayland_limited: bool,
+}
+
+fn is_wayland_without_x11_backend() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        let has_wayland = std::env::var_os("WAYLAND_DISPLAY").is_some()
+            || std::env::var("XDG_SESSION_TYPE")
+                .map(|value| value.eq_ignore_ascii_case("wayland"))
+                .unwrap_or(false);
+        let forced_x11 = std::env::var("GDK_BACKEND")
+            .map(|value| value.eq_ignore_ascii_case("x11"))
+            .unwrap_or(false);
+        has_wayland && !forced_x11
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
+    }
+}
+
+fn unlock_shortcut() -> Shortcut {
+    Shortcut::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::KeyL)
+}
+
+fn sync_unlock_shortcut(app: &AppHandle, active: bool) {
+    let Some(state) = app.try_state::<DesktopLyricsState>() else {
+        return;
+    };
+    let shortcut = unlock_shortcut();
+    if active {
+        if state
+            .unlock_shortcut_registered
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+        {
+            if app.global_shortcut().is_registered(shortcut)
+                || app.global_shortcut().register(shortcut).is_err()
+            {
+                state
+                    .unlock_shortcut_registered
+                    .store(false, Ordering::Release);
+            }
+        }
+    } else if state.unlock_shortcut_registered.swap(false, Ordering::AcqRel) {
+        let _ = app.global_shortcut().unregister(shortcut);
+    }
+}
+
+pub fn handle_unlock_shortcut(app: &AppHandle, shortcut: &Shortcut) -> bool {
+    if *shortcut != unlock_shortcut() {
+        return false;
+    }
+    let locked = app
+        .try_state::<DesktopLyricsState>()
+        .is_some_and(|state| state.is_locked());
+    if !locked {
+        return false;
+    }
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let _ = set_locked(&handle, false);
+    });
+    true
+}
+
 fn broadcast_lock_state(app: &AppHandle, visible: bool, locked: bool) {
+    sync_unlock_shortcut(app, visible && locked);
     crate::system_tray::sync_desktop_lyrics_lock(app, visible, locked);
     let payload = LockChangedPayload { locked };
     let _ = app.emit_to("main", "desktop-lyrics-lock-changed", payload.clone());
@@ -224,6 +308,28 @@ pub async fn desktop_lyrics_set_visible(
 #[tauri::command]
 pub async fn desktop_lyrics_set_locked(app: AppHandle, locked: bool) -> Result<bool, String> {
     set_locked(&app, locked)
+}
+
+#[tauri::command]
+pub async fn desktop_lyrics_set_always_on_top(
+    app: AppHandle,
+    always_on_top: bool,
+) -> Result<AlwaysOnTopStatus, String> {
+    if let Some(state) = app.try_state::<DesktopLyricsState>() {
+        state.set_always_on_top_flag(always_on_top);
+    }
+    if let Some(overlay) = app.get_webview_window(LABEL) {
+        overlay
+            .set_always_on_top(always_on_top)
+            .map_err(|error| format!("设置桌面歌词置顶失败：{error}"))?;
+    }
+    let status = AlwaysOnTopStatus {
+        always_on_top,
+        wayland_limited: is_wayland_without_x11_backend(),
+    };
+    let _ = app.emit_to("main", "desktop-lyrics-always-on-top-changed", status.clone());
+    let _ = app.emit_to(LABEL, "desktop-lyrics-always-on-top-changed", status.clone());
+    Ok(status)
 }
 
 #[tauri::command]
@@ -331,6 +437,10 @@ pub(crate) fn set_visible(main: WebviewWindow, visible: bool) -> tauri::Result<(
     let saved = app
         .try_state::<DesktopLyricsState>()
         .and_then(|state| state.saved_bounds());
+    let always_on_top = app
+        .try_state::<DesktopLyricsState>()
+        .map(|state| state.is_always_on_top())
+        .unwrap_or(true);
 
     let mut builder = WebviewWindowBuilder::new(
         app,
@@ -344,7 +454,7 @@ pub(crate) fn set_visible(main: WebviewWindow, visible: bool) -> tauri::Result<(
     .resizable(true)
     .min_inner_size(MIN_WIDTH, MIN_HEIGHT)
     .max_inner_size(MAX_WIDTH, MAX_HEIGHT)
-    .always_on_top(true)
+    .always_on_top(always_on_top)
     .skip_taskbar(true)
     .focused(false)
     .visible(false)

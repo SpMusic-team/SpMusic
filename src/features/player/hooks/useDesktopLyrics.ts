@@ -41,14 +41,17 @@ export type DesktopLyricsCommand =
   | { type: 'patchPrefs'; patch: Partial<DesktopLyricsPreferences> }
   | { type: 'nudgeOffset'; deltaMs: number }
   | { type: 'setLocked'; locked: boolean }
+  | { type: 'setAlwaysOnTop'; alwaysOnTop: boolean }
 
 export type DesktopLyricsController = {
   enabled: boolean
   busy: boolean
   locked: boolean
+  waylandTopLimited: boolean
   prefs: DesktopLyricsPreferences
   toggle: () => Promise<void>
   setLocked: (locked: boolean) => Promise<void>
+  setAlwaysOnTop: (alwaysOnTop: boolean) => Promise<void>
   resetPosition: () => Promise<void>
   updatePrefs: (patch: Partial<DesktopLyricsPreferences>) => void
   resetPrefs: () => void
@@ -76,6 +79,7 @@ export function useDesktopLyrics(
   const [enabled, setEnabled] = useState(false)
   const [busy, setBusy] = useState(false)
   const [locked, setLockedState] = useState(false)
+  const [waylandTopLimited, setWaylandTopLimited] = useState(false)
   const [ready, setReady] = useState(0)
 
   const setLocked = useCallback(async (nextLocked: boolean) => {
@@ -85,7 +89,26 @@ export function useDesktopLyrics(
       setLockedState(applied)
       if (applied) {
         toast.info('桌面歌词已锁定鼠标穿透', {
-          description: '可在系统托盘菜单或「外观 → 歌词」中解锁',
+          description: '按 Ctrl+Alt+L、点击底栏解锁图标，或在托盘菜单中一键解锁',
+        })
+      }
+    } catch (error) {
+      reportFailure(error)
+    }
+  }, [])
+
+  const setAlwaysOnTop = useCallback(async (alwaysOnTop: boolean, silent = false) => {
+    saveDesktopLyricsPreferences({ alwaysOnTop })
+    if (!isTauri()) return
+    try {
+      const status = await invoke<{ alwaysOnTop: boolean; waylandLimited: boolean }>(
+        'desktop_lyrics_set_always_on_top',
+        { alwaysOnTop },
+      )
+      setWaylandTopLimited(Boolean(status?.waylandLimited))
+      if (!silent && alwaysOnTop && status?.waylandLimited) {
+        toast.info('已开启置顶偏好（Wayland 提示）', {
+          description: '当前 Wayland 桌面可能会拦截自动置顶；可对歌词窗口按 Alt+Space 选「总在最前」，或用 GDK_BACKEND=x11 启动',
         })
       }
     } catch (error) {
@@ -108,14 +131,32 @@ export function useDesktopLyrics(
     if (patch.width !== undefined && isTauri()) {
       void invoke('desktop_lyrics_set_width', { width: next.width }).catch(reportFailure)
     }
-  }, [])
+    if (patch.alwaysOnTop !== undefined && isTauri()) {
+      void setAlwaysOnTop(next.alwaysOnTop)
+    }
+  }, [setAlwaysOnTop])
 
   const resetPrefs = useCallback(() => {
     const next = resetDesktopLyricsPreferences()
     if (isTauri()) {
       void invoke('desktop_lyrics_set_width', { width: next.width }).catch(reportFailure)
+      void setAlwaysOnTop(next.alwaysOnTop, true)
     }
-  }, [])
+  }, [setAlwaysOnTop])
+
+  useEffect(() => {
+    if (!isTauri()) return
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (!enabled) return
+      const isCtrlAltL = event.ctrlKey && event.altKey && !event.shiftKey && !event.metaKey && event.code === 'KeyL'
+      const isAltShiftL = event.altKey && event.shiftKey && !event.ctrlKey && !event.metaKey && event.code === 'KeyL'
+      if (!isCtrlAltL && !isAltShiftL) return
+      event.preventDefault()
+      void setLocked(!locked)
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [enabled, locked, setLocked])
 
   useEffect(() => {
     if (!isTauri()) return
@@ -129,6 +170,11 @@ export function useDesktopLyrics(
       listen<{ locked?: boolean }>('desktop-lyrics-lock-changed', event => {
         setLockedState(Boolean(event.payload?.locked))
       }),
+      listen<{ alwaysOnTop?: boolean; waylandLimited?: boolean }>('desktop-lyrics-always-on-top-changed', event => {
+        if (typeof event.payload?.waylandLimited === 'boolean') {
+          setWaylandTopLimited(event.payload.waylandLimited)
+        }
+      }),
       listen<DesktopLyricsCommand>('desktop-lyrics-command', event => {
         const command = event.payload
         if (!command) return
@@ -136,6 +182,8 @@ export function useDesktopLyrics(
           updatePrefs(command.patch)
         } else if (command.type === 'setLocked') {
           void setLocked(command.locked)
+        } else if (command.type === 'setAlwaysOnTop') {
+          void setAlwaysOnTop(command.alwaysOnTop)
         } else if (command.type === 'nudgeOffset') {
           const currentPrefs = libraryPreferences()
           const currentOffset = typeof currentPrefs['歌词/歌词时间偏移'] === 'number'
@@ -150,7 +198,7 @@ export function useDesktopLyrics(
     return () => {
       for (const listener of listeners) void listener.then(stop => stop(), () => {})
     }
-  }, [setLocked, updatePrefs])
+  }, [setAlwaysOnTop, setLocked, updatePrefs])
 
   useEffect(() => {
     if (!enabled || !ready) return
@@ -205,6 +253,9 @@ export function useDesktopLyrics(
     if (busy) return
     setBusy(true)
     try {
+      if (!enabled) {
+        await setAlwaysOnTop(prefs.alwaysOnTop, true)
+      }
       await invoke('desktop_lyrics_set_visible', { visible: !enabled })
       setEnabled(!enabled)
       if (enabled) setLockedState(false)
@@ -219,9 +270,11 @@ export function useDesktopLyrics(
     enabled,
     busy,
     locked,
+    waylandTopLimited,
     prefs,
     toggle,
     setLocked,
+    setAlwaysOnTop,
     resetPosition,
     updatePrefs,
     resetPrefs,

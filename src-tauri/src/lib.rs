@@ -1107,6 +1107,7 @@ pub fn run() {
             window_show_when_ready,
             desktop_lyrics::desktop_lyrics_set_visible,
             desktop_lyrics::desktop_lyrics_set_locked,
+            desktop_lyrics::desktop_lyrics_set_always_on_top,
             desktop_lyrics::desktop_lyrics_reset_position,
             desktop_lyrics::desktop_lyrics_set_width,
             fonts::fonts_list_system,

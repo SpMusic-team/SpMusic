@@ -623,6 +623,9 @@ pub fn handle_event(
     if event.state != ShortcutState::Pressed {
         return;
     }
+    if crate::desktop_lyrics::handle_unlock_shortcut(app, shortcut) {
+        return;
+    }
     let Some(state) = app.try_state::<GlobalShortcuts>() else {
         return;
     };

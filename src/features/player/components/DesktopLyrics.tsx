@@ -9,6 +9,8 @@ import {
   Minus,
   Palette,
   Pause,
+  Pin,
+  PinOff,
   Play,
   Rows2,
   SkipBack,
@@ -75,7 +77,14 @@ export function DesktopLyrics() {
       }
     })
     const lockSub = listen<{ locked?: boolean }>('desktop-lyrics-lock-changed', event => {
-      if (active) setLocked(Boolean(event.payload?.locked))
+      if (!active) return
+      const nextLocked = Boolean(event.payload?.locked)
+      setLocked(nextLocked)
+      if (nextLocked) {
+        setOffsetToast('已锁定穿透 · 按 Ctrl+Alt+L 或点播放器底栏解锁按钮解除')
+        window.clearTimeout(offsetTimerRef.current)
+        offsetTimerRef.current = window.setTimeout(() => setOffsetToast(''), 2800)
+      }
     })
     void Promise.all([lineSub, lockSub]).then(() => {
       if (active) return emitTo('main', 'desktop-lyrics-ready')
@@ -324,8 +333,22 @@ export function DesktopLyrics() {
           <button
             type="button"
             className="dl-btn"
+            aria-label={prefs.alwaysOnTop ? '取消固定最顶层' : '固定在最顶层'}
+            aria-pressed={prefs.alwaysOnTop}
+            title={prefs.alwaysOnTop ? '已固定最顶层（点击取消）' : '固定在最顶层'}
+            onClick={() => {
+              const next = !prefs.alwaysOnTop
+              setLine(prev => prev ? { ...prev, prefs: { ...(prev.prefs ?? DEFAULT_DESKTOP_LYRICS_PREFERENCES), alwaysOnTop: next } } : prev)
+              sendDesktopLyricsCommand({ type: 'setAlwaysOnTop', alwaysOnTop: next })
+            }}
+          >
+            {prefs.alwaysOnTop ? <Pin size={14} /> : <PinOff size={14} />}
+          </button>
+          <button
+            type="button"
+            className="dl-btn"
             aria-label="锁定桌面歌词"
-            title="锁定鼠标穿透（可在系统托盘或设置中解锁）"
+            title="锁定鼠标穿透（按 Ctrl+Alt+L 或点播放器底栏解锁按钮解除）"
             onClick={() => sendDesktopLyricsCommand({ type: 'setLocked', locked: true })}
           >
             <Lock size={14} />

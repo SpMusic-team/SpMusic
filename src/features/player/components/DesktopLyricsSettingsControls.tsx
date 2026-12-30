@@ -100,6 +100,24 @@ export function DesktopLyricsSettingsControl({
         </button>
       </div>
 
+      <button
+        type="button"
+        className="appearance-line"
+        role="switch"
+        aria-checked={prefs.alwaysOnTop}
+        onClick={() => update({ alwaysOnTop: !prefs.alwaysOnTop })}
+      >
+        <span className="appearance-label">
+          <span className="appearance-title">固定在最顶层</span>
+          <small>
+            {controller?.waylandTopLimited
+              ? '当前为 Linux Wayland 会话，桌面环境可能拦截自动置顶；可对歌词窗口按 Alt+Space 选「总在最前」，或用 GDK_BACKEND=x11 启动'
+              : '保持桌面歌词悬浮在其他应用窗口之上（快捷键 Ctrl+Alt+L 可一键锁定/解锁穿透）'}
+          </small>
+        </span>
+        <i />
+      </button>
+
       <div className="appearance-choice">
         <div className="appearance-title">显示模式</div>
         <small>双行模式在当前句下方同步预告下一句歌词</small>

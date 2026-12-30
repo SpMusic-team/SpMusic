@@ -34,6 +34,7 @@ test('sanitizes invalid or out-of-range desktop lyrics preferences safely', () =
     outlineStyle: DEFAULT_DESKTOP_LYRICS_PREFERENCES.outlineStyle,
     karaokeSweep: false,
     lineSweepFallback: false,
+    alwaysOnTop: true,
     opacity: 40,
     width: 480,
   })

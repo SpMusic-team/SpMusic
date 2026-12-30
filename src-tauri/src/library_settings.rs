@@ -269,22 +269,30 @@ fn export(dir: &Path, list: ExportList) -> io::Result<()> {
 
 #[tauri::command]
 pub(crate) async fn save_settings_backup(contents: String) -> Result<bool, String> {
-    let Some(file) = rfd::AsyncFileDialog::new()
-        .set_title("导出设置和数据")
-        .add_filter("SpMusic", &["spmusic-backup"])
-        .set_file_name("SpMusic.spmusic-backup")
-        .save_file()
-        .await
-    else {
-        return Ok(false);
-    };
-    if file.path().extension().and_then(|s| s.to_str()) != Some("spmusic-backup") {
-        return Err("请使用 .spmusic-backup 扩展名".into());
+    #[cfg(desktop)]
+    {
+        let Some(file) = rfd::AsyncFileDialog::new()
+            .set_title("导出设置和数据")
+            .add_filter("SpMusic", &["spmusic-backup"])
+            .set_file_name("SpMusic.spmusic-backup")
+            .save_file()
+            .await
+        else {
+            return Ok(false);
+        };
+        if file.path().extension().and_then(|s| s.to_str()) != Some("spmusic-backup") {
+            return Err("请使用 .spmusic-backup 扩展名".into());
+        }
+        file.write(contents.as_bytes())
+            .await
+            .map_err(|e| e.to_string())?;
+        Ok(true)
     }
-    file.write(contents.as_bytes())
-        .await
-        .map_err(|e| e.to_string())?;
-    Ok(true)
+    #[cfg(not(desktop))]
+    {
+        let _ = contents;
+        Err("移动端暂不支持导出本地备份文件".into())
+    }
 }
 
 #[tauri::command]
@@ -294,22 +302,29 @@ pub(crate) async fn library_export_playlists(
     if lists.is_empty() {
         return Ok(Some(0));
     }
-    let Some(dir) = rfd::AsyncFileDialog::new()
-        .set_title("导出播放列表")
-        .pick_folder()
+    #[cfg(desktop)]
+    {
+        let Some(dir) = rfd::AsyncFileDialog::new()
+            .set_title("导出播放列表")
+            .pick_folder()
+            .await
+        else {
+            return Ok(None);
+        };
+        tauri::async_runtime::spawn_blocking(move || {
+            let count = lists.len();
+            for (i, list) in lists.into_iter().enumerate() {
+                export(dir.path(), list).map_err(|e| format!("已导出 {i} 个，{e}"))?;
+            }
+            Ok(Some(count))
+        })
         .await
-    else {
-        return Ok(None);
-    };
-    tauri::async_runtime::spawn_blocking(move || {
-        let count = lists.len();
-        for (i, list) in lists.into_iter().enumerate() {
-            export(dir.path(), list).map_err(|e| format!("已导出 {i} 个，{e}"))?;
-        }
-        Ok(Some(count))
-    })
-    .await
-    .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())?
+    }
+    #[cfg(not(desktop))]
+    {
+        Err("移动端暂不支持导出播放列表到外部目录".into())
+    }
 }
 
 #[test]

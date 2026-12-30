@@ -204,14 +204,21 @@ pub(crate) async fn visualization_folder(
     let folder = if clear {
         String::new()
     } else {
-        let Some(handle) = rfd::AsyncFileDialog::new()
-            .set_title("选择可视化预设文件夹")
-            .pick_folder()
-            .await
-        else {
-            return Ok(None);
-        };
-        handle.path().to_string_lossy().into_owned()
+        #[cfg(desktop)]
+        {
+            let Some(handle) = rfd::AsyncFileDialog::new()
+                .set_title("选择可视化预设文件夹")
+                .pick_folder()
+                .await
+            else {
+                return Ok(None);
+            };
+            handle.path().to_string_lossy().into_owned()
+        }
+        #[cfg(not(desktop))]
+        {
+            return Err("移动端暂不支持选择外部可视化预设目录".into());
+        }
     };
     run(state, Some(folder), true, false).await.map(Some)
 }

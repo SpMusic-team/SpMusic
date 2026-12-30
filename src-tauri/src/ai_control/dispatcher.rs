@@ -337,10 +337,13 @@ fn handle_status_get(app: &AppHandle, bridge: &AiControlBridge) -> Result<Value,
         .call_frontend(app, "status.get", Value::Object(Default::default()), Duration::from_secs(3))
         .ok();
     let desktop_lyrics_visible = app.get_webview_window("desktop-lyrics").is_some();
+    #[cfg(desktop)]
     let main_window_visible = app
         .get_webview_window("main")
         .and_then(|window| window.is_visible().ok())
         .unwrap_or(false);
+    #[cfg(not(desktop))]
+    let main_window_visible = app.get_webview_window("main").is_some();
 
     let track_json = current_track.map(|track| {
         json!({
@@ -527,50 +530,58 @@ fn handle_track_analyze(app: &AppHandle, params: &Value) -> Result<Value, RpcErr
 }
 
 fn handle_window_control(app: &AppHandle, params: &Value) -> Result<Value, RpcError> {
-    let target = opt_str(params, "target").unwrap_or("main");
-    let command = req_str(params, "action")?;
-    let Some(main) = app.get_webview_window("main") else {
-        return Err(RpcError::new("UNAVAILABLE", "主窗口不可用"));
-    };
-    match (target, command) {
-        ("main", "show") => {
-            system_tray::show_main_window(app);
-            Ok(json!({ "target": "main", "visible": true }))
-        }
-        ("main", "hide") => {
-            let _ = main.hide();
-            system_tray::sync_window_visibility(app, false);
-            Ok(json!({ "target": "main", "visible": false }))
-        }
-        ("main", "toggle") => {
-            let visible = main.is_visible().unwrap_or(false);
-            if visible {
+    #[cfg(not(desktop))]
+    {
+        let _ = (app, params);
+        return Err(RpcError::new("UNSUPPORTED", "移动端不支持桌面窗口控制"));
+    }
+    #[cfg(desktop)]
+    {
+        let target = opt_str(params, "target").unwrap_or("main");
+        let command = req_str(params, "action")?;
+        let Some(main) = app.get_webview_window("main") else {
+            return Err(RpcError::new("UNAVAILABLE", "主窗口不可用"));
+        };
+        match (target, command) {
+            ("main", "show") => {
+                system_tray::show_main_window(app);
+                Ok(json!({ "target": "main", "visible": true }))
+            }
+            ("main", "hide") => {
                 let _ = main.hide();
                 system_tray::sync_window_visibility(app, false);
-            } else {
-                system_tray::show_main_window(app);
+                Ok(json!({ "target": "main", "visible": false }))
             }
-            Ok(json!({ "target": "main", "visible": !visible }))
+            ("main", "toggle") => {
+                let visible = main.is_visible().unwrap_or(false);
+                if visible {
+                    let _ = main.hide();
+                    system_tray::sync_window_visibility(app, false);
+                } else {
+                    system_tray::show_main_window(app);
+                }
+                Ok(json!({ "target": "main", "visible": !visible }))
+            }
+            ("desktopLyrics", "show") => {
+                desktop_lyrics::set_visible(main, true)
+                    .map_err(|error| RpcError::internal(error.to_string()))?;
+                Ok(json!({ "target": "desktopLyrics", "visible": true }))
+            }
+            ("desktopLyrics", "hide") => {
+                desktop_lyrics::set_visible(main, false)
+                    .map_err(|error| RpcError::internal(error.to_string()))?;
+                Ok(json!({ "target": "desktopLyrics", "visible": false }))
+            }
+            ("desktopLyrics", "toggle") => {
+                let currently_visible = app.get_webview_window("desktop-lyrics").is_some();
+                desktop_lyrics::set_visible(main, !currently_visible)
+                    .map_err(|error| RpcError::internal(error.to_string()))?;
+                Ok(json!({ "target": "desktopLyrics", "visible": !currently_visible }))
+            }
+            _ => Err(RpcError::invalid_params(format!(
+                "不支持的窗口控制参数：target={target}, action={command}"
+            ))),
         }
-        ("desktopLyrics", "show") => {
-            desktop_lyrics::set_visible(main, true)
-                .map_err(|error| RpcError::internal(error.to_string()))?;
-            Ok(json!({ "target": "desktopLyrics", "visible": true }))
-        }
-        ("desktopLyrics", "hide") => {
-            desktop_lyrics::set_visible(main, false)
-                .map_err(|error| RpcError::internal(error.to_string()))?;
-            Ok(json!({ "target": "desktopLyrics", "visible": false }))
-        }
-        ("desktopLyrics", "toggle") => {
-            let currently_visible = app.get_webview_window("desktop-lyrics").is_some();
-            desktop_lyrics::set_visible(main, !currently_visible)
-                .map_err(|error| RpcError::internal(error.to_string()))?;
-            Ok(json!({ "target": "desktopLyrics", "visible": !currently_visible }))
-        }
-        _ => Err(RpcError::invalid_params(format!(
-            "不支持的窗口控制参数：target={target}, action={command}"
-        ))),
     }
 }
 

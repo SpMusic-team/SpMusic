@@ -75,9 +75,14 @@ pub(crate) fn recycle_file(path: &Path) -> Result<(), String> {
     recycle_checked_file(&checked)
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(not(any(target_os = "windows", target_os = "android", target_os = "ios")))]
 fn recycle_checked_file(path: &Path) -> Result<(), String> {
     trash::delete(path).map_err(|error| format!("无法移入回收站：{error}"))
+}
+
+#[cfg(any(target_os = "android", target_os = "ios"))]
+fn recycle_checked_file(_path: &Path) -> Result<(), String> {
+    Err("移动端暂不支持移入系统回收站".into())
 }
 
 #[cfg(test)]

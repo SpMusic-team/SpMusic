@@ -35,9 +35,8 @@ sp022-playlist-decode-n2 = []
 serde_json = "1.0"
 serde = { version = "1.0", features = ["derive"] }
 log = "0.4"
-tauri = { version = "=2.11.5", features = ["protocol-asset", "tray-icon", "image-png"] }
+tauri = { version = "=2.11.5", features = ["protocol-asset", "image-png"] }
 tauri-plugin-log = "2"
-tauri-plugin-global-shortcut = "=2.3.2"
 rodio = { version = "0.19.0", default-features = false, features = [
   "symphonia-aac",
   "symphonia-flac",
@@ -46,7 +45,6 @@ rodio = { version = "0.19.0", default-features = false, features = [
   "symphonia-vorbis",
   "symphonia-wav",
 ] }
-rfd = "0.14.1"
 thiserror = "2.0.19"
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
@@ -87,6 +85,23 @@ image = { version = "0.25.10", default-features = false, features = [
   "png",
   "webp",
 ] }
+rustfft = "6.4.1"
+ebur128 = "0.1.10"
+zip = { version = "4.6", default-features = false, features = ["deflate"] }
+
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+tauri = { version = "=2.11.5", features = ["tray-icon"] }
+tauri-plugin-global-shortcut = "=2.3.2"
+tauri-plugin-single-instance = "=2.4.1"
+rfd = "0.14.1"
+
+[target.'cfg(not(any(target_os = "windows", target_os = "android", target_os = "ios")))'.dependencies]
+trash = "=5.2.9"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+winreg = "0.55.0"
+webview2-com = "=0.38.2"
+windows-core-061 = { package = "windows-core", version = "=0.61.2" }
 windows = { version = "0.54.0", features = [
   "implement",
   "ApplicationModel_DataTransfer",
@@ -110,17 +125,3 @@ windows = { version = "0.54.0", features = [
   "Win32_Storage_FileSystem",
   "Win32_UI_Shell_PropertiesSystem",
 ] }
-rustfft = "6.4.1"
-ebur128 = "0.1.10"
-zip = { version = "4.6", default-features = false, features = ["deflate"] }
-
-[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
-tauri-plugin-single-instance = "=2.4.1"
-
-[target.'cfg(not(target_os = "windows"))'.dependencies]
-trash = "=5.2.9"
-
-[target.'cfg(target_os = "windows")'.dependencies]
-winreg = "0.55.0"
-webview2-com = "=0.38.2"
-windows-core-061 = { package = "windows-core", version = "=0.61.2" }

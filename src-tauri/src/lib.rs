@@ -4,9 +4,17 @@ mod online;
 mod scrobble;
 mod audio_share;
 mod audio;
+#[cfg(desktop)]
+mod desktop_lyrics;
+#[cfg(not(desktop))]
+#[path = "desktop_lyrics_mobile.rs"]
 mod desktop_lyrics;
 mod file_deletion;
 mod fonts;
+#[cfg(desktop)]
+mod global_shortcuts;
+#[cfg(not(desktop))]
+#[path = "global_shortcuts_mobile.rs"]
 mod global_shortcuts;
 mod library_cover_warmup;
 mod library_deletion;
@@ -25,6 +33,10 @@ mod system_tray;
 mod webview_gestures;
 mod webview_memory;
 mod webview_memory_mode;
+#[cfg(desktop)]
+mod window_state;
+#[cfg(not(desktop))]
+#[path = "window_state_mobile.rs"]
 mod window_state;
 
 use std::sync::Once;
@@ -117,23 +129,35 @@ async fn audio_open_source(
 async fn pick_audio_file(
     filters: Vec<audio::AudioFileFilter>,
 ) -> Result<std::path::PathBuf, AudioCommandError> {
-    let mut dialog = rfd::AsyncFileDialog::new();
-    for filter in filters {
-        if !filter.extensions.is_empty() {
-            dialog = dialog.add_filter(filter.name, &filter.extensions);
+    #[cfg(desktop)]
+    {
+        let mut dialog = rfd::AsyncFileDialog::new();
+        for filter in filters {
+            if !filter.extensions.is_empty() {
+                dialog = dialog.add_filter(filter.name, &filter.extensions);
+            }
         }
+        dialog
+            .pick_file()
+            .await
+            .map(|file| file.path().to_owned())
+            .ok_or_else(|| {
+                audio_error(
+                    AudioErrorCode::UserCancelled,
+                    "User cancelled audio source selection",
+                    true,
+                )
+            })
     }
-    dialog
-        .pick_file()
-        .await
-        .map(|file| file.path().to_owned())
-        .ok_or_else(|| {
-            audio_error(
-                AudioErrorCode::UserCancelled,
-                "User cancelled audio source selection",
-                true,
-            )
-        })
+    #[cfg(not(desktop))]
+    {
+        let _ = filters;
+        Err(audio_error(
+            AudioErrorCode::UnsupportedOperation,
+            "移动端暂不支持桌面文件选择弹窗",
+            true,
+        ))
+    }
 }
 
 #[derive(serde::Serialize)]
@@ -151,28 +175,40 @@ fn audio_import_playlist(
     streams: State<'_, library_streams::LibraryStreamRegistry>,
     audio: State<'_, AudioController>,
 ) -> Result<Option<ImportedPlaylist>, AudioCommandError> {
-    let Some(path) = rfd::FileDialog::new()
-        .set_title("导入 M3U 播放列表")
-        .add_filter("M3U 播放列表", &["m3u", "m3u8"])
-        .pick_file()
-    else {
-        return Ok(None);
-    };
-    let mut ratings = std::collections::BTreeMap::new();
-    let mut playlist = import_configured_playlist(&path, encoding.as_deref(), &mut ratings, allow_repeats.unwrap_or(false))?;
-    let library_added_at_ms = registry
-        .upsert(&playlist)
-        .map_err(|error| AudioCommandError {
-            code: audio::AudioErrorCode::InternalError,
-            message: format!("保存播放列表失败：{}", error.message),
-            recoverable: true,
-        })?;
-    playlist.library_added_at_ms = library_added_at_ms;
-    audio.remember_playlist(&playlist);
-    streams
-        .import(&playlist)
-        .map_err(|e| audio_error(AudioErrorCode::InternalError, e.message, true))?;
-    Ok(Some(ImportedPlaylist { playlist, ratings }))
+    #[cfg(desktop)]
+    {
+        let Some(path) = rfd::FileDialog::new()
+            .set_title("导入 M3U 播放列表")
+            .add_filter("M3U 播放列表", &["m3u", "m3u8"])
+            .pick_file()
+        else {
+            return Ok(None);
+        };
+        let mut ratings = std::collections::BTreeMap::new();
+        let mut playlist = import_configured_playlist(&path, encoding.as_deref(), &mut ratings, allow_repeats.unwrap_or(false))?;
+        let library_added_at_ms = registry
+            .upsert(&playlist)
+            .map_err(|error| AudioCommandError {
+                code: audio::AudioErrorCode::InternalError,
+                message: format!("保存播放列表失败：{}", error.message),
+                recoverable: true,
+            })?;
+        playlist.library_added_at_ms = library_added_at_ms;
+        audio.remember_playlist(&playlist);
+        streams
+            .import(&playlist)
+            .map_err(|e| audio_error(AudioErrorCode::InternalError, e.message, true))?;
+        Ok(Some(ImportedPlaylist { playlist, ratings }))
+    }
+    #[cfg(not(desktop))]
+    {
+        let _ = (encoding, allow_repeats, registry, streams, audio);
+        Err(audio_error(
+            AudioErrorCode::UnsupportedOperation,
+            "移动端暂不支持导入本地 M3U 播放列表",
+            true,
+        ))
+    }
 }
 
 #[tauri::command]
@@ -446,26 +482,33 @@ async fn library_delete_tracks(
 
 #[tauri::command]
 fn library_select_folders() -> Result<Option<Vec<String>>, LibraryError> {
-    let Some(paths) = rfd::FileDialog::new()
-        .set_title("选择音乐文件夹")
-        .pick_folders()
-    else {
-        return Ok(None);
-    };
-    let mut folders = Vec::with_capacity(paths.len());
-    for path in paths {
-        let path = path
-            .canonicalize()
-            .map_err(|error| LibraryError::invalid(format!("无法访问所选音乐文件夹：{error}")))?;
-        if !path.is_dir() {
-            return Err(LibraryError::invalid("所选路径不是文件夹"));
+    #[cfg(desktop)]
+    {
+        let Some(paths) = rfd::FileDialog::new()
+            .set_title("选择音乐文件夹")
+            .pick_folders()
+        else {
+            return Ok(None);
+        };
+        let mut folders = Vec::with_capacity(paths.len());
+        for path in paths {
+            let path = path
+                .canonicalize()
+                .map_err(|error| LibraryError::invalid(format!("无法访问所选音乐文件夹：{error}")))?;
+            if !path.is_dir() {
+                return Err(LibraryError::invalid("所选路径不是文件夹"));
+            }
+            let normalized = path.to_string_lossy().into_owned();
+            if !folders.contains(&normalized) {
+                folders.push(normalized);
+            }
         }
-        let normalized = path.to_string_lossy().into_owned();
-        if !folders.contains(&normalized) {
-            folders.push(normalized);
-        }
+        Ok(Some(folders))
     }
-    Ok(Some(folders))
+    #[cfg(not(desktop))]
+    {
+        Err(LibraryError::invalid("移动端暂不支持桌面文件夹选择弹窗"))
+    }
 }
 
 #[tauri::command]
@@ -1071,10 +1114,10 @@ pub fn run() {
     let main_window_config = webview_gestures::defer_main_window(context.config_mut());
     let builder = tauri::Builder::default();
     #[cfg(desktop)]
-    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-        system_tray::show_main_window(app);
-    }));
-    builder
+    let builder = builder
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            system_tray::show_main_window(app);
+        }))
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(global_shortcuts::handle_event)
@@ -1103,7 +1146,8 @@ pub fn run() {
                     _ => {}
                 }
             }
-        })
+        });
+    builder
         .invoke_handler(tauri::generate_handler![
             audio::network::network_configure,
             online::online_artwork,
@@ -1226,7 +1270,7 @@ pub fn run() {
                 .as_ref()
                 .map(|config| webview_gestures::create_main_window(app, config))
                 .transpose()?;
-            let app_paths = AppPaths::prepare()?;
+            let app_paths = AppPaths::prepare_for_app(app.handle())?;
             tracing::info!(
                 operation = "app.setup",
                 config_dir = %app_paths.config_dir.display(),

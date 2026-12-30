@@ -622,21 +622,28 @@ pub fn fonts_list_custom() -> Result<Vec<CustomFontEntry>, String> {
 
 #[tauri::command]
 pub async fn fonts_import_custom() -> Result<Option<CustomFontEntry>, String> {
-    let picked = rfd::AsyncFileDialog::new()
-        .set_title("选择本地字体文件")
-        .add_filter("字体文件", &["ttf", "otf", "woff2"])
-        .pick_file()
-        .await;
-    let Some(file) = picked else {
-        return Ok(None);
-    };
-    let source = file.path().to_path_buf();
-    tauri::async_runtime::spawn_blocking(move || {
-        let dir = fonts_dir()?;
-        import_custom_font_from_path(&dir, &source).map(Some)
-    })
-    .await
-    .map_err(|error| format!("导入字体任务中断：{error}"))?
+    #[cfg(desktop)]
+    {
+        let picked = rfd::AsyncFileDialog::new()
+            .set_title("选择本地字体文件")
+            .add_filter("字体文件", &["ttf", "otf", "woff2"])
+            .pick_file()
+            .await;
+        let Some(file) = picked else {
+            return Ok(None);
+        };
+        let source = file.path().to_path_buf();
+        tauri::async_runtime::spawn_blocking(move || {
+            let dir = fonts_dir()?;
+            import_custom_font_from_path(&dir, &source).map(Some)
+        })
+        .await
+        .map_err(|error| format!("导入字体任务中断：{error}"))?
+    }
+    #[cfg(not(desktop))]
+    {
+        Err("移动端暂不支持导入本地字体文件".into())
+    }
 }
 
 #[tauri::command]

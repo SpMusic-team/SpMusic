@@ -447,34 +447,39 @@ pub async fn tray_icon_set(app: AppHandle, style: TrayStyle) -> Result<(), Strin
 }
 
 pub fn show_main_window(app: &AppHandle) {
-    let Some(window) = app.get_webview_window("main") else {
-        return;
-    };
-    if window.is_minimized().unwrap_or(false) {
-        if let Err(error) = window.unminimize() {
+    #[cfg(desktop)]
+    {
+        let Some(window) = app.get_webview_window("main") else {
+            return;
+        };
+        if window.is_minimized().unwrap_or(false) {
+            if let Err(error) = window.unminimize() {
+                tracing::warn!(
+                    operation = "system_tray.unminimize",
+                    error = %error,
+                    "failed to unminimize main window",
+                );
+            }
+        }
+        if let Err(error) = window.show() {
             tracing::warn!(
-                operation = "system_tray.unminimize",
+                operation = "system_tray.show",
                 error = %error,
-                "failed to unminimize main window",
+                "failed to show main window",
+            );
+            return;
+        }
+        if let Err(error) = window.set_focus() {
+            tracing::debug!(
+                operation = "system_tray.focus",
+                error = %error,
+                "failed to focus main window",
             );
         }
+        sync_window_visibility(app, true);
     }
-    if let Err(error) = window.show() {
-        tracing::warn!(
-            operation = "system_tray.show",
-            error = %error,
-            "failed to show main window",
-        );
-        return;
-    }
-    if let Err(error) = window.set_focus() {
-        tracing::debug!(
-            operation = "system_tray.focus",
-            error = %error,
-            "failed to focus main window",
-        );
-    }
-    sync_window_visibility(app, true);
+    #[cfg(not(desktop))]
+    let _ = app;
 }
 
 #[cfg(desktop)]
@@ -511,6 +516,7 @@ fn toggle_main_window(app: &AppHandle) {
     }
 }
 
+#[cfg(desktop)]
 fn save_visible_window_state(app: &AppHandle, window: &tauri::WebviewWindow) {
     if !window.is_visible().unwrap_or(false) {
         return;
@@ -523,6 +529,7 @@ fn save_visible_window_state(app: &AppHandle, window: &tauri::WebviewWindow) {
     }
 }
 
+#[cfg(desktop)]
 pub fn handle_close_requested(window: &tauri::Window, api: &tauri::CloseRequestApi) {
     let app_handle = window.app_handle();
     let webview = app_handle.get_webview_window("main");

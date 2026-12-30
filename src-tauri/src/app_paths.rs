@@ -1,10 +1,16 @@
 use std::{
     fs,
     path::{Path, PathBuf},
+    sync::OnceLock,
 };
 
+#[cfg(desktop)]
 use directories::ProjectDirs;
+#[cfg(not(desktop))]
+use tauri::Manager;
 use thiserror::Error;
+
+static CACHED_APP_PATHS: OnceLock<AppPaths> = OnceLock::new();
 
 #[derive(Debug, Clone)]
 pub struct AppPaths {
@@ -25,6 +31,39 @@ pub enum AppPathsError {
 }
 
 impl AppPaths {
+    pub fn prepare_for_app(app: &tauri::AppHandle) -> Result<Self, AppPathsError> {
+        #[cfg(desktop)]
+        {
+            let _ = app;
+            let paths = Self::prepare()?;
+            let _ = CACHED_APP_PATHS.set(paths.clone());
+            Ok(paths)
+        }
+        #[cfg(not(desktop))]
+        {
+            let config_dir = app
+                .path()
+                .app_config_dir()
+                .map_err(|_| AppPathsError::Unavailable)?;
+            let data_dir = app
+                .path()
+                .app_data_dir()
+                .map_err(|_| AppPathsError::Unavailable)?;
+            let cache_dir = app
+                .path()
+                .app_cache_dir()
+                .map_err(|_| AppPathsError::Unavailable)?;
+            let paths = Self {
+                config_dir,
+                data_dir,
+                cache_dir,
+            };
+            paths.ensure_created()?;
+            let _ = CACHED_APP_PATHS.set(paths.clone());
+            Ok(paths)
+        }
+    }
+
     pub fn prepare() -> Result<Self, AppPathsError> {
         tracing::info!(
             operation = "app.paths.prepare",
@@ -43,13 +82,23 @@ impl AppPaths {
     }
 
     pub fn resolve() -> Result<Self, AppPathsError> {
-        let project_dirs =
-            ProjectDirs::from("app", "SpMusic", "SpMusic").ok_or(AppPathsError::Unavailable)?;
-        Ok(Self {
-            config_dir: project_dirs.config_dir().to_path_buf(),
-            data_dir: project_dirs.data_dir().to_path_buf(),
-            cache_dir: project_dirs.cache_dir().to_path_buf(),
-        })
+        if let Some(cached) = CACHED_APP_PATHS.get() {
+            return Ok(cached.clone());
+        }
+        #[cfg(desktop)]
+        {
+            let project_dirs =
+                ProjectDirs::from("app", "SpMusic", "SpMusic").ok_or(AppPathsError::Unavailable)?;
+            Ok(Self {
+                config_dir: project_dirs.config_dir().to_path_buf(),
+                data_dir: project_dirs.data_dir().to_path_buf(),
+                cache_dir: project_dirs.cache_dir().to_path_buf(),
+            })
+        }
+        #[cfg(not(desktop))]
+        {
+            Err(AppPathsError::Unavailable)
+        }
     }
 
     fn ensure_created(&self) -> Result<(), AppPathsError> {

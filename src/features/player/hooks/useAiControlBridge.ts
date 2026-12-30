@@ -163,12 +163,12 @@ async function executeBridgeAction(player: AiBridgePlayer, action: string, param
       const query = String(params.query ?? '').trim().toLowerCase()
       const limit = Math.min(100, Math.max(1, Number(params.limit) || 20))
       if (!query) throw { code: 'INVALID_PARAMS', message: '搜索关键词不能为空' }
-      const tracks = collectAllTracks(player)
+      const matches = collectAllTracks(player)
         .filter((item) => {
           const text = `${item.title} ${item.artist} ${item.album} ${item.fileName}`.toLowerCase()
           return text.includes(query)
         })
-        .slice(0, limit)
+      const tracks = matches.slice(0, limit)
       const playlists = [...player.sessionPlaylists, ...player.libraryFolderPlaylists]
         .filter((item) => playlistDisplayName(item).toLowerCase().includes(query))
         .slice(0, limit)
@@ -178,7 +178,7 @@ async function executeBridgeAction(player: AiBridgePlayer, action: string, param
           sourceKind: item.sourceKind,
           trackCount: item.tracks.length,
         }))
-      return { query, tracks, playlists, totalTracks: tracks.length }
+      return { query, tracks, playlists, totalTracks: matches.length }
     }
 
     case 'library.tracks': {
@@ -247,25 +247,38 @@ async function executeBridgeAction(player: AiBridgePlayer, action: string, param
     case 'queue.play_track': {
       const targetId = typeof params.id === 'string' ? params.id.trim() : ''
       const targetPath = typeof params.path === 'string' ? params.path.trim() : ''
-      if (targetId && player.queueTracks.some((item) => item.id === targetId)) {
-        player.selectQueueTrack(targetId)
-        return { played: targetId }
+      const scope = typeof params.scope === 'string' ? params.scope : undefined
+      if (Boolean(targetId) === Boolean(targetPath) || (params.scope !== undefined && !scope)) {
+        throw { code: 'INVALID_PARAMS', message: '请指定唯一的歌曲 ID 或路径，来源范围不可为空' }
       }
-      const allSources = [
+      const sources = [
         ...player.libraryFolderPlaylists,
         ...player.sessionPlaylists,
         ...(player.streamPlaylist ? [player.streamPlaylist] : []),
       ]
-      for (const source of allSources) {
-        const hit = source.tracks.find((item) =>
-          (targetId && item.id === targetId) || (targetPath && normalizePath(item.sourcePath) === normalizePath(targetPath)),
-        )
-        if (hit) {
-          await player.selectSessionPlaylistTrack(player.playlistScope(source), hit.id)
-          return { played: hit.id, path: hit.sourcePath, title: hit.title ?? hit.fileName }
+      let selected: { id: string; path: string; title: string; scope: string } | undefined
+      const pathKey = targetPath && normalizePath(targetPath)
+      for (const source of sources) {
+        const sourceScope = player.playlistScope(source)
+        if (scope && scope !== sourceScope) continue
+        for (const item of source.tracks) {
+          if (targetId ? item.id !== targetId : normalizePath(item.sourcePath) !== pathKey) continue
+          if (selected && normalizePath(selected.path) !== normalizePath(item.sourcePath)) {
+            throw { code: 'AMBIGUOUS_TRACK', message: '歌曲 ID 对应多个文件，请确认后使用具体路径' }
+          }
+          selected ??= { id: item.id, path: item.sourcePath, title: item.title ?? item.fileName, scope: sourceScope }
         }
       }
-      throw { code: 'NOT_FOUND', message: '未在媒体库或当前队列中找到该歌曲' }
+      if (selected) {
+        const loaded = await player.selectSessionPlaylistTrack(selected.scope, selected.id)
+        if (!loaded) throw { code: 'PLAYBACK_FAILED', message: '未能载入指定曲目，请检查文件和播放器状态' }
+        return { played: selected.id, path: selected.path, title: selected.title }
+      }
+      if (!scope && targetId && player.queueTracks.some(item => item.id === targetId)) {
+        player.selectQueueTrack(targetId)
+        return { requested: targetId }
+      }
+      throw { code: 'NOT_FOUND', message: '未在指定来源、媒体库或当前队列中找到该歌曲' }
     }
 
     case 'queue.add': {

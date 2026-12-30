@@ -367,7 +367,7 @@ export function AiControlSettings({ active, still, onSaved }: Props) {
       <div role="group" aria-label="客户端配置模板">
         <Button type="button" aria-pressed={snippetTab === 'stdio'} onClick={() => setSnippetTab('stdio')}>MCP (Stdio)</Button>
         <Button type="button" aria-pressed={snippetTab === 'http'} onClick={() => setSnippetTab('http')}>MCP (HTTP)</Button>
-        <Button type="button" aria-pressed={snippetTab === 'cli'} onClick={() => setSnippetTab('cli')}>CLI / Agent</Button>
+        <Button type="button" aria-pressed={snippetTab === 'cli'} onClick={() => setSnippetTab('cli')}>CLI / Dot / Agent</Button>
       </div>
       <pre className="ai-control-snippet">{snippet}</pre>
       <div role="group" aria-label="复制配置">

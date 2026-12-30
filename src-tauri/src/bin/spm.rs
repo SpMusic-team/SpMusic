@@ -180,16 +180,22 @@ fn parse_command(cmd: &str, args: &[String]) -> Result<(String, Value), RpcError
 
         "play-track" => {
             let mut params = Map::new();
-            if let Some(path) = find_flag_value(args, "--path") {
-                params.insert("path".into(), json!(path));
+            for pair in args.chunks(2) {
+                let [flag, value] = pair else {
+                    return Err(RpcError::invalid_params("播放目标缺少参数值"));
+                };
+                let key = match flag.as_str() {
+                    "--path" => "path",
+                    "--id" => "id",
+                    "--scope" => "scope",
+                    _ => return Err(RpcError::invalid_params("未知 play-track 参数")),
+                };
+                if value.trim().is_empty() || value.starts_with("--") || params.contains_key(key) {
+                    return Err(RpcError::invalid_params("播放目标为空或参数重复"));
+                }
+                params.insert(key.into(), json!(value));
             }
-            if let Some(id) = find_flag_value(args, "--id") {
-                params.insert("id".into(), json!(id));
-            }
-            if let Some(scope) = find_flag_value(args, "--scope") {
-                params.insert("scope".into(), json!(scope));
-            }
-            if params.is_empty() {
+            if params.contains_key("id") == params.contains_key("path") {
                 return Err(RpcError::invalid_params(
                     "用法：spm play-track (--path <路径> | --id <ID>) [--scope <scope>]",
                 ));
@@ -533,13 +539,26 @@ fn run_mcp_stdio(options: &ClientOptions) -> Result<i32, RpcError> {
 fn run_config_command(args: &[String]) -> Result<i32, RpcError> {
     if args.first().map(String::as_str) != Some("print-mcp") {
         return Err(RpcError::invalid_params(
-            "用法：spm config print-mcp [--client stdio|http|claude|cursor|codex|cli]",
+            "用法：spm config print-mcp [--client stdio|http|claude|cursor|codex|cli|dot]",
         ));
     }
     let client = find_flag_value(args, "--client").unwrap_or("stdio");
     let exe = std::env::current_exe()
         .map(|p| p.to_string_lossy().into_owned())
         .unwrap_or_else(|_| "spm".to_string());
+    if client == "dot" {
+        let config = json!({
+            "executable": exe,
+            "statusArgs": ["--no-launch", "--json", "status"],
+            "searchArgs": ["--no-launch", "--json", "search", "<关键词>", "--limit", "20"],
+            "playSelectedArgs": ["--no-launch", "--json", "play-track", "--path", "<sourcePath>"],
+            "pauseArgs": ["--no-launch", "--json", "pause"],
+            "stdioArgs": ["--no-launch", "mcp"],
+            "instructions": "仅在有本地执行能力时调用。零结果停止，多结果先确认。播放和暂停后重新查询状态。本输出不会注册 MCP。"
+        });
+        println!("{config}");
+        return Ok(0);
+    }
     let runtime = load_runtime_descriptor();
     let token = load_saved_token().unwrap_or_else(|| "<在设置中复制令牌>".to_string());
     let mcp_url = runtime
@@ -700,7 +719,7 @@ fn print_help() {
 
 AI 集成：
   mcp                                   以 stdio 模式启动 MCP Server
-  config print-mcp [--client stdio|http|claude|cursor|codex|cli]
+  config print-mcp [--client stdio|http|claude|cursor|codex|cli|dot]
 "#
     );
 }
@@ -708,6 +727,20 @@ AI 集成：
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn play_track_requires_one_explicit_target() {
+        for args in [
+            vec![], vec!["--id", ""], vec!["--scope", "one"],
+            vec!["--id", "a", "--path", "b"], vec!["--path", "a", "--path", "b"],
+            vec!["--id", "x", "--unknown"],
+        ] {
+            let values = args.into_iter().map(String::from).collect::<Vec<_>>();
+            assert_eq!(parse_command("play-track", &values).unwrap_err().code, "INVALID_PARAMS");
+        }
+        let (_, params) = parse_command("play-track", &["--path".into(), "A song.wav".into()]).unwrap();
+        assert_eq!(params["path"], "A song.wav");
+    }
 
     #[test]
     fn parses_durations_accurately() {

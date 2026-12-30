@@ -177,14 +177,17 @@ export function buildClientConfig(
     return JSON.stringify({ mcpServers: { spmusic: server } }, null, 2)
   }
 
+  if (!options.cliPath) return '播放器目录缺少 spm.exe。请使用同一版本的桌面端和 CLI。'
+  // PowerShell literal paths also work for spaces, apostrophes and dollar signs.
   return [
-    `# 在任意终端 Agent / Computer Use 中直接调用：`,
-    `"${command}" status --json`,
-    `"${command}" search "周杰伦" --json`,
-    `"${command}" toggle`,
-    `"${command}" next`,
-    `"${command}" volume 60`,
-    `# 或注册到支持 MCP CLI 的客户端：`,
-    `codex mcp add spmusic -- "${command}" mcp`,
+    '# Dot 需要本机命令执行权限。其他客户端的 MCP 配置不会自动在 Dot 生效。',
+    "$spm = '" + command.replaceAll("'", "''") + "'",
+    '& $spm --no-launch --json status',
+    '& $spm --no-launch --json search "歌曲关键词" --limit 20',
+    '# 未找到时停止。多首时列出候选，等用户确认。以下命令逐条按需执行。',
+    '# & $spm --no-launch --json play-track --path "已确认的 sourcePath"',
+    '# & $spm --no-launch --json status',
+    '# & $spm --no-launch --json pause',
+    '# & $spm --no-launch --json status',
   ].join('\n')
 }

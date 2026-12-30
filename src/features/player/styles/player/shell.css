@@ -65,10 +65,17 @@ body:not([data-player-background="cover-ambient"]) .ambient-cover-image { visibi
   --list-detail: var(--background-detail);
   --list-brightness: 1;
   --list-saturation: 1;
-  --panel-blur: var(--player-background-blur);
-  --panel-gradient: var(--background-gradient);
-  --panel-shade: color-mix(in srgb, var(--app-bg) 60%, transparent);
-  mask-image: radial-gradient(ellipse closest-side, black 50%, transparent 100%);
+  --panel-blur: calc(var(--player-background-blur) * 1.4);
+  --panel-gradient: none;
+  --panel-shade: color-mix(in srgb, var(--app-bg) 16%, transparent);
+  -webkit-mask-image: radial-gradient(ellipse 80% 72% at 50% 50%, rgb(0 0 0 / 78%) 0%, rgb(0 0 0 / 30%) 58%, transparent 100%);
+  mask-image: radial-gradient(ellipse 80% 72% at 50% 50%, rgb(0 0 0 / 78%) 0%, rgb(0 0 0 / 30%) 58%, transparent 100%);
+}
+body[data-color-scheme="dark"] .lyrics-background {
+  --panel-shade: color-mix(in srgb, var(--app-bg) 22%, transparent);
+}
+.lyrics-background .panel-background-art {
+  opacity: 0.14;
 }
 .panel-background-art {
   position: absolute;

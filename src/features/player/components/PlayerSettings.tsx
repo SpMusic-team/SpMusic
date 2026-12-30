@@ -708,7 +708,7 @@ export function PlayerSettings({ searchRef, desktop, direct, initial, sidebar, i
               </button>
             </>}
             <button aria-label="搜索设置" aria-keyshortcuts="Control+f" onClick={search}><Glyph name="Search" /></button>
-            {!sidebar && <button aria-label="关闭设置" onClick={close}><Glyph name="Size32ThemeRegular" /></button>}
+            {(!sidebar || liveDrawer) && <button type="button" aria-label="关闭设置" title="关闭设置" onClick={close}><Glyph name="Size32ThemeRegular" /></button>}
             {name==='最近处理的命令' && <button aria-label="命令选项" aria-expanded={commandsMenu} onClick={()=>setCommandsMenu(!commandsMenu)}><EllipsisVertical/></button>}
           </div>
           {name==='最近处理的命令' && commandsMenu && <button className="settings-command-clear" onClick={closeCommands}>清空</button>}

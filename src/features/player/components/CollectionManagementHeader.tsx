@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button'
 import type { useCollectionManagementChrome } from '../hooks/useCollectionManagementChrome'
 import { useLibraryPreferences } from '../hooks/useLibraryPreferences'
 import type { mediaLibraryCategories } from '../model/mediaLibraryCategories'
+import { LibraryCategoryGlyph } from './LibraryCategoryGlyph'
 import parentIcon from '@/assets/playlist-library/2d425.svg'
 import shuffleIcon from '@/assets/playlist-library/ce103.svg'
 import playIcon from '@/assets/playlist-library/a31d0.svg'
@@ -67,7 +68,7 @@ export function CollectionManagementHeader({ chrome, category, title = category.
     <header ref={headingRef} className="playlist-management-heading">
       <motion.span key={`category-icon:${projectionKey}`} className="playlist-management-category" aria-hidden="true" style={{ background: `var(--playlist-category-${category.id})` }}
         layoutId={sharedProjection ? `library-category-icon:${category.id}` : undefined} layoutCrossfade={false}
-        transition={{ layout: navigationMotion.transition }}><span className="media-library-category-glyph" style={{ width: category.glyphWidth, height: category.glyphHeight, maskImage: `url("${category.overviewIcon}")`, WebkitMaskImage: `url("${category.overviewIcon}")` }} /></motion.span>
+        transition={{ layout: navigationMotion.transition }}><LibraryCategoryGlyph category={category} variant="overview" /></motion.span>
       <motion.h2 key={`category-label:${projectionKey}`} layoutId={sharedProjection ? `library-category-label:${category.id}` : undefined} layoutCrossfade={false}
         transition={{ layout: navigationMotion.transition }}>{title}</motion.h2>
       {prefs['列表/顶部显示信息'] !== false && trailing}

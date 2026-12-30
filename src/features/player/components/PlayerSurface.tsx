@@ -998,7 +998,9 @@ export function PlayerSurface({
   const [eqOpen,setEqOpen] = useState(false)
   const closeEq = useCallback(()=>setEqOpen(false),[])
   const [settingsEntry, setSettingsEntry] = useState<{label:string,target?:string,trigger?:HTMLElement|null,direct?:boolean} | null>(null)
+  const [settingsLiveDrawer, setSettingsLiveDrawer] = useState(false)
   const settingsPage = settingsEntry?.label
+  const blocksUnderlying = Boolean(settingsPage) && !settingsLiveDrawer
   const settingsSearch = useRef<() => void>(null)
   const [startupPage,setStartupPage] = useState(readStartupPage)
   const [settingsPreferences, setSettingsPreferences] = useState(readPlayerSettingsPreferences)
@@ -1662,8 +1664,8 @@ export function PlayerSurface({
       onSearch={searchChange ? toggleGlobalSearch : undefined} />
   ), [openOverview, queue.onToggle, requestPlaylistOpenChange, searchChange, settingsMenu, toggleGlobalSearch])
   const sidebarRequested = compactPlaylist && compactSidebarOpen
-  const librarySidebarOpen = !settingsPage && !searchOpen && playlist.isOpen && sidebarRequested
-  const searchSidebarOpen = (!!settingsPage || searchOpen) && sidebarRequested
+  const librarySidebarOpen = !blocksUnderlying && !searchOpen && playlist.isOpen && sidebarRequested
+  const searchSidebarOpen = (blocksUnderlying || searchOpen) && sidebarRequested
   const navigateFromSearchSidebar = (navigate?: () => void) => {
     closeEq()
     setCompactSidebarOpen(false)
@@ -1729,7 +1731,7 @@ export function PlayerSurface({
   const openVisualizationSettings = useCallback(() => setSettingsEntry({ label: '可视化', direct: true }), [])
   const [pendingVisualPlaybackState, setPendingVisualPlaybackState] = useState<PlaybackVisualState | null>(null)
   const visualPlaybackState = pendingVisualPlaybackState ?? realPlaybackState
-  const visualizationScreen = settingsPage || searchOpen ? null : eqOpen ? 'equalizer'
+  const visualizationScreen = blocksUnderlying || searchOpen ? null : eqOpen ? 'equalizer'
     : playlist.isOpen ? visualization.library ? 'library' : null : 'player'
   useScreenWakeLock(playback.isPlaying && (visualization.wake === '播放时'
     || (visualization.wake === '全屏可视化时' && visualizationScreen === 'player' && visualizationMode === 'fullscreen')
@@ -3726,6 +3728,8 @@ export function PlayerSurface({
         data-bold-title={displaySettings['皮肤/加粗曲目标题'] === true || undefined}
         data-plain-titles={displaySettings['皮肤/文本背景'] === false || undefined}
         data-progress-style={displaySettings['皮肤/进度条样式'] || undefined}
+        data-hide-player-rating={(displaySettings['播放器界面/评价类型'] === '已禁用' || displaySettings['播放器界面/评价类型'] === '5 星（仅菜单和列表）') || undefined}
+        data-disable-rating={(displaySettings['播放器界面/评价类型'] === '已禁用') || undefined}
         data-startup-ready={firstSurfaceReady}
         data-list-background={background.lists || undefined}
         data-panel-mode={panelMode}
@@ -3790,16 +3794,16 @@ export function PlayerSurface({
                 }}
                 onWindowStateChange={setNativeWindowState}
                 playlistOpen={!!settingsPage || eqOpen || playlist.isOpen || searchOpen}
-                libraryOverview={!settingsPage && !eqOpen && !searchOpen && playlist.library?.route?.view === 'overview'}
-                compactPlaylist={compactPlaylist && (!!settingsPage || !eqOpen && (searchOpen || playlist.library?.route?.view !== 'overview'))}
-                librarySidebarOpen={settingsPage || searchOpen ? searchSidebarOpen : librarySidebarOpen}
+                libraryOverview={!blocksUnderlying && !eqOpen && !searchOpen && playlist.library?.route?.view === 'overview'}
+                compactPlaylist={compactPlaylist && (blocksUnderlying || !eqOpen && (searchOpen || playlist.library?.route?.view !== 'overview'))}
+                librarySidebarOpen={blocksUnderlying || searchOpen ? searchSidebarOpen : librarySidebarOpen}
                 onOpenLibrarySidebar={() => setCompactSidebarOpen(true)}
                 onTogglePlaylist={() => { if(eqOpen) closeEq(); else if (searchOpen) searchChange?.(false); else requestPlaylistOpenChange(!playlist.isOpen) }}
                 hideInFullscreen={settingsPreferences.hideTitleBarFullscreen}
               />
             )}
           >
-            <div className="search-return-page" hidden={searchOpen || eqOpen} aria-hidden={!!settingsPage || eqOpen || undefined} inert={!!settingsPage || searchOpen || eqOpen || undefined}>
+            <div className="search-return-page" hidden={searchOpen || eqOpen} aria-hidden={blocksUnderlying || eqOpen || undefined} inert={blocksUnderlying || searchOpen || eqOpen || undefined}>
             <AnimatePresence initial={false}>
               {!playlist.isOpen ? <motion.section
             key="player-detail"
@@ -3984,7 +3988,7 @@ export function PlayerSurface({
             </div>
           </ResponsivePlayerLayout>
 
-          <div className="search-return-page" aria-hidden={!!settingsPage || undefined} inert={!!settingsPage || undefined}>
+          <div className="search-return-page" aria-hidden={blocksUnderlying || undefined} inert={blocksUnderlying || undefined}>
           <AnimatePresence initial={false}>
             {playlist.isOpen || searchOpen || eqOpen ? <PlaylistPlaybackDock key="library-session-dock"
               overlayOnly={!playlist.isOpen}
@@ -4014,7 +4018,7 @@ export function PlayerSurface({
                 : playlist.library?.onOpenOverview}
             /> : null}
           </AnimatePresence>
-          <div className="search-return-page" hidden={searchOpen || eqOpen} aria-hidden={!!settingsPage || eqOpen || undefined} inert={!!settingsPage || searchOpen || eqOpen || undefined}>
+          <div className="search-return-page" hidden={searchOpen || eqOpen} aria-hidden={blocksUnderlying || eqOpen || undefined} inert={blocksUnderlying || searchOpen || eqOpen || undefined}>
           <AnimatePresence initial={false}>
             {/* Fade the backdrop and outgoing content in the same commit. */}
             {playlist.isOpen ? <motion.div key="library-navigation-background" className="library-navigation-background" aria-hidden="true"
@@ -4105,7 +4109,7 @@ export function PlayerSurface({
           {viewModel.search ? <MemoSearchPanel viewModel={viewModel} store={allSongsCoverStore} controllerMode={controllerMode} /> : null}
           </div>
           </div>
-          <Equalizer visible={eqOpen} close={closeEq} paused={!!settingsPage} track={playback.track} volume={volume}
+          <Equalizer visible={eqOpen} close={closeEq} paused={blocksUnderlying} track={playback.track} volume={volume}
             spectrum={visualizationScreen === 'equalizer' && playback.isPlaying && playback.track &&
               <EqualizerSpectrum options={visualization} trackId={playback.track.id} still={motionDisabled} />} />
           <ArtworkPicker settingsOpen={!!settingsPage} onSettings={() => setSettingsEntry({ label: '专辑封面', direct: true })} />
@@ -4119,6 +4123,7 @@ export function PlayerSurface({
             startupPage,onStartupPageChange:next=>{setStartupPage(next);persistStartupPage(next)},
             preferences:settingsPreferences,onPreferencesChange:handleSettingsPreferencesChange,
           }} initial={settingsPage} history={settingsHistory} onHistory={setSettingsHistory}
+            onLiveDrawerChange={setSettingsLiveDrawer}
             direct={settingsEntry?.direct}
             initialTarget={settingsEntry?.target} onClose={closeSettings}
             sidebar={compactPlaylist ? null : <PlaylistLibrarySidebar library={searchSidebarLibrary} playlistName={playlist.playlistName ?? ''}

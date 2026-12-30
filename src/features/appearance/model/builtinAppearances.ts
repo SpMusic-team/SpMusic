@@ -64,7 +64,7 @@ const nord: AppearancePreset = {
     },
   },
   components: { surface: 'solid', buttons: 'soft', windowControls: 'standard' },
-  icons: { provider: 'fluent' },
+  icons: { ...defaultAppearance.icons, provider: 'fluent' },
   metadata: {
     ...defaultAppearance.metadata,
     description: 'Nord 极光灰蓝配色，冷静柔和，搭配 Fluent 图标。',
@@ -135,7 +135,7 @@ const rosePine: AppearancePreset = {
   radii: { sm: '8px', md: '10px', lg: '16px', pill: '999px' },
   typography: { ...defaultAppearance.typography },
   components: { surface: 'glass', buttons: 'soft', windowControls: 'standard' },
-  icons: { provider: 'ios' },
+  icons: { ...defaultAppearance.icons, provider: 'ios' },
   metadata: {
     ...defaultAppearance.metadata,
     description: 'Rosé Pine 暖雾玫瑰配色，温润低饱和，搭配 iOS 图标。',
@@ -206,7 +206,7 @@ const catppuccin: AppearancePreset = {
   radii: { sm: '8px', md: '10px', lg: '14px', pill: '999px' },
   typography: { ...defaultAppearance.typography },
   components: { surface: 'glass', buttons: 'soft', windowControls: 'standard' },
-  icons: { provider: 'default' },
+  icons: { ...defaultAppearance.icons, provider: 'default' },
   metadata: {
     ...defaultAppearance.metadata,
     description: 'Catppuccin 柔和薰衣草粉彩配色，浅色拿铁与深色摩卡。',

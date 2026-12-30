@@ -127,6 +127,12 @@ desktop-lyrics-line 的可选 primary、fontFamily 与 fontWeight 字段携带�
 - `fonts_list_system`：Linux 通过 `fc-list`、Windows 通过系统字体注册表枚举本机已安装字体，返回去重排序后的 `family`、`displayName`、`category`（`sans`/`serif`/`mono`/`other`）与 `supportsCjk`。
 - `fonts_list_custom` / `fonts_import_custom` / `fonts_read_custom_bytes` / `fonts_delete_custom`：通过原生文件选择器导入 `.ttf`/`.otf`/`.woff2`（单文件上限 32 MiB，校验二进制魔数并解析 OpenType `name` 表族名），以受控 ID 存于 `<data_dir>/fonts/` 及 `manifest.json`。前端主窗口与桌面歌词浮窗均通过 `fonts_read_custom_bytes` 读取二进制并以 Web `FontFace` 动态注册，不扩大资产协议作用域。
 
+## 图标与风格系统
+
+`AppearanceIcons` 在保留 `provider`（新增 `minimal` 极简细线、`rounded` 柔和实心、`sharp` 锐利几何，兼容旧值 `default`/`fluent`/`ios`/`windows`/`fallback`）向后兼容的前提下，扩展 `strokeWeight`（`thin`/`regular`/`bold`）、`scale`（0.85–1.2）、`libraryStyle`（`colorful`/`tinted`/`monochrome`/`minimal`，作用于侧边栏、媒体库总览与分类详情头图）与 `customSlots`（覆盖播放控制、窗口与顶栏设置/搜索/菜单/媒体库网格及 19 个媒体库分类共 60 个系统图标槽位的已清洗矢量 SVG `{ viewBox, body }`）。
+
+所有本地导入的单图标 `.svg` 或自定义图标包 `.json` 均在前端经白名单安全清洗器（`src/icons/svgSanitizer.ts`）过滤，仅允许纯几何 SVG 标签与安全绘图属性，剥离脚本、样式、外链与事件属性。单槽位还支持可视化保存缩放、X/Y 偏移、旋转与水平/垂直翻转、颜色模式（跟随主题 `currentColor` / 保留原色 / 指定颜色）、描边粗细与端点样式及不透明度参数。
+
 ## 选择操作与队列
 
 选择栏按当前可见顺序补齐首尾选项，按对象保留快照。播放列表、队列、下一首的长按插入偏好存入 spmusic.selection.position.*。队列插入与删除按 entryId 处理，下一首优先在当前项之后插入，未在队列中播放时在下次前进切入队列。移除队列项或书签默认只改对应列表。自建列表重命名沿用原存储，导入列表在 spmusic.playlist.aliases.v1 中按 scope 保存本地显示名，外部文件路径保持不变。

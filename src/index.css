@@ -135,6 +135,70 @@ body[data-tabular-nums="true"] :is(.time-label, .track-duration, .playlist-track
   font-variant-numeric: tabular-nums;
 }
 
+/* Global icon scale & library category icon styles */
+.control-dock button svg,
+.cover-action-button svg,
+.playlist-playback-dock button svg,
+.icon-preview-slot svg,
+.playlist-library-category-glyph,
+.media-library-category-glyph {
+  scale: var(--app-icon-scale, 1);
+}
+.playlist-library-category-glyph[data-icon-svg] svg,
+.media-library-category-glyph[data-icon-svg] svg {
+  width: 100% !important;
+  height: 100% !important;
+}
+.window-bar button svg {
+  scale: var(--app-icon-scale, 1);
+}
+.playlist-library-category-glyph[data-icon-svg],
+.media-library-category-glyph[data-icon-svg] {
+  display: grid;
+  place-items: center;
+  background: transparent !important;
+  color: var(--library-icon);
+}
+.playlist-library-category-icon .playlist-library-category-glyph[data-icon-svg] {
+  color: inherit;
+}
+body[data-icon-stroke="thin"] :is(.control-dock, .cover-actions, .window-bar, .playlist-playback-dock, .playlist-library-category-icon, .media-library-category-disc, .playlist-management-category, .icon-preview-strip, .icon-slot-grid) svg[stroke]:not([stroke="none"]) {
+  stroke-width: 1.35;
+}
+body[data-icon-stroke="bold"] :is(.control-dock, .cover-actions, .window-bar, .playlist-playback-dock, .playlist-library-category-icon, .media-library-category-disc, .playlist-management-category, .icon-preview-strip, .icon-slot-grid) svg[stroke]:not([stroke="none"]) {
+  stroke-width: 2.35;
+}
+body[data-icon-stroke="thin"] :is(.control-dock, .cover-actions, .window-bar, .playlist-playback-dock, .playlist-library-category-icon, .media-library-category-disc, .playlist-management-category, .icon-preview-strip, .icon-slot-grid) svg[viewBox="0 0 48 48"] path[stroke]:not([stroke="none"]) {
+  stroke-width: 2.4;
+}
+body[data-icon-stroke="bold"] :is(.control-dock, .cover-actions, .window-bar, .playlist-playback-dock, .playlist-library-category-icon, .media-library-category-disc, .playlist-management-category, .icon-preview-strip, .icon-slot-grid) svg[viewBox="0 0 48 48"] path[stroke]:not([stroke="none"]) {
+  stroke-width: 4.5;
+}
+body[data-library-icon-style="tinted"] .playlist-library-category-icon,
+body[data-library-icon-style="tinted"] .media-library-category-disc,
+body[data-library-icon-style="tinted"] .playlist-management-category {
+  background: color-mix(in srgb, var(--player-blue) 16%, transparent) !important;
+  color: var(--player-blue);
+  --library-icon: var(--player-blue);
+  box-shadow: none;
+}
+body[data-library-icon-style="monochrome"] .playlist-library-category-icon,
+body[data-library-icon-style="monochrome"] .media-library-category-disc,
+body[data-library-icon-style="monochrome"] .playlist-management-category {
+  background: var(--player-surface-variant) !important;
+  color: var(--player-ink);
+  --library-icon: var(--player-ink);
+  box-shadow: none;
+}
+body[data-library-icon-style="minimal"] .playlist-library-category-icon,
+body[data-library-icon-style="minimal"] .media-library-category-disc,
+body[data-library-icon-style="minimal"] .playlist-management-category {
+  background: transparent !important;
+  color: var(--player-blue);
+  --library-icon: var(--player-blue);
+  box-shadow: none;
+}
+
 body[data-button-variant="outline"] [data-slot="button"] {
   border-color: var(--app-border);
   background: transparent;

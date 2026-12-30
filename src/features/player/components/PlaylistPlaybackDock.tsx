@@ -6,9 +6,8 @@ import { ShareTracks } from '../hooks/shareTracks'
 import { OpenTrackInfo } from '../hooks/openTrackInfo'
 import { PlaylistAddDialog, PlaylistDeleteDialog, SelectionIcon } from './PlaylistSongDialogs'
 import { EqualizerIcon } from '@/icons/material/EqualizerIcons'
-import { Grid24Filled } from '@fluentui/react-icons'
 import { PlayerSettingsMenu, type SettingsMenuOptions } from './PlayerSettings'
-import { Menu, Search, Play, ListPlus, ListX } from 'lucide-react'
+import { Play, ListPlus, ListX } from 'lucide-react'
 import { AnimatePresence, animate, motion, useIsPresent, usePresence, useMotionValue, type MotionValue, type MotionStyle } from 'motion/react'
 import { Fragment, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react'
 import { LibraryChromeTransitionContext } from '@/features/player/hooks/useLibraryChromeTransition'
@@ -663,7 +662,7 @@ export function PlaylistPlaybackDock({
       <nav key={controllerHidden ? 'hidden' : 'visible'} className="playlist-playback-nav" aria-label="播放列表快捷操作">
         <IconButton
           className={cn('playlist-playback-nav-button', homeSelected && 'is-active')}
-          icon={Grid24Filled}
+          icon={systemIcons.libraryGrid}
           label={searchOpen ? '返回来源页面' : '打开媒体库'}
           selected={homeSelected}
           aria-current={homeSelected ? 'page' : undefined}
@@ -685,7 +684,7 @@ export function PlaylistPlaybackDock({
         />
         {!hideSearch ? <IconButton
           className={cn('playlist-playback-nav-button', searchOpen && 'is-active')}
-          icon={Search}
+          icon={systemIcons.search}
           label="搜索"
           selected={searchOpen}
           aria-current={searchOpen ? 'page' : undefined}
@@ -703,7 +702,7 @@ export function PlaylistPlaybackDock({
             {progress}
           </div>} /> : <IconButton
           className="playlist-playback-nav-button"
-          icon={Menu}
+          icon={systemIcons.menu}
           label="打开播放界面"
           pressFeedback
           pressFeedbackTone="surface-variant"

@@ -3,7 +3,6 @@ import { toast } from 'sonner'
 import { useLibraryPreferences } from '../hooks/useLibraryPreferences'
 import { defaultLyricsSearch, useNetworkValues } from '../services/networkSettings'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react'
-import { SettingsIcon } from 'lucide-react'
 import { motion } from 'motion/react'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -14,7 +13,7 @@ import {
   EmptyHeader,
   EmptyTitle,
 } from '@/components/ui/empty'
-import { useAppearanceMotion } from '@/features/appearance/hooks/useAppearance'
+import { useAppearanceMotion, useSystemIcons } from '@/features/appearance/hooks/useAppearance'
 import { appCopy } from '@/features/player/model/playerCopy'
 import { useActiveLyricScroll } from '@/features/player/hooks/useActiveLyricScroll'
 import { locateLyricTimeline } from '@/features/player/model/lyricTimeline'
@@ -118,6 +117,7 @@ export function LyricsPanel({
   const track = { ...sourceTrack, lyrics }
   const settings = useNetworkValues()
   const mode = settings['歌词/未找到歌词时'] ?? '不处理'
+  const { settings: SettingsGlyph } = useSystemIcons()
   const canSearch = mode !== '不处理' && !track.stream && !!track.title
   const search = () => {
     const template = mode === '自定义搜索网址' ? settings['歌词/自定义网址'] ?? defaultLyricsSearch : defaultLyricsSearch
@@ -446,7 +446,7 @@ export function LyricsPanel({
                 aria-label="歌词设置"
                 onClick={event => onSettings?.(event.currentTarget)}
               >
-                <SettingsIcon data-icon="inline-start" aria-hidden="true" />
+                <SettingsGlyph data-icon="inline-start" aria-hidden="true" />
               </Button>
             </div>
           </EmptyContent>

@@ -3,20 +3,11 @@ import { Field, FieldDescription, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Slider } from '@/components/ui/slider'
+import { ColorPickerPopover } from '@/features/player/components/ColorPicker'
 import { navigateDialogSlider } from '@/lib/dialogSliderNavigation'
 import { hexColorPattern } from '../../model/themeDraft'
 
 type Option = { label: string; value: string }
-
-function colorPickerValue(value: string) {
-  return /^#[0-9a-f]{6}/i.test(value) ? value.slice(0, 7) : '#000000'
-}
-
-function colorWithPreservedAlpha(previous: string, rgb: string) {
-  return hexColorPattern.test(previous) && previous.length === 9
-    ? `${rgb}${previous.slice(7)}`
-    : rgb
-}
 
 type ColorFieldProps = {
   id: string
@@ -49,13 +40,12 @@ export function ColorField({ id, label, description, value, onChange, onPickerCh
             onChange(event.target.value)
           }}
         />
-        <Input
-          className="size-8 shrink-0 cursor-pointer p-0.5"
-          type="color"
-          aria-label={`${label}取色器`}
-          value={colorPickerValue(localValue)}
-          onChange={(event) => {
-            const next = colorWithPreservedAlpha(localValue, event.target.value)
+        <ColorPickerPopover
+          className="size-8 shrink-0 justify-center p-1"
+          ariaLabel={`${label}取色器`}
+          value={localValue}
+          allowAlpha
+          onChange={(next) => {
             setLocalValue(next)
             onPickerChange(next)
           }}

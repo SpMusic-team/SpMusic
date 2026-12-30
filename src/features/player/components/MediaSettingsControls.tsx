@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Grip, LayoutGrid } from 'lucide-react'
+import { ColorPickerPanel } from './ColorPicker'
 import type { Preference } from './settingsPreferences'
 import '../styles/player/settings-media.css'
 
@@ -89,10 +90,20 @@ export function MediaEditor(props:EditorProps) {
   if (item.editor==='export') return <ExportList {...props}/>
   const color=item.editor==='color'
   const valid=!color || /^#[0-9a-f]{6}(?:[0-9a-f]{2})?$/i.test(text)
-  const pickerValue = /^#[0-9a-f]{6}/i.test(text) ? text.slice(0, 7) : /^#[0-9a-f]{6}/i.test(value) ? value.slice(0, 7) : '#000000'
+  const allowAlpha = Boolean(item.id?.startsWith('theme-color/')) || value.trim().length === 9
   return <>
-    {color && <input className="media-picker" type="color" aria-label="选取颜色" value={pickerValue} onChange={e=>setText(text.length===9?e.target.value+text.slice(7):e.target.value)}/>}
-    <input aria-label={item.title} placeholder={color?'#000000':'多项用逗号分隔'} value={text} onChange={e=>setText(e.target.value)}/>
+    {color ? (
+      <div className="cp-sheet-wrap">
+        <ColorPickerPanel
+          value={text}
+          allowAlpha={allowAlpha}
+          inputAriaLabel={item.title}
+          onChange={setText}
+        />
+      </div>
+    ) : (
+      <input aria-label={item.title} placeholder="多项用逗号分隔" value={text} onChange={e=>setText(e.target.value)}/>
+    )}
     <footer><button onClick={close}>取消</button><button disabled={!valid} onClick={()=>confirm(color?text.toLowerCase():[...new Set(tokens(text))].join(', '))}>确定</button></footer>
   </>
 }

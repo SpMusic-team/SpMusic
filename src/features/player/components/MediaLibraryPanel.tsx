@@ -13,6 +13,7 @@ import settingsIcon from '@/assets/folder-root-menu/e41ce.svg'
 import { useLibraryPreferences } from '../hooks/useLibraryPreferences'
 import { categoryOptions, saveCategoryOptions } from '../model/libraryPreferences'
 import { mediaLibraryCategories } from '@/features/player/model/mediaLibraryCategories'
+import { LibraryCategoryGlyph } from './LibraryCategoryGlyph'
 import { readLibraryLayoutRect } from '@/features/player/model/libraryNavigationGeometry'
 import type { PlayerPlaylistViewModel } from '@/features/player/model/playerUiViewModel'
 import logo from '@/assets/playlist-library/f8690.png'
@@ -69,7 +70,7 @@ function MediaLibraryCategory({ category, onSelect }: { category: typeof mediaLi
       layoutId={appearance.disabled ? undefined : `library-category-icon:${category.id}`} layoutCrossfade={false}
       transition={{ layout: appearance.libraryNavigation.transition }}
       style={{ '--media-library-category-color': `var(--playlist-category-${category.id})` } as CSSProperties}>
-      <span className="media-library-category-glyph" style={{ width: category.glyphWidth, height: category.glyphHeight, maskImage: `url("${category.overviewIcon}")`, WebkitMaskImage: `url("${category.overviewIcon}")` }} />
+      <LibraryCategoryGlyph category={category} variant="overview" />
     </motion.span>
     <motion.span className="media-library-category-label"
       layoutId={appearance.disabled ? undefined : `library-category-label:${category.id}`} layoutCrossfade={false}

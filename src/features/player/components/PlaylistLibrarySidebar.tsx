@@ -8,6 +8,7 @@ import { Separator } from '@/components/ui/separator'
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
 import { useAppearanceMotion, useSystemIcons } from '@/features/appearance/hooks/useAppearance'
 import { PlaylistCoverImage } from '@/features/player/components/PlaylistCoverImage'
+import { LibraryCategoryGlyph } from './LibraryCategoryGlyph'
 import type { PlaylistLibraryViewModel, PlaylistTrackItemViewModel } from '@/features/player/model/playerUiViewModel'
 import logo from '@/assets/playlist-library/f8690.png'
 import { sidebarLibraryCategories } from '@/features/player/model/librarySidebarPreferences'
@@ -95,15 +96,7 @@ export function PlaylistLibrarySidebar({ playlistName, trackCount, totalClock, c
               onClick={() => library?.onSelectCategory ? library.onSelectCategory(category.id) : current ? (library?.onOpen ?? onCurrentPlaylist)() : undefined}
             >
               <span className="playlist-library-category-icon" aria-hidden="true">
-                <span
-                  className="playlist-library-category-glyph"
-                  style={{
-                    width: category.id === 'songs' ? 24 : 32,
-                    height: category.id === 'songs' ? 24 : 32,
-                    maskImage: `url("${category.icon}")`,
-                    WebkitMaskImage: `url("${category.icon}")`,
-                  }}
-                />
+                <LibraryCategoryGlyph category={category} variant="sidebar" />
               </span>
               <span className="playlist-library-category-label">{category.label}</span>
 

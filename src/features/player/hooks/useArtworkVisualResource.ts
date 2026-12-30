@@ -279,6 +279,14 @@ function scheduleArtworkLoad(
   return promise
 }
 
+function resetArtworkCanvas(entry: ArtworkCanvasPoolEntry) {
+  if (entry.idleResetTimer !== null) window.clearTimeout(entry.idleResetTimer)
+  entry.idleResetTimer = null
+  entry.canvas.width = 0
+  entry.canvas.height = 0
+  entry.backingEdge = 0
+}
+
 function createArtworkCanvasPool(): ArtworkCanvasPool {
   const entries = Array.from({ length: ARTWORK_CANVAS_POOL_SIZE }, (): ArtworkCanvasPoolEntry => ({
     canvas: document.createElement('canvas'),
@@ -347,18 +355,21 @@ function createArtworkCanvasPool(): ArtworkCanvasPool {
           }
           pending.resolve(null)
         }
+        // Acquisitions pop the most recently released slot. Keep that one
+        // warm, but don't retain a burst of unused 4–9 MiB backing stores.
+        if (entry.backingEdge >= LARGE_COVER_BUCKET && entry.backingEdge <= backingCap) {
+          for (const idle of available) {
+            if (idle.backingEdge >= LARGE_COVER_BUCKET) resetArtworkCanvas(idle)
+          }
+        }
         available.push(entry)
         if (entry.backingEdge > backingCap) {
-          entry.canvas.width = 0
-          entry.canvas.height = 0
-          entry.backingEdge = 0
+          resetArtworkCanvas(entry)
         } else {
           entry.idleResetTimer = window.setTimeout(() => {
             entry.idleResetTimer = null
             if (disposed || !available.includes(entry) || entry.backingEdge === 0) return
-            entry.canvas.width = 0
-            entry.canvas.height = 0
-            entry.backingEdge = 0
+            resetArtworkCanvas(entry)
           }, ARTWORK_CANVAS_IDLE_RESET_MS)
         }
         publishAvailability(true)
@@ -405,14 +416,7 @@ function createArtworkCanvasPool(): ArtworkCanvasPool {
       if (disposed) return
       backingCap = maxEdge
       for (const entry of available) {
-        if (entry.backingEdge <= maxEdge) continue
-        if (entry.idleResetTimer !== null) {
-          window.clearTimeout(entry.idleResetTimer)
-          entry.idleResetTimer = null
-        }
-        entry.canvas.width = 0
-        entry.canvas.height = 0
-        entry.backingEdge = 0
+        if (entry.backingEdge > maxEdge) resetArtworkCanvas(entry)
       }
     },
     hasAvailable: () => !disposed && available.length > 0,
@@ -431,13 +435,7 @@ function createArtworkCanvasPool(): ArtworkCanvasPool {
         pending.resolve(null)
       }
       publishAvailability(false)
-      for (const entry of entries) {
-        if (entry.idleResetTimer !== null) window.clearTimeout(entry.idleResetTimer)
-        entry.idleResetTimer = null
-        entry.canvas.width = 0
-        entry.canvas.height = 0
-        entry.backingEdge = 0
-      }
+      entries.forEach(resetArtworkCanvas)
     },
   }
 }
@@ -739,10 +737,10 @@ export function useArtworkVisualResource(
   const effectiveCoverMaxEdge = maxEdgeCap !== undefined
     ? Math.min(coverMaxEdge, maxEdgeCap) as AudioLoadCoverPixelsInput['maxEdge']
     : highResolution && coverMaxEdge <= LARGE_COVER_BUCKET ? 1152 : coverMaxEdge
-  // A 1536px RGBA frame takes 9 MiB before IPC and compositing copies.
+  // A 1024–1536px RGBA frame takes 4–9 MiB before IPC and compositing copies.
   // Keep metadata lookahead, but decode only immediately reachable neighbours
   // at this tier. The current track can still be in the previous window.
-  const prefetchCandidates = useMemo(() => effectiveCoverMaxEdge > 1024
+  const prefetchCandidates = useMemo(() => effectiveCoverMaxEdge >= LARGE_COVER_BUCKET
     ? allCandidates.filter(candidate => candidate.track.id === track?.id || (candidate.distance ?? 1) === 1)
     : allCandidates, [allCandidates, effectiveCoverMaxEdge, track?.id])
   const [prefetchRetryRevision, setPrefetchRetryRevision] = useState(0)
@@ -1137,7 +1135,7 @@ export function useArtworkVisualResource(
     registry.delete(identity)
     registry.set(identity, entry)
     // Keep one reusable staging slot in addition to the visible trio.
-    const limit = effectiveCoverMaxEdge > 1024 ? 3 : ARTWORK_REGISTRY_LIMIT
+    const limit = effectiveCoverMaxEdge >= LARGE_COVER_BUCKET ? 3 : ARTWORK_REGISTRY_LIMIT
     while (registry.size > limit) {
       const preparedResource = preparedArtworkRef.current?.resource
       const promotedResource = promotedArtworkRef.current?.resource

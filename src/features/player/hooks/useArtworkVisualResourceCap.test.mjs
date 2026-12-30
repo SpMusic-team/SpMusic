@@ -118,7 +118,7 @@ function createHarness(frameWidth = 0, dpr = 1, fullLayout = false) {
   }
 
   const exports = {}
-  runInNewContext(script, {
+  runInNewContext(script + '\nexports.createPool = createArtworkCanvasPool', {
     exports,
     window: windowObj,
     document: documentObj,
@@ -209,8 +209,26 @@ function createHarness(frameWidth = 0, dpr = 1, fullLayout = false) {
     for (let i = 0; i < 6; i += 1) await Promise.resolve()
   }
 
-  return { canvases, requests, pendingLoads, render, flushMicrotasks }
+  return { canvases, requests, pendingLoads, render, flushMicrotasks, createPool: exports.createPool }
 }
+
+test('only the newest idle large canvas stays warm and live leases keep their pixels', async () => {
+  const pool = createHarness().createPool()
+  const acquire = () => pool.acquire(new AbortController().signal, 1152, 'foreground')
+  const [active, first, last] = await Promise.all([acquire(), acquire(), acquire()])
+  first.release()
+  assert.equal(first.canvas.width, 1152)
+  last.release()
+  assert.equal(first.canvas.width, 0)
+  assert.equal(active.canvas.width, 1152)
+  assert.equal(last.canvas.width, 1152)
+  const next = await acquire()
+  assert.equal(next.canvas, last.canvas)
+  next.release()
+  active.release()
+  pool.dispose()
+  assert.equal(active.canvas.width, 0)
+})
 
 function makeTrack(id) {
   return {
@@ -249,8 +267,8 @@ test('high resolution exceeds the frame size and promotes larger physical frames
   }
 })
 
-test('1536px artwork keeps both neighbours without decoding distant lookahead', async () => {
-  const h = createHarness()
+for (const edge of [1024, 1536]) test(`${edge}px artwork keeps both neighbours without decoding distant lookahead`, async () => {
+  const h = createHarness(edge)
   const current = makeTrack('current')
   const candidates = [-1, 1, 2, 3].map(offset => {
     const track = makeTrack(String(offset))
@@ -269,7 +287,7 @@ test('1536px artwork keeps both neighbours without decoding distant lookahead', 
   }
   assert.deepEqual([...new Set(h.requests.map(r => r.filePath))].sort(),
     [current, ...candidates.slice(0, 2).map(c => c.track)].map(t => t.coverFilePath).sort())
-  assert.ok(h.requests.every(r => r.maxEdge === 1536))
+  assert.ok(h.requests.every(r => r.maxEdge === edge))
 })
 
 test('useArtworkVisualResource clamps decode edge with maxEdgeCap, shrinks idle canvases, and upgrades seamlessly', async () => {

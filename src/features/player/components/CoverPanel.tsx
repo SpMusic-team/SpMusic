@@ -1,5 +1,6 @@
 import type { PlayerMoreActions } from '@/features/player/model/playerUiViewModel'
-import { memo, useEffect } from 'react'
+import { memo, useCallback, useEffect, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { motion } from 'motion/react'
 import { Button } from '@/components/ui/button'
 import { useAppearanceMotion, useSystemIcons } from '@/features/appearance/hooks/useAppearance'
@@ -59,6 +60,13 @@ export const CoverPanel = memo(function CoverPanel({
   const artwork = layer?.artwork
   const phase = layer?.phase
   const coverSource = layer?.resource.view
+  // Motion needs a new projection node when the shared layout owner changes.
+  // Keep the painted canvas with the card across those remounts. The ref runs
+  // before the sibling portal's layout effect measures the visible canvas.
+  const [canvasHost] = useState(() => document.createElement('div'))
+  const attachCanvas = useCallback((node: HTMLDivElement | null) => {
+    if (node) node.appendChild(canvasHost)
+  }, [canvasHost])
   const sharedLayoutId = ownsPlayerViewTransition
     ? playerViewTransitionLayoutId('cover', track?.id)
     : undefined
@@ -72,9 +80,6 @@ export const CoverPanel = memo(function CoverPanel({
       className="cover-column"
     >
       <motion.div
-        // Motion registers layoutId when the projection node mounts. Recreate
-        // this subtree when ownership changes. ArtworkCanvas paints the retained
-        // artwork resource before paint so the new projection is never blank.
         key={sharedLayoutId ?? 'unshared-cover'}
         className="cover-frame"
         layoutId={sharedLayoutId}
@@ -84,16 +89,7 @@ export const CoverPanel = memo(function CoverPanel({
           className="cover-art"
           data-has-image={Boolean(coverSource)}
         >
-          <div hidden={!coverSource}>
-            <ArtworkCanvas
-              className="cover-image"
-              standby={layer?.phase === 'preview'}
-              source={coverSource}
-              label={artwork && track && artwork.id === track.id ? `${track.title} 封面` : undefined}
-              onReady={onReady}
-              onError={onLoadError}
-            />
-          </div>
+          <div ref={attachCanvas} hidden={!coverSource} />
           {layer && track && artwork ? <>
             {!coverSource ? <div className="cover-mark"><systemIcons.music /><strong>{appCopy.productName}</strong><span>LOCAL LISTENING</span></div> : null}
             <Button
@@ -132,6 +128,17 @@ export const CoverPanel = memo(function CoverPanel({
           </> : null}
         </div>
       </motion.div>
+      {createPortal(
+        <ArtworkCanvas
+          className="cover-image"
+          standby={layer?.phase === 'preview'}
+          source={coverSource}
+          label={artwork && track && artwork.id === track.id ? `${track.title} 封面` : undefined}
+          onReady={onReady}
+          onError={onLoadError}
+        />,
+        canvasHost,
+      )}
     </article>
   )
 })

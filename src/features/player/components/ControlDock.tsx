@@ -164,7 +164,22 @@ export const ProgressControl = memo(function ProgressControl({
   }, [])
 
   const updateVisualProgress = useCallback(() => {
-    if (hiddenRef.current || !timeline.visualClock || timelineInteractionRef.current !== 'following' || switchVisualOwnerRef.current) return
+    if (hiddenRef.current || !timeline.visualClock || switchVisualOwnerRef.current) return
+    const interaction = timelineInteractionRef.current
+    if (interaction === 'previewing') {
+      if (pointerPreviewRef.current || keyboardPreviewRef.current) return
+      const durationSeconds = timelineDurationRef.current
+      const positionSeconds = Math.min(
+        Math.max(timeline.visualClock.getPositionSeconds(), 0),
+        durationSeconds > 0 ? durationSeconds : 0,
+      )
+      previewValueRef.current = positionSeconds
+      setSemanticPosition((previous) => previous === positionSeconds ? previous : positionSeconds)
+      lastVisualSecondRef.current = Math.floor(positionSeconds)
+      if (progressTimeRef.current) progressTimeRef.current.textContent = formatDuration(positionSeconds)
+      return
+    }
+    if (interaction !== 'following') return
     const durationSeconds = timelineDurationRef.current
     const positionSeconds = Math.min(
       Math.max(timeline.visualClock.getPositionSeconds(), 0),
@@ -268,11 +283,14 @@ export const ProgressControl = memo(function ProgressControl({
     let cancelled = false
     queueMicrotask(() => {
       if (!cancelled && !pointerPreviewRef.current && !keyboardPreviewRef.current) {
-        setSemanticPosition(timeline.positionSeconds)
+        const nextPosition = timeline.interaction === 'previewing' && timeline.visualClock
+          ? Math.min(Math.max(timeline.visualClock.getPositionSeconds(), 0), timeline.durationSeconds > 0 ? timeline.durationSeconds : 0)
+          : timeline.positionSeconds
+        setSemanticPosition(nextPosition)
       }
     })
     return () => { cancelled = true }
-  }, [timeline.interaction, timeline.positionSeconds])
+  }, [timeline.durationSeconds, timeline.interaction, timeline.positionSeconds, timeline.visualClock])
 
   useEffect(() => {
     const visualClock = timeline.visualClock

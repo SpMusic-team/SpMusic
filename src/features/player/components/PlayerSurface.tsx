@@ -3784,7 +3784,7 @@ export function PlayerSurface({
                   setSettingsEntry({label:'设置',trigger})
                 }}
                 onWindowStateChange={setNativeWindowState}
-                playlistOpen={!!settingsPage || eqOpen || playlist.isOpen || searchOpen}
+                playlistOpen={blocksUnderlying || eqOpen || playlist.isOpen || searchOpen}
                 libraryOverview={!blocksUnderlying && !eqOpen && !searchOpen && playlist.library?.route?.view === 'overview'}
                 compactPlaylist={compactPlaylist && (blocksUnderlying || !eqOpen && (searchOpen || playlist.library?.route?.view !== 'overview'))}
                 librarySidebarOpen={blocksUnderlying || searchOpen ? searchSidebarOpen : librarySidebarOpen}

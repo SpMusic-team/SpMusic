@@ -126,7 +126,9 @@ const WIDE_DRAWER_MEDIA = '(min-width: 981px)'
 const VISUAL_PREVIEW_PAGES = new Set([
   '外观',
   '皮肤',
+  '列表',
   '播放器界面',
+  '手势操作',
   '歌词',
   '背景',
   '可视化',

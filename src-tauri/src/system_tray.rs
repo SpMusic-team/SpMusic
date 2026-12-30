@@ -58,6 +58,7 @@ pub enum SystemTrayAction {
     TogglePlayback,
     Previous,
     Next,
+    Restored,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -281,15 +282,21 @@ pub fn initialize(app: &tauri::App, config_dir: &Path) {
 #[cfg(desktop)]
 fn install_desktop_tray(
     app: &tauri::App,
-) -> Result<(tauri::menu::MenuItem<tauri::Wry>, tauri::menu::MenuItem<tauri::Wry>), String> {
+) -> Result<
+    (
+        tauri::menu::MenuItem<tauri::Wry>,
+        tauri::menu::MenuItem<tauri::Wry>,
+    ),
+    String,
+> {
     use tauri::{
-        image::Image,
         menu::{MenuBuilder, MenuItem, PredefinedMenuItem},
         tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     };
 
-    let toggle_window = MenuItem::with_id(app, MENU_TOGGLE_WINDOW, "隐藏主窗口", true, None::<&str>)
-        .map_err(|error| format!("create toggle window item: {error}"))?;
+    let toggle_window =
+        MenuItem::with_id(app, MENU_TOGGLE_WINDOW, "隐藏主窗口", true, None::<&str>)
+            .map_err(|error| format!("create toggle window item: {error}"))?;
     let sep_top = PredefinedMenuItem::separator(app)
         .map_err(|error| format!("create top separator: {error}"))?;
     let toggle_playback = MenuItem::with_id(app, MENU_TOGGLE_PLAYBACK, "播放", true, None::<&str>)
@@ -316,11 +323,7 @@ fn install_desktop_tray(
         .build()
         .map_err(|error| format!("build tray menu: {error}"))?;
 
-    let icon = match app.default_window_icon() {
-        Some(icon) => icon.clone(),
-        None => Image::from_bytes(include_bytes!("../icons/32x32.png"))
-            .map_err(|error| format!("decode tray icon: {error}"))?,
-    };
+    let icon = tray_image(app.handle(), TrayStyle::Default)?;
 
     TrayIconBuilder::with_id(TRAY_ID)
         .icon(icon)
@@ -342,7 +345,7 @@ fn install_desktop_tray(
                 ..
             } = event
             {
-                show_main_window(tray.app_handle());
+                restore_from_tray(tray.app_handle());
             }
         })
         .build(app)
@@ -364,6 +367,62 @@ fn emit_tray_action(app: &AppHandle, action: SystemTrayAction) {
             error = %error,
             "could not deliver system tray playback action",
         );
+    }
+}
+
+#[cfg(desktop)]
+fn restore_from_tray(app: &AppHandle) {
+    let Some(window) = app.get_webview_window("main") else {
+        return;
+    };
+    let was_hidden = !window.is_visible().unwrap_or(true) || window.is_minimized().unwrap_or(false);
+    show_main_window(app);
+    if was_hidden && window.is_visible().unwrap_or(false) && !window.is_minimized().unwrap_or(true)
+    {
+        emit_tray_action(app, SystemTrayAction::Restored);
+    }
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TrayStyle {
+    Default,
+    Light,
+    Dark,
+}
+
+fn tray_image(app: &AppHandle, style: TrayStyle) -> Result<tauri::image::Image<'static>, String> {
+    use tauri::image::Image;
+    let icon = match app.default_window_icon() {
+        Some(icon) => icon.clone().to_owned(),
+        None => Image::from_bytes(include_bytes!("../icons/32x32.png"))
+            .map_err(|error| format!("decode tray icon: {error}"))?,
+    };
+    let base = match style {
+        TrayStyle::Default => return Ok(icon),
+        TrayStyle::Light => 128,
+        TrayStyle::Dark => 0,
+    };
+    let mut rgba = icon.rgba().to_vec();
+    for pixel in rgba.chunks_exact_mut(4) {
+        let luminance = (54 * pixel[0] as u32 + 183 * pixel[1] as u32 + 19 * pixel[2] as u32) >> 9;
+        pixel[..3].fill(base + luminance as u8);
+    }
+    Ok(Image::new_owned(rgba, icon.width(), icon.height()))
+}
+
+#[tauri::command]
+pub async fn tray_icon_set(app: AppHandle, style: TrayStyle) -> Result<(), String> {
+    #[cfg(desktop)]
+    {
+        let tray = app.tray_by_id(TRAY_ID).ok_or("系统托盘不可用")?;
+        tray.set_icon(Some(tray_image(&app, style)?))
+            .map_err(|e| e.to_string())
+    }
+    #[cfg(not(desktop))]
+    {
+        let _ = (app, style);
+        Err("系统托盘不可用".into())
     }
 }
 
@@ -428,7 +487,7 @@ fn toggle_main_window(app: &AppHandle) {
     if visible && !minimized {
         hide_main_window(app);
     } else {
-        show_main_window(app);
+        restore_from_tray(app);
     }
 }
 
@@ -678,5 +737,13 @@ mod tests {
 
         let action = serde_json::to_value(SystemTrayAction::TogglePlayback).unwrap();
         assert_eq!(action, "togglePlayback");
+        assert_eq!(
+            serde_json::to_value(SystemTrayAction::Restored).unwrap(),
+            "restored"
+        );
+        for style in ["default", "light", "dark"] {
+            assert!(serde_json::from_value::<TrayStyle>(style.into()).is_ok());
+        }
+        assert!(serde_json::from_value::<TrayStyle>("custom".into()).is_err());
     }
 }

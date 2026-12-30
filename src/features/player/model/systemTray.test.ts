@@ -33,15 +33,18 @@ test('tray playback actions dispatch cleanly and avoid opening file picker when 
   assert.equal(isSystemTrayAction('previous'), true)
   assert.equal(isSystemTrayAction('next'), true)
   assert.equal(isSystemTrayAction('quit'), false)
+  assert.equal(isSystemTrayAction('restored'), true)
 
   const calls: string[] = []
   const emptyPlayer = {
+    resumeFromTray: () => calls.push('resume'),
     track: null,
     previous: () => calls.push('previous'),
     next: () => calls.push('next'),
     togglePlayback: () => calls.push('togglePlayback'),
   }
 
+  assert.equal(dispatchSystemTrayAction('restored', emptyPlayer), false)
   assert.equal(dispatchSystemTrayAction('togglePlayback', emptyPlayer), false)
   assert.equal(dispatchSystemTrayAction('previous', emptyPlayer), true)
   assert.equal(dispatchSystemTrayAction('next', emptyPlayer), true)
@@ -50,5 +53,6 @@ test('tray playback actions dispatch cleanly and avoid opening file picker when 
 
   const activePlayer = { ...emptyPlayer, track: { id: 'track-1' } }
   assert.equal(dispatchSystemTrayAction('togglePlayback', activePlayer), true)
-  assert.deepEqual(calls, ['previous', 'next', 'togglePlayback'])
+  assert.equal(dispatchSystemTrayAction('restored', activePlayer), true)
+  assert.deepEqual(calls, ['previous', 'next', 'togglePlayback', 'resume'])
 })

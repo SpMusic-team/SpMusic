@@ -30,7 +30,7 @@ import {
   beginAudioPlaylistCoverWindow, probeAudioPlaylistCover,
   type AudioFolderPlaylist, type AudioFolderTrackRef,
 } from '@/features/player/services/audioCommands'
-import { coverOwnerAdmissionWidth, openingPathLimit, schedulePlaylistCoverPixels, scheduleTrackThumbnail, subscribeCoverOwnerWidth } from '@/features/player/services/playlistCoverScheduler'
+import { coverOwnerAdmissionWidth, openingPathLimit, VIEWPORT_PATH_BATCH, schedulePlaylistCoverPixels, scheduleTrackThumbnail, subscribeCoverOwnerWidth } from '@/features/player/services/playlistCoverScheduler'
 import {
   attemptPlaylistCoverThumbnailPath,
   attemptTrackThumbnailPath,
@@ -641,8 +641,9 @@ export function useLibraryArtwork(sources: readonly AudioFolderPlaylist[], detai
       const width = coverOwnerAdmissionWidth()
       // At most two visible rows can overlap WebView decode with the next native reads.
       const opening = width >= 4 && !runtime.scrollingFast && (runtime.openingMisses?.size ?? 0) > 0
+      const previewLanding = !runtime.detail && previewPaths.size >= VIEWPORT_PATH_BATCH
       const landing = width >= 4 && !runtime.scrollingFast && !runtime.openingMisses
-        && runtime.detailVisiblePaths.size >= 64
+        && (previewLanding || runtime.detailVisiblePaths.size >= VIEWPORT_PATH_BATCH)
       const pathLimit = openingPathLimit(width, opening ? runtime.pendingOpen ? 'navigation' : 'viewport'
         : landing ? 'viewport' : undefined)
       const ownerLimit = pathLimit + (!runtime.scrollingFast ? Math.min(2, visiblePathsReturned) : 0)
@@ -655,7 +656,8 @@ export function useLibraryArtwork(sources: readonly AudioFolderPlaylist[], detai
           if (runtime.scrollingFast && priority > 0
             && (priority !== 1 || runtime.active >= 2 || !runtime.sweepPaths?.has(key))) continue
           if (!allowBackground && priority === 2) continue
-          if (runtime.active >= width && !runtime.detailVisiblePaths.has(key)) continue
+          if (runtime.active >= width && !runtime.detailVisiblePaths.has(key)
+            && !(landing && previewLanding && priority === 0 && edge === 256)) continue
           const descriptor = runtime.descriptors.get(key)
           const entry = runtime.cache.get(key)
           if (!descriptor?.available || runtime.queued.has(key)) continue
@@ -731,7 +733,7 @@ export function useLibraryArtwork(sources: readonly AudioFolderPlaylist[], detai
               const attemptOptions: AttemptOptions = {
                 openingTile: opening && !forcePixels && runtime.openingMisses?.has(key)
                   ? runtime.pendingOpen ? 'navigation' : 'viewport'
-                  : landing && !forcePixels && priority === 1 ? 'viewport' : undefined,
+                  : landing && !forcePixels && edge === 256 && (priority === 1 || previewLanding && priority === 0) ? 'viewport' : undefined,
                 verifiedCacheKey: !forcePixels ? `${key}\u0000${descriptor.artworkRevision ?? 0}\u0000256` : undefined,
                 priority, signal: runtime.controller.signal, isCurrent: current,
                 onPredecodeStart: () => {

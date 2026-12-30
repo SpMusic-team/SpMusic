@@ -14,7 +14,22 @@ export const AUDIO_STATE_CHANGED_EVENT = 'audio_state_changed'
 export const AUDIO_TRACK_DETAILS_CHANGED_EVENT = 'audio_track_details_changed'
 export const AUDIO_VISUALIZATION_FRAME_EVENT = 'audio_visualization_frame'
 
+// During a crossfade both canvases may need the same PCM stream.
+let pcmUsers = 0
+let pcmRequest = Promise.resolve()
+function requestPcm(enabled: boolean) {
+  pcmRequest = pcmRequest.then(() => invoke<void>('audio_visualization_pcm', { enabled }))
+    .catch(error => console.error('无法切换可视化音频采样', error))
+}
+export function subscribeVisualizationPcm() {
+  if (++pcmUsers === 1) requestPcm(true)
+  return () => {
+    if (--pcmUsers === 0) requestPcm(false)
+  }
+}
+
 export type AudioVisualizationFrame = {
+  pcm?: number[]
   generation: number
   trackId: string
   /** 48 fixed logarithmic frequency bands, ordered low to high, each normalized to 0..1. */
@@ -854,6 +869,10 @@ export function audioCoverArtUrl(coverArt: AudioCoverArt | null): string | undef
 
 export function audioCoverArtFallbackUrl(coverArt: AudioCoverArt | null): string | undefined {
   return coverArt?.dataUrl ?? undefined
+}
+
+export function audioStorageReady(path: string) {
+  return invoke<boolean>('audio_storage_ready', { path })
 }
 
 export async function listAudioFolderTracks(selectedPath: string): Promise<AudioFolderPlaylist> {

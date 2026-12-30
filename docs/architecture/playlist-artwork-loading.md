@@ -146,7 +146,7 @@ flowchart LR
 歌曲列表和分类卡片通过 [useCollectionRenderWindow](../../src/features/player/hooks/useCollectionRenderWindow.ts) 共用滚动计算。所有歌曲、队列、书签、流、最近记录、评分列表、分类详情、文件夹和搜索结果沿用各自的布局与排序。专辑、艺术家、专辑艺术家、作曲家、年份和流派总览按实际列数计算行区间。一个面板内有多个列表时，各自按与视口的交集取行。
 
 - 普通滚动保留上下各六行。非滚轮快速跨越五行以上时，长列表同步挂载可见行与两侧各一行。静止 240 ms 或收到滚轮、键盘输入时恢复原预备范围。渲染仍以歌曲或分类标识为键，避免焦点变化替换按钮。返回分类或文件夹时等待真实行距和列数提交，再恢复保存的滚动位置。
-- [useAllSongsWindow](../../src/features/player/hooks/useAllSongsWindow.ts) 对至少 64 个可见封面且宿主已报告至少四个许可的窗口，复用播放列表的 256 px 曲目路径成对请求。候选曲目按原顺序查找。目录读取、主图、预取和像素回退仍受原并发上限约束。本地文件路径离开窗口时无需扫描文档，临时 blob 仍需核对显示和租约。
+- [useAllSongsWindow](../../src/features/player/hooks/useAllSongsWindow.ts) 与播放列表详情、歌单预览对至少 12 个可见封面且宿主已报告至少四个许可的窗口，复用播放列表的 256 px 曲目路径成对请求。候选曲目按原顺序查找。目录读取、主图、预取和像素回退仍受原并发上限约束。本地文件路径离开窗口时无需扫描文档，临时 blob 仍需核对显示和租约。
 - 播放列表管理、侧栏和添加到播放列表弹窗沿用 [useLibraryArtwork](../../src/features/player/hooks/useLibraryArtwork.ts) 的可见性观察，复用预览路径集合。这些入口没有切换到歌曲网格的虚拟滚动。
 
 ## 历史回归与验证责任

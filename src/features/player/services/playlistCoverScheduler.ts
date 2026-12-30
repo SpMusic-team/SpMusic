@@ -98,12 +98,15 @@ export function coverOwnerAdmissionWidth(): number {
   return widthReported ? maxConcurrent : 2
 }
 
+// One full batch of small visible thumbnails can overlap path reads with decode.
+export const VIEWPORT_PATH_BATCH = 12
+
 // Keep native reads busy while the grid mounts. These are total path
 // requests, independent of how wide the native decoder pool can grow.
 export function openingPathLimit(width: number, phase?: Job['openingTile']) {
   if (!phase || width < 4) return width
   if (phase === 'navigation') return Math.max(width, 24)
-  return Math.max(width, width >= 8 ? Math.min(24, width * 2) : 12)
+  return Math.max(width, width >= 8 ? Math.min(24, width * 2) : VIEWPORT_PATH_BATCH)
 }
 
 export function subscribeCoverOwnerWidth(listener: () => void): () => void {

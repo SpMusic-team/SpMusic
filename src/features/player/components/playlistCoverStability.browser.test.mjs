@@ -89,6 +89,8 @@ async function verifyOverview(page, reducedMotion) {
     const screenshotPath = join(screenshots, reducedMotion + '-' + direction + '.png')
     await page.waitForFunction(() => window.overviewTrace?.some(frame => frame.time >= 100))
     const png = await page.screenshot({ path: screenshotPath })
+    // Keep PNG transfer and pixel counting off the animation's critical path.
+    const samples = await samplesPromise
     const ink = await page.evaluate(async bytes => {
       const bitmap = await createImageBitmap(new Blob([new Uint8Array(bytes)], { type: 'image/png' }))
       const canvas = document.createElement('canvas'); canvas.width = bitmap.width; canvas.height = bitmap.height
@@ -98,7 +100,6 @@ async function verifyOverview(page, reducedMotion) {
       for (let i = 0; i < pixels.length; i += 4) { if (Math.max(pixels[i], pixels[i + 1], pixels[i + 2]) - Math.min(pixels[i], pixels[i + 1], pixels[i + 2]) > 45) colored++; if (pixels[i] * .2126 + pixels[i + 1] * .7152 + pixels[i + 2] * .0722 < 170) dark++ }
       return { colored, dark }
     }, Array.from(png))
-    const samples = await samplesPromise
     const worst = samples.reduce((a, b) => a.coverage < b.coverage ? a : b)
     const result = { direction, frames: samples.length, minContentCoverage: worst.coverage, minBackdropCoverage: Math.min(...samples.map(frame => frame.backdropCoverage)), zeroContentFrames: samples.filter(frame => frame.coverage < .05).length, overlappingRootsFrames: samples.filter(frame => frame.roots.length > 1).length, worst, end: samples.at(-1), screenshotPath, screenshotInk: ink }
     evidence.push(result)
@@ -303,7 +304,7 @@ try {
         const frames = []; const started = performance.now()
         const sample = () => frames.push([...document.querySelectorAll('.playlist-playback-dock')].map(dock => {
           const rect = selector => { const element = dock.querySelector(selector); const bounds = element.getBoundingClientRect(); return { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height } }
-          return { cover: rect('.playlist-playback-cover'), copy: rect('.playlist-playback-copy'), background: rect('.controller-shared-background'), superseded: dock.hasAttribute('data-dock-superseded') }
+          return { dockCoverWidth: dock.querySelector('.playlist-playback-cover').offsetWidth, cover: rect('.playlist-playback-cover'), copy: rect('.playlist-playback-copy'), background: rect('.controller-shared-background'), superseded: dock.hasAttribute('data-dock-superseded') }
         }))
         sample()
         document.querySelector('.playlist-playback-dock:not([aria-hidden="true"]) .playlist-playback-track[data-swipe-plane="current"] .playlist-playback-track-button').click()
@@ -317,7 +318,9 @@ try {
         report.push({ reducedMotion, immediateReturnGeometry: Object.fromEntries(['cover', 'copy', 'background'].map(part => [part, { start: start[part], samples: playerReturn.flatMap(frame => frame.filter(dock => !dock.superseded).map(dock => dock[part])).filter((_, index) => index % 30 === 0) }])) })
         for (const part of ['cover', 'copy', 'background']) assert(playerReturn.some(frame => frame.some(dock => !dock.superseded && ['x', 'y', 'width', 'height'].some(key => Math.abs(dock[part][key] - start[part][key]) > 2))), part + ' shared geometry restores after immediate route/player/reopen/player')
         const target = await page.locator('.player-stage .cover-frame').evaluateAll(elements => elements.map(element => element.getBoundingClientRect()).reduce((a, b) => a.width > b.width ? a : b).toJSON())
-        assert(target.width > start.cover.width + 100, 'player destination cover is larger than the dock cover')
+        // An immediate reversal can start within 100px of the player. Compare
+        // endpoint sizes independently of the current projected animation frame.
+        assert(target.width > start.dockCoverWidth + 100, 'player destination cover is larger than the dock cover')
         assert(playerReturn.some(frame => frame.some(dock => !dock.superseded && dock.cover.width > start.cover.width + 2)), 'outgoing cover expands toward the player instead of shrinking to the dock')
         console.log('PASS immediate player/reopen/player shared geometry direction and cleanup')
       }

@@ -10,9 +10,9 @@ import type { DesktopSettings } from './DesktopPreference'
 import { toast } from 'sonner'
 import { libraryPreferences, saveLibraryPreferences } from '../model/libraryPreferences'
 import { readInsertion, saveInsertion } from '../model/libraryPreferences'
-import { useImperativeHandle, type Ref, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useImperativeHandle, type Ref, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { Dialog } from '@base-ui/react/dialog'
-import { EllipsisVertical, ListMusic } from 'lucide-react'
+import { EllipsisVertical, Eye, ListMusic, Maximize2, PanelRight } from 'lucide-react'
 import { useAppearance, useSystemIcons } from '@/features/appearance/hooks/useAppearance'
 import { animationChoiceFromMotion } from '../model/playerSettingsPreferences'
 import { backgroundPages, coverPages, libraryPages } from './mediaSettingsPages'
@@ -121,6 +121,52 @@ const results = sections.flatMap(section => {
 }).sort((a,b)=>Number(b.root)-Number(a.root))
 
 const searchPage = '搜索设置'
+const LIVE_PREVIEW_STORAGE_KEY = 'spmusic.settings-live-preview.v1'
+const WIDE_DRAWER_MEDIA = '(min-width: 981px)'
+const VISUAL_PREVIEW_PAGES = new Set([
+  '外观',
+  '皮肤',
+  '播放器界面',
+  '歌词',
+  '背景',
+  '可视化',
+  '主题管理',
+  '主题颜色',
+  '高级自定义 CSS',
+  '字体与排版',
+  '图标与风格',
+  '插件配置',
+])
+
+function readLivePreviewDocked(): boolean {
+  try {
+    const raw = localStorage.getItem(LIVE_PREVIEW_STORAGE_KEY)
+    return raw === null ? true : raw === 'true'
+  } catch {
+    return true
+  }
+}
+
+function saveLivePreviewDocked(docked: boolean) {
+  try {
+    localStorage.setItem(LIVE_PREVIEW_STORAGE_KEY, String(docked))
+  } catch {
+    // Ignore storage access errors in restricted environments.
+  }
+}
+
+function subscribeWideViewport(callback: () => void) {
+  if (typeof window === 'undefined' || !window.matchMedia) return () => {}
+  const mql = window.matchMedia(WIDE_DRAWER_MEDIA)
+  mql.addEventListener('change', callback)
+  return () => mql.removeEventListener('change', callback)
+}
+
+function getWideViewportSnapshot() {
+  if (typeof window === 'undefined' || !window.matchMedia) return true
+  return window.matchMedia(WIDE_DRAWER_MEDIA).matches
+}
+
 function route(label: string) {
   if (label.startsWith('插件配置 › ')) return '插件配置'
   return targets.get(label) ?? label
@@ -221,10 +267,11 @@ type PageProps = {
   initialTarget?: string
   history: string[]
   onHistory: (entries: string[]) => void
+  onLiveDrawerChange?: (active: boolean) => void
   onClose: () => void
 }
 
-export function PlayerSettings({ searchRef, desktop, direct, initial, sidebar, initialTarget, history, onHistory, onClose }: PageProps) {
+export function PlayerSettings({ searchRef, desktop, direct, initial, sidebar, initialTarget, history, onHistory, onLiveDrawerChange, onClose }: PageProps) {
   const { appearance, resolvedColorScheme, motion: { disabled } } = useAppearance()
   const [path, setPath] = useState(() => {
     if (initial === '更新日志') return ['设置','关于']
@@ -310,11 +357,30 @@ export function PlayerSettings({ searchRef, desktop, direct, initial, sidebar, i
   const palette = useSettingsPalette(theme)
   const [rootSheet,setRootSheet] = useState<Preference | undefined>(initial==='更新日志'?changelog:undefined)
   const [commandsMenu,setCommandsMenu] = useState(false)
+  const [previewDocked, setPreviewDocked] = useState<boolean>(() => readLivePreviewDocked())
+  const [peeking, setPeeking] = useState(false)
   const [query, setQuery] = useState('')
   const page = useRef<HTMLElement>(null)
   const input = useRef<HTMLInputElement>(null)
   const current = path.at(-1)!
   const showingSearch = current === searchPage
+  const wideViewport = useSyncExternalStore(subscribeWideViewport, getWideViewportSnapshot, () => true)
+  const isVisualPage = !showingSearch && VISUAL_PREVIEW_PAGES.has(route(current))
+  const liveDrawer = isVisualPage && previewDocked && wideViewport
+
+  useEffect(() => {
+    onLiveDrawerChange?.(liveDrawer)
+    return () => onLiveDrawerChange?.(false)
+  }, [liveDrawer, onLiveDrawerChange])
+
+  function togglePreviewDocked() {
+    setPeeking(false)
+    setPreviewDocked(prev => {
+      const next = !prev
+      saveLivePreviewDocked(next)
+      return next
+    })
+  }
   const animationChoice = animationChoiceFromMotion(appearance.motion)
   const still = disabled || animationChoice === '已禁用'
   // Keep the outgoing pane mounted through its final frame, including its scroll offset.
@@ -397,6 +463,7 @@ export function PlayerSettings({ searchRef, desktop, direct, initial, sidebar, i
   function search() {
     if (closing.current) return
     setCommandsMenu(false)
+    setPeeking(false)
     if (showingSearch) {
       input.current?.focus()
       input.current?.select()
@@ -431,6 +498,7 @@ export function PlayerSettings({ searchRef, desktop, direct, initial, sidebar, i
     if (pluginPages[current] && path.at(-2) === label) return back()
     savePosition()
     setCommandsMenu(false)
+    setPeeking(false)
     setReverse(false)
     setLeaving('')
     goingBack.current = false
@@ -443,6 +511,7 @@ export function PlayerSettings({ searchRef, desktop, direct, initial, sidebar, i
     if (path.length === 1) return void close()
     savePosition()
     setCommandsMenu(false)
+    setPeeking(false)
     goingBack.current = true
     if (showingSearch) setQuery('')
     setReverse(true)
@@ -487,7 +556,7 @@ export function PlayerSettings({ searchRef, desktop, direct, initial, sidebar, i
     if (panel.isConnected) onClose()
   }
   useImperativeHandle(searchRef,()=>search)
-  return <section ref={page} className="player-settings" style={palette} data-scheme={palette.colorScheme} data-still={still || undefined} data-fast={animationChoice === '快' || undefined}
+  return <section ref={page} className="player-settings" style={palette} data-scheme={palette.colorScheme} data-still={still || undefined} data-fast={animationChoice === '快' || undefined} data-live-drawer={liveDrawer || undefined} data-peeking={peeking && isVisualPage || undefined}
     onPointerDownCapture={event => {
       if (event.pointerType === 'mouse' || !event.isPrimary || event.button !== 0) return
       const right = event.clientX >= event.currentTarget.clientWidth - 24
@@ -544,7 +613,7 @@ export function PlayerSettings({ searchRef, desktop, direct, initial, sidebar, i
       if (document.querySelector('.appearance-sheet,.settings-popup,[role=dialog][data-open],[role=alertdialog][data-open]')) return
       const scope = event.currentTarget.querySelector<HTMLElement>(showingSearch?'.settings-search':'.settings-pane[data-active=true]')
       if (!scope) return
-      const side = event.currentTarget.querySelector<HTMLElement>('.playlist-library-sidebar')
+      const side = liveDrawer ? null : event.currentTarget.querySelector<HTMLElement>('.playlist-library-sidebar')
       const inSidebar = side?.contains(origin)
       const key = event.key
       if (key==='Escape' || (event.altKey && key==='ArrowLeft')) {
@@ -588,6 +657,53 @@ export function PlayerSettings({ searchRef, desktop, direct, initial, sidebar, i
           <div className="settings-toolbar">
             <button aria-label="返回" onClick={back}><Glyph name="Size32ThemeRegular1" /></button>
             <h2>{name === outputAdvanced ? '高级选项' : name}</h2>
+            {VISUAL_PREVIEW_PAGES.has(name) && <>
+              <button
+                type="button"
+                className="settings-preview-btn settings-peek-btn"
+                aria-label="按住预览真实画面"
+                title="按住临时隐藏设置页，松手恢复"
+                data-peeking={peeking || undefined}
+                onPointerDown={event => {
+                  if (event.button !== 0) return
+                  event.currentTarget.setPointerCapture(event.pointerId)
+                  setPeeking(true)
+                }}
+                onPointerUp={event => {
+                  if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+                    event.currentTarget.releasePointerCapture(event.pointerId)
+                  }
+                  setPeeking(false)
+                }}
+                onPointerCancel={() => setPeeking(false)}
+                onLostPointerCapture={() => setPeeking(false)}
+                onKeyDown={event => {
+                  if (event.key === ' ' || event.key === 'Enter') {
+                    event.preventDefault()
+                    setPeeking(true)
+                  }
+                }}
+                onKeyUp={event => {
+                  if (event.key === ' ' || event.key === 'Enter') {
+                    event.preventDefault()
+                    setPeeking(false)
+                  }
+                }}
+                onBlur={() => setPeeking(false)}
+              >
+                <Eye />
+              </button>
+              <button
+                type="button"
+                className="settings-preview-btn settings-drawer-toggle"
+                aria-label={previewDocked ? '切换为全屏设置' : '开启右侧实时预览'}
+                aria-pressed={previewDocked}
+                title={previewDocked ? '切换为全屏设置' : '收拢为右侧抽屉，实时查看左侧真实界面'}
+                onClick={togglePreviewDocked}
+              >
+                {previewDocked ? <Maximize2 /> : <PanelRight />}
+              </button>
+            </>}
             <button aria-label="搜索设置" aria-keyshortcuts="Control+f" onClick={search}><Glyph name="Search" /></button>
             {!sidebar && <button aria-label="关闭设置" onClick={close}><Glyph name="Size32ThemeRegular" /></button>}
             {name==='最近处理的命令' && <button aria-label="命令选项" aria-expanded={commandsMenu} onClick={()=>setCommandsMenu(!commandsMenu)}><EllipsisVertical/></button>}

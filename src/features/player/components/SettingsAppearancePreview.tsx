@@ -79,8 +79,6 @@ const uiWeightLabels: Record<AppearanceTypography['uiWeight'], string> = { 400: 
 const lyricsWeightLabels: Record<AppearanceTypography['lyricsWeight'], string> = { 400: '常规', 500: '中等', 600: '半粗', 700: '粗体' }
 const uiWeightValues: Record<string, AppearanceTypography['uiWeight']> = { 常规: 400, 中等: 500, 半粗: 600 }
 const lyricsWeightValues: Record<string, AppearanceTypography['lyricsWeight']> = { 常规: 400, 中等: 500, 半粗: 600, 粗体: 700 }
-const surfaceLabels: Record<AppearanceComponents['surface'], string> = { glass: '玻璃', solid: '实色', flat: '扁平' }
-const buttonStyleLabels: Record<AppearanceComponents['buttons'], string> = { soft: '柔和', outline: '描边', minimal: '极简' }
 const windowControlLabels: Record<AppearanceComponents['windowControls'], string> = { standard: '标准', compact: '紧凑', 'traffic-lights': '交通灯' }
 const bgEffectLabels: Record<AppearancePlayer['backgroundEffect'], string> = { 'cover-ambient': '封面氛围', 'theme-gradient': '主题渐变', solid: '纯色', off: '关闭' }
 const primaryStyleLabels: Record<AppearancePlayer['controls']['primaryButton']['style'], string> = { filled: '填充', soft: '柔和', outline: '描边' }
@@ -282,8 +280,6 @@ export function SettingsPreview({ desktop, active, close, theme, page, values, u
       case '界面字重': return uiWeightLabels[appearance.typography.uiWeight]
       case '歌词字重': return lyricsWeightLabels[appearance.typography.lyricsWeight]
       case '时间与时长等宽数字': return appearance.typography.tabularNums
-      case '表面风格': return surfaceLabels[appearance.components.surface]
-      case '按钮风格': return buttonStyleLabels[appearance.components.buttons]
       case '窗口按钮': return windowControlLabels[appearance.components.windowControls]
       case '圆角风格': return cornerStyleFromAppearance(appearance)
       case '播放控制器背景': return controllerBackgroundFromMaterial(appearance.player.controls.material)
@@ -367,12 +363,17 @@ export function SettingsPreview({ desktop, active, close, theme, page, values, u
       }
     }
     if (item.title==='固定播放控制器') return desktop.onControllerModeChange(value?'fixed':'movable')
-    if (item.title==='评价类型' && (value==='顶/踩' || value==='5 星级总分评价')) {
-      desktop.onRatingModeChange(value==='顶/踩'?'thumbs':'stars')
-      const next = {...values}
-      delete next[keyOf(item)]
-      update(next)
-      return
+    if (item.title==='评价类型') {
+      if (value==='顶/踩' || value==='5 星级总分评价') {
+        desktop.onRatingModeChange(value==='顶/踩'?'thumbs':'stars')
+        const next = {...values}
+        delete next[keyOf(item)]
+        update(next)
+        return
+      }
+      if (value==='5 星（仅菜单和列表）') {
+        desktop.onRatingModeChange('stars')
+      }
     }
     if (item.id?.startsWith('theme-color/')) {
       const colorKey = item.id.slice('theme-color/'.length) as keyof AppearanceColors
@@ -430,12 +431,6 @@ export function SettingsPreview({ desktop, active, close, theme, page, values, u
       case '时间与时长等宽数字':
         updateAppearance(draft => { draft.typography.tabularNums = Boolean(value) })
         return
-      case '表面风格':
-        updateAppearance(draft => { draft.components.surface = keyForLabel(surfaceLabels, String(value), 'glass') })
-        return
-      case '按钮风格':
-        updateAppearance(draft => { draft.components.buttons = keyForLabel(buttonStyleLabels, String(value), 'soft') })
-        return
       case '窗口按钮':
         updateAppearance(draft => { draft.components.windowControls = keyForLabel(windowControlLabels, String(value), 'standard') })
         return
@@ -490,6 +485,11 @@ export function SettingsPreview({ desktop, active, close, theme, page, values, u
         updateAppearance(draft => { draft.player.controls.auxiliaryButtons.style = keyForLabel(auxStyleLabels, String(value), 'tiered') })
         return
       case '进度轨道厚度':
+        if (values['皮肤/进度条样式'] === '细线' || values['皮肤/进度条样式'] === '加粗') {
+          const cleared = { ...values }
+          delete cleared['皮肤/进度条样式']
+          update(cleared)
+        }
         updateAppearance(draft => { draft.player.controls.progress.trackThickness = Math.min(12, Math.max(2, Number(value))) })
         return
       case '进度滑块尺寸':

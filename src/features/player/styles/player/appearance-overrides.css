@@ -16,13 +16,6 @@ body[data-surface-variant="flat"] .volume-panel,
 body[data-surface-variant="flat"] .debug-queue-panel,
 body[data-surface-variant="flat"] .track-pill { box-shadow: none; backdrop-filter: none; }
 
-/* Surface elevation hairlines so floating docks separate cleanly from both light and dark canvases. */
-.control-dock > .controller-shared-background {
-  box-shadow:
-    inset 0 0 0 1px color-mix(in srgb, var(--player-outline-variant) 65%, transparent),
-    var(--controller-background-shadow);
-}
-
 /* Dark-mode tonal elevation hairlines so floating surfaces separate cleanly from deep backgrounds. */
 body[data-color-scheme="dark"] .control-dock > .controller-shared-background,
 body[data-color-scheme="dark"] .volume-panel,

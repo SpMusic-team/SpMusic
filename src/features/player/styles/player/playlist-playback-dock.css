@@ -13,9 +13,9 @@
 .playlist-selection-playback-layer { position: relative; }
 .playlist-playback-dock > .controller-shared-background {
   opacity: var(--selection-playback-opacity, 1) !important;
-  background: color-mix(in srgb, var(--playlist-dock-surface) 92%, transparent);
-  -webkit-backdrop-filter: blur(20px) saturate(1.18);
-  backdrop-filter: blur(20px) saturate(1.18);
+  background: color-mix(in srgb, var(--playlist-dock-surface) 94%, transparent);
+  -webkit-backdrop-filter: blur(18px) saturate(1.12);
+  backdrop-filter: blur(18px) saturate(1.12);
   box-shadow: var(--playlist-dock-shadow);
 }
 .playlist-playback-dock[data-selection-active="true"] .playlist-selection-playback-layer { pointer-events: none; }
@@ -250,26 +250,20 @@
   --player-progress-track-thickness: 6px;
   --player-progress-thumb-size: 23px;
   --playlist-dock-inline-padding: 24px;
-  --playlist-dock-surface: color-mix(in srgb, var(--app-surface) 50%, var(--player-surface-variant) 50%);
-  --playlist-dock-border: color-mix(in srgb, var(--player-outline-variant) 84%, var(--player-blue) 16%);
-  --playlist-dock-highlight: rgb(255 255 255 / 78%);
+  --playlist-dock-surface: color-mix(in srgb, #ffffff 72%, var(--app-surface) 28%);
   --playlist-dock-shadow:
-    inset 0 0 0 1px var(--playlist-dock-border),
-    inset 0 1px 0 var(--playlist-dock-highlight),
-    0 10px 28px rgb(15 23 42 / 11%),
-    0 2px 6px rgb(15 23 42 / 7%);
+    0 8px 28px rgb(15 23 42 / 10%),
+    0 2px 8px rgb(15 23 42 / 5%),
+    inset 0 0 0 1px rgb(15 23 42 / 5%);
 }
 
 body[data-color-scheme="dark"] .playlist-playback-dock,
 body[data-color-scheme="dark"] .settings-popup-playback {
-  --playlist-dock-surface: color-mix(in srgb, var(--app-surface) 58%, var(--player-surface-variant) 42%);
-  --playlist-dock-border: rgb(255 255 255 / 13%);
-  --playlist-dock-highlight: rgb(255 255 255 / 7%);
+  --playlist-dock-surface: var(--app-surface);
   --playlist-dock-shadow:
-    inset 0 0 0 1px var(--playlist-dock-border),
-    inset 0 1px 0 var(--playlist-dock-highlight),
-    0 14px 36px rgb(0 0 0 / 54%),
-    0 2px 8px rgb(0 0 0 / 34%);
+    0 12px 32px rgb(0 0 0 / 48%),
+    0 2px 8px rgb(0 0 0 / 28%),
+    inset 0 0 0 1px rgb(255 255 255 / 7%);
 }
 
 .playlist-playback-dock {
@@ -370,20 +364,10 @@ body[data-color-scheme="dark"] .settings-popup-playback {
   height: 64px;
   overflow: hidden;
   border-radius: 20px;
-  /* Same placeholder material as the playlist cards, plus a crisp hairline so
-     idle cover placeholders remain clear against the elevated dock surface. */
+  /* Same placeholder material as the playlist cards: one drop shadow shared
+     with real covers, a 1px top sheen on the placeholder, no stroke. */
   background: var(--cover-placeholder-surface);
-  box-shadow:
-    inset 0 0 0 1px color-mix(in srgb, var(--player-outline-variant) 78%, transparent),
-    0 2px 4px rgb(23 33 43 / 16%),
-    inset 0 1px 0 var(--cover-placeholder-sheen);
-}
-
-body[data-color-scheme="dark"] .playlist-playback-cover {
-  box-shadow:
-    inset 0 0 0 1px rgb(255 255 255 / 12%),
-    0 2px 6px rgb(0 0 0 / 36%),
-    inset 0 1px 0 var(--cover-placeholder-sheen);
+  box-shadow: 0 2px 3px rgb(23 33 43 / 20%), inset 0 1px 0 var(--cover-placeholder-sheen);
 }
 
 .playlist-playback-cover img,
@@ -420,8 +404,8 @@ body[data-color-scheme="dark"] .playlist-playback-cover {
   place-items: center;
   transform: translate(-50%, -50%);
   border-radius: 50%;
-  background: color-mix(in srgb, var(--player-blue) 16%, var(--app-surface));
-  color: var(--player-blue);
+  background: var(--player-blue-soft);
+  color: var(--player-blue-ink);
 }
 
 .playlist-playback-cover-mark svg { width: 14px; height: 14px; }
@@ -431,7 +415,7 @@ body[data-color-scheme="dark"] .playlist-playback-cover {
 .playlist-playback-copy strong,
 .playlist-playback-copy span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .playlist-playback-copy strong { font-size: 24px; font-weight: 500; line-height: 32px; }
-.playlist-playback-copy span { font-size: 16px; font-weight: 500; line-height: 24px; color: var(--player-muted); }
+.playlist-playback-copy span { font-size: 16px; font-weight: 500; line-height: 24px; }
 .playlist-playback-copy .playlist-playback-stream-details { display: flex; min-width: 0; gap: .65em; align-items: center; }
 .playlist-playback-copy .playlist-playback-stream-url { flex: 1; min-width: 0; }
 
@@ -498,18 +482,9 @@ body[data-color-scheme="dark"] .playlist-playback-cover {
   box-sizing: border-box;
 }
 
-.playlist-playback-toggle {
-  color: var(--player-blue);
-}
-
-.playlist-playback-toggle:disabled {
-  color: color-mix(in srgb, var(--player-ink) 46%, var(--player-muted));
-  opacity: .72;
-}
-
+.playlist-playback-toggle,
 .playlist-playback-nav-button {
-  color: color-mix(in srgb, var(--player-ink) 56%, var(--player-muted));
-  transition: color 150ms ease, background-color 150ms ease;
+  color: var(--player-secondary-fix);
 }
 
 .playlist-playback-toggle svg,
@@ -521,18 +496,6 @@ body[data-color-scheme="dark"] .playlist-playback-cover {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 0;
-}
-
-.playlist-playback-progress [data-slot="slider-track"] {
-  background: color-mix(in srgb, var(--player-outline-variant) 82%, var(--player-ink) 18%);
-}
-
-body[data-color-scheme="dark"] .playlist-playback-progress [data-slot="slider-track"] {
-  background: color-mix(in srgb, var(--player-outline-variant) 76%, rgb(255 255 255) 14%);
-}
-
-:is(.playlist-playback-dock, .settings-popup-playback) .control-progress-slider [data-disabled] {
-  opacity: .72;
 }
 
 /* Live streams have no seek position. Keep the track and slider geometry
@@ -552,19 +515,10 @@ body[data-color-scheme="dark"] .playlist-playback-progress [data-slot="slider-tr
   justify-items: stretch;
 }
 
-.playlist-playback-nav-button.is-active {
-  color: var(--player-blue);
-  background: color-mix(in srgb, var(--player-blue) 12%, transparent);
-}
+.playlist-playback-nav-button.is-active { color: var(--player-blue); }
 .playlist-playback-nav-button:disabled { opacity: 1; }
-.playlist-playback-nav-button:hover {
-  background: color-mix(in srgb, var(--player-blue) 8%, transparent);
-  color: var(--player-ink);
-}
-.playlist-playback-nav-button.is-active:hover {
-  color: var(--player-blue);
-  background: color-mix(in srgb, var(--player-blue) 16%, transparent);
-}
+.playlist-playback-nav-button:hover { background: transparent; color: var(--player-secondary-fix); }
+.playlist-playback-nav-button.is-active:hover { color: var(--player-blue); }
 .playlist-playback-nav-button .press-feedback-button-ripple { animation-duration: 200ms; }
 
 @media (max-width: 520px) {

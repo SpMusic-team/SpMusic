@@ -60,7 +60,10 @@ const allPages:Record<string,Preference[]> = Object.assign({},...Object.values(g
 const aliases:Record<string,string> = {
   评价类型:'评分模式 五星评分 赞 踩',固定播放控制器:'播放控制器 可移动 固定 静态导航栏',
   主题模式:'暗色 亮色 夜间 跟随系统 内置皮肤 设置主题',
-  主题管理:'主题工作室 自定义主题 导入主题 导出主题 Nord Rosé Pine Catppuccin',
+  主题管理:'主题工作室 自定义主题 导入主题 导出主题 复制主题 删除主题 Nord Rosé Pine Catppuccin',
+  主题颜色:'色板 配色 强调色 背景色 表面色 媒体库颜色 浅色 深色',
+  圆角与播放器微调:'封面圆角 控制器圆角 进度条 歌词间距 阴影',
+  '高级自定义 CSS':'customCss 自定义样式 布局覆盖 实验模式',
   主题预设:'内置主题 配色方案 Nord 北境 Rosé Pine 松雾 Catppuccin 摩卡',
   音乐文件夹:'歌曲文件夹 清空歌曲选择',关闭窗口时:'托盘 退出应用',启动页面:'所有歌曲 播放列表 媒体库 播放界面',
   系统媒体控制:'锁屏 媒体键 SMTC MPRIS',播放器界面:'播放界面',技术支持:'帮助',
@@ -518,7 +521,7 @@ export function PlayerSettings({ searchRef, desktop, direct, initial, sidebar, i
           </div>
           {name==='最近处理的命令' && commandsMenu && <button className="settings-command-clear" onClick={closeCommands}>清空</button>}
           <div className="settings-scroll" onPointerDown={()=>{if(commandsMenu)setCommandsMenu(false)}}>
-            {targets.has(label) ? <SettingsPreview desktop={desktop} active={active} back={back} close={close} theme={theme} page={name} values={values} update={update} navigate={navigate} still={still} />
+            {targets.has(label) ? <SettingsPreview desktop={desktop} active={active} close={close} theme={theme} page={name} values={values} update={update} navigate={navigate} still={still} />
               : <>
                 <h3>设置</h3>
                 {mainSections.map(item => row(item))}

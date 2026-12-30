@@ -12,8 +12,11 @@
   /* The responsive resolver owns minimum-layout handling. Keeping the shell
      equal to the real content viewport prevents a small native-frame inset
      from placing the bottom controls outside the clipped surface. */
+  /* Use overflow: clip (not hidden) so scrollIntoView() during settings pane
+     slide-in transitions can never horizontally scroll .player-shell into the
+     negative-inset .ambient-cover bleed. */
   min-height: 100svh;
-  overflow: hidden;
+  overflow: clip;
   background: var(--app-bg);
   color: var(--player-ink);
 }

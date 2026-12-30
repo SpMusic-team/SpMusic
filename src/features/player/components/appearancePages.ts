@@ -1,4 +1,5 @@
 import { choice, dialog, heading, hint, link, note, radio, reset, toggle, type Preference } from './settingsPreferences'
+import type { AppearanceColors } from '@/features/appearance/model/appearanceTypes'
 
 const lyricsOptions = ['已禁用', '当本地歌词可用', '总是']
 const lyricsButton = { ...choice('歌词按钮', lyricsOptions, 1, '按钮在主屏幕/封面上'), id: 'lyricsButton' }
@@ -10,6 +11,67 @@ export const layouts = [
   '音轨文本和按键显示于封面上。最适用于小或宽的屏幕',
   '音轨标签文本移动到封面下方，让封面上的按钮更小并且变淡',
   '将所有音轨标题和按钮移动至封面的下方。适用于窄窗口',
+]
+
+function themeRange(title: string, initial: number, min: number, max: number, step = 1, unit = '%', description?: string): Preference {
+  return { kind: 'range', title, description, initial, range: [min, max, step, '', '', unit] }
+}
+
+function colorRow(key: keyof AppearanceColors, title: string): Preference {
+  return { ...dialog(title), editor: 'color', id: 'theme-color/' + key }
+}
+
+export const themeCoreColorEntries: Array<[keyof AppearanceColors, string]> = [
+  ['background', '应用背景'],
+  ['surface', '表面'],
+  ['surfaceMuted', '次级表面'],
+  ['textStrong', '强调文字'],
+  ['text', '正文'],
+  ['textMuted', '次要文字'],
+  ['border', '边框'],
+  ['accent', '强调色'],
+  ['accentSoft', '柔和强调色'],
+  ['accentContrast', '强调色前景'],
+]
+
+export const themePlayerColorEntries: Array<[keyof AppearanceColors, string]> = [
+  ['playerBlue', '播放器主色'],
+  ['playerBlueSoft', '播放器柔和色'],
+  ['playerBlueInk', '播放器强调文字'],
+  ['playerDock', '控制面板与底栏'],
+  ['playerSurfaceVariant', '悬停与输入表面'],
+  ['playerSecondaryContainer', '次级容器'],
+  ['playerSecondaryFix', '次级导航图标'],
+  ['playerOutlineVariant', '轮廓与分隔线'],
+  ['playerInk', '播放器正文'],
+  ['playerMuted', '播放器次要文字'],
+  ['playerLyrics', '非当前歌词'],
+  ['playerOverlay', '主屏背景遮罩'],
+  ['playerProgressPlayed', '进度已播放'],
+  ['playerProgressUnplayed', '进度未播放'],
+]
+
+export const themeLibraryColorEntries: Array<[keyof AppearanceColors, string]> = [
+  ['libraryIcon', '分类图标前景'],
+  ['librarySongs', '所有歌曲'],
+  ['libraryFolder', '文件夹'],
+  ['libraryFolders', '文件夹层次结构'],
+  ['libraryAlbum', '专辑'],
+  ['libraryArtist', '艺术家'],
+  ['libraryAlbumArtist', '专辑艺术家'],
+  ['libraryGenre', '流派'],
+  ['libraryYear', '年份'],
+  ['libraryComposer', '作曲家'],
+  ['libraryPlaylists', '播放列表'],
+  ['libraryStreams', '流'],
+  ['libraryQueue', '队列'],
+  ['libraryBookmarks', '书签'],
+  ['libraryMostPlayed', '最常播放'],
+  ['libraryHighestRated', '最高评级'],
+  ['libraryLowestRated', '最低评级'],
+  ['libraryRecentPlayed', '最近播放'],
+  ['libraryRecentAdded', '最近添加'],
+  ['libraryLongTracks', '长音轨'],
 ]
 
 export const appearancePages: Record<string, Preference[]> = {
@@ -28,7 +90,16 @@ export const appearancePages: Record<string, Preference[]> = {
   ],
   皮肤: [
     {kind:'desktop',title:'主题预设'},
-    link('主题管理','自定义颜色、字体、图标包、圆角与 CSS，支持导入与导出'),
+    link('主题管理','重命名、复制、导入导出主题包，编辑配色与自定义 CSS'),
+    heading('组件与风格'),
+    choice('图标包', ['SpMusic', 'Fluent', 'iOS'], 0),
+    choice('字体', ['Geist', '系统字体', '衬线字体', '等宽字体'], 0),
+    choice('表面风格', ['玻璃', '实色', '扁平'], 0),
+    choice('按钮风格', ['柔和', '描边', '极简'], 0),
+    choice('窗口按钮', ['标准', '紧凑', '交通灯'], 0),
+    choice('圆角', ['圆滑度更高','圆滑度更低']),
+    choice('播放控制器背景',['默认','半透明','无背景']),
+    heading('播放器外观'),
     radio('布局', ['默认','备选界面布局','完整封面'], 1),
     { ...toggle('融合'), extra: '将无边框封面平滑融入背景\n仅在窄窗口时应用\n使用背景选项调整背景虚化和颜色' },
     { ...toggle('融合列表'), extra: '将列表头部图片平滑融入背景\n使用背景选项调整背景虚化和颜色' },
@@ -37,16 +108,67 @@ export const appearancePages: Record<string, Preference[]> = {
     { ...choice('文本背景', ['已启用','隐藏']), extra: '隐藏\n' + layoutHint + '\n应用于主屏幕\n' + visibility },
     { ...choice('播放按钮背景', ['已启用','隐藏']), extra: '隐藏\n' + visibility },
     choice('从封面提取强调色', ['已禁用','更明显','更不明显'], 1),
-    choice('字体', ['默认','备选字体','粗体'], 2),
-    choice('圆角', ['圆滑度更高','圆滑度更低']),
     choice('进度条样式', ['默认','静态进度条','简化版进度条（带曲目和分类切换按钮）']),
     toggle('显示曲目和分类切换按钮', '显示曲目切换与分类切换按钮。在简化版进度条上本功能将强制启用', true),
     choice('旋钮高亮', ['无','单色','彩色'], 2),
     choice('均衡器图形模式曲线', ['单色','彩色'], 1),
-    choice('播放控制器背景',['默认','半透明','无背景']),reset,
+    reset,
   ],
   主题管理: [
-    {kind:'desktop',title:'主题工作室'},
+    heading('当前主题'),
+    { ...dialog('主题名称'), panel: 'text' },
+    { ...dialog('主题作者'), panel: 'text' },
+    { ...dialog('主题说明'), panel: 'text' },
+    { kind: 'desktop', title: '复制当前主题' },
+    { kind: 'desktop', title: '删除当前主题' },
+    heading('深度定制'),
+    link('主题颜色', '自定义浅色或深色下的背景、表面、强调色与媒体库色板'),
+    link('圆角与播放器微调', '精细调节封面、控制栏、进度条尺寸与歌词排版间距'),
+    link('高级自定义 CSS', '编写受控自定义 CSS、实验布局覆盖与资源声明'),
+    heading('导入与导出'),
+    { kind: 'desktop', title: '导入主题文件' },
+    { kind: 'desktop', title: '导出当前主题' },
+    { ...dialog('恢复默认主题', '切回内置默认主题并清除对默认主题的覆盖修改'), caption: '恢复默认主题？', action: '恢复', message: '将切回内置默认主题并恢复默认配色与外观参数，不会删除其他已保存的自定义主题。' },
+  ],
+  主题颜色: [
+    choice('编辑颜色模式', ['跟随当前', '浅色颜色', '深色颜色'], 0, '选择要编辑的色板；默认编辑当前正在显示的亮色或深色模式'),
+    heading('核心界面色'),
+    ...themeCoreColorEntries.map(([key, label]) => colorRow(key, label)),
+    heading('播放器色'),
+    ...themePlayerColorEntries.map(([key, label]) => colorRow(key, label)),
+    heading('媒体库分类色'),
+    ...themeLibraryColorEntries.map(([key, label]) => colorRow(key, label)),
+    reset,
+  ],
+  圆角与播放器微调: [
+    heading('背景与封面'),
+    choice('播放器背景效果', ['封面氛围', '主题渐变', '纯色', '关闭'], 0),
+    themeRange('封面圆角', 100, 0, 100, 1, '%'),
+    themeRange('封面阴影', 100, 0, 100, 1, '%'),
+    themeRange('背景遮罩强度', 14, 0, 100, 1, '%'),
+    themeRange('暗角强度', 0, 0, 100, 1, '%'),
+    heading('播放控制器'),
+    themeRange('控制器圆角', 50, 0, 100, 1, '%'),
+    themeRange('控制器阴影', 50, 0, 100, 1, '%'),
+    choice('播放按钮样式', ['填充', '柔和', '描边'], 0),
+    themeRange('播放按钮尺寸', 100, 75, 130, 5, '%'),
+    choice('辅助按钮样式', ['分级', '极简', '柔和', '描边'], 0),
+    themeRange('进度轨道厚度', 6, 2, 12, 1, ''),
+    themeRange('进度滑块尺寸', 27, 12, 36, 1, ''),
+    toggle('显示进度时间', '在进度条两端显示当前时间与总时长', true),
+    toggle('显示音量百分比', '在音量滑块旁显示当前音量百分比', true),
+    heading('歌词排版'),
+    choice('当前歌词强调方式', ['加粗', '放大', '强调色', '组合'], 3),
+    themeRange('紧密判定阈值', 15.5, 0, 30, 0.5, ' 秒'),
+    themeRange('紧密歌词间距', 48, 0, 48, 1, ''),
+    themeRange('普通歌词间距', 53, 0, 120, 1, ''),
+    reset,
+  ],
+  '高级自定义 CSS': [
+    hint('自定义 CSS 使用 @scope 限制在应用内，实验模式可覆盖全局布局；均不执行任何脚本。'),
+    choice('主题权限等级', ['标准模式', '自定义 CSS', '实验模式'], 0),
+    toggle('我了解风险并启用自定义样式', '切换到自定义 CSS 或实验模式后，需开启此项才会生效'),
+    { kind: 'desktop', title: '自定义 CSS 编辑器' },
   ],
   播放器界面: [
     link('皮肤','调整进度条样式、曲目和分类切换按钮'),

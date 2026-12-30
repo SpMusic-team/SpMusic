@@ -8,6 +8,7 @@ const files = {
   additional: readFileSync(new URL('./player/settings-additional.css', import.meta.url), 'utf8'),
   audio: readFileSync(new URL('./player/settings-audio.css', import.meta.url), 'utf8'),
   root: readFileSync(new URL('./player/player-settings.css', import.meta.url), 'utf8'),
+  shell: readFileSync(new URL('./player/shell.css', import.meta.url), 'utf8'),
 }
 
 function readRuleBlock(css, selector) {
@@ -40,4 +41,11 @@ test('settings sibling actions, extras, and headings avoid negative vertical mar
 
   const heading = readRuleBlock(files.root, '.settings-scroll h3')
   assert.doesNotMatch(heading, /margin-bottom:\s*-/)
+})
+
+test('player shell and settings panes use overflow clip so focus scrollIntoView never exposes ambient cover bleed', () => {
+  const playerShell = readRuleBlock(files.shell, '.player-shell')
+  const settingsPane = readRuleBlock(files.appearance, '.settings-pane')
+  assert.match(playerShell, /overflow:\s*clip/)
+  assert.match(settingsPane, /overflow:\s*clip/)
 })

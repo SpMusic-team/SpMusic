@@ -645,7 +645,7 @@ try {
   await shot('skins')
   await button('主题管理').click()
   await activePane.locator('[data-page="主题管理"]').waitFor()
-  await button('取消').click()
+  await button('返回').click()
   await activePane.locator('[data-page="皮肤"]').waitFor()
   await settings.getByRole('radio', {name: /完整封面/}).click()
   await button('返回').click()

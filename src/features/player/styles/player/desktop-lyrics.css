@@ -134,7 +134,7 @@ body:has(.desktop-lyrics),
   transition: opacity 160ms ease, transform 160ms cubic-bezier(.16, 1, .3, 1);
 }
 
-.desktop-lyrics:is(:hover, :has(:focus-visible)) .dl-toolbar {
+.desktop-lyrics[data-controls-visible]:not([data-locked]) .dl-toolbar {
   opacity: 1;
   transform: translate(-50%, 0);
   pointer-events: auto;
@@ -233,7 +233,7 @@ body:has(.desktop-lyrics),
   transition: background-color 180ms ease, border-color 180ms ease, box-shadow 180ms ease;
 }
 
-.desktop-lyrics[data-bg-mode="hover"]:not([data-locked]):is(:hover, :has(:focus-visible)) .dl-stage {
+.desktop-lyrics[data-bg-mode="hover"][data-controls-visible]:not([data-locked]) .dl-stage {
   background: rgb(15 23 42 / 22%);
   border-color: rgb(255 255 255 / 18%);
   box-shadow: 0 4px 18px rgb(0 0 0 / 16%);

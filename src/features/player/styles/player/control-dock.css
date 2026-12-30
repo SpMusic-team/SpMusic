@@ -456,7 +456,6 @@ body[data-player-controls-density="comfortable"] .control-dock { --player-contro
 .control-primary .next-button .player-control-icon-frame { width: calc(32 * var(--control-unit, var(--prototype-unit))); height: calc(32 * var(--control-unit, var(--prototype-unit))); }
 .control-primary .play-button .player-control-icon-frame { width: calc(48 * var(--control-unit, var(--prototype-unit))); height: calc(48 * var(--control-unit, var(--prototype-unit))); }
 .player-control-icon-frame > svg { display: block; width: 100%; height: 100%; }
-.desktop-lyrics-unlock-button .player-control-icon-frame > svg { width: 45%; height: 45%; stroke-width: 2.15; }
 
 .control-primary button:not(.play-button) svg,
 .control-auxiliary button svg { transform: scale(var(--player-controls-nonplay-scale)); }

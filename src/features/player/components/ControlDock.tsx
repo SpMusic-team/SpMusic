@@ -1,8 +1,7 @@
 import { usePlayerHold, useSeekHold } from '../hooks/usePlayerHold'
 import { playbackControls } from '../model/desktopAppearance'
-import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type FocusEvent, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type FocusEvent, type KeyboardEvent, type PointerEvent, type ReactNode, type SVGProps } from 'react'
 import { AnimatePresence, animate, motion, type Easing } from 'motion/react'
-import { LockOpen } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { VisualizationMenu } from './VisualizationMenu'
 import { Slider } from '@/components/ui/slider'
@@ -24,6 +23,23 @@ import {
 import { VolumeControl } from './VolumeControl'
 
 export type VisualizationMode = 'off' | 'fade' | 'fullscreen'
+
+function DesktopLyricsUnlockIcon(props: SVGProps<SVGSVGElement>) {
+  return (
+    <svg
+      viewBox="0 0 48 48"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2.7}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      {...props}
+    >
+      <rect x="14" y="23" width="20" height="13" rx="3" />
+      <path d="M18.5 23v-4.5a5.5 5.5 0 0 1 10.6-2" />
+    </svg>
+  )
+}
 
 type ControlDockProps = Pick<PlayerUiViewModel, 'playback' | 'timeline' | 'volume'> & {
   visualIsPlaying: boolean
@@ -705,7 +721,7 @@ export function ControlDock({
           {desktopLyrics.enabled && desktopLyrics.locked && desktopLyrics.setLocked && (
             <IconButton
               className="control-optional desktop-lyrics-unlock-button"
-              icon={LockOpen}
+              icon={DesktopLyricsUnlockIcon}
               label="解锁桌面歌词穿透（Ctrl+Alt+L）"
               selected
               onClick={() => desktopLyrics.setLocked?.(false)}

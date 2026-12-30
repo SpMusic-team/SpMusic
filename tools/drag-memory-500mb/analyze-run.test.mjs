@@ -253,6 +253,18 @@ test('validates clean R2-40 and R3 fixtures as overall valid', () => {
   assert.equal(s2.valid.overall, true, `unexpected invalidReasons: ${s2.valid.invalidReasons.join('; ')}`)
 })
 
+test('compact heap mode requires normal rendering in new benchmark runs', () => {
+  for (const mode of ['low', 'normal']) {
+    const verify = (hasCompactHeap, hasLowEndBrowserFlag) => analyzeRunDir(
+      makeFixture({ mode, launchPatch: { hasCompactHeap, hasLowEndBrowserFlag } }),
+      { writeSummary: false },
+    ).valid.modeVerified
+    assert.equal(verify(mode === 'low', false), true)
+    assert.equal(verify(mode !== 'low', false), false)
+    assert.equal(verify(mode === 'low', true), false)
+  }
+})
+
 test('rejects all invalid fixture cases cleanly without false defaults', () => {
   const badEndpoint = analyzeRunDir(makeFixture({ badEndpointIndex: 4 }), { writeSummary: false })
   assert.equal(badEndpoint.valid.overall, false)

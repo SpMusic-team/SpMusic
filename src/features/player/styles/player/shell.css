@@ -38,8 +38,8 @@
 
 /* Keep the filtered canvas out of the document's software raster tiles
    while the player opens and the full-size artwork replaces the dock art.
-   Leave playlist rendering and custom canvas transforms alone. */
-:where(body[data-player-background="cover-ambient"] .player-shell:not([data-library-open]) .ambient-cover-image) {
+   Keep the same layer during navigation so it can be revealed without re-rasterizing. */
+:where(body[data-player-background="cover-ambient"] .player-shell .ambient-cover-image) {
   transform: translateZ(0);
   will-change: transform;
 }
@@ -151,7 +151,6 @@ body[data-player-background="solid"] .ambient-cover {
   transition: visibility 0s var(--app-motion-prototype-smart, 300ms);
 }
 
-.player-shell[data-playlist-detail-settled="true"] .ambient-cover,
 body[data-player-background="off"] .ambient-cover { display: none; }
 body[data-player-background="off"] .player-shell::before,
 body[data-player-background="off"] .player-shell::after { content: none; }
@@ -178,6 +177,14 @@ body[data-player-background="cover-ambient"] .ambient-cover[data-has-image="true
 }
 
 .cover-column { position: absolute; inset: 0; }
+
+/* Keep stationary content on separate raster layers while the shared
+   cover and dock background change geometry across the window. */
+.player-stage .lyrics-panel,
+.player-stage .control-dock,
+.player-stage .controller-shared-background {
+  will-change: opacity;
+}
 
 .track-card-deck {
   position: absolute;

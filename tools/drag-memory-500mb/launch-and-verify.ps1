@@ -148,11 +148,9 @@ if (-not $browserProc) {
   throw "No owned WebView2 browser child process found (rootPid=$rootPid, webviewDir=$webviewDir). Seen: $debugList"
 }
 $hasLowEndFlag = ($browserProc.commandLine -match '--enable-low-end-device-mode')
-if ($Mode -eq 'normal' -and $hasLowEndFlag) {
-  throw "Mode mismatch: requested normal, but WebView2 browser has --enable-low-end-device-mode: $($browserProc.commandLine)"
-}
-if ($Mode -eq 'low' -and -not $hasLowEndFlag) {
-  throw "Mode mismatch: requested low, but WebView2 browser lacks --enable-low-end-device-mode: $($browserProc.commandLine)"
+$hasCompactHeap = $browserProc.commandLine -match '--optimize-for-size'
+if ($hasLowEndFlag -or $hasCompactHeap -ne ($Mode -eq 'low')) {
+  throw "Mode mismatch: requested $Mode, lowEnd=$hasLowEndFlag, compactHeap=$hasCompactHeap"
 }
 if ($browserProc.commandLine -notlike "*$webviewDir*") {
   throw "WebView2 user-data-dir mismatch: $($browserProc.commandLine)"
@@ -238,6 +236,7 @@ $launchInfo = [ordered]@{
   outDir = $OutDir
   normalMarkerExists = (Test-Path -LiteralPath $marker)
   hasLowEndBrowserFlag = $hasLowEndFlag
+  hasCompactHeap = $hasCompactHeap
   display = [ordered]@{
     adapter = $displayCtrl.Name
     resolution = "$($displayCtrl.CurrentHorizontalResolution)x$($displayCtrl.CurrentVerticalResolution)"

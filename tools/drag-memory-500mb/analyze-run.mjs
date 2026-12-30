@@ -380,10 +380,14 @@ export function analyzeRunDir(runDir, options = {}) {
   }
 
   const isLow = launch.mode === 'low'
+  // Historical runs predate the split between heap tuning and device mode.
+  const flagsMatch = 'hasCompactHeap' in launch
+    ? launch.hasLowEndBrowserFlag === false && launch.hasCompactHeap === isLow
+    : launch.hasLowEndBrowserFlag === isLow
   const modeVerified = Boolean(
     drive.webviewMemoryMode &&
     drive.webviewMemoryMode.forcedByHost === false &&
-    (isLow ? Boolean(launch.hasLowEndBrowserFlag) : launch.hasLowEndBrowserFlag === false) &&
+    flagsMatch &&
     drive.webviewMemoryMode.lowMemory === isLow &&
     drive.webviewMemoryMode.activeLowMemory === isLow,
   )

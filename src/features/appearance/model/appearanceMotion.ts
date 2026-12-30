@@ -18,6 +18,7 @@ export type AppearanceMotionRuntime = {
   reducedMotion: 'always' | 'never'
   transition: Transition
   layoutTransition: Transition
+  playerViewTransition: Transition
   trackCardCommitEase: Easing
   trackCardCommitDurationSeconds: number
   trackDragDurationScale: number
@@ -95,6 +96,7 @@ export function createAppearanceMotionRuntime(
       reducedMotion: 'always',
       transition: { duration: 0 },
       layoutTransition: { duration: 0 },
+      playerViewTransition: { duration: 0 },
       trackCardCommitEase: appearanceEasingMap[motion.trackSwitchEasing],
       trackCardCommitDurationSeconds: motion.trackSwitchDurationMs / 1000,
       trackDragDurationScale: motion.trackDragDurationScale,
@@ -148,6 +150,8 @@ export function createAppearanceMotionRuntime(
     reorder,
     reducedMotion: 'never',
     layoutTransition: prototypeSmartTransition,
+    // Keep shared player controls and the navigation backdrop on one timeline.
+    playerViewTransition: { ...prototypeSmartTransition, duration: Math.min(0.2 * durationScale, 0.5) },
     trackCardCommitEase: appearanceEasingMap[motion.trackSwitchEasing],
     trackCardCommitDurationSeconds: motion.trackSwitchDurationMs / 1000,
     trackDragDurationScale: motion.trackDragDurationScale,

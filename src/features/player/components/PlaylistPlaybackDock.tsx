@@ -10,7 +10,7 @@ import { Grid24Filled } from '@fluentui/react-icons'
 import { PlayerSettingsMenu, type SettingsMenuOptions } from './PlayerSettings'
 import { Menu, Search, Play, ListPlus, ListX } from 'lucide-react'
 import { AnimatePresence, animate, motion, useIsPresent, usePresence, useMotionValue, type MotionValue, type MotionStyle } from 'motion/react'
-import { Fragment, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react'
+import { Fragment, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react'
 import { LibraryChromeTransitionContext } from '@/features/player/hooks/useLibraryChromeTransition'
 import { buttonVariants } from '@/components/ui/button'
 import { Button } from '@/components/ui/button'
@@ -382,7 +382,7 @@ export function PlaylistPlaybackDock({
     const fade = animate(playbackOpacity, target, appearanceMotion.selection.dockCrossfade)
     return () => fade.stop()
   }, [selectionActive, appearanceMotion.disabled, appearanceMotion.selection.dockCrossfade, playbackOpacity])
-  const layoutTransition = useMemo(() => ({ ...appearanceMotion.layoutTransition, duration: Math.min((appearanceMotion.layoutTransition.duration ?? 0) * (5 / 6), 0.65) }), [appearanceMotion.layoutTransition])
+  const layoutTransition = appearanceMotion.playerViewTransition
   // Keep one visual value when the route releases its controller binding.
   // Animate this dock-owned bridge, never the retiring page's motion value.
   const controllerVisualY = useMotionValue(0)
@@ -640,6 +640,7 @@ export function PlaylistPlaybackDock({
       initial="initial"
       animate="animate"
       exit="exit"
+      transition={layoutTransition}
       onUpdate={(latest) => {
         if (contentRef.current && typeof latest.opacity === 'number') {
           contentRef.current.style.opacity = keepStationaryContent || readHandoff() ? '1' : String(latest.opacity)

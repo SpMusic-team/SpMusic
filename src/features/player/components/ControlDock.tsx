@@ -567,7 +567,7 @@ export function ControlDock({
         className="controller-shared-background"
         layoutId="player-view-controller-background"
         layoutCrossfade
-        transition={{ layout: appearanceMotion.layoutTransition }}
+        transition={{ layout: appearanceMotion.playerViewTransition }}
         aria-hidden="true"
       />
       <p className="audio-status" aria-live="polite">{playback.statusText}</p>

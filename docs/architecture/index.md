@@ -93,7 +93,15 @@ scrobble_account 支持 status、register、begin、finish、disconnect。Last.f
 
 悬停浮窗时显示应用徽标和切歌按钮。左右按钮与歌词双击通过 emitTo 定向向主窗口发送已有的 spmusic://tray-action 事件，action 分别为 previous、next 和 togglePlayback。主窗口统一处理队列与暂停、继续播放。按住歌词或背景移动超过拖动阈值后才启动原生窗口拖动。
 
-desktop-lyrics-line 的可选 primary 字段携带当前配色方案的强调色，随主题或明暗模式更新，供浮窗的切歌三角使用。
+desktop-lyrics-line 的可选 primary、fontFamily 与 fontWeight 字段携带当前配色强调色及歌词字体排版，随主题、明暗模式与字体设置实时更新，供浮窗同步使用。
+
+## 字体与排版系统
+
+`AppearanceTypography` 在保留 `fontFamily`（基础预设）与 `fontScale`（0.75–1.5）向后兼容的前提下，扩展 `latinFont`（西文/主字体）、`cjkFont`（中文字体混排回退）、`lyricsFont`（歌词独立字体，空值跟随界面）、`uiWeight`（400/500/600）、`lyricsWeight`（400/500/600/700）与 `tabularNums`（默认开启，对播放进度与时长应用 `tabular-nums`）。旧版外观存储与导出主题缺省这些字段时自动回退默认值。
+
+桌面端在 `src-tauri/src/fonts.rs` 注册以下只读/受控命令：
+- `fonts_list_system`：Linux 通过 `fc-list`、Windows 通过系统字体注册表枚举本机已安装字体，返回去重排序后的 `family`、`displayName`、`category`（`sans`/`serif`/`mono`/`other`）与 `supportsCjk`。
+- `fonts_list_custom` / `fonts_import_custom` / `fonts_read_custom_bytes` / `fonts_delete_custom`：通过原生文件选择器导入 `.ttf`/`.otf`/`.woff2`（单文件上限 32 MiB，校验二进制魔数并解析 OpenType `name` 表族名），以受控 ID 存于 `<data_dir>/fonts/` 及 `manifest.json`。前端主窗口与桌面歌词浮窗均通过 `fonts_read_custom_bytes` 读取二进制并以 Web `FontFace` 动态注册，不扩大资产协议作用域。
 
 ## 选择操作与队列
 

@@ -1,11 +1,68 @@
-import type { AppearanceCssVars, AppearancePreset, ResolvedColorScheme } from './appearanceTypes'
+import type { AppearanceCssVars, AppearancePreset, AppearanceTypography, ResolvedColorScheme } from './appearanceTypes'
 
-const fontFamilies = {
-  geist: "'Geist Variable', sans-serif",
-  system: "system-ui, -apple-system, 'Segoe UI', sans-serif",
-  serif: "Georgia, 'Times New Roman', serif",
-  monospace: "ui-monospace, 'Cascadia Code', Consolas, monospace",
-} as const
+const presetFontStacks: Record<AppearanceTypography['fontFamily'], { head: readonly string[]; generic: string }> = {
+  geist: { head: ["'Geist Variable'"], generic: 'sans-serif' },
+  system: { head: ['system-ui', '-apple-system', "'Segoe UI'"], generic: 'sans-serif' },
+  serif: { head: ['Georgia', "'Times New Roman'"], generic: 'serif' },
+  monospace: { head: ['ui-monospace', "'Cascadia Code'", 'Consolas'], generic: 'monospace' },
+}
+
+export function quoteFontFamily(name: string): string {
+  const cleaned = name.replace(/[\r\n\t"'\\;{}]/g, '').trim().slice(0, 80)
+  return cleaned ? `"${cleaned}"` : ''
+}
+
+function dedupeStack(parts: string[]): string {
+  const seen = new Set<string>()
+  const result: string[] = []
+  for (const part of parts) {
+    if (!part) continue
+    const key = part.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    result.push(part)
+  }
+  return result.join(', ')
+}
+
+export function resolveUiFontFamily(typography: AppearanceTypography): string {
+  const preset = presetFontStacks[typography.fontFamily] ?? presetFontStacks.geist
+  const latin = quoteFontFamily(typography.latinFont)
+  const cjk = quoteFontFamily(typography.cjkFont)
+  if (latin) {
+    return dedupeStack([latin, cjk, ...preset.head, preset.generic])
+  }
+  if (cjk) {
+    if (typography.fontFamily === 'geist') {
+      return dedupeStack([...preset.head, cjk, preset.generic])
+    }
+    return dedupeStack([cjk, ...preset.head, preset.generic])
+  }
+  return dedupeStack([...preset.head, preset.generic])
+}
+
+export function resolveLyricsFontFamily(typography: AppearanceTypography): string {
+  const ui = resolveUiFontFamily(typography)
+  const lyrics = quoteFontFamily(typography.lyricsFont)
+  return lyrics ? dedupeStack([lyrics, ...ui.split(', ')]) : ui
+}
+
+const presetDisplayNames: Record<AppearanceTypography['fontFamily'], string> = {
+  geist: 'Geist',
+  system: '系统字体',
+  serif: '衬线字体',
+  monospace: '等宽字体',
+}
+
+export function summarizeTypography(typography: Pick<AppearanceTypography, 'fontFamily' | 'latinFont' | 'cjkFont' | 'lyricsFont'>): string {
+  const uiParts = [
+    typography.latinFont || presetDisplayNames[typography.fontFamily] || 'Geist',
+    typography.cjkFont || null,
+  ].filter(Boolean)
+  const uiLabel = uiParts.join(' + ')
+  const lyricsLabel = typography.lyricsFont ? `歌词：${typography.lyricsFont}` : '歌词跟随界面'
+  return `${uiLabel} · ${lyricsLabel}`
+}
 
 function compactNumber(value: number) {
   return Number(value.toFixed(3))
@@ -124,8 +181,12 @@ export function createAppearanceCssVars(appearance: AppearancePreset, resolvedCo
     '--app-motion-prototype-smart': scaleDuration(300, durationScale),
     '--app-motion-duration-scale': durationScale,
     '--app-motion-easing': appearance.motion.easing,
-    '--app-font-family': fontFamilies[appearance.typography.fontFamily],
+    '--app-font-family': resolveUiFontFamily(appearance.typography),
     '--app-font-scale': appearance.typography.fontScale,
+    '--app-font-weight': appearance.typography.uiWeight,
+    '--player-lyrics-font-family': resolveLyricsFontFamily(appearance.typography),
+    '--player-lyrics-font-weight': appearance.typography.lyricsWeight,
+    '--player-lyrics-active-font-weight': Math.min(800, appearance.typography.lyricsWeight + 200),
     '--player-blue': colors.playerBlue,
     '--player-blue-soft': colors.playerBlueSoft,
     '--player-blue-ink': colors.playerBlueInk,
@@ -165,7 +226,9 @@ export function createAppearanceCssVars(appearance: AppearancePreset, resolvedCo
     '--player-lyrics-translation-font-size': `calc(${20 * appearance.player.lyricsFontScale} * var(--prototype-unit))`,
     '--player-lyrics-translation-line-height': `calc(${28 * appearance.player.lyricsFontScale} * var(--prototype-unit))`,
     '--player-active-lyric-color': lyricEmphasis === 'accent' ? colors.playerBlue : colors.playerInk,
-    '--player-active-lyric-font-weight': lyricEmphasis === 'bold' || lyricEmphasis === 'combined' ? 500 : 400,
+    '--player-active-lyric-font-weight': lyricEmphasis === 'bold' || lyricEmphasis === 'combined'
+      ? (appearance.typography.lyricsWeight === 400 ? 500 : Math.min(800, appearance.typography.lyricsWeight + 100))
+      : appearance.typography.lyricsWeight,
     '--player-active-lyric-scale': lyricEmphasis === 'scale' || lyricEmphasis === 'combined' ? 1.08 : 1,
     '--player-track-title-max-width': prototypeLength(appearance.player.trackMetadata.titleMaxWidth),
     '--player-track-details-max-width': prototypeLength(appearance.player.trackMetadata.detailsMaxWidth),

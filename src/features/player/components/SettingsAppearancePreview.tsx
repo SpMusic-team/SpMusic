@@ -10,6 +10,7 @@ import { DesktopPreference, type DesktopSettings } from './DesktopPreference'
 import { behaviorPages } from './behaviorPages'
 import { appCopy } from '../model/playerCopy'
 import { AboutNote, AdditionalPanel } from './AdditionalSettingsControls'
+import { summarizeTypography } from '@/features/appearance/model/appearanceCss'
 import { additionalPages, dependentSetting } from './additionalSettingsPages'
 import { useAppearance } from '@/features/appearance/hooks/useAppearance'
 import { findBuiltinAppearance } from '@/features/appearance/model/builtinAppearances'
@@ -72,6 +73,10 @@ type Props = {
 
 const iconPackLabels: Record<IconProviderId, string> = { default: 'SpMusic', fluent: 'Fluent', ios: 'iOS', windows: 'Fluent', fallback: 'SpMusic' }
 const fontFamilyLabels: Record<AppearanceTypography['fontFamily'], string> = { geist: 'Geist', system: '系统字体', serif: '衬线字体', monospace: '等宽字体' }
+const uiWeightLabels: Record<AppearanceTypography['uiWeight'], string> = { 400: '常规', 500: '中等', 600: '半粗' }
+const lyricsWeightLabels: Record<AppearanceTypography['lyricsWeight'], string> = { 400: '常规', 500: '中等', 600: '半粗', 700: '粗体' }
+const uiWeightValues: Record<string, AppearanceTypography['uiWeight']> = { 常规: 400, 中等: 500, 半粗: 600 }
+const lyricsWeightValues: Record<string, AppearanceTypography['lyricsWeight']> = { 常规: 400, 中等: 500, 半粗: 600, 粗体: 700 }
 const surfaceLabels: Record<AppearanceComponents['surface'], string> = { glass: '玻璃', solid: '实色', flat: '扁平' }
 const buttonStyleLabels: Record<AppearanceComponents['buttons'], string> = { soft: '柔和', outline: '描边', minimal: '极简' }
 const windowControlLabels: Record<AppearanceComponents['windowControls'], string> = { standard: '标准', compact: '紧凑', 'traffic-lights': '交通灯' }
@@ -262,7 +267,10 @@ export function SettingsPreview({ desktop, active, close, theme, page, values, u
       case '全屏时隐藏标题栏': return prefs.hideTitleBarFullscreen
       case '主菜单中显示设置': return desktop.recentLimit
       case '图标包': return iconPackLabels[appearance.icons.provider]
-      case '全局字体': return fontFamilyLabels[appearance.typography.fontFamily]
+      case '基础字族预设': return fontFamilyLabels[appearance.typography.fontFamily]
+      case '界面字重': return uiWeightLabels[appearance.typography.uiWeight]
+      case '歌词字重': return lyricsWeightLabels[appearance.typography.lyricsWeight]
+      case '时间与时长等宽数字': return appearance.typography.tabularNums
       case '表面风格': return surfaceLabels[appearance.components.surface]
       case '按钮风格': return buttonStyleLabels[appearance.components.buttons]
       case '窗口按钮': return windowControlLabels[appearance.components.windowControls]
@@ -392,8 +400,17 @@ export function SettingsPreview({ desktop, active, close, theme, page, values, u
       case '图标包':
         updateAppearance(draft => { draft.icons.provider = keyForLabel(iconPackLabels, String(value), 'default') })
         return
-      case '全局字体':
+      case '基础字族预设':
         updateAppearance(draft => { draft.typography.fontFamily = keyForLabel(fontFamilyLabels, String(value), 'geist') })
+        return
+      case '界面字重':
+        updateAppearance(draft => { draft.typography.uiWeight = uiWeightValues[String(value)] ?? 400 })
+        return
+      case '歌词字重':
+        updateAppearance(draft => { draft.typography.lyricsWeight = lyricsWeightValues[String(value)] ?? 400 })
+        return
+      case '时间与时长等宽数字':
+        updateAppearance(draft => { draft.typography.tabularNums = Boolean(value) })
         return
       case '表面风格':
         updateAppearance(draft => { draft.components.surface = keyForLabel(surfaceLabels, String(value), 'glass') })
@@ -568,13 +585,10 @@ export function SettingsPreview({ desktop, active, close, theme, page, values, u
         const base = findBuiltinAppearance(appearance.id) ?? defaultAppearance
         setColorSchemePreference('system')
         updatePrefs({
-          settingsFont: defaultPlayerSettingsPreferences.settingsFont,
           hideTitleBarFullscreen: defaultPlayerSettingsPreferences.hideTitleBarFullscreen,
         })
         updateAppearance(draft => {
           draft.icons.provider = base.icons.provider
-          draft.typography.fontFamily = base.typography.fontFamily
-          draft.typography.fontScale = defaultAppearance.typography.fontScale
           draft.components = { ...base.components }
           draft.radii = { ...base.radii }
           draft.player.coverRadius = base.player.coverRadius
@@ -582,6 +596,14 @@ export function SettingsPreview({ desktop, active, close, theme, page, values, u
           draft.player.controls.material = base.player.controls.material
           draft.motion.level = defaultAppearance.motion.level
           draft.motion.durationScale = defaultAppearance.motion.durationScale
+        })
+      } else if (page === '字体与排版') {
+        const base = findBuiltinAppearance(appearance.id) ?? defaultAppearance
+        updatePrefs({
+          settingsFont: defaultPlayerSettingsPreferences.settingsFont,
+        })
+        updateAppearance(draft => {
+          draft.typography = { ...base.typography }
         })
       } else if (page === '主题颜色') {
         const base = findBuiltinAppearance(appearance.id) ?? defaultAppearance
@@ -635,7 +657,7 @@ export function SettingsPreview({ desktop, active, close, theme, page, values, u
   function render(item: Preference) {
     const { title, description, kind, extra } = item
     const value = valueOf(item)
-    if (kind === 'desktop') return <DesktopPreference title={title} desktop={desktop} close={close} onRequestDeleteTheme={() => setSheet({
+    if (kind === 'desktop') return <DesktopPreference title={title} desktop={desktop} close={close} theme={sheetTheme} still={still} onRequestDeleteTheme={() => setSheet({
       title: '删除当前主题',
       kind: 'dialog',
       caption: `删除“${appearance.name}”？`,
@@ -679,6 +701,7 @@ export function SettingsPreview({ desktop, active, close, theme, page, values, u
       {(item.experimental || title === '根据音量暂停/恢复') && <small className="audio-experiment">实验</small>}
       {item.device && <small><strong>{driverFor(title,values)} 输出</strong></small>}
       {item.panel==='text' && value!=='' && <small style={{overflowWrap:'anywhere'}}>{value}</small>}
+      {page==='外观' && title==='字体与排版' && <small>{summarizeTypography(appearance.typography)}</small>}
       {page==='网络与串流' && kind==='link' && <small>{title==='封面自动下载'
         ? values['专辑封面/封面自动下载'] ?? '仅非计量网络'
         : values['歌词/未找到歌词时'] ?? '不处理'}</small>}

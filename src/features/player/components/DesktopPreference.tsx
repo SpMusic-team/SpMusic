@@ -1,6 +1,7 @@
 import { appCopy } from '../model/playerCopy'
 import { ThemePresetGallery } from './ThemePresetGallery'
 import { ThemeActionControl, ThemeCssEditorControl } from './ThemeSettingsControls'
+import { CustomFontManagerControl, FontPreviewCard, FontSlotControl } from './FontSettingsControls'
 import { WebviewMemorySettingsField } from './WebviewMemorySettingsField'
 import { WindowCloseBehaviorSettingsField } from './WindowCloseBehaviorSettingsField'
 import { startupPageItems } from './behaviorPages'
@@ -39,7 +40,21 @@ export type DesktopSettings = {
   }
 }
 
-export function DesktopPreference({title,desktop,close,onRequestDeleteTheme}:{title:string,desktop:DesktopSettings,close:()=>void,onRequestDeleteTheme?:()=>void}) {
+export function DesktopPreference({
+  title,
+  desktop,
+  close,
+  theme = '默认',
+  still = false,
+  onRequestDeleteTheme,
+}: {
+  title: string
+  desktop: DesktopSettings
+  close: () => void
+  theme?: string
+  still?: boolean
+  onRequestDeleteTheme?: () => void
+}) {
   const copy = appCopy.settings
   switch(title) {
     case '从文件导入播放列表': return <button className="appearance-line" disabled={!desktop.onImportPlaylist} onClick={desktop.onImportPlaylist}><span className="appearance-title">{title}</span></button>
@@ -58,6 +73,11 @@ export function DesktopPreference({title,desktop,close,onRequestDeleteTheme}:{ti
     case '关闭窗口时': return <WindowCloseBehaviorSettingsField onSaved={()=>desktop.record('行为',title)}/>
     case '低内存模式': return <WebviewMemorySettingsField onSaved={()=>desktop.record('行为',title)}/>
     case '主题预设': return <ThemePresetGallery onSelect={()=>desktop.record('外观',title)}/>
+    case '字体预览': return <FontPreviewCard/>
+    case '界面西文与主字体': return <FontSlotControl slot="latinFont" theme={theme} still={still} onChanged={()=>desktop.record('字体与排版',title)}/>
+    case '中文字体（混排回退）': return <FontSlotControl slot="cjkFont" theme={theme} still={still} onChanged={()=>desktop.record('字体与排版',title)}/>
+    case '歌词独立字体': return <FontSlotControl slot="lyricsFont" theme={theme} still={still} onChanged={()=>desktop.record('字体与排版',title)}/>
+    case '导入本地字体': return <CustomFontManagerControl onChanged={()=>desktop.record('字体与排版',title)}/>
     case '复制当前主题':
     case '删除当前主题':
     case '导入主题文件':

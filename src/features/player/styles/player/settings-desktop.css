@@ -274,3 +274,192 @@
   background: var(--player-blue-soft);
   color: var(--player-ink);
 }
+
+/* Native typography & font studio inside 字体与排版 */
+.font-preview-section {
+  padding: 20px var(--gutter) 8px;
+}
+.font-preview-card {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 22px 24px;
+  border-radius: 18px;
+  border: 1.5px solid var(--app-border);
+  background: var(--app-surface);
+}
+.font-preview-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--player-outline-variant);
+}
+.font-preview-track {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.font-preview-title {
+  color: var(--app-text-strong);
+  font-size: var(--settings-title);
+  line-height: 1.3;
+}
+.font-preview-artist {
+  color: var(--player-muted);
+  font-size: var(--settings-label);
+}
+.font-preview-time {
+  color: var(--player-blue);
+  font-size: var(--settings-label);
+  white-space: nowrap;
+}
+.font-preview-lyrics {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.font-preview-lyric-active {
+  margin: 0;
+  color: var(--app-text-strong);
+  font-size: var(--settings-title);
+  line-height: 1.4;
+}
+.font-preview-lyric-next {
+  margin: 0;
+  color: var(--player-muted);
+  font-size: var(--settings-body);
+  line-height: 1.4;
+}
+.font-picker-sheet {
+  width: min(calc(100% - 24px), 700px);
+}
+.font-picker-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 0 36px 8px;
+}
+.font-picker-controls input[type="search"] {
+  margin: 0;
+  padding: 10px 16px;
+  border: 1.5px solid var(--player-outline-variant);
+  border-radius: 999px;
+  background: var(--app-surface);
+  color: var(--player-ink);
+  font-size: var(--settings-label);
+  outline: none;
+}
+.font-picker-controls input[type="search"]:focus-visible {
+  border-color: var(--player-blue);
+}
+.font-picker-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.font-picker-filters button {
+  border: 1.5px solid var(--player-muted);
+  border-radius: 999px;
+  padding: 5px 16px;
+  font-size: calc(18px * var(--app-font-scale));
+  color: var(--player-ink);
+  background: transparent;
+}
+.font-picker-filters button[aria-pressed="true"] {
+  background: var(--player-blue);
+  border-color: var(--player-blue);
+  color: var(--player-dock);
+}
+.font-picker-list {
+  max-height: min(50dvh, 460px);
+}
+.font-picker-item-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.font-picker-item-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  color: var(--app-text-strong);
+  font-size: var(--settings-body);
+}
+.font-picker-item-copy small {
+  color: var(--player-muted);
+  font-size: calc(18px * var(--app-font-scale));
+}
+.font-picker-badge {
+  font-style: normal;
+  font-family: var(--app-font-family);
+  font-size: calc(15px * var(--app-font-scale));
+  line-height: 1.4;
+  padding: 1px 10px;
+  border-radius: 999px;
+  color: var(--player-blue);
+  background: color-mix(in srgb, var(--player-blue) 14%, transparent);
+}
+.font-picker-status {
+  margin: 0;
+  padding: 16px 36px;
+  color: var(--player-muted);
+  font-size: var(--settings-label);
+}
+.custom-font-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 0 var(--gutter) 24px;
+}
+.custom-font-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 16px 20px;
+  border-radius: 16px;
+  border: 1.5px solid var(--app-border);
+  background: var(--app-surface);
+}
+.custom-font-info {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1 1 240px;
+}
+.custom-font-info strong {
+  color: var(--app-text-strong);
+  font-size: var(--settings-title);
+  font-weight: 500;
+  line-height: 1.3;
+}
+.custom-font-info small {
+  color: var(--player-muted);
+  font-size: calc(18px * var(--app-font-scale));
+}
+.custom-font-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.custom-font-actions button {
+  border: 1.5px solid var(--player-muted);
+  border-radius: 999px;
+  padding: 6px 16px;
+  font-size: calc(18px * var(--app-font-scale));
+  color: var(--ink);
+  background: transparent;
+}
+.custom-font-actions button:enabled:hover {
+  background: var(--player-blue-soft);
+  color: var(--player-ink);
+  border-color: var(--player-blue);
+}

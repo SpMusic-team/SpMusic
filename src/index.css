@@ -122,11 +122,17 @@
   isolation: isolate;
   font-family: var(--app-font-family);
   font-size: calc(1rem * var(--app-font-scale));
+  font-weight: var(--app-font-weight, 400);
 }
 
 body {
   font-family: var(--app-font-family);
   font-size: calc(1rem * var(--app-font-scale));
+  font-weight: var(--app-font-weight, 400);
+}
+
+body[data-tabular-nums="true"] :is(.time-label, .track-duration, .playlist-track-duration, .queue-track-duration, .playback-info-button, .font-preview-time, output) {
+  font-variant-numeric: tabular-nums;
 }
 
 body[data-button-variant="outline"] [data-slot="button"] {

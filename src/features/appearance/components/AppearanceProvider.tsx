@@ -7,6 +7,7 @@ import type { IconProviderId } from '@/icons/iconProviderIds'
 import type { SystemIconProvider } from '@/icons/types'
 import { cn } from '@/lib/utils'
 import { applyAppearanceRuntime } from '../model/appearanceRuntime'
+import { syncCustomFontFaces } from '../services/customFonts'
 import { createAppearanceMotionRuntime } from '../model/appearanceMotion'
 import { AppearanceContext, type AppearanceContextValue } from '../model/appearanceContext'
 import { builtinAppearanceIds, builtinAppearances, findBuiltinAppearance } from '../model/builtinAppearances'
@@ -75,6 +76,10 @@ export function AppearanceProvider({ children }: AppearanceProviderProps) {
       .filter((theme) => !builtinAppearanceIds.has(theme.id))
       .map((theme) => ({ appearance: theme, builtin: false })),
   ], [library.userThemes])
+
+  useEffect(() => {
+    void syncCustomFontFaces()
+  }, [])
 
   useEffect(() => {
     const media = window.matchMedia('(prefers-reduced-motion: reduce)')

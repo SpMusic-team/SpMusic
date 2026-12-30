@@ -133,7 +133,7 @@ const rosePine: AppearancePreset = {
     },
   },
   radii: { sm: '8px', md: '10px', lg: '16px', pill: '999px' },
-  typography: { fontFamily: 'geist', fontScale: 1 },
+  typography: { ...defaultAppearance.typography },
   components: { surface: 'glass', buttons: 'soft', windowControls: 'standard' },
   icons: { provider: 'ios' },
   metadata: {
@@ -204,7 +204,7 @@ const catppuccin: AppearancePreset = {
     },
   },
   radii: { sm: '8px', md: '10px', lg: '14px', pill: '999px' },
-  typography: { fontFamily: 'geist', fontScale: 1 },
+  typography: { ...defaultAppearance.typography },
   components: { surface: 'glass', buttons: 'soft', windowControls: 'standard' },
   icons: { provider: 'default' },
   metadata: {

@@ -6,6 +6,7 @@ mod audio_share;
 mod audio;
 mod desktop_lyrics;
 mod file_deletion;
+mod fonts;
 mod global_shortcuts;
 mod library_cover_warmup;
 mod library_deletion;
@@ -1086,6 +1087,11 @@ pub fn run() {
             scrobble::scrobble_submit,
             window_show_when_ready,
             desktop_lyrics::desktop_lyrics_set_visible,
+            fonts::fonts_list_system,
+            fonts::fonts_list_custom,
+            fonts::fonts_import_custom,
+            fonts::fonts_read_custom_bytes,
+            fonts::fonts_delete_custom,
             system_tray::window_close_behavior_get,
             system_tray::window_close_behavior_set,
             webview_memory_mode::get_webview_memory_mode,

@@ -1106,6 +1106,9 @@ pub fn run() {
             scrobble::scrobble_submit,
             window_show_when_ready,
             desktop_lyrics::desktop_lyrics_set_visible,
+            desktop_lyrics::desktop_lyrics_set_locked,
+            desktop_lyrics::desktop_lyrics_reset_position,
+            desktop_lyrics::desktop_lyrics_set_width,
             fonts::fonts_list_system,
             fonts::fonts_list_custom,
             fonts::fonts_import_custom,
@@ -1237,6 +1240,9 @@ pub fn run() {
             };
             global_shortcuts::GlobalShortcuts::initialize(app.handle(), &app_paths.config_dir);
             system_tray::initialize(app, &app_paths.config_dir);
+            app.manage(desktop_lyrics::DesktopLyricsState::initialize(
+                &app_paths.config_dir,
+            ));
             ai_control::initialize(app.handle(), &app_paths.config_dir, &app_paths.data_dir);
             app.manage(LibraryFolderRegistry::new(&app_paths.data_dir));
             app.manage(LibraryPlaylistRegistry::new(&app_paths.data_dir));

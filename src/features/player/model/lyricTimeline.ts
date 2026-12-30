@@ -48,3 +48,46 @@ export function desktopLyricLine(
     ? { original: line.original, translation: line.translation }
     : { original: track.title, translation: track.artist }
 }
+
+export function desktopLyricSnapshot(
+  track: Pick<import('./playerTypes').Track, 'id' | 'title' | 'artist' | 'lyrics'> | null,
+  positionSeconds: number,
+  offsetMs: number,
+) {
+  if (!track) {
+    return {
+      original: '暂无播放',
+      translation: '',
+      nextOriginal: '',
+      nextTranslation: '',
+      progress: 0,
+      lineKey: 'idle',
+      hasLyrics: false,
+    }
+  }
+  const time = Math.max(0, positionSeconds + offsetMs / 1000)
+  const timeline = locateLyricTimeline(track.lyrics, time)
+  const line = timeline && track.lyrics[timeline.currentIndex]
+  if (timeline && line?.original) {
+    const hasNext = timeline.nextIndex !== timeline.currentIndex
+    const nextLine = hasNext ? track.lyrics[timeline.nextIndex] : undefined
+    return {
+      original: line.original,
+      translation: line.translation,
+      nextOriginal: nextLine?.original ?? '',
+      nextTranslation: nextLine?.translation ?? '',
+      progress: timeline.intervalProgress,
+      lineKey: `${track.id}:${timeline.currentIndex}`,
+      hasLyrics: true,
+    }
+  }
+  return {
+    original: track.title,
+    translation: track.artist,
+    nextOriginal: '',
+    nextTranslation: '',
+    progress: 0,
+    lineKey: `${track.id}:meta`,
+    hasLyrics: false,
+  }
+}

@@ -1036,7 +1036,7 @@ export function PlayerSurface({
   const visualization = useMemo(() => timeline.outputDelayMs == null ? visualSettings
     : { ...visualSettings, delay: timeline.outputDelayMs }, [visualSettings, timeline.outputDelayMs])
   const lyricsOffset = settingsPreferences.lyricsOffsetMs - (timeline.outputDelayMs == null ? visualSettings.delay : 0)
-  const desktopLyrics = useDesktopLyrics(playback.track, timeline, lyricsOffset)
+  const desktopLyrics = useDesktopLyrics(playback.track, timeline, lyricsOffset, playback.isPlaying)
   // The hero hold survives the panel's remount key on purpose: a track click can
   // change `deleteScope` on the queue/all-songs paths, and an owner handover is
   // exactly when the incoming owner has no hero image yet. See `useHeroDisplayHold`.
@@ -4155,6 +4155,7 @@ export function PlayerSurface({
             debugToolsOpen:devAudioTools?.isOpen, onDebugToolsOpenChange:devAudioTools?.onOpenChange,
             startupPage,onStartupPageChange:next=>{setStartupPage(next);persistStartupPage(next)},
             preferences:settingsPreferences,onPreferencesChange:handleSettingsPreferencesChange,
+            desktopLyrics,
           }} initial={settingsPage} history={settingsHistory} onHistory={setSettingsHistory}
             onLiveDrawerChange={setSettingsLiveDrawer}
             direct={settingsEntry?.direct}

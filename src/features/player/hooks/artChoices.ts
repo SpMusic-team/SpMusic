@@ -37,7 +37,7 @@ export function collectionArt(entry: AlbumEntry, kind: string): ArtTarget {
 }
 
 export type Choice = { key: string; members?: string[]; image: Blob | null }
-export async function choices(change?: Choice | string): Promise<Choice[]> {
+export async function choices(change?: Choice | string | readonly Choice[]): Promise<Choice[]> {
   const db = await new Promise<IDBDatabase>((resolve, reject) => {
     const request = indexedDB.open('spmusic-artwork', 1)
     request.onupgradeneeded = () => request.result.createObjectStore('choices', { keyPath: 'key' })
@@ -49,7 +49,21 @@ export async function choices(change?: Choice | string): Promise<Choice[]> {
       const tx = db.transaction('choices', change ? 'readwrite' : 'readonly')
       const store = tx.objectStore('choices')
       if (typeof change === 'string') store.delete(change)
-      else if (change) store.put(change)
+      else if (Array.isArray(change)) {
+        // Check and add inside the same transaction. A later manual choice always wins.
+        const added: Choice[] = []
+        for (const item of change) {
+          const request = store.getKey(item.key)
+          request.onsuccess = () => {
+            if (request.result !== undefined) return
+            store.put(item)
+            added.push(item)
+          }
+        }
+        tx.oncomplete = () => resolve(added)
+        tx.onabort = () => reject(tx.error)
+        return
+      } else if (change) store.put(change)
       const result = store.getAll()
       tx.oncomplete = () => resolve(result.result)
       tx.onabort = () => reject(tx.error)

@@ -34,6 +34,7 @@ export type DesktopSettings = {
   librarySettings?: {
     scanning?: boolean
     scan?: (full:boolean) => Promise<void>
+    backupTracks?: () => import('../services/poweramp').BackupLibrary
     exportLists?: (include:boolean) => {name:string, tracks:[string,number][]}[]
     resetStatistics?: () => void
     counts?: { folders:number, playlists:number, songs:number }

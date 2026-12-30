@@ -8561,6 +8561,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
     mostPlayed,
     clearMostPlayed,
     recentlyPlayed,
+    backupTracks: selectedLibraryTracks,
     exportLists(include:boolean) {
       return [...sessionPlaylistDescriptorsRef.current.values()]
         .filter(list => !playbackQueueOrigin(list) && (list.sourceKind === 'custom' || include && list.sourceKind === 'm3u8'))

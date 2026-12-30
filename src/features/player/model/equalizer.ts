@@ -55,9 +55,9 @@ export function validPreset(p: Preset) {
       && typeof b.locked === 'boolean' && [b.color,b.channel,b.filter].every(Number.isInteger)
       && !!colors[b.color] && !!channels[b.channel] && !!filters[b.filter])
 }
-export function readEqualizer(): typeof defaults {
+export function readEqualizer(raw?: string): typeof defaults {
   try {
-    const s: typeof defaults = JSON.parse(localStorage.getItem(storageKey) ?? 'null')
+    const s: typeof defaults = JSON.parse(raw ?? localStorage.getItem(storageKey) ?? 'null')
     const room = (v: number[]) => Array.isArray(v) && v.length === 7 && v.every(n => within(n,0,1))
     if (s && validPreset(s.curve) && (s.fallback === undefined || validPreset(s.fallback)) && Array.isArray(s.bank) && s.bank.every(validPreset)
       && room(s.room) && Object.values(s.rooms).every(room) && within(s.mix.speed,.5,2)

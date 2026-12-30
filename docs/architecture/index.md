@@ -220,3 +220,9 @@ Poweramp 与 foobar2000 的逆向取证已独立到 [../corpus/index.md](../corp
 - [内部 PCM 精度分层契约（P1-E）](pcm-precision-contract.md) · `ARCH-PCM-PRECISION-CONTRACT` · draft
 - [重采样改造方案对比与决策依据（P1-D）](resampler-options.md) · `ARCH-RESAMPLER-OPTIONS` · draft
 - [分轨身份三层模型契约（P2-A）](subsong-identity-contract.md) · `ARCH-SUBSONG-IDENTITY-CONTRACT` · draft
+
+## 设置与数据备份
+
+设置页按类别导出 UTF-8 JSON（.spmusic-backup，format 为 spmusic，version 为 1），包含白名单本地偏好、用户歌单、统计、书签和可选的目录规则、流地址。桌面端通过 save_settings_backup 命令弹出保存对话框，浏览器使用下载。导入由用户选择文件，确认后覆盖所选偏好和目录规则，通过 library_restore_streams 一次校验并合并流，刷新窗口加载新状态。音频、缓存图片、账号凭据不随包迁移。
+
+Poweramp 仅作为输入。独立 Worker 在本地读取 ZIP 的 lists-export SQLite 表，按已扫描曲库匹配路径，导入为自建歌单和播放记录，不修改源文件。未匹配的歌单项保留为不可用引用，未匹配统计跳过。将 last_pos 中有效且有本机时长的记录合并到既有长音轨进度，保留本机进度和触发时长设置。按歌单、专辑或唯一曲名匹配 selected_playlist 和 selected_aa 图片，使用 spmusic-artwork 的 choices 事务批量保存，保留手动指定的封面。仅处理包内可读数据，不解析加密的 settings-export，不生成 Poweramp 包。

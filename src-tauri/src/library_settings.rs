@@ -268,6 +268,26 @@ fn export(dir: &Path, list: ExportList) -> io::Result<()> {
 }
 
 #[tauri::command]
+pub(crate) async fn save_settings_backup(contents: String) -> Result<bool, String> {
+    let Some(file) = rfd::AsyncFileDialog::new()
+        .set_title("导出设置和数据")
+        .add_filter("SpMusic", &["spmusic-backup"])
+        .set_file_name("SpMusic.spmusic-backup")
+        .save_file()
+        .await
+    else {
+        return Ok(false);
+    };
+    if file.path().extension().and_then(|s| s.to_str()) != Some("spmusic-backup") {
+        return Err("请使用 .spmusic-backup 扩展名".into());
+    }
+    file.write(contents.as_bytes())
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
+#[tauri::command]
 pub(crate) async fn library_export_playlists(
     lists: Vec<ExportList>,
 ) -> Result<Option<usize>, String> {

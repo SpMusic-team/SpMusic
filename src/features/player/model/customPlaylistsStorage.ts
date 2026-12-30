@@ -87,7 +87,7 @@ function normalizePlaylist(value: unknown): AudioFolderPlaylist | null {
   }
 }
 
-function parseCustomPlaylists(raw: string | null): AudioFolderPlaylist[] {
+export function parseCustomPlaylists(raw: string | null): AudioFolderPlaylist[] {
   if (raw === null) return []
   let document: unknown
   try { document = JSON.parse(raw) as unknown }

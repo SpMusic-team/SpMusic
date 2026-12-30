@@ -182,6 +182,13 @@ fn library_get_streams(
     state.get()
 }
 #[tauri::command]
+fn library_restore_streams(
+    state: State<'_, library_streams::LibraryStreamRegistry>,
+    streams: Vec<library_streams::AddStreamInput>,
+) -> Result<(), LibraryError> {
+    state.add_batch(streams).map(|_| ())
+}
+#[tauri::command]
 fn library_add_stream(
     state: State<'_, library_streams::LibraryStreamRegistry>,
     input: library_streams::AddStreamInput,
@@ -1138,6 +1145,7 @@ pub fn run() {
             audio_import_playlist,
             library_get_streams,
             library_add_stream,
+            library_restore_streams,
             library_edit_stream,
             audio_share::audio_share,
             audio::info::audio_track_info,
@@ -1173,6 +1181,7 @@ pub fn run() {
             library_add_folder,
             library_clear_folders,
             library_scan_folder,
+            library_settings::save_settings_backup,
             library_settings::library_export_playlists,
             library_settings::library_folder_versions,
             library_warm_cover_thumbnails,

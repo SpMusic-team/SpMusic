@@ -75,29 +75,38 @@ impl LibraryStreamRegistry {
         Ok(snapshot(self.read()?.streams))
     }
     pub fn add(&self, input: AddStreamInput) -> Result<AudioFolderPlaylist, LibraryError> {
-        let url = canonical_url(&input.url).map_err(|e| LibraryError::invalid(e.message))?;
-        let title = input.title.unwrap_or_default().trim().to_string();
-        validate_title(&title, &url)?;
+        self.add_batch(vec![input])
+    }
+
+    pub fn add_batch(
+        &self,
+        inputs: Vec<AddStreamInput>,
+    ) -> Result<AudioFolderPlaylist, LibraryError> {
         let _guard = self.lock.lock().unwrap_or_else(|p| p.into_inner());
         let mut stored = self.read()?;
-        if let Some(existing) = stored.streams.iter_mut().find(|s| s.url == url) {
-            if !title.is_empty() {
-                existing.title = title;
-                existing.title_origin =
-                    (existing.title != existing.url).then_some(TitleOrigin::User);
+        for input in inputs {
+            let url = canonical_url(&input.url).map_err(|e| LibraryError::invalid(e.message))?;
+            let title = input.title.unwrap_or_default().trim().to_string();
+            validate_title(&title, &url)?;
+            if let Some(existing) = stored.streams.iter_mut().find(|s| s.url == url) {
+                if !title.is_empty() {
+                    existing.title = title;
+                    existing.title_origin =
+                        (existing.title != existing.url).then_some(TitleOrigin::User);
+                }
+            } else {
+                stored.streams.push(StoredStream {
+                    station_name: None,
+                    title_origin: (!title.is_empty() && title != url).then_some(TitleOrigin::User),
+                    title: if title.is_empty() {
+                        display_name(&url)
+                    } else {
+                        title
+                    },
+                    url,
+                    created_at_ms: now_ms(),
+                });
             }
-        } else {
-            stored.streams.push(StoredStream {
-                station_name: None,
-                title_origin: (!title.is_empty() && title != url).then_some(TitleOrigin::User),
-                title: if title.is_empty() {
-                    display_name(&url)
-                } else {
-                    title
-                },
-                url,
-                created_at_ms: now_ms(),
-            });
         }
         self.write(&stored)?;
         Ok(snapshot(stored.streams))
@@ -343,6 +352,18 @@ mod tests {
         assert_eq!(result.tracks[0].title.as_deref(), Some("Radio"));
         fs::remove_dir_all(root).unwrap();
     }
+    #[test]
+    fn invalid_stream_rolls_back_whole_batch() {
+        let root = test_dir();
+        let registry = LibraryStreamRegistry::new(&root);
+        let inputs = ["https://example.com/live", "invalid"].map(|url| AddStreamInput {
+            url: url.into(),
+            title: None,
+        });
+        assert!(registry.add_batch(inputs.into()).is_err());
+        assert!(registry.get().unwrap().tracks.is_empty());
+    }
+
     #[test]
     fn adds_without_network_preserve_url_case_identity_and_creation_time() {
         let root = test_dir();

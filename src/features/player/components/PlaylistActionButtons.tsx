@@ -1,5 +1,4 @@
 import type { ReactNode } from 'react'
-import { Search } from 'lucide-react'
 import { CollectionReturnIcon } from './CollectionReturnIcon'
 import { Button } from '@/components/ui/button'
 import { useSystemIcons } from '@/features/appearance/hooks/useAppearance'
@@ -35,7 +34,7 @@ export function PlaylistActionButtons({ onBack, shuffle, onShuffle, shuffleDisab
     <IconButton className="playlist-hero-icon playlist-hero-play-button" icon={icons.play} label={appCopy.playlistPage.play}
       data-playback-command-lock={playbackLocked || undefined} disabled={playDisabled} pressFeedback={!compact} pressFeedbackTone="surface-variant" onClick={onPlay} />
     {onSearch ? <Button className="playlist-search-button playlist-hero-icon" aria-label={appCopy.playlistPage.search} aria-pressed={searchOpen}
-      data-selected={searchOpen ? 'true' : undefined} size="icon" variant="ghost" onClick={onSearch}><Search aria-hidden="true" /></Button> : null}
+      data-selected={searchOpen ? 'true' : undefined} size="icon" variant="ghost" onClick={onSearch}><icons.search aria-hidden="true" /></Button> : null}
     <Button className="playlist-select-toggle" aria-pressed={selectMode} data-selected={selectMode ? 'true' : undefined} disabled={selectDisabled} onClick={onSelect}>
       {selectMode ? appCopy.playlistPage.done : appCopy.playlistPage.select}
     </Button>

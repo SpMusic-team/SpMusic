@@ -2,6 +2,7 @@ import { appCopy } from '../model/playerCopy'
 import { ThemePresetGallery } from './ThemePresetGallery'
 import { ThemeActionControl, ThemeCssEditorControl } from './ThemeSettingsControls'
 import { CustomFontManagerControl, FontPreviewCard, FontSlotControl } from './FontSettingsControls'
+import { IconPackGalleryControl, IconPackTransferControl, IconSlotGridControl } from './IconSettingsControls'
 import { WebviewMemorySettingsField } from './WebviewMemorySettingsField'
 import { WindowCloseBehaviorSettingsField } from './WindowCloseBehaviorSettingsField'
 import { startupPageItems } from './behaviorPages'
@@ -78,6 +79,9 @@ export function DesktopPreference({
     case '中文字体（混排回退）': return <FontSlotControl slot="cjkFont" theme={theme} still={still} onChanged={()=>desktop.record('字体与排版',title)}/>
     case '歌词独立字体': return <FontSlotControl slot="lyricsFont" theme={theme} still={still} onChanged={()=>desktop.record('字体与排版',title)}/>
     case '导入本地字体': return <CustomFontManagerControl onChanged={()=>desktop.record('字体与排版',title)}/>
+    case '图标包选择': return <IconPackGalleryControl onSelect={()=>desktop.record('图标与风格','图标包')}/>
+    case '图标槽位自定义': return <IconSlotGridControl theme={theme} still={still} onChanged={()=>desktop.record('图标与风格',title)}/>
+    case '图标包导入导出': return <IconPackTransferControl onChanged={()=>desktop.record('图标与风格',title)}/>
     case '复制当前主题':
     case '删除当前主题':
     case '导入主题文件':

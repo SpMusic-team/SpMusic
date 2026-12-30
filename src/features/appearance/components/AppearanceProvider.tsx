@@ -2,6 +2,7 @@ import { useActiveAccent } from '@/features/plugins/useAccentPlugins'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { MotionConfig } from 'motion/react'
 import { defaultSystemIcons } from '@/icons/providers/defaultIcons'
+import { applyIconCustomizations } from '@/icons/svgSanitizer'
 import { loadIconProvider } from '@/icons/systemIcons'
 import type { IconProviderId } from '@/icons/iconProviderIds'
 import type { SystemIconProvider } from '@/icons/types'
@@ -58,9 +59,13 @@ export function AppearanceProvider({ children }: AppearanceProviderProps) {
     } }
   }, [appearance, pack])
   const requestedIconProvider = appearance.icons.provider
-  const icons = loadedIconProvider.id === requestedIconProvider
+  const baseIcons = loadedIconProvider.id === requestedIconProvider
     ? loadedIconProvider.icons
     : defaultSystemIcons
+  const icons = useMemo(
+    () => applyIconCustomizations(baseIcons, appearance.icons.customSlots, appearance.icons.strokeWeight),
+    [baseIcons, appearance.icons.customSlots, appearance.icons.strokeWeight],
+  )
   const motion = useMemo(
     () => createAppearanceMotionRuntime(appearance.motion, systemReducedMotion),
     [appearance.motion, systemReducedMotion],

@@ -64,6 +64,33 @@ export function summarizeTypography(typography: Pick<AppearanceTypography, 'font
   return `${uiLabel} · ${lyricsLabel}`
 }
 
+const iconPackDisplayNames: Record<string, string> = {
+  default: 'SpMusic',
+  fluent: 'Fluent',
+  ios: 'iOS',
+  minimal: '极简细线',
+  rounded: '柔和实心',
+  sharp: '锐利几何',
+  windows: 'SpMusic',
+  fallback: 'Fluent',
+}
+
+const libraryIconStyleDisplayNames: Record<string, string> = {
+  colorful: '原版多彩',
+  tinted: '柔和单色',
+  monochrome: '中性纯色',
+  minimal: '极简无底',
+}
+
+export function summarizeIcons(icons: AppearancePreset['icons']): string {
+  const packName = iconPackDisplayNames[icons.provider] ?? 'SpMusic'
+  const libraryName = libraryIconStyleDisplayNames[icons.libraryStyle] ?? '原版多彩'
+  const customCount = Object.keys(icons.customSlots ?? {}).length
+  return customCount > 0
+    ? `${packName} · ${libraryName} · ${customCount} 个自定义图标`
+    : `${packName} · ${libraryName}`
+}
+
 function compactNumber(value: number) {
   return Number(value.toFixed(3))
 }
@@ -184,6 +211,8 @@ export function createAppearanceCssVars(appearance: AppearancePreset, resolvedCo
     '--app-font-family': resolveUiFontFamily(appearance.typography),
     '--app-font-scale': appearance.typography.fontScale,
     '--app-font-weight': appearance.typography.uiWeight,
+    '--app-icon-scale': compactNumber(appearance.icons.scale),
+    '--app-icon-stroke-scale': appearance.icons.strokeWeight === 'thin' ? 0.78 : appearance.icons.strokeWeight === 'bold' ? 1.28 : 1,
     '--player-lyrics-font-family': resolveLyricsFontFamily(appearance.typography),
     '--player-lyrics-font-weight': appearance.typography.lyricsWeight,
     '--player-lyrics-active-font-weight': Math.min(800, appearance.typography.lyricsWeight + 200),

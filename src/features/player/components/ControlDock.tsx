@@ -489,7 +489,6 @@ export const ProgressControl = memo(function ProgressControl({
   )
 })
 
-import { RotateCcw, RotateCw } from 'lucide-react'
 import { useLibraryPreferences } from '../hooks/useLibraryPreferences'
 import { longEnough } from '../model/libraryPreferences'
 
@@ -618,7 +617,7 @@ export function ControlDock({
           <div className="control-transport">
             <IconButton
               className="previous-button"
-              icon={jump ? RotateCcw : systemIcons.previous}
+              icon={jump ? systemIcons.seekBackward : systemIcons.previous}
               label={jump ? '快退 10 秒' : appCopy.controls.previous}
               disabled={disabled || navigationBusy}
               pressFeedback
@@ -647,7 +646,7 @@ export function ControlDock({
             </Button>
             <IconButton
               className="next-button"
-              icon={jump ? RotateCw : systemIcons.next}
+              icon={jump ? systemIcons.seekForward : systemIcons.next}
               label={jump ? '快进 10 秒' : appCopy.controls.next}
               disabled={disabled || navigationBusy}
               pressFeedback

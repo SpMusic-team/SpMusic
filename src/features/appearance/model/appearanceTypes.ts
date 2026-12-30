@@ -203,6 +203,35 @@ export type AppearanceThemeMetadata = {
   riskAcknowledged: boolean
 }
 
+export type IconStrokeWeight = 'thin' | 'regular' | 'bold'
+export type LibraryIconStyle = 'colorful' | 'tinted' | 'monochrome' | 'minimal'
+export type CustomSvgColorMode = 'currentColor' | 'original' | 'custom'
+export type CustomSvgStrokeCap = 'inherit' | 'round' | 'square'
+
+export type CustomSvgIconData = {
+  viewBox: string
+  body: string
+  scale?: number
+  offsetX?: number
+  offsetY?: number
+  rotate?: number
+  flipX?: boolean
+  flipY?: boolean
+  colorMode?: CustomSvgColorMode
+  customColor?: string
+  strokeWidthScale?: number
+  strokeCap?: CustomSvgStrokeCap
+  opacity?: number
+}
+
+export type AppearanceIcons = {
+  provider: IconProviderId
+  strokeWeight: IconStrokeWeight
+  scale: number
+  libraryStyle: LibraryIconStyle
+  customSlots: Record<string, CustomSvgIconData>
+}
+
 export type AppearancePreset = {
   id: AppearanceThemeId
   name: string
@@ -212,9 +241,7 @@ export type AppearancePreset = {
   typography: AppearanceTypography
   components: AppearanceComponents
   player: AppearancePlayer
-  icons: {
-    provider: IconProviderId
-  }
+  icons: AppearanceIcons
   advanced: {
     customCss: string
   }
@@ -290,6 +317,8 @@ export type AppearanceCssVars = CSSProperties & {
   '--app-font-family': string
   '--app-font-scale': number
   '--app-font-weight': number
+  '--app-icon-scale': number
+  '--app-icon-stroke-scale': number
   '--player-lyrics-font-family': string
   '--player-lyrics-font-weight': number
   '--player-lyrics-active-font-weight': number

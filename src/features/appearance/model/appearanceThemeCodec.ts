@@ -1,4 +1,5 @@
 import { isIconProviderId } from '@/icons/iconProviderIds'
+import { sanitizeCustomIconData, SYSTEM_ICON_SLOT_SET } from '@/icons/svgSanitizer'
 import { defaultAppearance } from './defaultAppearance'
 import type {
   AppearanceColors,
@@ -14,6 +15,7 @@ import type {
   AppearanceResource,
   AppearanceThemeMetadata,
   AppearanceTypography,
+  CustomSvgIconData,
   MotionLevel,
 } from './appearanceTypes'
 
@@ -135,7 +137,12 @@ export function cloneAppearance(appearance: AppearancePreset): AppearancePreset 
       controllerSwipe: { ...appearance.player.controllerSwipe },
       trackMetadata: { ...appearance.player.trackMetadata },
     },
-    icons: { ...appearance.icons },
+    icons: {
+      ...appearance.icons,
+      customSlots: Object.fromEntries(
+        Object.entries(appearance.icons.customSlots ?? {}).map(([key, value]) => [key, { ...value }]),
+      ),
+    },
     advanced: { ...appearance.advanced },
     experimental: {
       ...appearance.experimental,
@@ -658,7 +665,7 @@ export function deserializeAppearanceTheme(source: string, fallback: AppearanceP
   const motionInput = section(theme, 'motion', warnings)
   reportUnknownKeys(motionInput, ['level', 'durationScale', 'easing', 'trackSwitchEasing', 'trackSwitchDurationMs', 'trackDragDurationScale', 'selection', 'reorder'], 'theme.motion', warnings)
   const iconInput = section(theme, 'icons', warnings)
-  reportUnknownKeys(iconInput, ['provider'], 'theme.icons', warnings)
+  reportUnknownKeys(iconInput, ['provider', 'strokeWeight', 'scale', 'libraryStyle', 'customSlots'], 'theme.icons', warnings)
   const advancedInput = section(theme, 'advanced', warnings)
   reportUnknownKeys(advancedInput, ['customCss'], 'theme.advanced', warnings)
   const experimentalInput = section(theme, 'experimental', warnings)
@@ -669,6 +676,17 @@ export function deserializeAppearanceTheme(source: string, fallback: AppearanceP
     ? iconCandidate
     : fallback.icons.provider
   if (iconCandidate !== undefined && provider !== iconCandidate) warnings.push('theme.icons.provider 未安装，已使用默认图标包')
+  const strokeWeight = enumValue(iconInput.strokeWeight, ['thin', 'regular', 'bold'] as const, fallback.icons.strokeWeight, 'theme.icons.strokeWeight', warnings)
+  const iconScale = boundedNumber(iconInput.scale, fallback.icons.scale, 0.85, 1.2, 'theme.icons.scale', warnings)
+  const libraryStyle = enumValue(iconInput.libraryStyle, ['colorful', 'tinted', 'monochrome', 'minimal'] as const, fallback.icons.libraryStyle, 'theme.icons.libraryStyle', warnings)
+  const customSlots: Record<string, CustomSvgIconData> = {}
+  if (isObject(iconInput.customSlots)) {
+    for (const [slotKey, rawSlot] of Object.entries(iconInput.customSlots)) {
+      if (!SYSTEM_ICON_SLOT_SET.has(slotKey)) continue
+      const clean = sanitizeCustomIconData(rawSlot)
+      if (clean) customSlots[slotKey] = clean
+    }
+  }
 
   const appearance: AppearancePreset = {
     id: text(theme, 'id', fallback.id, (value) => themeIdPattern.test(value), 'theme', warnings),
@@ -688,7 +706,7 @@ export function deserializeAppearanceTheme(source: string, fallback: AppearanceP
     typography: parseTypography(section(theme, 'typography', warnings), fallback.typography, warnings),
     components: parseComponents(section(theme, 'components', warnings), fallback.components, warnings),
     player: parsePlayer(section(theme, 'player', warnings), fallback.player, warnings),
-    icons: { provider },
+    icons: { provider, strokeWeight, scale: iconScale, libraryStyle, customSlots },
     advanced: { customCss: cssText(advancedInput.customCss, fallback.advanced.customCss, 'theme.advanced.customCss', warnings) },
     experimental: {
       layoutCss: cssText(experimentalInput.layoutCss, fallback.experimental.layoutCss, 'theme.experimental.layoutCss', warnings),

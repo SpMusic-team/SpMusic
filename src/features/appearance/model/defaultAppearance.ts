@@ -186,6 +186,10 @@ export const defaultAppearance: AppearancePreset = {
   },
   icons: {
     provider: 'default',
+    strokeWeight: 'regular',
+    scale: 1,
+    libraryStyle: 'colorful',
+    customSlots: {},
   },
   advanced: {
     customCss: '',

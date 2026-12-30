@@ -107,6 +107,75 @@ const AudioWaveIcon = pathIcon([
 const MusicIcon = pathIcon([
   { ...stroke, d: 'M19 33V13l17-4v20M19 33c0 3-2.7 5-6 5s-6-2-6-5 2.7-5 6-5 6 2 6 5ZM36 29c0 3-2.7 5-6 5s-6-2-6-5 2.7-5 6-5 6 2 6 5Z' },
 ])
+const SettingsIosIcon = pathIcon([
+  { ...stroke, d: 'M24 17a7 7 0 1 0 0 14 7 7 0 0 0 0-14ZM24 8v4M24 36v4M8 24h4M36 24h4M12.7 12.7l2.8 2.8M32.5 32.5l2.8 2.8M35.3 12.7l-2.8 2.8M15.5 32.5l-2.8 2.8' },
+])
+const SearchIosIcon = pathIcon([
+  { ...stroke, d: 'M21 10a11 11 0 1 0 0 22 11 11 0 0 0 0-22ZM38 38l-8.5-8.5' },
+])
+const MenuIosIcon = pathIcon([
+  { ...stroke, d: 'M10 14h28M10 24h28M10 34h28' },
+])
+const GridIosIcon = pathIcon([
+  { ...fill, d: 'M10 10h11a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H10a2 2 0 0 1-2-2V12a2 2 0 0 1 2-2ZM27 10h11a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H27a2 2 0 0 1-2-2V12a2 2 0 0 1 2-2ZM10 27h11a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H10a2 2 0 0 1-2-2V29a2 2 0 0 1 2-2ZM27 27h11a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H27a2 2 0 0 1-2-2V29a2 2 0 0 1 2-2Z' },
+])
+const SeekBackIosIcon = pathIcon([
+  { ...stroke, d: 'M13 18a13 13 0 1 1-1.5 11M13 10v8h8' },
+])
+const SeekForwardIosIcon = pathIcon([
+  { ...stroke, d: 'M35 18a13 13 0 1 0 1.5 11M35 10v8h-8' },
+])
+const FolderIosIcon = pathIcon([
+  { ...stroke, d: 'M8 14a4 4 0 0 1 4-4h8l4 4h12a4 4 0 0 1 4 4v16a4 4 0 0 1-4 4H12a4 4 0 0 1-4-4V14Z' },
+])
+const FoldersIosIcon = pathIcon([
+  { ...stroke, d: 'M8 16a3 3 0 0 1 3-3h7l3 3h11a3 3 0 0 1 3 3v13a3 3 0 0 1-3 3H11a3 3 0 0 1-3-3V16ZM14 39h22a4 4 0 0 0 4-4V21' },
+])
+const AlbumIosIcon = pathIcon([
+  { ...stroke, d: 'M24 8a16 16 0 1 0 0 32 16 16 0 0 0 0-32ZM24 19a5 5 0 1 0 0 10 5 5 0 0 0 0-10Z' },
+])
+const ArtistIosIcon = pathIcon([
+  { ...stroke, d: 'M24 10a5 5 0 0 1 5 5v9a5 5 0 0 1-10 0v-9a5 5 0 0 1 5-5ZM14 23a10 10 0 0 0 20 0M24 33v6M18 39h12' },
+])
+const AlbumArtistIosIcon = pathIcon([
+  { ...stroke, d: 'M18 22a6 6 0 1 0 0-12 6 6 0 0 0 0 12ZM8 38c0-5.5 4.5-9 10-9s10 3.5 10 9M31 23a5 5 0 1 0 0-10M34 29c4 .8 6 3.5 6 8' },
+])
+const GenreIosIcon = pathIcon([
+  { ...stroke, d: 'M10 24V12a2 2 0 0 1 2-2h12l14 14-12 12L10 24ZM18 18h.1' },
+])
+const YearIosIcon = pathIcon([
+  { ...stroke, d: 'M10 14a4 4 0 0 1 4-4h20a4 4 0 0 1 4 4v20a4 4 0 0 1-4 4H14a4 4 0 0 1-4-4V14ZM16 8v5M32 8v5M10 20h28' },
+])
+const ComposerIosIcon = pathIcon([
+  { ...stroke, d: 'M32 10l6 6-18 18-8 2 2-8L32 10Z' },
+])
+const PlaylistsIosIcon = pathIcon([
+  { ...stroke, d: 'M10 14h28M10 23h18M10 32h14M32 32V20l7-2' },
+])
+const StreamsIosIcon = pathIcon([
+  { ...stroke, d: 'M24 24a2 2 0 1 0 0 .01M17 17a10 10 0 0 0 0 14M31 17a10 10 0 0 1 0 14M11 11a18 18 0 0 0 0 26M37 11a18 18 0 0 1 0 26' },
+])
+const BookmarkIosIcon = pathIcon([
+  { ...stroke, d: 'M14 10h20a2 2 0 0 1 2 2v26l-12-8-12 8V12a2 2 0 0 1 2-2Z' },
+])
+const MostPlayedIosIcon = pathIcon([
+  { ...stroke, d: 'M24 9c5 6 11 11 11 19a11 11 0 0 1-22 0c0-4 2-8 5-11 0 3 2 5 4 5 0-5 1-9 2-13Z' },
+])
+const HighestRatedIosIcon = pathIcon([
+  { ...fill, d: 'M24 8l4.7 9.6 10.6 1.5-7.6 7.4 1.8 10.5L24 32l-9.5 5 1.8-10.5-7.6-7.4 10.6-1.5L24 8Z' },
+])
+const LowestRatedIosIcon = pathIcon([
+  { ...stroke, d: 'M24 9l4.3 8.8 9.7 1.4-7 6.8 1.6 9.6L24 31l-8.6 4.6 1.6-9.6-7-6.8 9.7-1.4L24 9Z' },
+])
+const RecentPlayedIosIcon = pathIcon([
+  { ...stroke, d: 'M11 24a13 13 0 1 0 4-9.5L10 19M10 12v7h7M24 17v7l5 3' },
+])
+const RecentAddedIosIcon = pathIcon([
+  { ...stroke, d: 'M24 9a15 15 0 1 0 0 30 15 15 0 0 0 0-30ZM24 17v14M17 24h14' },
+])
+const LongTracksIosIcon = pathIcon([
+  { ...stroke, d: 'M14 10h20M14 38h20M17 10v6l7 8-7 8v6M31 10v6l-7 8 7 8v6' },
+])
 
 export const iosSystemIcons: SystemIconProvider = {
   collapse: libraryIcon(Chevron as ComponentType<AnyIconProps>, { direction: 'down' }),
@@ -115,10 +184,16 @@ export const iosSystemIcons: SystemIconProvider = {
   maximize: SquareIcon,
   restore: RestoreIcon,
   close: libraryIcon(XMark as ComponentType<AnyIconProps>),
+  settings: SettingsIosIcon,
+  search: SearchIosIcon,
+  menu: MenuIosIcon,
+  libraryGrid: GridIosIcon,
   play: libraryIcon(Play as ComponentType<AnyIconProps>, { filled: true }),
   pause: PauseIcon,
   previous: PreviousIcon,
   next: NextIcon,
+  seekBackward: SeekBackIosIcon,
+  seekForward: SeekForwardIosIcon,
   like: ThumbLikeIcon,
   likeSelected: ThumbLikeFilledIcon,
   dislike: ThumbDislikeIcon,
@@ -144,4 +219,23 @@ export const iosSystemIcons: SystemIconProvider = {
   audioWave: AudioWaveIcon,
   queue: libraryIcon(Checklist as ComponentType<AnyIconProps>),
   music: MusicIcon,
+  libSongs: MusicIcon,
+  libFolder: FolderIosIcon,
+  libFolders: FoldersIosIcon,
+  libAlbum: AlbumIosIcon,
+  libArtist: ArtistIosIcon,
+  libAlbumArtist: AlbumArtistIosIcon,
+  libGenre: GenreIosIcon,
+  libYear: YearIosIcon,
+  libComposer: ComposerIosIcon,
+  libPlaylists: PlaylistsIosIcon,
+  libStreams: StreamsIosIcon,
+  libQueue: libraryIcon(Checklist as ComponentType<AnyIconProps>),
+  libBookmarks: BookmarkIosIcon,
+  libMostPlayed: MostPlayedIosIcon,
+  libHighestRated: HighestRatedIosIcon,
+  libLowestRated: LowestRatedIosIcon,
+  libRecentPlayed: RecentPlayedIosIcon,
+  libRecentAdded: RecentAddedIosIcon,
+  libLongTracks: LongTracksIosIcon,
 }

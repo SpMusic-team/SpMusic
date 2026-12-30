@@ -10,7 +10,7 @@ import { DesktopPreference, type DesktopSettings } from './DesktopPreference'
 import { behaviorPages } from './behaviorPages'
 import { appCopy } from '../model/playerCopy'
 import { AboutNote, AdditionalPanel } from './AdditionalSettingsControls'
-import { summarizeTypography } from '@/features/appearance/model/appearanceCss'
+import { summarizeIcons, summarizeTypography } from '@/features/appearance/model/appearanceCss'
 import { additionalPages, dependentSetting } from './additionalSettingsPages'
 import { useAppearance } from '@/features/appearance/hooks/useAppearance'
 import { findBuiltinAppearance } from '@/features/appearance/model/builtinAppearances'
@@ -24,7 +24,6 @@ import type {
   AppearanceThemeMetadata,
   AppearanceTypography,
 } from '@/features/appearance/model/appearanceTypes'
-import type { IconProviderId } from '@/icons/iconProviderIds'
 import {
   animationChoiceFromMotion,
   applyAnimationChoice,
@@ -71,7 +70,8 @@ type Props = {
   still: boolean
 }
 
-const iconPackLabels: Record<IconProviderId, string> = { default: 'SpMusic', fluent: 'Fluent', ios: 'iOS', windows: 'Fluent', fallback: 'SpMusic' }
+const iconStrokeLabels: Record<AppearancePreset['icons']['strokeWeight'], string> = { thin: '纤细', regular: '默认', bold: '加粗' }
+const libraryIconStyleLabels: Record<AppearancePreset['icons']['libraryStyle'], string> = { colorful: '原版多彩', tinted: '柔和单色', monochrome: '中性纯色', minimal: '极简无底' }
 const fontFamilyLabels: Record<AppearanceTypography['fontFamily'], string> = { geist: 'Geist', system: '系统字体', serif: '衬线字体', monospace: '等宽字体' }
 const uiWeightLabels: Record<AppearanceTypography['uiWeight'], string> = { 400: '常规', 500: '中等', 600: '半粗' }
 const lyricsWeightLabels: Record<AppearanceTypography['lyricsWeight'], string> = { 400: '常规', 500: '中等', 600: '半粗', 700: '粗体' }
@@ -266,7 +266,9 @@ export function SettingsPreview({ desktop, active, close, theme, page, values, u
       case '界面缩放': return Math.round(appearance.typography.fontScale * 100)
       case '全屏时隐藏标题栏': return prefs.hideTitleBarFullscreen
       case '主菜单中显示设置': return desktop.recentLimit
-      case '图标包': return iconPackLabels[appearance.icons.provider]
+      case '线条粗细': return iconStrokeLabels[appearance.icons.strokeWeight]
+      case '图标缩放': return Math.round(appearance.icons.scale * 100)
+      case '媒体库分类图标': return libraryIconStyleLabels[appearance.icons.libraryStyle]
       case '基础字族预设': return fontFamilyLabels[appearance.typography.fontFamily]
       case '界面字重': return uiWeightLabels[appearance.typography.uiWeight]
       case '歌词字重': return lyricsWeightLabels[appearance.typography.lyricsWeight]
@@ -397,8 +399,14 @@ export function SettingsPreview({ desktop, active, close, theme, page, values, u
       case '全屏时隐藏标题栏':
         updatePrefs({ hideTitleBarFullscreen: Boolean(value) })
         return
-      case '图标包':
-        updateAppearance(draft => { draft.icons.provider = keyForLabel(iconPackLabels, String(value), 'default') })
+      case '线条粗细':
+        updateAppearance(draft => { draft.icons.strokeWeight = keyForLabel(iconStrokeLabels, String(value), 'regular') })
+        return
+      case '图标缩放':
+        updateAppearance(draft => { draft.icons.scale = Math.min(1.2, Math.max(0.85, Number(value) / 100)) })
+        return
+      case '媒体库分类图标':
+        updateAppearance(draft => { draft.icons.libraryStyle = keyForLabel(libraryIconStyleLabels, String(value), 'colorful') })
         return
       case '基础字族预设':
         updateAppearance(draft => { draft.typography.fontFamily = keyForLabel(fontFamilyLabels, String(value), 'geist') })
@@ -605,6 +613,11 @@ export function SettingsPreview({ desktop, active, close, theme, page, values, u
         updateAppearance(draft => {
           draft.typography = { ...base.typography }
         })
+      } else if (page === '图标与风格') {
+        const base = findBuiltinAppearance(appearance.id) ?? defaultAppearance
+        updateAppearance(draft => {
+          draft.icons = { ...base.icons, customSlots: {} }
+        })
       } else if (page === '主题颜色') {
         const base = findBuiltinAppearance(appearance.id) ?? defaultAppearance
         updateAppearance(draft => {
@@ -702,6 +715,7 @@ export function SettingsPreview({ desktop, active, close, theme, page, values, u
       {item.device && <small><strong>{driverFor(title,values)} 输出</strong></small>}
       {item.panel==='text' && value!=='' && <small style={{overflowWrap:'anywhere'}}>{value}</small>}
       {page==='外观' && title==='字体与排版' && <small>{summarizeTypography(appearance.typography)}</small>}
+      {page==='外观' && title==='图标与风格' && <small>{summarizeIcons(appearance.icons)}</small>}
       {page==='网络与串流' && kind==='link' && <small>{title==='封面自动下载'
         ? values['专辑封面/封面自动下载'] ?? '仅非计量网络'
         : values['歌词/未找到歌词时'] ?? '不处理'}</small>}

@@ -12,8 +12,8 @@ import { libraryPreferences, saveLibraryPreferences } from '../model/libraryPref
 import { readInsertion, saveInsertion } from '../model/libraryPreferences'
 import { useImperativeHandle, type Ref, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Dialog } from '@base-ui/react/dialog'
-import { EllipsisVertical, ListMusic, Menu } from 'lucide-react'
-import { useAppearance } from '@/features/appearance/hooks/useAppearance'
+import { EllipsisVertical, ListMusic } from 'lucide-react'
+import { useAppearance, useSystemIcons } from '@/features/appearance/hooks/useAppearance'
 import { animationChoiceFromMotion } from '../model/playerSettingsPreferences'
 import { backgroundPages, coverPages, libraryPages } from './mediaSettingsPages'
 import { visualizationPages } from './visualizationPages'
@@ -74,6 +74,10 @@ const aliases:Record<string,string> = {
   '高级自定义 CSS':'customCss 自定义样式 布局覆盖 实验模式',
   主题预设:'皮肤 内置主题 配色方案 Nord 北境 Rosé Pine 松雾 Catppuccin 摩卡',
   字体与排版:'字体 全局字体 系统字体 中文字体 歌词字体 混排 导入字体 ttf otf woff2 字重 等宽数字 霞鹜文楷 思源',
+  图标与风格:'图标包 Fluent iOS 极简细线 柔和实心 锐利几何 线条粗细 图标缩放 媒体库分类图标 SVG 自定义图标',
+  线条粗细:'图标粗细 描边',
+  图标缩放:'图标大小',
+  媒体库分类图标:'侧边栏图标 彩色图标 单色图标 极简图标',
   基础字族预设:'全局字体 字体 衬线 等宽 Geist',
   界面西文与主字体:'西文字体 英文 主字体 系统字体',
   '中文字体（混排回退）':'中文字体 混排 思源黑体 霞鹜文楷 微软雅黑',
@@ -143,6 +147,7 @@ function MenuPlayback({ render, dismiss }: { render: NonNullable<MenuProps['rend
 
 export function PlayerSettingsMenu({ onQueue, onEqualizer, shortcuts, onOpen, onHome, onSearch, searchOpen, player, renderPlaybackRow }: MenuProps) {
   const { motion: { disabled } } = useAppearance()
+  const systemIcons = useSystemIcons()
   const [phase, setPhase] = useState<'closed' | 'open' | 'closing'>('closed')
   const body = useRef<HTMLDivElement>(null)
   const [menuShortcuts, setMenuShortcuts] = useState(shortcuts)
@@ -170,7 +175,7 @@ export function PlayerSettingsMenu({ onQueue, onEqualizer, shortcuts, onOpen, on
     setPhase(open ? 'open' : 'closing')
   }}>
     <Dialog.Trigger render={<IconButton className={player ? "control-optional settings-trigger" : "playlist-playback-nav-button settings-trigger"}
-      icon={Menu} label="更多选项" pressFeedback pressFeedbackTone="surface-variant" />} />
+      icon={systemIcons.menu} label="更多选项" pressFeedback pressFeedbackTone="surface-variant" />} />
     <Dialog.Portal>
       <Dialog.Popup onKeyDown={event=>moveSettingsFocus(event,event.currentTarget)} finalFocus={() => {
         const pane=document.querySelector('.player-settings .settings-pane[data-active=true]')

@@ -1,4 +1,13 @@
-export const iconProviderIds = ['default', 'ios', 'fluent', 'windows', 'fallback'] as const
+export const iconProviderIds = [
+  'default',
+  'fluent',
+  'ios',
+  'minimal',
+  'rounded',
+  'sharp',
+  'windows',
+  'fallback',
+] as const
 
 export type IconProviderId = (typeof iconProviderIds)[number]
 

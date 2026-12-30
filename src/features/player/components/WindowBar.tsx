@@ -2,7 +2,6 @@ import { getCurrentWindow } from '@tauri-apps/api/window'
 import { useEffect, useState, type PointerEvent } from 'react'
 import { useSystemIcons } from '@/features/appearance/hooks/useAppearance'
 import { appCopy } from '@/features/player/model/playerCopy'
-import { SettingsIcon } from 'lucide-react'
 import { IconButton } from './IconButton'
 
 type TauriWindow = ReturnType<typeof getCurrentWindow>
@@ -153,7 +152,7 @@ export function WindowBar({
       </div>
       <h1 id="app-title" className="sr-only">{appCopy.appTitle}</h1>
       <div className="window-actions" onDoubleClick={(event) => event.stopPropagation()} onPointerDown={(event) => event.stopPropagation()}>
-        <IconButton className="window-settings-trigger" icon={SettingsIcon} label={appCopy.controls.settings}
+        <IconButton className="window-settings-trigger" icon={systemIcons.settings} label={appCopy.controls.settings}
           selected={settingsOpen} aria-expanded={settingsOpen}
           onClick={event=>onSettingsClick(event.currentTarget)} />
         <IconButton icon={systemIcons.minimize} label={appCopy.controls.minimize} onClick={() => runWindowAction((windowRef) => windowRef.minimize())} />

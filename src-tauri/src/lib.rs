@@ -1322,7 +1322,27 @@ fn should_enable_webkit_skia_cpu_rendering(
 }
 
 #[cfg(target_os = "linux")]
+fn should_prefer_x11_backend(has_display: bool, has_gdk_backend_override: bool) -> bool {
+    has_display && !has_gdk_backend_override
+}
+
+#[cfg(target_os = "linux")]
 fn configure_linux_environment() {
+    // On Wayland compositors (such as GNOME Mutter), native xdg-shell clients cannot
+    // self-pin always-on-top desktop lyrics, restore exact screen coordinates, or receive
+    // X11 global shortcuts. When XWayland / X11 DISPLAY is available and the user has not
+    // explicitly pinned GDK_BACKEND, prefer the X11 backend just like Electron/WeChat apps.
+    let has_display = std::env::var_os("DISPLAY").is_some_and(|value| !value.is_empty());
+    let has_gdk_backend_override =
+        std::env::var_os("GDK_BACKEND").is_some_and(|value| !value.is_empty());
+    if should_prefer_x11_backend(has_display, has_gdk_backend_override) {
+        std::env::set_var("GDK_BACKEND", "x11");
+        tracing::info!(
+            operation = "app.linux.gdk_backend_x11",
+            "preferring X11/XWayland backend so always-on-top desktop lyrics, saved window coordinates, and global shortcuts work reliably"
+        );
+    }
+
     // With NVIDIA's proprietary driver on Ubuntu 26.04, WebKitGTK 2.52's SkiaGPUWorker
     // threads rapidly leak sync_file FDs (~2000/min) and crash in libnvidia-eglcore.
     // Disabling DMA-BUF outright (WEBKIT_DISABLE_DMABUF_RENDERER=1) drops compositing
@@ -1344,7 +1364,7 @@ fn configure_linux_environment() {
 
 #[cfg(all(test, target_os = "linux"))]
 mod linux_env_tests {
-    use super::should_enable_webkit_skia_cpu_rendering;
+    use super::{should_enable_webkit_skia_cpu_rendering, should_prefer_x11_backend};
 
     #[test]
     fn enables_skia_cpu_rendering_only_on_nvidia_without_override() {
@@ -1352,6 +1372,14 @@ mod linux_env_tests {
         assert!(!should_enable_webkit_skia_cpu_rendering(true, true));
         assert!(!should_enable_webkit_skia_cpu_rendering(false, false));
         assert!(!should_enable_webkit_skia_cpu_rendering(false, true));
+    }
+
+    #[test]
+    fn prefers_x11_backend_when_display_exists_and_not_overridden() {
+        assert!(should_prefer_x11_backend(true, false));
+        assert!(!should_prefer_x11_backend(true, true));
+        assert!(!should_prefer_x11_backend(false, false));
+        assert!(!should_prefer_x11_backend(false, true));
     }
 }
 

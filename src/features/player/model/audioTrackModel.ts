@@ -1,4 +1,4 @@
-import { splitLyricTranslation } from '@/features/player/model/lyrics'
+import { parseLyricsText } from '@/features/player/model/lyricParser'
 import { isStreamSource } from './streams'
 import {
   coverToneForTrackId,
@@ -82,54 +82,8 @@ export function audioFolderTrackPlaceholder(track: AudioFolderTrackRef): AudioTr
   }
 }
 
-function parseLyricTimestamp(timestamp: string): number {
-  const [minutes = '0', seconds = '0'] = timestamp.split(':')
-  return Number(minutes) * 60 + Number(seconds)
-}
-
 function metadataLyricsToLines(track: AudioTrackRef, durationSeconds: number): DemoLyricLine[] {
-  const source = track.metadata.lyrics?.trim()
-  if (!source) return []
-
-  const synced: DemoLyricLine[] = []
-  const plain: string[] = []
-
-  for (const rawLine of source.split(/\r?\n/u)) {
-    const line = rawLine.trim()
-    if (!line) continue
-
-    const timestamps = [...line.matchAll(/\[(\d{1,3}:\d{2}(?:\.\d{1,3})?)\]/gu)]
-    const text = line.replace(/\[(?:\d{1,3}:\d{2}(?:\.\d{1,3})?|[^\]]+):[^\]]*\]/gu, '').trim()
-    if (!text) continue
-
-    if (!timestamps.length) {
-      plain.push(text)
-      continue
-    }
-
-    for (const timestamp of timestamps) {
-      const timeSeconds = parseLyricTimestamp(timestamp[1])
-      const split = splitLyricTranslation(text)
-      synced.push({
-        id: `${track.id}-${timeSeconds}-${synced.length}`,
-        timeSeconds,
-        original: split.original,
-        translation: split.translation,
-      })
-    }
-  }
-
-  if (synced.length) return synced.sort((left, right) => left.timeSeconds - right.timeSeconds)
-
-  return plain.map((text, index) => {
-    const split = splitLyricTranslation(text)
-    return {
-      id: `${track.id}-plain-${index}`,
-      timeSeconds: plain.length > 1 ? durationSeconds * index / plain.length : 0,
-      original: split.original,
-      translation: split.translation,
-    }
-  })
+  return parseLyricsText(track.metadata.lyrics, track.id, durationSeconds)
 }
 
 export function audioTrackToTrack(track: AudioTrackRef): Track {
@@ -186,8 +140,10 @@ function lyricLinesEqual(left: DemoLyricLine[], right: DemoLyricLine[]): boolean
       return candidate !== undefined
         && line.id === candidate.id
         && line.timeSeconds === candidate.timeSeconds
+        && line.endSeconds === candidate.endSeconds
         && line.original === candidate.original
         && line.translation === candidate.translation
+        && (line.words?.length ?? 0) === (candidate.words?.length ?? 0)
     })
   )
 }

@@ -21,6 +21,7 @@ export type DesktopLyricsPreferences = {
   fontSize: number
   outlineStyle: DesktopLyricsOutlineStyle
   karaokeSweep: boolean
+  lineSweepFallback: boolean
   opacity: number
   width: number
 }
@@ -53,6 +54,7 @@ export const DEFAULT_DESKTOP_LYRICS_PREFERENCES: DesktopLyricsPreferences = {
   fontSize: 38,
   outlineStyle: 'soft-shadow',
   karaokeSweep: true,
+  lineSweepFallback: false,
   opacity: 100,
   width: 860,
 }
@@ -97,6 +99,9 @@ export function sanitizeDesktopLyricsPreferences(input: unknown): DesktopLyricsP
     karaokeSweep: typeof raw.karaokeSweep === 'boolean'
       ? raw.karaokeSweep
       : DEFAULT_DESKTOP_LYRICS_PREFERENCES.karaokeSweep,
+    lineSweepFallback: typeof raw.lineSweepFallback === 'boolean'
+      ? raw.lineSweepFallback
+      : DEFAULT_DESKTOP_LYRICS_PREFERENCES.lineSweepFallback,
     opacity: clampNumber(raw.opacity, DEFAULT_DESKTOP_LYRICS_PREFERENCES.opacity, 40, 100),
     width: clampNumber(raw.width, DEFAULT_DESKTOP_LYRICS_PREFERENCES.width, 480, 1360),
   }

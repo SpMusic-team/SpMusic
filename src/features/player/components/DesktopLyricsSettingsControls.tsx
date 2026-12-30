@@ -139,11 +139,27 @@ export function DesktopLyricsSettingsControl({
         onClick={() => update({ karaokeSweep: !prefs.karaokeSweep })}
       >
         <span className="appearance-label">
-          <span className="appearance-title">句内柔和渐进扫色</span>
-          <small>按当前句时长从左到右柔和推进高亮色</small>
+          <span className="appearance-title">逐字卡拉 OK 扫色</span>
+          <small>歌词含逐字时间戳（ELRC / YRC 等）时，按真实语速逐字推进高亮</small>
         </span>
         <i />
       </button>
+
+      {prefs.karaokeSweep && (
+        <button
+          type="button"
+          className="appearance-line"
+          role="switch"
+          aria-checked={prefs.lineSweepFallback}
+          onClick={() => update({ lineSweepFallback: !prefs.lineSweepFallback })}
+        >
+          <span className="appearance-label">
+            <span className="appearance-title">普通 LRC 模拟扫色</span>
+            <small>无逐字时间戳时改为整行匀速推进；关闭则保持干净整行高亮</small>
+          </span>
+          <i />
+        </button>
+      )}
 
       <div className="appearance-choice">
         <div className="appearance-title">对齐方式</div>

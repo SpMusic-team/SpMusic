@@ -1,4 +1,4 @@
-import type { DemoLyricLine } from '@/features/player/model/playerTypes'
+import type { DemoLyricLine, LyricWord } from '@/features/player/model/playerTypes'
 
 export type LyricTimelinePosition = {
   currentIndex: number
@@ -8,6 +8,14 @@ export type LyricTimelinePosition = {
 
 function clamp01(value: number) {
   return Math.min(1, Math.max(0, value))
+}
+
+export function computeWordProgress(word: LyricWord, timeSeconds: number): number {
+  if (timeSeconds <= word.startSeconds) return 0
+  if (timeSeconds >= word.endSeconds) return 1
+  const span = word.endSeconds - word.startSeconds
+  if (span <= 0) return 1
+  return clamp01((timeSeconds - word.startSeconds) / span)
 }
 
 export function locateLyricTimeline(
@@ -60,6 +68,9 @@ export function desktopLyricSnapshot(
       translation: '',
       nextOriginal: '',
       nextTranslation: '',
+      words: undefined as LyricWord[] | undefined,
+      hasWordTiming: false,
+      lyricTimeSeconds: 0,
       progress: 0,
       lineKey: 'idle',
       hasLyrics: false,
@@ -71,11 +82,15 @@ export function desktopLyricSnapshot(
   if (timeline && line?.original) {
     const hasNext = timeline.nextIndex !== timeline.currentIndex
     const nextLine = hasNext ? track.lyrics[timeline.nextIndex] : undefined
+    const words = line.words?.length ? line.words : undefined
     return {
       original: line.original,
       translation: line.translation,
       nextOriginal: nextLine?.original ?? '',
       nextTranslation: nextLine?.translation ?? '',
+      words,
+      hasWordTiming: Boolean(words),
+      lyricTimeSeconds: time,
       progress: timeline.intervalProgress,
       lineKey: `${track.id}:${timeline.currentIndex}`,
       hasLyrics: true,
@@ -86,6 +101,9 @@ export function desktopLyricSnapshot(
     translation: track.artist,
     nextOriginal: '',
     nextTranslation: '',
+    words: undefined as LyricWord[] | undefined,
+    hasWordTiming: false,
+    lyricTimeSeconds: time,
     progress: 0,
     lineKey: `${track.id}:meta`,
     hasLyrics: false,

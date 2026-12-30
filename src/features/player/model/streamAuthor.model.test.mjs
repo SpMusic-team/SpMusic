@@ -12,7 +12,8 @@ async function moduleUrl(file) {
     : ts.transpileModule(await readFile(file,'utf8'),{compilerOptions:{target:ts.ScriptTarget.ESNext,module:ts.ModuleKind.ESNext}}).outputText
   for(const match of [...source.matchAll(/from ['"]([^'"]+)['"]/g)]) {
     if(!match[1].startsWith('.')&&!match[1].startsWith('@/'))continue
-    const target=match[1].startsWith('@/')?new URL(match[1].slice(2)+'.ts',sourceRoot):new URL(match[1]+'.ts',file)
+    const spec=match[1].replace(/\.ts$/u,'')
+    const target=spec.startsWith('@/')?new URL(spec.slice(2)+'.ts',sourceRoot):new URL(spec+'.ts',file)
     source=source.replace(match[0],`from '${await moduleUrl(target)}'`)
   }
   const result=`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`

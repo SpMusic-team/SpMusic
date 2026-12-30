@@ -33,6 +33,7 @@ test('sanitizes invalid or out-of-range desktop lyrics preferences safely', () =
     fontSize: 56,
     outlineStyle: DEFAULT_DESKTOP_LYRICS_PREFERENCES.outlineStyle,
     karaokeSweep: false,
+    lineSweepFallback: false,
     opacity: 40,
     width: 480,
   })

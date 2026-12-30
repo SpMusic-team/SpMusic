@@ -17,6 +17,7 @@ import {
 } from 'lucide-react'
 import { syncCustomFontFaces } from '@/features/appearance/services/customFonts'
 import type { DesktopLine, DesktopLyricsCommand } from '../hooks/useDesktopLyrics'
+import { computeWordProgress } from '../model/lyricTimeline'
 import {
   DEFAULT_DESKTOP_LYRICS_PREFERENCES,
   nextDesktopLyricsBackgroundMode,
@@ -49,6 +50,8 @@ export function DesktopLyrics() {
   const [line, setLine] = useState<DesktopLine>()
   const [locked, setLocked] = useState(false)
   const [offsetToast, setOffsetToast] = useState<string>('')
+  const [smoothTime, setSmoothTime] = useState(0)
+  const clockAnchorRef = useRef<{ lyricTime: number; perfMs: number } | null>(null)
   const offsetTimerRef = useRef<number | undefined>(undefined)
   const shown = useRef(false)
   const stageRef = useRef<HTMLDivElement>(null)
@@ -60,6 +63,13 @@ export function DesktopLyrics() {
     const lineSub = listen<DesktopLine>('desktop-lyrics-line', event => {
       if (!active) return
       setLine(event.payload)
+      if (typeof event.payload.lyricTimeSeconds === 'number') {
+        clockAnchorRef.current = {
+          lyricTime: event.payload.lyricTimeSeconds,
+          perfMs: performance.now(),
+        }
+        setSmoothTime(event.payload.lyricTimeSeconds)
+      }
       if (typeof event.payload.locked === 'boolean') {
         setLocked(event.payload.locked)
       }
@@ -89,8 +99,24 @@ export function DesktopLyrics() {
   const baseFontSize = prefs.fontSize
   const showDoubleNext = prefs.layout === 'double' && Boolean(line?.nextOriginal)
   const showTranslation = prefs.showTranslation && Boolean(line?.translation)
-  const showSweep = prefs.karaokeSweep && Boolean(line?.hasLyrics) && typeof line?.progress === 'number'
+  const words = line?.words?.length ? line.words : undefined
+  const showWordSweep = prefs.karaokeSweep && Boolean(words)
+  const showLineSweep = prefs.karaokeSweep && prefs.lineSweepFallback && !words && Boolean(line?.hasLyrics) && typeof line?.progress === 'number'
   const progress = Math.min(1, Math.max(0, line?.progress ?? 0))
+
+  useEffect(() => {
+    if (!showWordSweep || !line?.isPlaying || line.still) return
+    let rafId = 0
+    const tick = () => {
+      const anchor = clockAnchorRef.current
+      if (anchor) {
+        setSmoothTime(anchor.lyricTime + (performance.now() - anchor.perfMs) / 1000)
+      }
+      rafId = window.requestAnimationFrame(tick)
+    }
+    rafId = window.requestAnimationFrame(tick)
+    return () => window.cancelAnimationFrame(rafId)
+  }, [showWordSweep, line?.isPlaying, line?.still, line?.lineKey])
 
   useLayoutEffect(() => {
     const block = textRef.current
@@ -327,8 +353,26 @@ export function DesktopLyrics() {
           onDoubleClick={() => { if (!locked) controlPlayback('togglePlayback') }}
         >
           <div ref={groupRef} key={line?.lineKey ?? 'empty'} className="dl-line-group">
-            <strong className="dl-primary" data-sweep={showSweep || undefined}>
-              {showSweep ? (
+            <strong className="dl-primary" data-sweep={(showWordSweep || showLineSweep) || undefined}>
+              {showWordSweep && words ? (
+                <span className="dl-word-line">
+                  {words.map((word, index) => {
+                    const wp = computeWordProgress(word, smoothTime)
+                    const state = wp <= 0 ? 'idle' : wp >= 1 ? 'done' : 'active'
+                    return (
+                      <span
+                        key={`${index}-${word.startSeconds}`}
+                        className="dl-word"
+                        data-word-state={state}
+                        style={{ '--dl-wp': wp } as CSSProperties}
+                      >
+                        <span className="dl-word-shadow" aria-hidden="true">{word.text}</span>
+                        <span className="dl-word-fill">{word.text}</span>
+                      </span>
+                    )
+                  })}
+                </span>
+              ) : showLineSweep ? (
                 <span className="dl-sweep-stack">
                   <span className="dl-sweep-shadow" aria-hidden="true">{line?.original}</span>
                   <span className="dl-sweep-fill">{line?.original}</span>

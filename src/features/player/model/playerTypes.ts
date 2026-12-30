@@ -44,11 +44,19 @@ export type TrackArtworkPrefetchCandidate = Readonly<{
   artwork: TrackArtwork
 }>
 
+export type LyricWord = {
+  text: string
+  startSeconds: number
+  endSeconds: number
+}
+
 export type DemoLyricLine = {
   id: string
   timeSeconds: number
+  endSeconds?: number
   original: string
   translation: string
+  words?: LyricWord[]
 }
 
 export type TrackFeedback = 'liked' | 'disliked'

@@ -14,13 +14,16 @@ import {
 import { libraryPreferences, saveLibraryPreferences } from '../model/libraryPreferences'
 import { desktopLyricSnapshot } from '../model/lyricTimeline'
 import type { PlayerTimelineViewModel } from '../model/playerUiViewModel'
-import type { Track } from '../model/playerTypes'
+import type { LyricWord, Track } from '../model/playerTypes'
 
 export type DesktopLine = {
   original: string
   translation: string
   nextOriginal?: string
   nextTranslation?: string
+  words?: LyricWord[]
+  hasWordTiming?: boolean
+  lyricTimeSeconds?: number
   progress?: number
   lineKey?: string
   hasLyrics?: boolean
@@ -154,14 +157,16 @@ export function useDesktopLyrics(
     let previousKey = ''
     const publish = () => {
       const line = desktopLyricSnapshot(track, visualClock?.getPositionSeconds() ?? positionSeconds, offsetMs)
-      const quantizedProgress = prefs.karaokeSweep && line.hasLyrics
-        ? Math.round(line.progress * 50) / 50
-        : 0
-      const key = `${line.lineKey}|${line.original}|${line.translation}|${line.nextOriginal}|${quantizedProgress}|${isPlaying}|${offsetMs}`
+      const useWordSweep = prefs.karaokeSweep && line.hasWordTiming
+      const useLineSweep = prefs.karaokeSweep && prefs.lineSweepFallback && !line.hasWordTiming && line.hasLyrics
+      const quantizedTime = useWordSweep ? Math.round(line.lyricTimeSeconds * 40) / 40 : 0
+      const quantizedProgress = useLineSweep ? Math.round(line.progress * 50) / 50 : 0
+      const key = `${line.lineKey}|${line.original}|${line.translation}|${line.nextOriginal}|${line.hasWordTiming}|${quantizedTime}|${quantizedProgress}|${isPlaying}|${offsetMs}`
       if (key === previousKey) return
       previousKey = key
       const payload: DesktopLine = {
         ...line,
+        lyricTimeSeconds: useWordSweep ? line.lyricTimeSeconds : 0,
         progress: quantizedProgress,
         isPlaying,
         offsetMs,

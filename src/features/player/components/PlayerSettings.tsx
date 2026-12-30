@@ -1,3 +1,6 @@
+import { PluginSettings } from './PluginSettings'
+import { pluginPages } from './pluginPages'
+import { readNetworkValues, saveNetworkValues } from '../services/networkSettings'
 import { EqualizerIcon } from '@/icons/material/EqualizerIcons'
 import { readHighResolution, setHighResolution } from '../hooks/artChoices'
 import type { RecentSetting } from './useRecentSettings'
@@ -18,6 +21,7 @@ import { appearancePages } from './appearancePages'
 import { aboutPages, changelog, headsetPages, networkPages, rootActions, supportPages } from './additionalSettingsPages'
 import { PressFeedbackButton } from './PressFeedbackButton'
 import { SettingsPreview, Sheet } from './SettingsAppearancePreview'
+import { cachedAudio, loadAudio, saveAudio } from '../services/audioPreferences'
 import { audioPages, audioParent, outputAdvanced } from './audioPages'
 import { useSettingsPalette } from './useSettingsPalette'
 import type { Preference, PreviewValues } from './settingsPreferences'
@@ -46,6 +50,7 @@ const mainSections = [
   ['耳机与设备','连接时暂停或恢复、蓝牙、媒体键','Headphones'],
   ['行为', '启动与恢复、系统媒体控制、全局快捷键', 'DesktopKeyboard'],
   ['网络与串流','串流缓冲、图片下载、播放记录同步','MoreHorizontal'],
+  ['插件','已安装、安装插件、权限与扩展范围','Plugins'],
   ['关于','版本、更新日志、开源许可','ErrorCircle'],
 ].map(toSection)
 
@@ -54,10 +59,14 @@ const sections = [...mainSections,...supportSections]
 const groups:Record<string,Record<string,Preference[]>> = {
   外观:appearancePages,音频:audioPages,可视化:visualizationPages,背景:backgroundPages,
   专辑封面:coverPages,媒体库:libraryPages,耳机与设备:headsetPages,行为:behaviorPages,
-  网络与串流:networkPages,关于:aboutPages,技术支持:supportPages,
+  网络与串流:networkPages,插件:pluginPages,关于:aboutPages,技术支持:supportPages,
 }
 const allPages:Record<string,Preference[]> = Object.assign({},...Object.values(groups))
 const aliases:Record<string,string> = {
+  插件:'扩展 plugin',已安装插件:'管理插件 停用 卸载',安装插件:'配色包 导入 JSON 强调色',扩展范围:'AI MCP 音乐源 DSP',
+  '接入 AI 操作':'AI MCP CLI GPT ChatGPT Claude Cursor Codex Agent 命令行 远程控制 自动化',
+  '启用 AI 操作':'AI MCP CLI 开关',
+  '启用本地 HTTP MCP 服务':'Streamable HTTP MCP 端口',
   评价类型:'评分模式 五星评分 赞 踩',固定播放控制器:'播放控制器 可移动 固定 静态导航栏',
   主题模式:'暗色 亮色 夜间 跟随系统 内置皮肤 设置主题',
   主题管理:'主题工作室 自定义主题 导入主题 导出主题 复制主题 删除主题 Nord Rosé Pine Catppuccin',
@@ -94,6 +103,7 @@ const results = sections.flatMap(section => {
 
 const searchPage = '搜索设置'
 function route(label: string) {
+  if (label.startsWith('插件配置 › ')) return '插件配置'
   return targets.get(label) ?? label
 }
 
@@ -212,9 +222,11 @@ export function PlayerSettings({ searchRef, desktop, direct, initial, sidebar, i
     }
     return ['设置', ...parents, initial]
   })
+  const [networkError, setNetworkError] = useState('')
+  const revision = useRef(0)
   const highKey = '专辑封面/高分辨率'
   const [values, setValues] = useState<PreviewValues>(() => {
-    const initial: PreviewValues = { ...libraryPreferences(), [highKey]: readHighResolution() }
+    const initial: PreviewValues = { ...cachedAudio(), ...libraryPreferences(), ...readNetworkValues(), [highKey]: readHighResolution() }
     for (const tool of ['播放列表','队列','下一首播放'] as const) {
       const position = readInsertion(tool)
       initial[(tool === '播放列表' ? '播放列表/' : '队列/') + tool + '插入位置'] =
@@ -222,17 +234,57 @@ export function PlayerSettings({ searchRef, desktop, direct, initial, sidebar, i
     }
     return initial
   })
-  const update = (next: PreviewValues) => {
-    if (Boolean(values[highKey]) !== Boolean(next[highKey])) setHighResolution(next[highKey] === true)
+  const latestValues = useRef(values)
+  const audioRevision = useRef(0)
+  useLayoutEffect(() => {
+    let active = true
+    const initial = audioRevision.current
+    void loadAudio().then(saved => {
+      if (active && initial === audioRevision.current) {
+        const next = {
+          ...Object.fromEntries(Object.entries(latestValues.current).filter(([key]) => !audioPages[key.split('/')[0]])),
+          ...saved,
+        }
+        latestValues.current = next
+        setValues(next)
+      }
+    }).catch(error => toast.error('读取音频设置失败 '+String(error)))
+    return () => { active = false }
+  }, [])
+  const update = (proposed: PreviewValues) => {
+    const previous = latestValues.current
+    // A pane may dispatch multiple changes before React renders its next snapshot.
+    const next = { ...previous }
+    for (const key of new Set([...Object.keys(values), ...Object.keys(proposed)])) {
+      if (values[key] === proposed[key]) continue
+      if (Object.hasOwn(proposed,key)) next[key] = proposed[key]
+      else delete next[key]
+    }
     try {
+      if (Boolean(previous[highKey]) !== Boolean(next[highKey])) setHighResolution(next[highKey] === true)
       for (const tool of ['播放列表','队列','下一首播放'] as const) {
         const key = (tool === '播放列表' ? '播放列表/' : '队列/') + tool + '插入位置'
-        if (next[key] !== values[key]) saveInsertion(tool, next[key] === '随机' ? 'random'
+        if (next[key] !== previous[key]) saveInsertion(tool, next[key] === '随机' ? 'random'
           : tool === '播放列表' && next[key] !== '添加到末尾' ? 'start' : 'end')
       }
       saveLibraryPreferences(next)
-    } catch { toast.error('媒体库设置保存失败'); return }
+    } catch { toast.error('设置保存失败'); return }
+    audioRevision.current++
+    saveAudio(previous,next)
+    latestValues.current = next
     setValues(next)
+    const changed = [...Object.keys(previous), ...Object.keys(next)].some(key =>
+      /^(网络与串流|专辑封面|歌词)\//.test(key) && previous[key] !== next[key])
+    if (!changed) return
+    const current = ++revision.current
+    setNetworkError('')
+    try {
+      void saveNetworkValues(next).catch(() => {
+        if (current === revision.current) setNetworkError('串流设置未能应用，请重新调整或重启播放器')
+      })
+    } catch {
+      setNetworkError('网络设置保存失败，请检查本地存储')
+    }
   }
   const theme = resolvedColorScheme === 'dark' ? '暗色' : '亮色'
   const palette = useSettingsPalette(theme)
@@ -356,6 +408,7 @@ export function PlayerSettings({ searchRef, desktop, direct, initial, sidebar, i
     if (!showingSearch) positions.current.set(route(current),page.current?.querySelector('.settings-pane[data-active=true] .settings-scroll')?.scrollTop ?? 0)
   }
   function navigate(label: string) {
+    if (pluginPages[current] && path.at(-2) === label) return back()
     savePosition()
     setCommandsMenu(false)
     setReverse(false)
@@ -521,7 +574,12 @@ export function PlayerSettings({ searchRef, desktop, direct, initial, sidebar, i
           </div>
           {name==='最近处理的命令' && commandsMenu && <button className="settings-command-clear" onClick={closeCommands}>清空</button>}
           <div className="settings-scroll" onPointerDown={()=>{if(commandsMenu)setCommandsMenu(false)}}>
-            {targets.has(label) ? <SettingsPreview desktop={desktop} active={active} close={close} theme={theme} page={name} values={values} update={update} navigate={navigate} still={still} />
+            {networkError && active && <p role="alert">{networkError}</p>}
+            {pluginPages[name] || name === '插件配置'
+              ? <div className="settings-appearance" data-page={name}>
+                <PluginSettings page={name} packId={label.split(' › ')[1]} navigate={navigate} still={still}/>
+              </div>
+              : targets.has(label) ? <SettingsPreview desktop={desktop} active={active} close={close} theme={theme} page={name} values={values} update={update} navigate={navigate} still={still} />
               : <>
                 <h3>设置</h3>
                 {mainSections.map(item => row(item))}

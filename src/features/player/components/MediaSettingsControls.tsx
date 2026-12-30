@@ -20,8 +20,7 @@ const descriptions:Record<string,string> = {
 }
 const defaultList = {order:categories, hidden:['艺术家专辑'], home:'', layout:'列表'}
 
-function Categories({item,value,confirm}:EditorProps) {
-  const search = item.title === '搜索分类'
+export function CategoryEditor({value, confirm, search = false}: Pick<EditorProps, 'value' | 'confirm'> & {search?: boolean}) {
   const [list,setList] = useState<typeof defaultList>(()=>value ? JSON.parse(value) : defaultList)
   const timer = useRef<number | undefined>(undefined)
   const held = useRef(false)
@@ -86,7 +85,7 @@ function ExportList({confirm,close}:EditorProps) {
 export function MediaEditor(props:EditorProps) {
   const {item,value,confirm,close}=props
   const [text,setText] = useState(value)
-  if (item.editor==='categories') return <Categories {...props}/>
+  if (item.editor==='categories') return <CategoryEditor value={value} confirm={confirm} search={item.title === '搜索分类'}/>
   if (item.editor==='export') return <ExportList {...props}/>
   const color=item.editor==='color'
   const valid=!color || /^#[0-9a-f]{6}(?:[0-9a-f]{2})?$/i.test(text)

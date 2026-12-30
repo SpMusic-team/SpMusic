@@ -205,12 +205,12 @@ impl Default for Chain {
     }
 }
 impl Chain {
-    fn build(input: &Input, rate: f64) -> Self {
+    fn build(input: &Input, rate: f64, tuning: &Tuning) -> Self {
         let mut out = Self::default();
         let c = &input.curve;
         let m = &input.mix;
-        let gain = if input.eq {
-            10f64.powf(c.gain / 20.0)
+        let gain = if input.eq && !tuning.disabled {
+            10f64.powf((c.gain + tuning.headroom) / 20.0)
         } else {
             1.0
         };
@@ -225,7 +225,7 @@ impl Chain {
                 out.len += 1;
             }
         };
-        if input.eq {
+        if input.eq && !tuning.disabled {
             for &b in &c.bands {
                 if c.graphic {
                     if b.hz < rate * 0.5 {
@@ -242,13 +242,17 @@ impl Chain {
                 }
             }
         }
-        if input.tone {
-            for (filter, hz, level) in [(4, 100., c.bass), (5, 10000., c.treble)] {
+        if input.tone && !tuning.disabled {
+            for (filter, (hz, q), level) in [(4, tuning.bass, c.bass), (5, tuning.treble, c.treble)]
+            {
+                if hz >= rate / 2. {
+                    continue;
+                }
                 push(Band {
                     filter,
                     hz,
                     gain: level * 0.15,
-                    q: 0.707,
+                    q,
                     channel: 0,
                 })
             }
@@ -329,12 +333,24 @@ impl Room {
     }
 }
 
+#[derive(Default)]
+struct Tuning {
+    disabled: bool,
+    bass: (f64, f64),
+    treble: (f64, f64),
+    headroom: f64,
+}
 struct DspSource {
     inner: AudioSource,
+    pending: Option<i16>,
+    processor: Processor,
+}
+pub(super) struct Processor {
+    tuning: Tuning,
     bus: Arc<Bus>,
     revision: u64,
     countdown: u8,
-    pending: Option<i16>,
+
     chain: Chain,
     previous: Chain,
     fade: usize,
@@ -348,29 +364,57 @@ struct DspSource {
     level: f64,
     release: f64,
 }
+#[cfg(test)]
 pub(super) fn wrap(inner: AudioSource, bus: Arc<Bus>) -> AudioSource {
-    let rate = inner.sample_rate().clamp(1000, 768000) as f64;
+    configured(inner, bus, &super::preferences::Settings::default())
+}
+pub(super) fn configured(
+    inner: AudioSource,
+    bus: Arc<Bus>,
+    prefs: &super::preferences::Settings,
+) -> AudioSource {
+    let processor = Processor::new(inner.sample_rate(), bus, prefs);
     Box::new(DspSource {
         inner,
-        bus,
-        revision: u64::MAX,
-        countdown: 0,
+        processor,
         pending: None,
-        chain: Chain::default(),
-        previous: Chain::default(),
-        fade: 0,
-        fade_len: (rate * 0.005) as usize,
-        rate,
-        speed: 1.0,
-        tempo: tempo::Tempo::new(rate),
-        room: Room::new(rate),
-        params: [0.; 7],
-        limiter: false,
-        level: 1.,
-        release: 1.0 - (-1. / (0.08 * rate)).exp(),
     })
 }
-impl DspSource {
+impl Processor {
+    pub(super) fn new(hz: u32, bus: Arc<Bus>, prefs: &super::preferences::Settings) -> Self {
+        let tuning = Tuning {
+            disabled: prefs.flag(&prefs.key("禁用 均衡器/音调 效果"), false),
+            bass: (
+                prefs.number("音调/低音频率", 90., 20., 500.),
+                prefs.number("音调/低音 Q", 0.8, 0.1, 3.),
+            ),
+            treble: (
+                prefs.number("音调/高音频率", 10000., 1000., 20000.),
+                prefs.number("音调/高音 Q", 0.6, 0.1, 3.),
+            ),
+            headroom: prefs.number("均衡器/前级预留余量", 0., -10., 0.),
+        };
+        let rate = hz.clamp(1000, 768000) as f64;
+        Self {
+            tuning,
+            bus,
+            revision: u64::MAX,
+            countdown: 0,
+
+            chain: Chain::default(),
+            previous: Chain::default(),
+            fade: 0,
+            fade_len: (rate * 0.005) as usize,
+            rate,
+            speed: 1.0,
+            tempo: tempo::Tempo::new(rate),
+            room: Room::new(rate),
+            params: [0.; 7],
+            limiter: false,
+            level: 1.,
+            release: 1.0 - (-1. / (0.08 * rate)).exp(),
+        }
+    }
     fn update(&mut self) {
         let version = self.bus.version.load(Ordering::Acquire);
         if self.revision == version || self.fade > 0 {
@@ -383,7 +427,7 @@ impl DspSource {
         self.speed = input.speed();
         self.limiter = input.limiter;
         self.params = if input.reverb { input.room } else { [0.; 7] };
-        let mut next = Chain::build(&input, self.rate);
+        let mut next = Chain::build(&input, self.rate, &self.tuning);
         for (a, b) in self.chain.filters[..self.chain.len]
             .iter()
             .zip(&mut next.filters[..next.len])
@@ -400,13 +444,13 @@ impl DspSource {
         };
         self.revision = version;
     }
-    fn frame(&mut self) -> Option<[i16; 2]> {
+    pub(super) fn frame(&mut self, pull: impl FnMut() -> Option<Frame>) -> Option<Frame> {
         if self.countdown == 0 {
             self.update();
             self.countdown = 64
         }
         self.countdown -= 1;
-        let raw = self.tempo.next(&mut self.inner, self.speed)?;
+        let raw = self.tempo.next(pull, self.speed)?;
         let mut x = self.chain.process(raw);
         if self.fade > 0 {
             let old = self.previous.process(raw);
@@ -421,12 +465,11 @@ impl DspSource {
             // Signed PCM has one more negative value. Preserve both full-scale
             // endpoints without unnecessarily attenuating the other channel.
             let peak = (x[0].max(x[1]) / 32767.0).max(-x[0].min(x[1]) / 32768.0);
-            self.level =
-                (self.level + (1.0 - self.level) * self.release).min(1.0 / peak.max(1.0));
+            self.level = (self.level + (1.0 - self.level) * self.release).min(1.0 / peak.max(1.0));
         } else {
             self.level = 1.0
         }
-        Some(x.map(|sample| (sample * self.level).round() as i16))
+        Some(x.map(|sample| sample * self.level))
     }
 }
 impl Iterator for DspSource {
@@ -435,7 +478,10 @@ impl Iterator for DspSource {
         if let Some(right) = self.pending.take() {
             return Some(right);
         }
-        let [l, r] = self.frame()?;
+        let [l, r] = self
+            .processor
+            .frame(|| tempo::read(&mut self.inner))?
+            .map(|s| s.round() as i16);
         self.pending = Some(r);
         Some(l)
     }
@@ -456,13 +502,13 @@ impl Source for DspSource {
     fn try_seek(&mut self, position: Duration) -> Result<(), rodio::source::SeekError> {
         self.inner.try_seek(position)?;
         self.pending = None;
-        self.tempo.reset();
-        self.room.reset();
-        self.level = 1.;
-        self.countdown = 0;
-        self.fade = 0;
-        self.revision = u64::MAX;
-        self.chain = Chain::default();
+        self.processor.tempo.reset();
+        self.processor.room.reset();
+        self.processor.level = 1.;
+        self.processor.countdown = 0;
+        self.processor.fade = 0;
+        self.processor.revision = u64::MAX;
+        self.processor.chain = Chain::default();
         Ok(())
     }
 }

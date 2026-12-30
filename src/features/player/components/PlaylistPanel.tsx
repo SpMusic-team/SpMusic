@@ -550,6 +550,7 @@ export function PlaylistPanel({
   // visual pipeline can say "this one is gone".
   const panelRef = useRef<HTMLElement | null>(null)
   const heroArtworkRef = useRef<HTMLDivElement | null>(null)
+  const entryCoverAnimation = useRef<Animation | null>(null)
   const localPlaybackDockRef = useRef<HTMLElement | null>(null)
   const dockContext = useContext(LibraryDockContext)
   const playbackDockRef = dockContext?.dockRef ?? localPlaybackDockRef
@@ -816,6 +817,41 @@ export function PlaylistPanel({
     reportEntrySettled()
   })
 
+  // Keep the layoutId for the return trip. On entry the compositor can expand
+  // the cover independently of React mounting rows and publishing thumbnails.
+  useLayoutEffect(() => {
+    const artwork = heroArtworkRef.current
+    const duration = returnTransition.duration
+    if (!isPresent || !sharedScope || !artwork || !duration) return
+    // Playlist scopes contain a NUL separator, which CSS selectors cannot represent.
+    const card = [...document.querySelectorAll<HTMLElement>('.playlist-management-card-button')]
+      .find(node => node.dataset.playlistScope === sharedScope)?.querySelector('.playlist-management-cover')
+    const from = card?.getBoundingClientRect()
+    const to = artwork.parentElement?.getBoundingClientRect()
+    const panel = panelRef.current
+    if (!panel || panel.scrollTop > 0 || !from?.width || !from.height || !to?.width || !to.height) return
+    const dx = from.left + from.width / 2 - to.left - to.width / 2
+    const dy = from.top + from.height / 2 - to.top - to.height / 2
+    const ease = returnTransition.ease
+    const animation = artwork.animate([
+      { transform: `translate(${dx}px, ${dy}px) scale(${from.width / to.width}, ${from.height / to.height})` },
+      { transform: 'none' },
+    ], {
+      duration: duration * 1000,
+      easing: Array.isArray(ease) ? `cubic-bezier(${ease.join(',')})` : 'ease-out',
+    })
+    entryCoverAnimation.current = animation
+    const cancel = () => animation.cancel()
+    panel.addEventListener('scroll', cancel, { once: true })
+    window.addEventListener('resize', cancel, { once: true })
+    return () => {
+      panel.removeEventListener('scroll', cancel)
+      window.removeEventListener('resize', cancel)
+      entryCoverAnimation.current = null
+      animation.cancel()
+    }
+  }, [isPresent, sharedScope, returnTransition])
+
   useLayoutEffect(() => {
     const panel = panelRef.current
     if (!panel) return
@@ -924,9 +960,12 @@ export function PlaylistPanel({
     let speedWindowAbsDelta = 0
     let speedWindowStartAt = performance.now()
     const transformingCards = new Set<EventTarget>()
+    // Keep the card preview stable during expansion. Resume the latest window
+    // directly on completion or interruption, without remounting the grid.
+    const entry = heroArtworkRef.current?.querySelector('img') ? entryCoverAnimation.current : null
     const publish = () => {
       frameId = null
-      if (disposed) return
+      if (disposed || entry?.playState === 'running') return
       // Coalesce intermediate viewports. The last visible row in admission
       // order is entering the screen, so its covers have the longest to paint.
       if (layout.showArtwork && scrollingFast && publishedArtworkRef.current?.scrollingFast === true
@@ -1088,6 +1127,10 @@ export function PlaylistPanel({
     }
     const schedulePublish = () => {
       if (frameId === null) frameId = requestAnimationFrame(publish)
+    }
+    if (entry?.playState === 'running') {
+      const resume = () => { if (!disposed) schedulePublish() }
+      void entry.finished.then(resume, resume)
     }
     const syncScrollingFastAttr = (fast: boolean) => {
       const stride = scrollLayoutRef.current?.rowStride
@@ -1317,7 +1360,9 @@ export function PlaylistPanel({
   // arrives. Only the hold's own hero key may be substituted, and only when it
   // describes the page on screen.
   const heldHero = useApplicableHeroHold(heroLease, currentHeroKey, heroOwner, heroDisplayRevision, heroResuming)
-  const heroImage = heroArtwork.heroLane ? heroArtwork.image : (heldHero ?? heroArtwork).image
+  const preview = library?.items.find(item => item.scope === library.currentScope)?.coverTrack
+  const heroImage = (heroArtwork.heroLane ? heroArtwork.image : (heldHero ?? heroArtwork).image)
+    ?? (heroTrackId && !heroArtwork.missing && preview?.id === heroTrackId ? preview.coverThumbnail : undefined)
   const heroPresentation = heroArtwork.heroLane ? heroArtwork.presentation : heldHero ? undefined : heroArtwork.presentation
   const handleHeroPublicationError = () => {
     const failed = heroArtwork.heroLane ? heroPublication : heldHero
@@ -1554,6 +1599,7 @@ export function PlaylistPanel({
       >
       <CollectionHero artworkRef={heroArtworkRef} offscreen={heroOffscreen} localProjection={heroOffscreen}
         artworkLayoutId={sharedScope ? `playlist-library-cover:${sharedScope}` : undefined}
+        artworkTransition={{ duration: 0 }}
         titleLayoutId={sharedScope ? `playlist-library-name:${sharedScope}` : undefined}
         transition={returnTransition}
         artwork={<ChosenArt artKey={'playlist:' + library?.currentScope}>{heroImage ? <PlaylistCoverImage className="playlist-hero-image" image={heroImage}

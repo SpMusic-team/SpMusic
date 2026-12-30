@@ -6,7 +6,7 @@ status: "active"
 owner_agent: "lead"
 version_scope: "project"
 created: "2026-11-20"
-updated: "2026-11-20"
+updated: "2026-12-29"
 source_documents:
   - "docs/README.md"
 ---
@@ -25,6 +25,6 @@ source_documents:
 - [v0.1 本地 .m3u8 临时队列例外](./2026-07-27-v0-1-local-m3u8-temporary-queue.md) · `DEC-2026-07-27-V0-1-LOCAL-M3U8-TEMP-QUEUE` · done
 - [架构决策：音频加载解析拆分到独立 worker](./2026-08-05-OPT-0001-async-track-parsing.md) · `DEC-2026-08-05-OPT-0001-ASYNC-TRACK-PARSING` · done
 - [架构决策：歌词缓存与显式内嵌歌词边界](./2026-08-13-OPT-0002-lyrics-cache-and-embed-boundary.md) · `DEC-2026-08-13-OPT-0002-LYRICS-CACHE-EMBED` · done
-- [全业务插件化长期目标](./2026-09-30-all-business-plugin-system-goal.md) · `DEC-2026-09-30-ALL-BUSINESS-PLUGIN-GOAL` · done
-- [架构决策：插件宿主技术路线](./2026-09-30-plugin-host-architecture.md) · `DEC-2026-09-30-PLUGIN-HOST-ARCHITECTURE` · done
+- [全业务插件化长期目标](./2026-09-30-all-business-plugin-system-goal.md) · `DEC-2026-09-30-ALL-BUSINESS-PLUGIN-GOAL` · superseded
+- [架构决策：插件宿主技术路线](./2026-09-30-plugin-host-architecture.md) · `DEC-2026-09-30-PLUGIN-HOST-ARCHITECTURE` · superseded
 - [架构决策：专辑库列表封面改为 JPEG + asset 协议路径下发](./2026-11-07-album-cover-asset-pipeline.md) · `DEC-2026-11-07-ALBUM-COVER-ASSET-PIPELINE` · done

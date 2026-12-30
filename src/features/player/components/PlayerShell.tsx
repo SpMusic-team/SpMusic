@@ -7,7 +7,7 @@ import { shareAudio } from '../services/audioCommands'
 import { OpenTrackInfo, type InfoTarget } from '../hooks/openTrackInfo'
 import { TrackInfoDialog, type InfoLink } from './TrackInfoDialog'
 import { genreEntries } from '../model/genreLibrary'
-import { flatFolderEntries, folderPath } from '../model/folderHierarchy'
+import { flatFolderEntries, folderPath, sortedFolderSongs } from '../model/folderHierarchy'
 import { compareByQuickIndex } from '../model/quickIndex'
 import { highestRatedSongs, lowestRatedSongs } from '../model/highestRated'
 import { mostPlayedSongs, readMostPlayedOptions, writeMostPlayedOptions, isMostPlayedOptions, type MostPlayedOptions } from '../model/mostPlayed'
@@ -49,6 +49,7 @@ import type { Track } from '@/features/player/model/playerTypes'
 import { readOnlyArtworkFallbackPaths, withReadOnlyArtworkFallback, type ReadOnlyArtworkRow } from '@/features/player/model/playlistArtworkFallback'
 import { useGlobalShortcuts } from '@/features/shortcuts/hooks/useGlobalShortcuts'
 import { useSystemTrayActions } from '../hooks/useSystemTrayActions'
+import { useAiControlBridge } from '../hooks/useAiControlBridge'
 import type { AllSongsItem, DevAudioToolsViewModel, PlayerUiViewModel, PlaylistArtworkDemand, PlaylistTrackItemViewModel, PlaylistAddRequest, PlaylistAddSnapshot } from '@/features/player/model/playerUiViewModel'
 import { playlistArtworkKey } from '@/features/player/model/playlistArtworkStore'
 import { readStartupPage } from '@/features/player/model/startupPageStorage'
@@ -205,9 +206,64 @@ export function PlayerShell() {
   }
   useGlobalShortcuts(player)
   useSystemTrayActions(player)
+  useAiControlBridge({
+    track: player.track,
+    playing: player.playing,
+    progress: player.progress,
+    duration: player.duration,
+    volume: player.volume,
+    shuffleMode: player.shuffleMode,
+    repeatMode: player.repeatMode,
+    playlistName: player.playlistName,
+    queueTracks: player.queueTracks,
+    libraryFolderPlaylists: player.libraryFolderPlaylists,
+    sessionPlaylists: player.sessionPlaylists,
+    streamPlaylist: player.streamPlaylist,
+    playlistTrackSummariesByScope: player.playlistTrackSummariesByScope,
+    ratingsByTrackId: player.ratingsByTrackId,
+    feedbackByTrackId: player.feedbackByTrackId,
+    togglePlayback: player.togglePlayback,
+    next: player.next,
+    previous: player.previous,
+    stopAudioPlayback: player.stopAudioPlayback,
+    commitProgress: player.commitProgress,
+    changeVolume: player.changeVolume,
+    cycleShuffleMode: player.cycleShuffleMode,
+    cycleRepeatMode: player.cycleRepeatMode,
+    selectQueueTrack: player.selectQueueTrack,
+    selectSessionPlaylistTrack: player.selectSessionPlaylistTrack,
+    addToLibraryQueue: (paths, position) => {
+      return player.addToLibraryQueue({ scope: null, songKeys: paths }, position)
+    },
+    clearLibraryQueue: () => {
+      void player.clearLibraryQueue()
+    },
+    setTrackRating: (trackId, rating) => {
+      player.setTrackRating(trackId, rating)
+    },
+    toggleTrackFeedback: (trackId, feedback) => {
+      player.toggleTrackFeedback(trackId, feedback)
+    },
+    rescanSelectedLibraryFolders: async () => {
+      await player.rescanSelectedLibraryFolders()
+    },
+    rescanPlaylists: async () => {
+      await player.rescanPlaylists()
+    },
+    refreshStreams: async () => {
+      await player.refreshStreams()
+    },
+    refreshAudioState: async () => {
+      await player.refreshAudioState()
+    },
+    refreshEditedTrack: async (path) => {
+      await player.refreshEditedTrack(path)
+    },
+    playlistScope,
+  })
   const [isDevAudioToolsOpen, setIsDevAudioToolsOpen] = useState(false)
   const [selectedBrowsedScope, setBrowsedScope] = useState<string | null>(null)
-  const [playlistEntryPosition, setPlaylistEntryPosition] = useState<NonNullable<PlayerUiViewModel['playlist']['entryPosition']>>(() => ({
+  const [playlistEntryPosition, setPlaylistEntryPosition] = useState<NonNullable<PlayerUiViewModel['playlist']['entryPosition']> & { fromManagement?: boolean }>(() => ({
     requestId: 0,
     target: readStartupPage() === 'all-songs' ? 'top' : 'current-track',
   }))
@@ -232,7 +288,7 @@ export function PlayerShell() {
   const warmSource = !isPlaylistOpen && player.startupRestoreReady && (player.playbackQueueKind !== 'streams' && player.playbackQueueKind !== 'all-songs' && player.playbackQueueKind !== 'recent-played' && player.playbackQueueKind !== 'recent-added' && player.playbackQueueKind !== 'long-tracks' && player.playbackQueueKind !== 'lowest-rated' && player.playbackQueueKind !== 'highest-rated' && player.playbackQueueKind !== 'most-played')
     && player.playbackSourceScope !== player.activePlaylistScope ? playbackSourcePlaylist ?? null : null
   const openingTiles = useMemo(() => {
-    if (!isPlaylistOpen || libraryRoute.view !== 'tracks' || isBrowsingActive || playlistEntryPosition.target !== 'top') return 0
+    if (!isPlaylistOpen || libraryRoute.view !== 'tracks' || isBrowsingActive || playlistEntryPosition.target !== 'top' || playlistEntryPosition.fromManagement) return 0
     return initialTileCount()
   }, [isPlaylistOpen, libraryRoute.view, isBrowsingActive, playlistEntryPosition])
   const { rows: libraryArtwork, artworkSource: libraryArtworkSource, setVisibleTrackIds: setLibraryVisibleTrackIds, retainSourcePaths: retainLibrarySourcePaths, prepareOpening } = useLibraryArtwork(librarySources,
@@ -283,14 +339,17 @@ export function PlayerShell() {
   }
   const browsePlaylist = (scope: string) => {
     const target = librarySources.find(item => playlistScope(item) === scope)
-    if (target && (target.sourceKind === 'folder' || scope !== player.activePlaylistScope)) {
+    // On the management page the cover is already available. Let the detail
+    // panel admit the measured window after its shared cover finishes expanding.
+    const fromManagement = libraryRoute.view === 'category' && libraryRoute.categoryId === 'playlists'
+    if (!fromManagement && target && (target.sourceKind === 'folder' || scope !== player.activePlaylistScope)) {
       prepareOpening(target, initialTileCount())
     }
     setPlaylistArtworkSettled(false)
     // Start the read-only tag pass in the same commit as the navigation, so the
     // detail page's first frame is already a loading state, never placeholder text.
     ensurePlaylistSummaries(scope)
-    setPlaylistEntryPosition((previous) => ({ requestId: previous.requestId + 1, target: 'top' }))
+    setPlaylistEntryPosition((previous) => ({ requestId: previous.requestId + 1, target: 'top', fromManagement }))
     setBrowsedScope(scope)
     setLibraryRoute({ view: 'tracks' })
     setIsPlaylistOpen(true)
@@ -663,8 +722,8 @@ export function PlayerShell() {
     let entries = remaining
     if (!target) {
       const folders = flatFolderEntries(allSongs).sort((a, b) => compareByQuickIndex(a.name, b.name))
-      const fallback = folders.map(folder => folder.songs.filter(item => item.available).sort((a, b) => a.track.title.localeCompare(b.track.title, 'zh-CN', { numeric: true }))).find(songs => songs.length)
-      entries = fallback ?? []
+      const fallback = folders.find(folder => folder.songs.some(item => item.available))
+      entries = fallback ? sortedFolderSongs(fallback.songs.filter(item => item.available), '') : []
       target = entries[0]
     }
     if (!target) return
@@ -730,13 +789,13 @@ export function PlayerShell() {
   const currentRoot = currentPath ? [...player.activeFolderPaths].filter(root => insideFolder(currentPath, root))
     .sort((left, right) => right.length - left.length)[0] : undefined
   const artistNavigationError = player.libraryFolderErrors[''] || (currentRoot ? player.libraryFolderErrors[currentRoot] : undefined)
-  const handlePlaylistOpenChange = useCallback((open: boolean) => {
+  const handlePlaylistOpenChange = useCallback((open: boolean, currentSource = false) => {
     setPlaylistArtworkSettled(false)
     setIsPlaylistOpen(open)
-    if (open && !isPlaylistOpen && player.track) {
+    if (open && (!isPlaylistOpen || currentSource) && player.track) {
       setPlaylistEntryPosition((previous) => ({ requestId: previous.requestId + 1, target: 'current-track' }))
       if ((player.playbackQueueKind === 'queue' || player.playbackQueueKind === 'streams' || player.playbackQueueKind === 'lowest-rated' || player.playbackQueueKind === 'highest-rated' || player.playbackQueueKind === 'most-played' || player.playbackQueueKind === 'all-songs' || player.playbackQueueKind === 'recent-played' || player.playbackQueueKind === 'recent-added' || player.playbackQueueKind === 'long-tracks')) {
-        const preservedCategory = libraryRoute.view === 'category'
+        const preservedCategory = !currentSource && libraryRoute.view === 'category'
           && ['folders', 'folder', 'album', 'artist', 'album-artist', 'composer', 'year', 'genre'].includes(libraryRoute.categoryId)
         if (!preservedCategory) {
           setLibraryRoute({ view: 'category', categoryId: player.playbackQueueKind === 'queue' ? 'queue' : player.playbackQueueKind === 'lowest-rated' ? 'lowest-rated' : player.playbackQueueKind === 'highest-rated' ? 'highest-rated' : player.playbackQueueKind === 'streams' ? 'streams' : player.playbackQueueKind === 'most-played' ? 'most-played' : player.playbackQueueKind === 'long-tracks' ? 'long-tracks' : player.playbackQueueKind === 'recent-added' ? 'recent-added' : player.playbackQueueKind === 'recent-played' ? 'recent-played' : 'songs' })
@@ -1006,6 +1065,8 @@ export function PlayerShell() {
       onPlayToggle: player.transitionPlayback,
       onShuffleCycle: player.cycleShuffleMode,
       onRepeatCycle: player.cycleRepeatMode,
+      onMediaShuffle: player.cycleShuffleMode,
+      onMediaRepeat: player.cycleRepeatMode,
     },
     timeline: {
       positionSeconds: player.progress,

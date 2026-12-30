@@ -65,3 +65,9 @@
 .audio-info-chain button { text-decoration: underline; }
 .audio-import { margin-top: 22px; padding: 26px; border-top: 1px solid var(--player-outline-variant); }
 .appearance-sheet[data-info][data-still] { transition: none; }
+
+.audio-probe button { color: var(--player-primary); text-decoration: underline; }
+.audio-probe button:disabled { opacity: .55; }
+.audio-probe div { display: grid; grid-template-columns: repeat(auto-fit,minmax(15em,1fr)); gap: .4em; font-variant-numeric: tabular-nums; }
+.audio-probe div:not(:empty) { margin: .8em 0; }
+.audio-probe small { line-height: 1.5; }

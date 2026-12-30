@@ -6,7 +6,7 @@ status: "active"
 owner_agent: "lead"
 version_scope: "project"
 created: "2026-11-20"
-updated: "2026-12-10"
+updated: "2026-12-29"
 source_documents:
   - "docs/README.md"
 ---
@@ -34,7 +34,7 @@ source_documents:
 - [最近添加分类验证记录](./recently-added-library.md) · `TEST-RECENTLY-ADDED-LIBRARY` · active
 - [评级来源播放中取消评级独立验证](./rated-playback-cancellation.md) · `TEST-RATED-PLAYBACK-CANCELLATION` · active
 - [媒体库队列独立验证](./queue-library-verification.md) · `TEST-QUEUE-LIBRARY` · active
-- [测试报告：全业务插件宿主设计可验证性审查](./plugin-host-design-review.md) · `TEST-PLUGIN-HOST-DESIGN-REVIEW` · done
+- [测试报告：全业务插件宿主设计可验证性审查](./plugin-host-design-review.md) · `TEST-PLUGIN-HOST-DESIGN-REVIEW` · superseded
 - [播放列表视图切换卡顿验证](./playlist-view-transition-stutter.md) · `TEST-PLAYLIST-VIEW-TRANSITION-STUTTER` · in-review
 - [列表管理进入播放列表的头图转场验证](./playlist-management-playback-transition.md) · `TEST-PLAYLIST-MANAGEMENT-PLAYBACK-TRANSITION` · in-review
 - [搜索页添加歌曲后「播放列表歌曲列表变慢」— 静态加载链路分析](./playlist-add-load-path-analysis.md) · `TEST-PLAYLIST-ADD-LOAD-PATH-ANALYSIS` · done

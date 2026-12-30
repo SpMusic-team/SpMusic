@@ -6,7 +6,7 @@ status: "active"
 owner_agent: "lead"
 version_scope: "project"
 created: "2026-11-07"
-updated: "2026-11-07"
+updated: "2026-12-28"
 source_documents:
   - "user request: 若播放流成功时能看到作者，则把第二行展示的网址改成作者"
   - "src-tauri/src/audio/network_icy.rs"
@@ -17,7 +17,7 @@ source_documents:
 
 # 流播放作者元数据实现
 
-播放请求启用 `Icy-MetaData: 1`，只有响应包含有效正整数 `icy-metaint` 时才进行 ICY 解复用。已有 HTTP reader 继续负责取消、5 秒无数据超时及 10 秒／256 KiB 准备预算，解复用器只在其上剥离元数据，原始音频交给既有解码器。单个元数据块最多 4080 字节，不缓存完整响应、不新增 HTTP 请求或依赖。
+播放请求启用 `Icy-MetaData: 1`，只有响应包含有效正整数 `icy-metaint` 时才进行 ICY 解复用。已有 HTTP reader 继续负责取消、可配置的无数据超时、首帧超时及 256 KiB 探测预算，解复用器只在其上剥离元数据，原始音频交给既有解码器。单个元数据块最多 4080 字节，不缓存完整响应、不新增 HTTP 请求或依赖。
 
 作者只来自有效 UTF-8 元数据中的 `Artist`、`StreamArtist`，或约定格式 `StreamTitle='Artist - Title';` 的非空左侧。明确作者字段优先；不将电台名、类型或只有歌曲标题的文本猜成作者。作者限制为非空、无控制字符且最多 512 字符。零长度元数据块表示无更新；出现新的、无法取得作者的 `StreamTitle` 时清空旧作者，前端回退网址。元数据截断记录播放错误，避免被解码器的 EOF 处理误当正常结束。
 

@@ -64,6 +64,7 @@ function PlaylistAddCover({ target, source }: { target: PlaylistAddTarget; sourc
   return <span ref={coverRef} className="playlist-add-cover" data-library-cover-source={target.coverSourcePath}><ChosenArt artKey={'playlist:' + target.scope}><LibraryCover coverTrack={coverTrack} /></ChosenArt></span>
 }
 
+const playlistNameCollator = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' })
 const sortFields = {
   'library-date': (item: PlaylistAddTarget) => item.libraryAddedAtMs,
   modified: (item: PlaylistAddTarget) => item.fileModifiedAtMs,
@@ -94,7 +95,7 @@ export function PlaylistAddDialog({ selection, request: initialRequest, containe
   const [sort, setSort] = useState('name')
   const sortValue = sortFields[sort as keyof typeof sortFields]
   const targets = useMemo(() => [...request.targets].sort((left, right) => {
-    const nameOrder = left.name.localeCompare(right.name, 'zh-CN', { numeric: true, sensitivity: 'base' })
+    const nameOrder = playlistNameCollator.compare(left.name, right.name)
     if (!sortValue) return nameOrder
     const a = sortValue(left), b = sortValue(right)
     if (a == null || b == null) return a == null && b == null ? nameOrder : a == null ? 1 : -1

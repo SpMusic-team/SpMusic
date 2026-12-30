@@ -1,4 +1,4 @@
-use super::{metadata::read_tagged_file, tag_writer, AudioController};
+use super::{tag_writer, AudioController};
 use crate::{
     file_deletion::{checked_regular_file, path_key},
     library_folders::{track_is_selected, LibraryFolderRegistry},
@@ -32,8 +32,8 @@ const KEYS: [(&str, ItemKey); 10] = [
 
 #[derive(Serialize)]
 pub(crate) struct Info {
-    pub(super) tags: Fields,
-    pub(super) version: String,
+    pub(crate) tags: Fields,
+    pub(crate) version: String,
     size: u64,
     duration: f64,
     rate: Option<u32>,
@@ -99,56 +99,124 @@ fn year_key(tag: &Tag) -> ItemKey {
     }
 }
 
-pub(super) fn read(path: &Path) -> Result<Info, String> {
+pub(crate) fn read(path: &Path) -> Result<Info, String> {
     let version = version(path)?;
-    let file = read_tagged_file(path).map_err(|e| e.to_string())?;
-    let p = file.properties();
-    let tag = file.primary_tag().or_else(|| file.first_tag());
-    let tags = KEYS
-        .into_iter()
-        .map(|(name, key)| {
-            let value = tag
-                .and_then(|t| t.get_string(if name == "year" { year_key(t) } else { key }))
+    let (file_opt, fallback_meta, _) = super::metadata::read_tagged_file_with_options(
+        path,
+        lofty::config::ParseOptions::default(),
+        super::encrypted::OpenOptions::full(),
+    )
+    .map_err(|e| e.to_string())?;
+
+    let (mut tags, duration, rate, bits, channels, bitrate, mut cover, gain) =
+        if let Some(file) = file_opt {
+            let p = file.properties();
+            let tag = file.primary_tag().or_else(|| file.first_tag());
+            let tags: Fields = KEYS
+                .into_iter()
+                .map(|(name, key)| {
+                    let value = tag
+                        .and_then(|t| t.get_string(if name == "year" { year_key(t) } else { key }))
+                        .unwrap_or_default();
+                    (name.to_owned(), value.to_owned())
+                })
+                .collect();
+            let cover = file
+                .tags()
+                .iter()
+                .flat_map(|t| t.pictures())
+                .next()
+                .map(|pic| {
+                    let mime = pic
+                        .mime_type()
+                        .map(|m| m.as_str().trim_start_matches("image/").to_uppercase())
+                        .unwrap_or_default();
+                    describe_cover(pic.data(), &mime)
+                })
                 .unwrap_or_default();
-            (name.to_owned(), value.to_owned())
-        })
-        .collect();
-    let cover = file
-        .tags()
-        .iter()
-        .flat_map(|t| t.pictures())
-        .next()
-        .map(|pic| {
-            let dim = image::ImageReader::new(std::io::Cursor::new(pic.data()))
-                .with_guessed_format()
-                .ok()
-                .and_then(|r| r.into_dimensions().ok())
-                .map(|(w, h)| format!("{w}×{h} "))
-                .unwrap_or_default();
-            let kind = pic
-                .mime_type()
-                .map(|m| m.as_str().trim_start_matches("image/").to_uppercase())
-                .unwrap_or_default();
-            format!("{dim}{kind} 已嵌入专辑封面 ({} 字节)", pic.data().len())
-        })
-        .unwrap_or_default();
+            (
+                tags,
+                p.duration().as_secs_f64(),
+                p.sample_rate(),
+                p.bit_depth(),
+                p.channels(),
+                p.audio_bitrate().or(p.overall_bitrate()),
+                cover,
+                tag.and_then(|t| t.get_string(ItemKey::ReplayGainTrackGain))
+                    .and_then(super::metadata::parse_replay_gain_db),
+            )
+        } else {
+            let tags: Fields = KEYS
+                .into_iter()
+                .map(|(name, _)| (name.to_owned(), String::new()))
+                .collect();
+            (tags, 0.0, None, None, None, None, String::new(), None)
+        };
+
+    let mut final_duration = duration;
+    let mut final_bitrate = bitrate;
+    if let Some(fallback) = fallback_meta {
+        for (field, value) in [
+            ("title", fallback.title),
+            ("artist", fallback.artist),
+            ("album", fallback.album),
+        ] {
+            if let Some(value) = value {
+                let entry = tags.entry(field.to_owned()).or_default();
+                if entry.trim().is_empty() {
+                    *entry = value;
+                }
+            }
+        }
+        if cover.is_empty() {
+            if let Some(bytes) = fallback.cover_bytes.as_deref() {
+                let mime = fallback
+                    .cover_mime
+                    .as_deref()
+                    .unwrap_or("image/jpeg")
+                    .trim_start_matches("image/")
+                    .to_uppercase();
+                cover = describe_cover(bytes, &mime);
+            }
+        }
+        if final_duration <= 0.0 {
+            if let Some(ms) = fallback.duration_ms {
+                final_duration = ms as f64 / 1000.0;
+            }
+        }
+        if final_bitrate.is_none() {
+            final_bitrate = fallback.bitrate_kbps;
+        }
+    }
+
     Ok(Info {
         version,
         tags,
         size: path.metadata().map_err(|e| e.to_string())?.len(),
-        duration: p.duration().as_secs_f64(),
-        rate: p.sample_rate(),
-        bits: p.bit_depth(),
-        channels: p.channels(),
-        bitrate: p.audio_bitrate().or(p.overall_bitrate()),
-        gain: tag
-            .and_then(|t| t.get_string(ItemKey::ReplayGainTrackGain))
-            .and_then(super::metadata::parse_replay_gain_db),
+        duration: final_duration,
+        rate,
+        bits,
+        channels,
+        bitrate: final_bitrate,
+        gain,
         cover,
     })
 }
 
-pub(super) fn save(path: &Path, expected: &str, changes: Fields) -> Result<Info, String> {
+fn describe_cover(bytes: &[u8], kind: &str) -> String {
+    let dim = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()
+        .and_then(|r| r.into_dimensions().ok())
+        .map(|(w, h)| format!("{w}×{h} "))
+        .unwrap_or_default();
+    format!("{dim}{kind} 已嵌入专辑封面 ({} 字节)", bytes.len())
+}
+
+pub(crate) fn save(path: &Path, expected: &str, changes: Fields) -> Result<Info, String> {
+    if super::encrypted::is_encrypted_audio_extension(path) {
+        return Err(super::encrypted::READ_ONLY_ENCRYPTED_ERROR.to_string());
+    }
     let check = || {
         if version(path)? == expected {
             Ok(())
@@ -290,49 +358,51 @@ pub(crate) async fn audio_search_pictures(
     query: String,
     high: bool,
 ) -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || search_albums(&query, high))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+pub(super) fn search_albums(query: &str, high: bool) -> Result<Vec<String>, String> {
     use std::io::Read;
     if query.trim().is_empty() || query.chars().count() > 150 {
         return Err("无效搜索词".into());
     }
-    tauri::async_runtime::spawn_blocking(move || {
-        let mut url = reqwest::Url::parse("https://itunes.apple.com/search").unwrap();
-        url.query_pairs_mut()
-            .append_pair("entity", "album")
-            .append_pair("limit", "16")
-            .append_pair("term", &query);
-        let response = reqwest::blocking::Client::builder()
-            .timeout(std::time::Duration::from_secs(12))
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .and_then(|client| client.get(url).send())
-            .and_then(|res| res.error_for_status())
-            .map_err(|_| "在线搜图请求失败".to_owned())?;
-        let json: serde_json::Value = serde_json::from_reader(response.take(512 * 1024))
-            .map_err(|_| "无法解析搜索结果".to_owned())?;
-        let mut urls = vec![];
-        for row in json["results"].as_array().into_iter().flatten() {
-            let Some(raw) = row["artworkUrl100"].as_str() else {
-                continue;
-            };
-            let Ok(url) = reqwest::Url::parse(raw) else {
-                continue;
-            };
-            if url.scheme() == "https"
-                && url.host_str().is_some_and(|h| h.ends_with(".mzstatic.com"))
-            {
-                let src = raw.replace(
-                    "100x100bb",
-                    if high { "2400x2400bb" } else { "1000x1000bb" },
-                );
-                if !urls.contains(&src) {
-                    urls.push(src);
-                }
+    let mut url = reqwest::Url::parse("https://itunes.apple.com/search").unwrap();
+    url.query_pairs_mut()
+        .append_pair("entity", "album")
+        .append_pair("limit", "16")
+        .append_pair("term", query);
+    let response = reqwest::blocking::Client::builder()
+        .timeout(std::time::Duration::from_secs(12))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .and_then(|client| client.get(url).send())
+        .and_then(|res| res.error_for_status())
+        .map_err(|_| "在线搜图请求失败".to_owned())?;
+    let json: serde_json::Value = serde_json::from_reader(response.take(512 * 1024))
+        .map_err(|_| "无法解析搜索结果".to_owned())?;
+    let mut urls = vec![];
+    for row in json["results"].as_array().into_iter().flatten() {
+        let Some(raw) = row["artworkUrl100"].as_str() else {
+            continue;
+        };
+        let Ok(url) = reqwest::Url::parse(raw) else {
+            continue;
+        };
+        if url.scheme() == "https"
+            && url.host_str().is_some_and(|h| h.ends_with(".mzstatic.com"))
+        {
+            let src = raw.replace(
+                "100x100bb",
+                if high { "2400x2400bb" } else { "1000x1000bb" },
+            );
+            if !urls.contains(&src) {
+                urls.push(src);
             }
         }
-        Ok(urls)
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    }
+    Ok(urls)
 }
 
 #[test]

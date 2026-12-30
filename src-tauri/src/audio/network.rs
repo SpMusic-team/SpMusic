@@ -1,5 +1,5 @@
 //! HTTP transport and decoding stay off the audio callback and control thread.
-//! The PCM queue holds at most 8 * 4096 i16 samples (64 KiB), plus one producer
+//! The PCM queue holds at most the configured PCM budget, plus one producer
 //! and one consumer chunk. Neither finite files nor live streams are downloaded.
 use std::{
     io::{self, Read, Seek, SeekFrom},
@@ -23,13 +23,49 @@ use super::{
 };
 
 const CHUNK_SAMPLES: usize = 4096;
-const QUEUE_CHUNKS: usize = 8;
-const IO_TIMEOUT: Duration = Duration::from_secs(5);
 const POLL: Duration = Duration::from_millis(10);
-const PREPARATION_TIMEOUT: Duration = Duration::from_secs(10);
 const PREPARATION_BYTES: u64 = 256 * 1024;
 
+#[derive(Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct NetworkSettings {
+    timeout_seconds: u8,
+    buffer_hundredths: u16,
+    user_agent: String,
+}
+
+impl Default for NetworkSettings {
+    fn default() -> Self {
+        Self { timeout_seconds: 30, buffer_hundredths: 100, user_agent: String::new() }
+    }
+}
+
+impl NetworkSettings {
+    fn queue_chunks(&self) -> usize {
+        usize::from(self.buffer_hundredths) * 10_000 / (CHUNK_SAMPLES * size_of::<i16>())
+    }
+
+    fn timeout(&self) -> Option<Duration> {
+        (self.timeout_seconds != 0).then(|| Duration::from_secs(self.timeout_seconds.into()))
+    }
+}
+
+static SETTINGS: std::sync::LazyLock<Mutex<NetworkSettings>> = std::sync::LazyLock::new(Default::default);
+
+#[tauri::command]
+pub(crate) fn network_configure(mut input: NetworkSettings) -> Result<(), String> {
+    if input.timeout_seconds > 60 || !(50..=400).contains(&input.buffer_hundredths)
+        || input.user_agent.len() > 256 || !input.user_agent.bytes().all(|b| (32..=126).contains(&b))
+    {
+        return Err("无效的串流参数".into());
+    }
+    input.user_agent = input.user_agent.trim().to_owned();
+    *SETTINGS.lock().unwrap_or_else(|p| p.into_inner()) = input;
+    Ok(())
+}
+
 pub(crate) struct StreamStatus {
+    settings: NetworkSettings,
     station_name: Mutex<Option<String>>,
     artist: Mutex<Option<Option<String>>>,
     cancelled: AtomicBool,
@@ -45,6 +81,7 @@ pub(crate) struct StreamStatus {
 impl Default for StreamStatus {
     fn default() -> Self {
         Self {
+            settings: NetworkSettings::default(),
             station_name: Mutex::new(None),
             artist: Mutex::new(None),
             cancelled: AtomicBool::new(false),
@@ -91,10 +128,10 @@ impl StreamStatus {
         if self.prepared.load(Ordering::Acquire) {
             return None;
         }
-        if self.preparation_started.elapsed() >= PREPARATION_TIMEOUT {
+        if self.settings.timeout().is_some_and(|limit| self.preparation_started.elapsed() >= limit) {
             Some(audio_error(
                 AudioErrorCode::PlaybackFailed,
-                "网络流准备超时（10 秒内未能解码音频）",
+                format!("网络流准备超时（{} 秒内未能解码音频）", self.settings.timeout_seconds),
                 true,
             ))
         } else if self.bytes_read.load(Ordering::Acquire) >= PREPARATION_BYTES {
@@ -196,8 +233,26 @@ pub(crate) fn valid_station_name(value: &str) -> Option<String> {
     (!value.is_empty() && value.len() <= 1024).then(|| value.to_owned())
 }
 
+// Poll the same future so cancellation interrupts even an unlimited wait.
+fn wait_http<T>(status: &StreamStatus, operation: impl std::future::Future<Output = T>) -> io::Result<T> {
+    tauri::async_runtime::block_on(async {
+        let mut operation = std::pin::pin!(operation);
+        let start = Instant::now();
+        while !status.cancelled() {
+            if let Ok(result) = tokio::time::timeout(POLL, &mut operation).await {
+                return Ok(result);
+            }
+            if status.settings.timeout().is_some_and(|limit| start.elapsed() >= limit) {
+                return Err(io::ErrorKind::TimedOut.into());
+            }
+        }
+        Err(io::ErrorKind::ConnectionAborted.into())
+    })
+}
+
 struct HttpMediaSource {
-    response: reqwest::blocking::Response,
+    response: reqwest::Response,
+    pending: io::Cursor<Vec<u8>>,
     status: Arc<StreamStatus>,
 }
 
@@ -223,7 +278,17 @@ impl Read for HttpMediaSource {
                 .len()
                 .min((PREPARATION_BYTES - self.status.bytes_read.load(Ordering::Acquire)) as usize)
         };
-        match self.response.read(&mut bytes[..limit]) {
+        if limit == 0 { return Ok(0); }
+        let result = (|| {
+            while self.pending.position() as usize == self.pending.get_ref().len() {
+                let Some(chunk) = wait_http(&self.status, self.response.chunk())?.map_err(io::Error::other)? else {
+                    return Ok(0);
+                };
+                self.pending = io::Cursor::new(chunk.to_vec());
+            }
+            self.pending.read(&mut bytes[..limit])
+        })();
+        match result {
             Ok(0) => {
                 self.status.clean_eof.store(true, Ordering::Release);
                 Ok(0)
@@ -241,9 +306,9 @@ impl Read for HttpMediaSource {
                         .and_then(|e| e.downcast_ref::<reqwest::Error>())
                         .is_some_and(reqwest::Error::is_timeout);
                 self.status.fail(if timeout {
-                    "网络流读取超时（5 秒无数据）"
+                    format!("网络流读取超时（{} 秒无数据）", self.status.settings.timeout_seconds)
                 } else {
-                    "网络流连接中断或响应不完整"
+                    "网络流连接中断或响应不完整".into()
                 });
                 Err(error)
             }
@@ -278,15 +343,24 @@ pub(crate) fn open_with_status(
     path: &Path,
     cancelled: impl Fn() -> bool,
 ) -> Result<(AudioSource, Arc<StreamStatus>), AudioCommandError> {
+    let settings = SETTINGS.lock().unwrap_or_else(|p| p.into_inner()).clone();
+    open_configured(path, cancelled, settings)
+}
+
+fn open_configured(
+    path: &Path,
+    cancelled: impl Fn() -> bool,
+    settings: NetworkSettings,
+) -> Result<(AudioSource, Arc<StreamStatus>), AudioCommandError> {
     let url = canonical_url(&path.to_string_lossy())?;
-    let status = Arc::new(StreamStatus::default());
+    let status = Arc::new(StreamStatus { settings, ..Default::default() });
     {
         let mut sessions = sessions().lock().unwrap_or_else(|p| p.into_inner());
         sessions.retain(|session| session.strong_count() != 0);
         sessions.push(Arc::downgrade(&status));
     }
     let (ready_tx, ready_rx) = mpsc::sync_channel(1);
-    let (pcm_tx, pcm_rx) = mpsc::sync_channel(QUEUE_CHUNKS);
+    let (pcm_tx, pcm_rx) = mpsc::sync_channel(status.settings.queue_chunks());
     let worker_status = status.clone();
     thread::Builder::new()
         .name("network-audio-decoder".into())
@@ -354,10 +428,7 @@ fn decode_stream(
     pcm: &SyncSender<Vec<i16>>,
 ) -> Result<(), AudioCommandError> {
     let failure = |message: String| audio_error(AudioErrorCode::PlaybackFailed, message, true);
-    let client = reqwest::blocking::Client::builder()
-        // blocking timeout applies to each Read, rather than the live response lifetime.
-        .timeout(IO_TIMEOUT)
-        .connect_timeout(IO_TIMEOUT)
+    let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::custom(|attempt| {
             if attempt.previous().len() >= 5 {
                 attempt.error("too many redirects")
@@ -370,17 +441,18 @@ fn decode_stream(
                 attempt.error("unsupported redirect address")
             }
         }))
-        .user_agent("SpMusic/0.1")
+        .user_agent(if status.settings.user_agent.is_empty() { "SpMusic/0.1" } else { status.settings.user_agent.as_str() })
         .build()
         .map_err(|_| failure("无法初始化网络流连接".into()))?;
-    let response = client
+    let response = wait_http(status, client
         .get(url)
         .header("Icy-MetaData", "1")
-        .send()
-        .and_then(reqwest::blocking::Response::error_for_status)
+        .send())
+        .map_err(|_| failure(format!("网络流连接超时（{} 秒）", status.settings.timeout_seconds)))?
+        .and_then(reqwest::Response::error_for_status)
         .map_err(|error| {
             if error.is_timeout() {
-                failure("网络流连接超时（5 秒）".into())
+                failure("网络流连接超时".into())
             } else if let Some(code) = error.status() {
                 failure(format!("网络流服务器返回 HTTP {}", code.as_u16()))
             } else {
@@ -420,7 +492,7 @@ fn decode_stream(
         .ok()
         .map(|u| u.path().to_string())
         .unwrap_or_default();
-    let http = HttpMediaSource { response, status: status.clone() };
+    let http = HttpMediaSource { response, pending: Default::default(), status: status.clone() };
     let media: Box<dyn MediaSource> = if interval.is_some() {
         Box::new(super::network_icy::IcyReader::new(http, interval, status.clone()))
     } else {

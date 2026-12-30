@@ -1,4 +1,8 @@
+import { ScrobbleAccount } from './ScrobbleAccount'
+import { onlineEvents } from '../hooks/useOnlinePlayback'
+import { clearAutomaticArt } from '../hooks/useDisplayedArt'
 import { moveSettingsFocus } from './settingsFocus'
+import { AiControlSettings } from './AiControlSettings'
 import { GlobalShortcutSettings } from '@/features/shortcuts/components/GlobalShortcutSettings'
 import { toast } from 'sonner'
 import { invoke } from '@tauri-apps/api/core'
@@ -36,16 +40,20 @@ import {
   type SettingsFontChoice,
   type VolumeStepChoice,
 } from '../model/playerSettingsPreferences'
-import { useEffect, useRef, useState, type CSSProperties } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react'
+import { mediaCommands, subscribeMediaCommands } from '../model/mediaCommandHistory'
 import { PressFeedbackButton } from './PressFeedbackButton'
 import { Dialog } from '@base-ui/react/dialog'
 import { AudioLines, TriangleAlert, Disc, Folder, Guitar, Info, Mic, type LucideIcon } from 'lucide-react'
+import { activeBackgroundMode, savedModeKey } from '../model/backgroundPreferences'
 import { backgroundPages, coverPages, libraryPages } from './mediaSettingsPages'
 import { MediaEditor, MediaSummary } from './MediaSettingsControls'
 import { visualizationPages } from './visualizationPages'
 import { appearancePages, languages, layouts } from './appearancePages'
 import { audioPages, deviceRows, devices, driverFor, gain, outputValues } from './audioPages'
-import { AudioDetail, AudioInfo, AudioKnob, DeviceIcon } from './AudioSettingsControls'
+import { parsePresets, presetAction } from '../model/audioPresets'
+import { useOutputInfo } from '../services/audioPreferences'
+import { AutoEqSuggestion, FormatProbe, AudioDetail, AudioInfo, AudioKnob, DeviceIcon } from './AudioSettingsControls'
 import type { Preference, PreviewValues, Value } from './settingsPreferences'
 import { useSettingsPalette } from './useSettingsPalette'
 import '../styles/player/settings-appearance.css'
@@ -98,13 +106,14 @@ function Selection({ item, value, change }: { item: Preference, value: Value, ch
 function Slider({ item, value, change }: { item: Preference, value: number, change: (value: number) => void }) {
   const [min,max,step,left,right,unit] = item.range!
   const count = (max - min) / step
-  const display = item.title === '网络流缓冲区' ? value.toFixed(1) : item.title === '网络串流超时' && value===max ? '从不' : value
+  const display = item.title === '网络串流超时' && value === 0 ? '不限'
+    : (item.title === '网络流缓冲区' ? value.toFixed(2) : String(value)) + unit
   return <div className="appearance-slider" style={{ '--filled': (value - min) * 100 / (max - min) + '%' } as CSSProperties}>
-    {item.title !== '可视化、歌词时延' && item.title !== '随机播放取样' && <output>{item.title === '重新配置延迟' && !value ? '默认延迟' : (item.valuePrefix ?? '') + display + unit}</output>}
+    {item.title !== '可视化、歌词时延' && item.title !== '随机播放取样' && <output>{item.title === '重新配置延迟' && !value ? '默认延迟' : (item.valuePrefix ?? '') + display}</output>}
     {left && <div><span>{left}</span>{min < 0 && <span>0</span>}{left === '无' && item.title !== '渐变背景' && <span>正常</span>}<span>{right}</span></div>}
     <label data-continuous={count > 20 || undefined}>
       {count <= 20 && Array.from({length: count + 1}, (_, i) => <i key={i} data-filled={min + i * step <= value} />)}
-      <input disabled={item.disabled} aria-label={item.title} type="range" aria-valuetext={String(display)+unit} min={min} max={max} step={step} value={value} onChange={e => change(e.target.valueAsNumber)} />
+      <input disabled={item.disabled} aria-label={item.title} type="range" aria-valuetext={display} min={min} max={max} step={step} value={value} onChange={e => change(e.target.valueAsNumber)} />
     </label>
   </div>
 }
@@ -127,6 +136,16 @@ export function Sheet({ item, value, change, dismiss, still, theme, values, navi
   const [open, setOpen] = useState(true)
   const [draft, setDraft] = useState(String(value ?? defaultButtons))
   function confirm(value: string) {
+    if (title==='自定义网址') {
+      value = value.trim()
+      try {
+        const url = new URL(value)
+        if (url.protocol !== 'https:' || url.username || url.password || !/^https:\/\/[^/?%\\]+[/?].*%TITLE%/.test(value) || value.includes('\\')) throw Error()
+      } catch {
+        toast.error('请输入不含登录信息的 HTTPS 网址，并在路径或查询中包含 %TITLE%')
+        return
+      }
+    }
     change(value)
     setOpen(false)
   }
@@ -151,7 +170,18 @@ export function Sheet({ item, value, change, dismiss, still, theme, values, navi
             onClick={() => setDraft((selected.includes(option) ? selected.filter(x => x !== option) : [...selected, option]).join('、'))}>{option}</button>)}
         </div> : title === '自定义网址' ? <input aria-label={title} value={draft} onChange={e => setDraft(e.target.value)} /> : <p data-slot="dialog-description" className="playlist-selection-delete-description">{message}</p>}
         {item.editor || item.panel ? null : title === '导入 AutoEq 预设' ? <>
-          <input type="file" hidden accept=".zip" ref={file} onChange={() => setOpen(false)} />
+          <input type="file" hidden accept=".txt,.json" ref={file} onChange={async event => {
+            const input = event.target
+            const selected = input.files?.[0]
+            if (!selected) return
+            try {
+              if (selected.size > 4*1024*1024) throw Error('预设文件超过 4 MB')
+              const entries = parsePresets(await selected.text(),selected.name)
+              presetAction('import',entries)
+              toast.success('已导入 '+entries.length+' 个预设')
+              setOpen(false)
+            } catch (error) { input.value=''; toast.error(String(error)) }
+          }} />
           <button className="audio-import" onClick={() => file.current?.click()}>选择文件</button>
         </> : !info && <footer>
           <Dialog.Close>{choices || (title.startsWith('重置') && !item.action) ? '关闭' : '取消'}</Dialog.Close>
@@ -214,7 +244,13 @@ export function SettingsPreview({ desktop, active, close, theme, page, values, u
   }
   const [sheet, setSheet] = useState<Preference>()
   const RowButton = still ? 'button' : PressFeedbackButton
-  const rows = devices.includes(page) ? deviceRows(page,outputValues(page,values)) : audioPages[page] ?? appearancePages[page] ?? visualizationPages[page] ?? backgroundPages[page] ?? coverPages[page] ?? libraryPages[page] ?? additionalPages[page] ?? behaviorPages[page]
+  const info = useOutputInfo(devices.includes(page) || page==='音频输出检测日志')
+  const commands = useSyncExternalStore(subscribeMediaCommands, mediaCommands)
+  const rows = page==='最近处理的命令' && commands.length
+    ? commands.map(({id,time,action,result}):Preference=>({kind:'hint',id:String(id),title:time+' · '+action+' · '+result}))
+    : page==='音频输出检测日志' && info?.history.length
+    ? info.history.map((line,i):Preference=>({kind:'hint',title:(i+1)+' · '+line}))
+    : devices.includes(page) ? deviceRows(page,outputValues(page,values),info?.devices,info?.asioDrivers) : audioPages[page] ?? appearancePages[page] ?? visualizationPages[page] ?? backgroundPages[page] ?? coverPages[page] ?? libraryPages[page] ?? additionalPages[page] ?? behaviorPages[page]
   const keyOf = (item: Preference) => item.id ?? page + '/' + item.title
   const prefs = desktop.preferences
   function updateAppearance(mutate: (draft: AppearancePreset) => void) {
@@ -293,6 +329,14 @@ export function SettingsPreview({ desktop, active, close, theme, page, values, u
   }
   function change(item: Preference, value: Value) {
     const {title} = item
+    if (page==='专辑封面' && (title==='重设负状态' || title==='清除缓存')) {
+      const missesOnly = title==='重设负状态'
+      void Promise.all([invoke('online_clear_artwork',{missesOnly}), clearAutomaticArt(missesOnly ? 'misses' : 'images')]).then(() => {
+        if (!missesOnly) onlineEvents.dispatchEvent(new Event('clear'))
+        toast.success(missesOnly ? '已清除未找到图片的记录' : '已清除自动下载的图片缓存')
+      }, error => toast.error(String(error)))
+      return
+    }
     if (title==='清空歌曲选择') {
       void desktop.librarySettings?.onClear().then(cleared=>{
         if (cleared) desktop.record(page,'音乐文件夹')
@@ -474,7 +518,10 @@ export function SettingsPreview({ desktop, active, close, theme, page, values, u
         updatePrefs({ lyricsOffsetMs: Number(value) })
         return
       case '主屏幕背景效果':
-        updateAppearance(draft => { draft.player.backgroundEffect = value ? 'cover-ambient' : 'off' })
+        if (!value) update({ ...values, [savedModeKey]: appearance.player.backgroundEffect })
+        updateAppearance(draft => {
+          draft.player.backgroundEffect = value ? activeBackgroundMode(values) : 'off'
+        })
         return
       case '背景虚化':
         updateAppearance(draft => { draft.player.backgroundBlur = blurPercentFromSlider(Number(value)) })
@@ -501,8 +548,26 @@ export function SettingsPreview({ desktop, active, close, theme, page, values, u
       }).catch(error => toast.error('导出失败：' + String(error)))
       return
     }
-    if (item.action) return
+    if (item.panel==='presetExport') return presetAction('export',String(value))
+    if (item.action==='重置建议') { localStorage.removeItem('spmusic.autoeq.dismissed'); toast.success('已重置建议'); return }
+    if (item.action==='恢复预设') return presetAction(title)
     const next = { ...values }
+    if (devices.includes(page)) {
+      const driver = driverFor(page,values)
+      const confirmation = page+'/'+driver+'/DoP 确认设备'
+      if (item.action==='确认设备' || item.action==='撤销确认') {
+        if (item.action==='确认设备') next[confirmation] = values[page+(driver==='ASIO'?'/ASIO 驱动':'/绑定设备')]
+        else delete next[confirmation]
+        return update(next)
+      }
+      if (title==='恢复默认值' || title==='绑定设备' || title==='ASIO 驱动') {
+        for (const key of Object.keys(next)) {
+          if (key.startsWith(page+'/') && (title==='恢复默认值' || key.endsWith('/DoP 确认设备'))) delete next[key]
+        }
+      }
+      if (title==='DSD 输出') delete next[confirmation]
+    }
+    if (item.action) return
     if (page === '队列' && value && item.title.startsWith('添加时')) {
       next['队列/' + (item.title === '添加时总是清空' ? '添加时从不清空' : '添加时总是清空')] = false
     }
@@ -552,6 +617,7 @@ export function SettingsPreview({ desktop, active, close, theme, page, values, u
         })
         updatePrefs({ lyricsOffsetMs: defaultPlayerSettingsPreferences.lyricsOffsetMs })
       } else if (page === '背景') {
+        delete next[savedModeKey]
         updateAppearance(draft => {
           draft.player.backgroundEffect = defaultAppearance.player.backgroundEffect
           draft.player.backgroundBlur = defaultAppearance.player.backgroundBlur
@@ -625,7 +691,10 @@ export function SettingsPreview({ desktop, active, close, theme, page, values, u
       <span className="appearance-title">{kind === 'toggle' ? item.caption ?? title : title}</span>
       {(item.experimental || title === '根据音量暂停/恢复') && <small className="audio-experiment">实验</small>}
       {item.device && <small><strong>{driverFor(title,values)} 输出</strong></small>}
-      {item.panel==='text' && value!=='' && <small>{value}</small>}
+      {item.panel==='text' && value!=='' && <small style={{overflowWrap:'anywhere'}}>{value}</small>}
+      {page==='网络与串流' && kind==='link' && <small>{title==='封面自动下载'
+        ? values['专辑封面/封面自动下载'] ?? '仅非计量网络'
+        : values['歌词/未找到歌词时'] ?? '不处理'}</small>}
       {item.editor && <MediaSummary item={item} value={String(value)} />}
       {kind === 'dialog' && item.options && title !== '标签编码' && <small>{value}</small>}
       {description && <small>{title === '主屏幕显示可视化' ? <>开启可视化可使用主屏幕的 <AudioLines aria-hidden className="inline-block size-[1em]" /> 按钮</> : description}</small>}
@@ -661,6 +730,9 @@ export function SettingsPreview({ desktop, active, close, theme, page, values, u
           </RowButton>
         })}
       </div>}
+      {title==='推荐 AutoEq 预设' && value===true && <AutoEqSuggestion values={values}/>}
+      {title==='输出驱动' && driverFor(page,values)!=='ASIO' && info?.exclusive && <FormatProbe key={String(values[page+'/绑定设备'] ?? info.default)} endpoint={page==='系统默认'?'':String(values[page+'/绑定设备'] ?? '未绑定')}/>}
+      {title==='播放记录同步' && (value==='Last.fm' || value==='Libre.fm') && <ScrobbleAccount key={value} service={value}/>}
       {kind === 'range' && <Slider item={{...item, disabled}} value={Number(value)} change={v => change(item, v)} />}
       {extra && <div className="appearance-extra">
         {title.startsWith('融合') && <span className="appearance-diagram" data-layout="blend" />}
@@ -671,7 +743,8 @@ export function SettingsPreview({ desktop, active, close, theme, page, values, u
 
   return <div className="settings-appearance" data-audio={!!audioPages[page] || undefined} data-media={!!(libraryPages[page] || backgroundPages[page] || coverPages[page] || additionalPages[page] || behaviorPages[page]) || undefined} data-page={page}>
     {page==='全局快捷键' ? <GlobalShortcutSettings active={active} onSaved={title=>desktop.record(page,title)}/>
-      : rows.map((item,index) => <div className={'appearance-' + item.kind} key={item.kind === 'note' ? index : item.title} data-setting={item.title}>{render(item)}</div>)}
+      : page==='接入 AI 操作' ? <AiControlSettings active={active} still={still} onSaved={title=>desktop.record(page,title)}/>
+      : rows.map((item,index) => <div className={'appearance-' + item.kind} key={item.id ?? (item.kind === 'note' ? index : item.title)} data-setting={item.title}>{render(item)}</div>)}
     {sheet && <Sheet theme={sheetTheme} item={sheet} values={values} navigate={navigate} value={valueOf(sheet)} still={still}
       dismiss={() => setSheet(undefined)} change={value => change(sheet, value)} />}
   </div>

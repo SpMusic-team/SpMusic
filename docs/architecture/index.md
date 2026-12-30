@@ -6,12 +6,66 @@ status: "active"
 owner_agent: "lead"
 version_scope: "project"
 created: "2026-11-20"
-updated: "2026-12-28"
+updated: "2026-12-29"
 source_documents:
   - "docs/README.md"
 ---
 
 # 架构文档索引
+
+## 接入 AI 操作（CLI 与 MCP）
+
+桌面端在 `src-tauri/src/ai_control/` 提供仅绑定 `127.0.0.1` 的本地控制服务（`POST /rpc` 与可独立开关的 Streamable HTTP `POST /mcp`），并通过定向事件 `spmusic://ai-control-request` 与主窗口桥接队列、搜索、切歌、评分、均衡器与视图状态。同一 Cargo 工程提供独立控制台 CLI `spm`（含 `spm mcp` Stdio MCP Server 与客户端配置打印）。主开关与 13 个细项权限默认持久化在 `config_dir/ai-control-settings.json`，高风险文件写入权限默认关闭并延续加密音频只读限制。详见 [接入 AI 操作（CLI 与 MCP）架构契约](./ai-control-cli-and-mcp.md)。
+
+## 高精度与连续输出
+
+音频偏好沿用 audio-v1.json。严格模式优先，整数 PCM 不经 DSP，DSD 仅在显式绑定端点并确认协议时允许直通。DSF 和未压缩 DSDIFF 按每声道时间顺序读取，DoP 将每声道 16 位封装进带交替标记的 24 位载荷。PCM 设备接受高采样率不能证明其支持 DoP。ASIO 仅从系统已注册的驱动中选择，无法打开时停止。独立的 64 位浮点模式在解码器原始精度上进行增益、音效和音量处理，仅在输出边界量化，不能作为严格模式的证明。
+
+audio_output_info 追加 asioDrivers。播放状态追加 gapless 标记。audio_gapless_next 使用播放代次、递增修订号和可空下一首路径绑定或撤销预解码，仅顺序播放且格式相符时在同一输出缓冲内拼接。前端沿用原队列切歌事务认领已经开始的下一首，跳转、重排或停止时撤销。
+
+## 音频设置与独占输出
+
+桌面端通过 audio_preferences 读取或原子替换应用配置目录 audio-v1.json 中的音频偏好（页面/项目到标量的映射），通过 audio_output_info 读取设备和运行记录。audio_probe_formats 在指定端点仅查询 WASAPI 独占双声道 PCM 容器格式，不启动播放。audio_preload 仅读取本地下一首前 2 MiB，利用系统文件缓存，不承诺采样级无缝。共享播放按打开音源时的配置应用增益和输出策略。Windows 严格模式的 PCM 分支仅允许已识别的无损整数 PCM，独立解码并以原采样率、声道和有效位深请求 WASAPI 独占，绕过共享混音、软件增益、变速和 DSP。拒绝不支持的格式或设备，禁止静默回退。独占协商成功只证明应用到驱动的路径，不证明硬件端逐位一致。播放快照追加 advanceMs（共享自动交叉播放提前量）、gapMs（曲间等待）、preloadMs（顺序预读提前量）与 outputDelayMs（显示补偿），单位均为毫秒。严格模式前三项恒为零。
+
+## 加密音频只读解密播放
+
+音频管线在 `src-tauri/src/audio/encrypted/` 内置透明只读流式解密层，支持网易云 `.ncm`、QQ 音乐 QMCv1/QMCv2/Moo/微云（`.qmc0`、`.qmc2`、`.qmc3`、`.qmc4`、`.qmc6`、`.qmc8`、`.qmcflac`、`.qmcogg`、`.tkm`、`.mflac*`、`.mgg*`、`.mmp4`、`.bkc*` 及十六进制后缀）、QQ 音乐 iOS TM（`.tm0`、`.tm2`、`.tm3`、`.tm6`）、酷我 `.kwm`（v1 与明文直通）、酷狗 `.kgm`/`.kgma`/`.vpr`（v3）、虾米 `.xm`、喜马拉雅 `.x2m`/`.x3m`。
+
+- 解密读取器实现 `Read + Seek + symphonia::core::io::MediaSource`，仅在内存中按逻辑音频偏移实时解密，支持 O(1) 随机寻址，不产生明文磁盘副本。
+- 按需解析容器头信息：播放与时长探测跳过元数据与封面解析，播放列表摘要跳过封面字节读取，封面与曲目详情按需提取 NCM 外层 JSON 元数据与封面回退。
+- QMCv2 `MapCipher` 预计算旋转掩码表，`RC4Cipher` 缓存最近一个 5120 字节分片的密钥流并复用 scratch 缓冲，减少小块连续读取的重复计算与堆分配。
+- 无内嵌密钥的新版 QQ 音乐（`STag`/`musicex`）及需外部客户端数据库的酷狗 v5 返回明确中文错误。
+- 所有加密音频严格只读：`audio_save_tags` 与 `audio_embed_lyrics` 在入口直接拦截并返回只读错误，绝不拷贝或修改原文件。
+
+## 启动扫描
+
+`library_scan_folder` 的筛选参数增加可选的 `startup` 标志。Rust 在应用缓存目录按根目录保存短音频筛选用的秒数，键由路径、大小和修改时间计算。只在启动扫描复用，手动扫描重新探测。每次仍遍历目录、检查视频和处理 CUE。未能确定的时长不写入缓存，缓存缺失或损坏时重新探测。播放时长与列表统计仍使用原来的独立数据源。
+
+## 背景设置
+
+主屏幕背景模式、虚化、亮度和饱和度沿用外观配置。其余偏好以「背景/设置项」存入 `spmusic.library.preferences.v1`，关闭主屏幕效果时保留原皮肤模式供列表、歌词和重新开启时使用。恢复默认值只重置背景字段。
+
+列表默认保留纯色底，横幅头图保持居中铺满。开启列表背景后，列表和歌词复用播放器已解码的封面，没有封面时使用主题渐变。列表的虚化、细节、亮度和饱和度按基础值的百分比缩放，100% 保持原值。列表可独立关闭渐变。文字区域保留随明暗主题变化的遮罩，不对滚动内容应用滤镜。
+
+## 系统媒体控制
+
+主窗口通过 system_media_update 提交媒体键开关、当前播放状态和允许公开的曲目信息。标题、艺术家、专辑只随“发送歌曲信息”发布。封面复用当前曲目已解码图像的缩略图，无图使用应用图标，禁止发送封面时不传图片。Windows 以主窗口绑定 SMTC，会话按钮通过 spmusic://media-key 把 play、pause、previous、next 送回主窗口，沿用播放器队列。停止发布时清除旧信息。
+
+系统媒体控制页随 spmusic.library.preferences.v1 持久化。system_media_policy 向音频线程同步锁定暂停、解锁继续、通话模式和相对音量。Windows 以当前会话 WTS 通知和默认播放设备的 Core Audio 通信通知识别中断。通话增益与用户音量、淡入淡出增益分开。仅对中断自动暂停且播放代次未变的曲目执行恢复，手动操作取消恢复，重叠中断全部结束后才可恢复。
+
+关联的通知页沿用同一偏好存储。启用切歌通知时，system_media_notify 仅在播放新曲目时发送静音 Windows 通知，歌曲信息和封面受系统媒体发布开关限制。通知使用应用缩略图缓存，点击时通过 spmusic://media-notification 唤起播放器或当前播放列表。
+
+## 耳机与设备
+
+设备和媒体键选项沿用 spmusic.library.preferences.v1。system_media_policy 接受可选的设备暂停和恢复字段。Windows 监听活动播放端点变化，通过端点形态和 PnP 父链识别有线耳机、蓝牙和 USB 音频。断开策略针对当前输出，恢复仅认领由设备断开暂停且播放代次一致的播放。USB 音频接入可暂停。驱动未报告端点变化时无法识别插拔。
+
+Windows SMTC 将重复和随机目标状态与其他媒体命令一起发送到主窗口。SMTC 不提供命令的设备来源，因此 spmusic://bluetooth-audio-connected 触发的过滤窗口覆盖期间收到的系统播放命令。应用内播放及独立全局快捷键不受该窗口影响。近期命令记录仅保留当前应用会话的最近 30 条，包含时间、动作和处理结果。提示音由界面独立播放，不写入音乐输出流。
+
+## 专辑封面设置
+
+专辑封面偏好随 spmusic.library.preferences.v1 保存，下载分辨率沿用 spmusic.art.high。播放或浏览时按需请求。audio_artwork_query 只在本机检查已授权的歌曲标签、内嵌图与目录图片，返回可用搜索词。手动指定和内嵌图优先。允许按标题搜索时可使用文件名主体，禁止发送完整路径和流地址。
+
+audio_download_picture 在后台线程按网络策略检查 Windows 连接成本，未知成本时跳过仅非计量请求。专辑沿用 iTunes，艺术家使用维基百科同名条目首图，图片仅从对应的 HTTPS 主机下载。WebView 的 IndexedDB spmusic-auto-art 按类型、搜索词和分辨率分开保存下载图片与未找到记录。网络失败不记为未找到。audio_clear_artwork_thumbnails 仅清理应用缓存目录中由播放器生成的缩略图。清除图片缓存和重设负状态互相独立，均保留手动选择及原始文件。
 
 ## 媒体库设置
 
@@ -23,9 +77,23 @@ CUE 分轨和播放列表重复条目沿用路径型描述符。只读虚拟路�
 
 这里记录模块边界、数据契约和跨层约定；新增能力及不兼容契约变化先在这里记录。
 
+## 网络与串流设置
+
+主窗口在 localStorage 的 spmusic.network.v1 保存网络页偏好及专辑封面下载、歌词搜索的关联选项。启动时和参数变化时通过 network_configure 的 input 传入 timeoutSeconds（0–60，默认 30，0 不限）、bufferHundredths（50–400，默认 100，单位 0.01 MB）和 userAgent（最多 256 个可打印 ASCII 字符，空值使用 SpMusic/0.1）。Rust 校验后在下次打开 HTTP(S) 流时取快照。超时限制首帧准备和单次读取等待，取消始终有效，探测上限仍是 256 KiB。缓冲区限制解码 PCM 队列，按完整块取整，首块即可播放。
+
+自动下载和播放记录同步默认关闭。当前本地歌曲完成标签读取并播放后，online_artwork 按已开启的开关查询 iTunes 专辑或歌曲封面、Deezer 艺人图，严格匹配元数据。只向服务发送所需标签，不发送路径。Windows 从系统读取连接计量状态，状态未知不进行仅非计量下载。图片与短期未命中记录放入独立的 online-art-v1 缓存，最多 256 MiB 或 2048 项，未命中记录有效期 24 小时。online_clear_artwork 只清理自动结果，手选图片始终优先。
+
+本地歌词为空时，用户点击搜索按钮才经 online_search_lyrics 打开系统浏览器。默认 Google 搜索，或使用自定义 HTTPS 模板，按 URL 组件编码 %ARTIST% 和 %TITLE%。不抓取、下载或改写歌词。
+
+scrobble_account 支持 status、register、begin、finish、disconnect。Last.fm 需配置应用 API Key 和 Shared Secret，Libre.fm 使用独立客户端标识。Rust 按服务隔离授权，在系统浏览器确认后换取会话。Windows 使用凭据管理器保存，其他系统仅在本次运行持有。返回界面的只有账户名和授权状态。关闭同步停止提交，断开账户清除本机凭据。scrobble_submit 仅在授权后提交歌曲、艺人、专辑、时长和开始时间。只计入实际连续播放的时间，排除跳转和暂停，同一播放只提交一次，服务拒绝或网络失败时提示，不自动重发。
+
 ## 桌面歌词
 
 播放页的 CC 按钮调用 desktop_lyrics_set_visible，Rust 在主窗口所在屏幕创建或销毁唯一的 desktop-lyrics 透明置顶窗口。浮窗订阅 desktop-lyrics-line 后向主窗口发送 desktop-lyrics-ready，主窗口按播放时间与歌词偏移发送当前原文、译文，无歌词时发送曲名与艺人。浮窗销毁时 Rust 发送 desktop-lyrics-closed 重置按钮。浮窗不创建音频会话，不读取文件，开关和位置仅在本次打开期间有效。
+
+悬停浮窗时显示应用徽标和切歌按钮。左右按钮与歌词双击通过 emitTo 定向向主窗口发送已有的 spmusic://tray-action 事件，action 分别为 previous、next 和 togglePlayback。主窗口统一处理队列与暂停、继续播放。按住歌词或背景移动超过拖动阈值后才启动原生窗口拖动。
+
+desktop-lyrics-line 的可选 primary 字段携带当前配色方案的强调色，随主题或明暗模式更新，供浮窗的切歌三角使用。
 
 ## 选择操作与队列
 
@@ -55,11 +123,12 @@ audio_set_equalizer 发送当前生效的 curve（graphic、gain、bass、treble
 
 ## 当前有效
 
+- [接入 AI 操作（CLI 与 MCP）架构契约](./ai-control-cli-and-mcp.md) · `ARCH-AI-CONTROL-CLI-MCP` · active
 - [系统托盘常驻、关闭行为与单实例契约](./system-tray-and-close-behavior.md) · `ARCH-SYSTEM-TRAY-CLOSE-BEHAVIOR` · active
 - [聚合搜索的焦点与本地记录](./search-panel.md) · `ARCH-SEARCH-PANEL` · active
 
 - [专辑分类的数据、导航与复用契约](./album-library.md) · `ARCH-ALBUM-LIBRARY` · active
-- [架构目标：所有业务能力插件化与完整宿主](./all-business-plugin-system.md) · `ARCH-ALL-BUSINESS-PLUGIN-SYSTEM` · active
+- [架构目标：本体与可选插件的功能边界](./all-business-plugin-system.md) · `ARCH-ALL-BUSINESS-PLUGIN-SYSTEM` · active
 - [艺术家分类的数据、成员与导航契约](./artist-library.md) · `ARCH-ARTIST-LIBRARY` · active
 - [专辑艺术家与作曲家分类的数据及页面复用契约](./contributor-library.md) · `ARCH-CONTRIBUTOR-LIBRARY` · active
 - [流派分类双路径与页面复用契约](./genre-library.md) · `ARCH-GENRE-LIBRARY` · active

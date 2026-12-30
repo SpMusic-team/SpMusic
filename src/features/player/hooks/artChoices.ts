@@ -24,6 +24,7 @@ export function setHighResolution(high: boolean) {
 }
 
 export const OpenArtwork = createContext<((target: ArtRequest) => void) | null>(null)
+export const ArtPaths = createContext<ReadonlyMap<string, string>>(new Map())
 export const Choices = createContext<ReadonlyMap<string, string | null>>(new Map())
 export const useChoice = (key: string) => useContext(Choices).get(key)
 export const shareSong = (song: AllSongsItem) => ({ id: song.trackId, title: song.track.title, path: song.sourcePath })

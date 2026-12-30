@@ -31,6 +31,19 @@ test('shared source paths remain present in each playlist while song and aggrega
   assert.equal(uniqueSearchSongs(playlists.flatMap(item => item.songs)).length, 2)
 })
 
+test('playlist search partitions tracks once and keeps empty playlists in library order', () => {
+  let reads = 0
+  const items = Array.from({ length: 100 }, (_, i) => ({ scope: String(i), name: 'List ' + i, sourceKind: 'custom' }))
+  const allSongs = items.slice(1).map(({ scope }) => ({
+    ...song(scope, 'shared.flac'), get scope() { reads++; return scope },
+  }))
+  const results = searchLibrary({ items, allSongs }, 'list', ['playlists'])[0].collections
+  assert.ok(reads <= allSongs.length * 2)
+  assert.deepEqual(results.map(item => item.scope), items.map(item => item.scope))
+  assert.deepEqual(results[0].songs, [])
+  assert.deepEqual(results.slice(1).flatMap(item => item.songs), allSongs)
+})
+
 test('aggregated matching respects category selection and real artist/year/genre tags', () => {
   const library = { allSongs: [song('A', 'one', { title: 'Moon' }), song('A', 'two', { libraryArtistName: 'Guest', libraryGenreName: 'Rock', libraryYear: 2024 })], items: [] }
   assert.equal(searchLibrary(library, 'singer', ['artist'])[0].collections[0].name, 'Singer')

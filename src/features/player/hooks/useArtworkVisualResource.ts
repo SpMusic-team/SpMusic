@@ -714,12 +714,13 @@ export function useArtworkVisualResource(
   previewToken: TrackCardPreviewToken | null = null,
   suspended = false,
   maxEdgeCap?: AudioLoadCoverPixelsInput['maxEdge'],
+  highResolution = false,
 ): UseArtworkVisualResourceResult {
   const [layers, setLayers] = useState<ArtworkVisualLayer[]>([])
   const [coverMaxEdge, setCoverMaxEdge] = useState(selectCoverMaxEdge)
   const effectiveCoverMaxEdge = maxEdgeCap !== undefined
     ? Math.min(coverMaxEdge, maxEdgeCap) as AudioLoadCoverPixelsInput['maxEdge']
-    : coverMaxEdge
+    : highResolution ? MAX_ARTWORK_BACKING_EDGE : coverMaxEdge
   const [prefetchRetryRevision, setPrefetchRetryRevision] = useState(0)
   const [paintedPreviewTokenId, setPaintedPreviewTokenId] = useState<number | null>(null)
   const paintedLayerIdsRef = useRef(new Set<number>())

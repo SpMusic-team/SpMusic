@@ -140,10 +140,22 @@ try {
   await page.evaluate(() => { const panel=document.querySelector('.album-library-content:not([inert])');panel.scrollTop=panel.scrollHeight; });
   await page.waitForFunction(() => [...document.querySelectorAll('.album-card')].some(card=>card.textContent.includes('Zed 999')));
   const last=page.locator('.album-card').last();
+  await page.evaluate(() => {
+    const root = document.querySelector('.album-library-content:not([inert])')
+    const observer = new MutationObserver(() => {
+      if (!document.querySelector('.album-hero')) return
+      window.albumEnteredDuringExit = root.isConnected && root.inert
+      observer.disconnect()
+    })
+    observer.observe(root.parentElement, { childList: true, subtree: true })
+  })
   await last.click();
   await page.locator('.album-hero').waitFor();
+  if (process.env.SPMUSIC_TEST_MOTION) {
+    assert(await page.evaluate(() => window.albumEnteredDuringExit), 'detail mounts while the previous grid exits')
+  }
   await page.getByRole('button', {name:'返回专辑',exact:true}).click();
-  await page.waitForFunction(() => [...document.querySelectorAll('.album-card')].some(card=>card.textContent.includes('Zed 999')));
+  await page.waitForFunction(() => [...document.querySelectorAll('.album-library-content:not([inert]) .album-card')].some(card=>card.textContent.includes('Zed 999')));
   assert(await page.locator('.album-card').count()<100, 'return restores a bounded window at previous scroll');
  }
 } finally {await browser.close()}

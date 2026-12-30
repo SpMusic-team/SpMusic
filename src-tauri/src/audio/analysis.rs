@@ -54,7 +54,7 @@ fn dynamic_range(blocks: &mut [f64], peak: f64) -> f64 {
         .round()
 }
 
-pub(super) fn analyze(path: &Path) -> Result<Analysis, String> {
+pub(crate) fn analyze(path: &Path) -> Result<Analysis, String> {
     let mut src = SymphoniaAudioSource::open_path(path).map_err(|e| e.to_string())?;
     let channels = src.channels() as usize;
     let rate = src.sample_rate();

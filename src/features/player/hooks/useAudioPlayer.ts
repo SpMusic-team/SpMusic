@@ -1,3 +1,4 @@
+import { useOnlinePlayback } from './useOnlinePlayback'
 import type { QueuePlacement } from '../model/selectionActions'
 import { appendLibraryQueue, markLibraryQueuePlayed, readLibraryQueue, writeLibraryQueue } from '../model/libraryQueue'
 import { readTrackRatings, writeTrackRatings, updateTrackRating } from '../model/trackRatingStorage'
@@ -136,6 +137,8 @@ import {
   editLibraryStream,
   removeLibraryStreams,
   getAudioState,
+  preloadAudio,
+  queueGapless,
   getAudioOutputInfo,
   getCurrentAudioTrack,
   hydrateAudioTrack,
@@ -419,7 +422,7 @@ async function scanSelectedFolder(path:string, startup=false) {
     if (cached?.sourceKind === 'folder' && Array.isArray(cached.tracks)) return cached
   }
   const playlist = await scanLibraryFolder(path, {
-    minimumSeconds, ignoreVideo:prefs['媒体库/忽略视频曲目'] !== false,
+    startup, minimumSeconds, ignoreVideo:prefs['媒体库/忽略视频曲目'] !== false,
     parseCue:prefs['扫描器/解析 CUE 文件'] !== false, keepImage:!!prefs['列表/显示 CUE 光盘镜像文件'],
     encoding:String(prefs['扫描器/标签编码'] ?? 'UTF-8'),
   })
@@ -720,6 +723,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
   const sessionRestoreStartedRef = useRef(false)
   const startupRestoreTimedOutRef = useRef(false)
   const [startupRestoreReady, setStartupRestoreReady] = useState(savedSession === null)
+  const scrobbleRef = useOnlinePlayback()
   const recentTrackerRef = useRef(new RecentlyPlayedTracker())
   const [libraryQueue, setLibraryQueue] = useState(readLibraryQueue)
   const libraryQueueRef = useRef(libraryQueue)
@@ -5502,7 +5506,9 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
       && nextAudioState.durationMs && !nextAudioState.transportTransition && ['playing','paused','ended'].includes(nextAudioState.phase)) {
       rememberTime(normalizeAudioSourcePath(playingTrack.sourcePath), nextAudioState.durationMs, nextAudioState.positionMs, nextAudioState.phase === 'ended')
     }
-    if (recentTrackerRef.current.sample(nextAudioState, performance.now(), acceptSeekPosition || timelineInteractionRef.current === 'seeking' || Boolean(seekTargetGuardRef.current && seekTargetGuardRef.current.trackId === nextAudioState.currentTrackId && performance.now() < seekTargetGuardRef.current.expiresAt), audioTrackRef.current?.id === nextAudioState.currentTrackId, Boolean(audioTrackRef.current && isStreamSource(audioTrackRef.current)), Number(libraryPreferences()['媒体库/计入播放次数'] ?? 50))) {
+    const blocked = acceptSeekPosition || timelineInteractionRef.current === 'seeking' || Boolean(seekTargetGuardRef.current && seekTargetGuardRef.current.trackId === nextAudioState.currentTrackId && performance.now() < seekTargetGuardRef.current.expiresAt)
+    scrobbleRef.current(nextAudioState, playingTrack, blocked)
+    if (recentTrackerRef.current.sample(nextAudioState, performance.now(), blocked, audioTrackRef.current?.id === nextAudioState.currentTrackId, Boolean(audioTrackRef.current && isStreamSource(audioTrackRef.current)), Number(libraryPreferences()['媒体库/计入播放次数'] ?? 50))) {
       const track = audioTrackRef.current
       if (track && track.id === nextAudioState.currentTrackId) {
         const sourcePath = normalizeAudioSourcePath(track.sourcePath)
@@ -5707,7 +5713,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
       && audioTrackRef.current?.id !== nextAudioState.currentTrackId
       && !audioSelectionInProgressRef.current
     ) hydrateCurrentAudioTrack(nextAudioState.currentTrackId)
-  }, [playbackTrackIndex,
+  }, [playbackTrackIndex, scrobbleRef,
     canUseGlobalFlatShuffle,
     clearPresentationTrack,
     commitAudioError,
@@ -5936,7 +5942,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
       }
       if (libraryQueuePendingCursorRef.current === queueOccurrence) libraryQueuePendingCursorRef.current = null
       if (selectionRequestIdRef.current !== expectedSelectionRequestId) return false
-      if (playlist.sourceKind === 'folder' || !skipMissing) return false
+      if (audioErrorRef.current?.code==='PLAYBACK_INIT_FAILED' || playlist.sourceKind === 'folder' || !skipMissing) return false
 
       const nextIndex = index + step
       if (nextIndex < 0 || nextIndex >= playlist.tracks.length) {
@@ -6921,6 +6927,55 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
   }, [ensureTrackDetailsListener])
 
   useEffect(() => {
+    const generation = audioState?.generation
+    if (!audioState?.gapless || generation == null || audioState.phase !== 'playing'
+      || !folderPlaylist || !currentTrackId || audioState.currentTrackId !== currentTrackId
+      || shuffleMode !== 'none' || repeatMode === 'single-song' || nextEntry.current
+      || libraryQueue !== libraryQueueRef.current || getPageShuffleSession(folderPlaylist,currentTrackId)) return
+    const index = folderPlaylist.tracks.findIndex(track => track.id===currentTrackId)
+    if (index<0) return
+    const next = folderPlaylist.tracks[repeatMode==='repeat-one'?index:index+1]
+    if (!next || isStreamSource(next) || resumeTime(normalizeAudioSourcePath(next.sourcePath))) return
+    const schedule = (path:string|null) => {
+      void queueGapless(generation,path).catch(error => console.warn('无法安排连续播放',error))
+    }
+    schedule(next.sourcePath)
+    const cancel = () => schedule(null)
+    window.addEventListener('spmusic-audio',cancel)
+    return () => {
+      window.removeEventListener('spmusic-audio',cancel)
+      cancel()
+    }
+  },[audioState?.generation,audioState?.gapless,audioState?.phase,audioState?.currentTrackId,
+    currentTrackId,folderPlaylist,shuffleMode,repeatMode,libraryQueue,getPageShuffleSession])
+
+  const advanced = useRef<number | null>(null)
+  const preloaded = useRef<number | null>(null)
+  useEffect(() => {
+    if (audioState?.phase !== 'playing' || !folderPlaylist || !currentTrackId || !audioState.durationMs
+      || audioState.transportTransition || timelineInteraction !== 'following' || repeatMode==='single-song') return
+    const {generation,advanceMs=0,preloadMs=0,durationMs,positionMs,playbackRate=1} = audioState
+    if (generation===null || (!advanceMs && !preloadMs)) return
+    const remaining = (durationMs-positionMs)/playbackRate
+    const advance = Math.min(advanceMs,durationMs/(2*playbackRate))
+    const active = () => latestAudioStateRef.current?.generation===generation && latestAudioStateRef.current.phase==='playing'
+    const prime = preloadMs && preloaded.current!==generation ? window.setTimeout(() => {
+      if (!active()) return
+      const index = folderPlaylist.tracks.findIndex(t=>t.id===currentTrackId)
+      const next = folderPlaylist.tracks[index+1]?.sourcePath
+      if (index<0 || !next || isStreamSource({sourcePath:next})) return
+      preloaded.current = generation
+      void preloadAudio(next).catch(error => console.warn('音轨预读失败',error))
+    }, Math.max(0,remaining-advance-preloadMs)) : undefined
+    const next = advance && advanced.current!==generation ? window.setTimeout(() => {
+      if (!active() || advanced.current===generation) return
+      advanced.current = generation
+      void changeFolderTrack(1,true)
+    }, Math.max(0,remaining-advance)) : undefined
+    return () => { window.clearTimeout(next); window.clearTimeout(prime) }
+  },[audioState,changeFolderTrack,currentTrackId,folderPlaylist,repeatMode,timelineInteraction])
+
+  useEffect(() => {
     if (
       audioState?.phase !== 'ended'
       || !folderPlaylist
@@ -6928,9 +6983,14 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
       || endingTrackRef.current === currentTrackId
     ) return
 
-    endingTrackRef.current = currentTrackId
-    void changeFolderTrack(1, true)
-  }, [audioState?.phase, changeFolderTrack, currentTrackId, folderPlaylist])
+    const advance = () => {
+      endingTrackRef.current = currentTrackId
+      void changeFolderTrack(1, true)
+    }
+    if (!audioState.gapMs) { advance(); return }
+    const timer = window.setTimeout(advance,audioState.gapMs)
+    return () => window.clearTimeout(timer)
+  }, [audioState?.phase, audioState?.gapMs, changeFolderTrack, currentTrackId, folderPlaylist])
 
   useEffect(() => {
     if (audioState?.phase !== 'playing' || timelineInteraction !== 'following') return
@@ -6970,7 +7030,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
         durationSeconds,
       )
       timelinePositionRef.current = positionSeconds
-      visualTimelineClock.setPositionSeconds(positionSeconds)
+      visualTimelineClock.setPositionSeconds(Math.max(0,positionSeconds-(currentState.outputDelayMs ?? 0)/1000))
     }
 
     const stopPublishing = () => {
@@ -8533,7 +8593,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
     discardTrackCardPreview,
     togglePlayback,
     transitionPlayback,
-    cycleShuffleMode: () => {
+    cycleShuffleMode: (mode?: ShuffleMode) => {
       pageShuffleSessionRef.current = null
       categoryShuffleSessionRef.current = null
       globalFlatShuffleSessionRef.current = null
@@ -8544,15 +8604,15 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
       artworkPrefetchGenerationRef.current += 1
       artworkPrefetchKeyRef.current = null
       setArtworkPrefetchCandidates([])
-      setShuffleMode((value) => nextShuffleMode[value])
+      setShuffleMode((value) => typeof mode === 'string' ? mode : nextShuffleMode[value])
     },
-    cycleRepeatMode: () => {
+    cycleRepeatMode: (mode?: RepeatMode) => {
       trackCardPreviewIdRef.current += 1
       preparedTrackCardPreviewRef.current = null
       artworkPrefetchGenerationRef.current += 1
       artworkPrefetchKeyRef.current = null
       setArtworkPrefetchCandidates([])
-      setRepeatMode((value) => nextRepeatMode[value])
+      setRepeatMode((value) => typeof mode === 'string' ? mode : nextRepeatMode[value])
     },
     toggleTrackFeedback,
     changeVolume,

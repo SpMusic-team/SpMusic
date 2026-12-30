@@ -2,6 +2,15 @@ import { normalizeAudioSourcePath } from './playlistTrackSummary'
 import type { AllSongsItem, PlaylistLibraryViewModel } from './playerUiViewModel'
 import { folderSelectionPath, isDirectorySelected } from './folderSelection'
 
+const folderCollator = new Intl.Collator('zh-CN', { numeric: true })
+
+export function sortedFolderSongs(songs: readonly AllSongsItem[], query: string) {
+  const matches = query
+    ? songs.filter(({ track }) => `${track.title} ${track.artist} ${track.album}`.toLocaleLowerCase().includes(query))
+    : [...songs]
+  return matches.sort((a, b) => folderCollator.compare(a.track.title, b.track.title))
+}
+
 export function folderPath(path: string): string {
   const normalized = normalizeAudioSourcePath(path)
   return normalized.replace(/\/+$/, '') || '/'
@@ -48,35 +57,47 @@ export function folderRootSongs(root: NonNullable<PlaylistLibraryViewModel['fold
 
 export function folderEntries(roots: NonNullable<PlaylistLibraryViewModel['folderRoots']>, songs: readonly AllSongsItem[], location: PlaylistLibraryViewModel['folderLocation']): FolderHierarchyEntry[] {
   const root = roots.find(item => folderPath(item.path) === folderPath(location?.rootPath ?? ''))
-  const paths = new Set<string>()
-  if (!location) roots.forEach(item => paths.add(folderPath(item.path)))
-  else if (root) {
-    const current = folderPath(location.directoryPath)
-    const addPath = (path: string) => {
-      let candidate = folderPath(path)
-      while (insideFolder(candidate, current) && candidate !== current) {
-        if (parentFolder(candidate) === current) { paths.add(candidate); break }
-        const parent = parentFolder(candidate)
-        if (parent === candidate) break
-        candidate = parent
-      }
+  const groups = new Map<string, AllSongsItem[]>()
+  if (!location) {
+    for (const owner of roots) {
+      const path = folderPath(owner.path)
+      if (groups.has(path)) continue
+      const seen = new Set<string>()
+      groups.set(path, folderRootSongs(owner, songs).filter(item => {
+        const key = folderPath(item.sourcePath)
+        if (!insideFolder(key, path) || seen.has(key)) return false
+        seen.add(key)
+        return true
+      }))
     }
-    root.directoryPaths?.forEach(addPath)
-    folderRootSongs(root, songs).forEach(item => addPath(parentFolder(item.sourcePath)))
-  }
-  return [...paths].map(path => {
-    const owner = location ? root : roots.find(item => folderPath(item.path) === path)
+  } else if (root) {
+    const current = folderPath(location.directoryPath)
+    const prefix = current === '/' ? '/' : current + '/'
+    // Bucket descendants by their first segment, preserving scan order within each child.
+    const childGroup = (directory: string) => {
+      if (directory === current || !directory.startsWith(prefix)) return
+      const end = directory.indexOf('/', prefix.length)
+      const path = end < 0 ? directory : directory.slice(0, end)
+      const group = groups.get(path) ?? []
+      groups.set(path, group)
+      return group
+    }
+    root.directoryPaths?.forEach(path => childGroup(folderPath(path)))
     const seen = new Set<string>()
-    const directorySongs = folderRootSongs(owner, songs).filter(item => {
-      const key = folderPath(item.sourcePath)
-      if (!insideFolder(item.sourcePath, path) || seen.has(key)) return false
-      seen.add(key); return true
-    })
+    for (const song of folderRootSongs(root, songs)) {
+      const key = folderPath(song.sourcePath)
+      if (seen.has(key)) continue
+      seen.add(key)
+      childGroup(parentFolder(key))?.push(song)
+    }
+  }
+  return [...groups].map(([path, directorySongs]) => {
+    const owner = location ? root : roots.find(item => folderPath(item.path) === path)
     const complete = owner?.directoryPaths !== undefined
     return { path, name: folderName(path), parentName: folderName(parentFolder(path)),
       songs: directorySongs, status: owner?.status ?? 'loading', error: owner?.error, complete }
   }).filter(directory => !(directory.status === 'ready' && directory.complete && !directory.songs.length))
-    .sort((a, b) => a.name.localeCompare(b.name, 'zh-CN', { numeric: true }))
+    .sort((a, b) => folderCollator.compare(a.name, b.name))
 }
 
 // Both selected root and directory own projection/cache identity.

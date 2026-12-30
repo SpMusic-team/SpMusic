@@ -12,7 +12,7 @@ pub(super) struct Tempo {
     next: usize,
     started: bool,
 }
-fn read(source: &mut AudioSource) -> Option<Frame> {
+pub(super) fn read(source: &mut AudioSource) -> Option<Frame> {
     let l = source.next()? as f64;
     let r = if source.channels() == 1 {
         l
@@ -41,18 +41,22 @@ impl Tempo {
         self.started = false;
         self.cursor = 0.;
     }
-    pub(super) fn next(&mut self, source: &mut AudioSource, speed: f64) -> Option<Frame> {
+    pub(super) fn next(
+        &mut self,
+        mut pull: impl FnMut() -> Option<Frame>,
+        speed: f64,
+    ) -> Option<Frame> {
         if self.next < self.output.len() {
             self.next += 1;
             return Some(self.output[self.next - 1]);
         }
         if speed == 1.0 && !self.started {
-            return self.input.pop_front().or_else(|| read(source));
+            return self.input.pop_front().or_else(|| pull());
         }
         let h = self.hop;
         let center = self.cursor.floor() as usize;
         while self.input.len() < center + 2 * h + h / 2 {
-            if let Some(x) = read(source) {
+            if let Some(x) = pull() {
                 self.input.push_back(x)
             } else {
                 break;

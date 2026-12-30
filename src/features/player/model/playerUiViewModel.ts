@@ -71,6 +71,8 @@ export type PlayerPlaybackViewModel = {
   onPlayToggle: (request: PlayerPlaybackTransitionRequest) => Promise<PlayerPlaybackTransitionResult>
   onShuffleCycle: () => void
   onRepeatCycle: () => void
+  onMediaShuffle?: (mode: ShuffleMode) => void
+  onMediaRepeat?: (mode: RepeatMode) => void
 }
 
 export type PlayerMoreActions = PlaylistAddCallbacks & {
@@ -364,7 +366,7 @@ export type PlayerPlaylistViewModel = PlaylistAddCallbacks & {
   library?: PlaylistLibraryViewModel
   playbackDockTrack?: PlaylistTrackItemViewModel
   isOpen: boolean
-  onOpenChange: (isOpen: boolean) => void
+  onOpenChange: (isOpen: boolean, currentSource?: boolean) => void
   isOpenAudioDisabled?: boolean
   onOpenAudio?: () => void
   tracks: PlaylistTrackItemViewModel[]

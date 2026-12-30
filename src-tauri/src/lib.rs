@@ -1,4 +1,7 @@
+pub mod ai_control;
 mod app_paths;
+mod online;
+mod scrobble;
 mod audio_share;
 mod audio;
 mod desktop_lyrics;
@@ -14,6 +17,7 @@ mod library_playlist_resolution;
 mod library_playlists;
 mod library_streams;
 mod player_drag_diagnostics;
+mod system_media;
 mod system_tray;
 #[cfg(target_os = "windows")]
 mod webview_gestures;
@@ -462,6 +466,17 @@ fn library_clear_folders(state: State<'_, LibraryFolderRegistry>) -> Result<(), 
 
 #[tauri::command]
 async fn library_scan_folder(
+    state: State<'_, AppPaths>,
+    path: String,
+    mut filters: Option<library_settings::Filters>,
+) -> Result<AudioFolderPlaylist, AudioCommandError> {
+    if let Some(options) = &mut filters {
+        options.cache_dir = Some(state.cache_dir.clone());
+    }
+    scan_folder(path, filters).await
+}
+
+async fn scan_folder(
     path: String,
     filters: Option<library_settings::Filters>,
 ) -> Result<AudioFolderPlaylist, AudioCommandError> {
@@ -513,7 +528,7 @@ mod library_scan_tests {
         fs::create_dir(&root).unwrap();
         fs::write(root.join("song.mp3"), b"fixture").unwrap();
 
-        let playlist = tauri::async_runtime::block_on(library_scan_folder(
+        let playlist = tauri::async_runtime::block_on(scan_folder(
             root.to_string_lossy().into_owned(),
             None,
         ))
@@ -522,7 +537,7 @@ mod library_scan_tests {
         assert_eq!(playlist.tracks[0].file_name, "song.mp3");
 
         fs::remove_dir_all(&root).unwrap();
-        let error = tauri::async_runtime::block_on(library_scan_folder(
+        let error = tauri::async_runtime::block_on(scan_folder(
             root.to_string_lossy().into_owned(),
             None,
         ))
@@ -718,6 +733,19 @@ async fn audio_seek(
     let result = with_audio_controller(app, move |state| state.seek(input)).await?;
     log_state_command_result("audio_seek", &result);
     result
+}
+
+#[tauri::command]
+async fn audio_gapless_next(
+    app: tauri::AppHandle,
+    generation: u64,
+    revision: u64,
+    path: Option<String>,
+) -> Result<(), AudioCommandError> {
+    with_audio_controller(app, move |state| {
+        state.gapless_next(generation, revision, path)
+    })
+    .await?
 }
 
 #[tauri::command]
@@ -1050,6 +1078,12 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            audio::network::network_configure,
+            online::online_artwork,
+            online::online_clear_artwork,
+            online::online_search_lyrics,
+            scrobble::scrobble_account,
+            scrobble::scrobble_submit,
             window_show_when_ready,
             desktop_lyrics::desktop_lyrics_set_visible,
             system_tray::window_close_behavior_get,
@@ -1060,6 +1094,14 @@ pub fn run() {
             global_shortcuts_get_settings,
             global_shortcuts_update_settings,
             global_shortcuts_set_suspended,
+            ai_control::ai_control_get_settings,
+            ai_control::ai_control_update_settings,
+            ai_control::ai_control_get_status,
+            ai_control::ai_control_regenerate_token,
+            ai_control::ai_control_reset_settings,
+            ai_control::ai_control_get_audit_log,
+            ai_control::ai_control_clear_audit_log,
+            ai_control::ai_control_bridge_reply,
             audio_open_file,
             audio_open_source,
             audio_import_playlist,
@@ -1069,6 +1111,12 @@ pub fn run() {
             audio_share::audio_share,
             audio::info::audio_track_info,
             audio::info::audio_folder_pictures,
+            system_media::system_media_update,
+            system_media::system_media_notify,
+            system_media::system_media_policy,
+            audio::automatic_art::audio_clear_artwork_thumbnails,
+            audio::automatic_art::audio_artwork_query,
+            audio::automatic_art::audio_download_picture,
             audio::info::audio_search_pictures,
             audio::info::audio_save_tags,
             audio::info::audio_analyze_track,
@@ -1103,6 +1151,11 @@ pub fn run() {
             audio_transition_playback,
             audio_stop,
             audio_seek,
+            audio::preferences::audio_preload,
+            audio::preferences::audio_preferences,
+            audio::preferences::audio_output_info,
+            audio::preferences::audio_probe_formats,
+            audio_gapless_next,
             audio_set_equalizer,
             audio_set_volume,
             audio_get_state,
@@ -1123,6 +1176,7 @@ pub fn run() {
             audio_load_playlist_cover_thumbnail_path,
         ])
         .setup(move |app| {
+            audio::preferences::init(app.handle()).map_err(std::io::Error::other)?;
             #[cfg(target_os = "windows")]
             let pending_navigation = main_window_config
                 .as_ref()
@@ -1152,6 +1206,7 @@ pub fn run() {
             };
             global_shortcuts::GlobalShortcuts::initialize(app.handle(), &app_paths.config_dir);
             system_tray::initialize(app, &app_paths.config_dir);
+            ai_control::initialize(app.handle(), &app_paths.config_dir, &app_paths.data_dir);
             app.manage(LibraryFolderRegistry::new(&app_paths.data_dir));
             app.manage(LibraryPlaylistRegistry::new(&app_paths.data_dir));
             app.manage(library_streams::LibraryStreamRegistry::new(
@@ -1181,6 +1236,8 @@ pub fn run() {
             app.manage(AudioController::new(app.handle().clone(), audio_cache_dir));
 
             if let Some(window) = app.get_webview_window("main") {
+                #[cfg(windows)]
+                system_media::install(&window);
                 app.manage(WebviewMemoryCoordinator::install(&window));
             } else {
                 app.manage(WebviewMemoryCoordinator::unsupported());
@@ -1210,6 +1267,7 @@ pub fn run() {
         .expect("error while building tauri application")
         .run(|app, event| {
             if matches!(event, tauri::RunEvent::Exit) {
+                ai_control::shutdown(app);
                 global_shortcuts::shutdown(app);
                 shutdown_playlist_cover_cache();
             }

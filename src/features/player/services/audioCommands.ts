@@ -359,8 +359,18 @@ export async function probeAudioPlaylistDurations(paths: string[]): Promise<Audi
   })
 }
 
+let gaplessRevision = 0
+export async function queueGapless(generation:number,path:string|null) {
+  await invoke('audio_gapless_next',{generation,path,revision:++gaplessRevision})
+}
+
 export type AudioPlaybackState = {
+  gapless?: boolean
   playbackRate?: number
+  advanceMs?: number
+  gapMs?: number
+  preloadMs?: number
+  outputDelayMs?: number
   phase: AudioPlaybackPhase
   generation: number | null
   currentTrackId: string | null
@@ -472,6 +482,10 @@ export async function openAudioSource(): Promise<AudioOpenSourceResult> {
 
 export async function loadAudioFile(path: string): Promise<AudioTrackRef> {
   return invoke<AudioTrackRef>('audio_load_file', { input: { path } })
+}
+
+export async function preloadAudio(path:string):Promise<void> {
+  await invoke('audio_preload',{path})
 }
 
 export async function loadAndPlayAudio(input: AudioLoadAndPlayInput): Promise<AudioLoadAndPlayResult> {
@@ -1015,7 +1029,7 @@ export async function clearLibraryFolders(): Promise<void> {
   return invoke<void>('library_clear_folders')
 }
 
-export async function scanLibraryFolder(path: string, filters?: { minimumSeconds:number, ignoreVideo:boolean, parseCue?:boolean, keepImage?:boolean, encoding?:string }): Promise<AudioFolderPlaylist> {
+export async function scanLibraryFolder(path: string, filters?: { startup?:boolean, minimumSeconds:number, ignoreVideo:boolean, parseCue?:boolean, keepImage?:boolean, encoding?:string }): Promise<AudioFolderPlaylist> {
   return invoke<AudioFolderPlaylist>('library_scan_folder', { path, filters })
 }
 
@@ -1112,3 +1126,9 @@ export function isAudioCommandError(error: unknown): error is AudioCommandError 
 
 export const folderPictures = (path: string) => invoke<string[]>('audio_folder_pictures', { path })
 export const searchPictures = (query: string, high: boolean) => invoke<string[]>('audio_search_pictures', { query, high })
+
+export const clearArtThumbnails = () => invoke<void>('audio_clear_artwork_thumbnails')
+export const artworkQuery = (path: string, fallback: boolean, prefer: boolean) =>
+  invoke<string | null>('audio_artwork_query', { path, fallback, prefer })
+export const downloadPicture = (query: string, artist: boolean, high: boolean, unrestrictedOnly: boolean) =>
+  invoke<string | null>('audio_download_picture', { query, artist, high, unrestrictedOnly })

@@ -1,7 +1,7 @@
 .media-library-overview { position: absolute; inset: 40px 0 0; z-index: 30; padding-bottom: 248px; overflow: auto; background: transparent; color: var(--app-text-strong); scrollbar-width: thin; scrollbar-color: var(--app-border) transparent; }
 .player-shell[data-library-open] { overflow: clip; }
 .player-shell[data-library-open] .window-bar { z-index: 32; }
-.library-navigation-background { position: absolute; inset: 0; z-index: 29; background: var(--player-dock); pointer-events: none; }
+.library-navigation-background { position: absolute; inset: 0; z-index: 29; background: var(--player-dock); pointer-events: none; will-change: opacity; }
 .media-library-category[data-navigation-anchor] { position: relative; z-index: 1; }
 .media-library-heading { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 36px 48px 24px 8px; }
 .media-library-brand { display: flex; align-items: center; gap: 24px; padding: 16px 0 24px 31px; }
@@ -45,3 +45,40 @@
 .media-library-grid[data-layout="列表 - 极小"] { row-gap: 8px; }
 .media-library-grid[data-layout="列表 - 极小"] .media-library-category-disc { width: 60px; height: 60px; }
 .media-library-grid[data-layout="列表 - 极小"] .media-library-category-label { font-size: 22px; }
+
+.media-library-scrim[data-slot="dialog-overlay"] { background: rgb(0 0 0 / 60%); backdrop-filter: none; }
+.folder-root-menu.media-library-menu[data-slot="dialog-content"] {
+  width: min(490px, calc(100vw - 32px));
+  border-radius: 36px;
+}
+.media-library-menu[data-slot] [data-slot="dialog-title"] { padding: 25px 40px; font-weight: 600; }
+.media-library-menu .folder-root-menu-divider[data-slot] { flex: none; margin-inline: 5%; width: 90%; }
+.media-library-menu .folder-root-menu-action[data-slot] {
+  flex: none;
+  margin-inline: 3%;
+  width: 94%;
+  height: auto;
+  min-height: 74px;
+  padding: 10px 2%;
+  gap: 24px;
+  font-weight: 600;
+}
+.media-library-menu .folder-root-menu-action:disabled[data-slot] { opacity: .5; }
+.media-library-menu .folder-root-menu-action > span {
+  width: 36px;
+  height: 36px;
+  flex: none;
+  mask-size: contain;
+  background: color-mix(in srgb, currentColor 72%, var(--player-dock));
+}
+.media-library-options[data-slot="dialog-content"] {
+  display: flex;
+  flex-direction: column;
+  width: min(600px, calc(100vw - 32px));
+  max-width: none;
+  max-height: calc(100dvh - 32px);
+  padding: 24px 0 0;
+  overflow: auto;
+}
+.media-library-options [data-slot="dialog-title"] { padding-inline: 34px; }
+.media-library-options footer button { width: 100%; padding: 16px; font: var(--dialog-action); color: var(--player-blue); }

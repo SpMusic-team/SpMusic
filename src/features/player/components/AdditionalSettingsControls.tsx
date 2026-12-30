@@ -1,3 +1,4 @@
+import { validAgent } from '../services/networkSettings'
 import { useRef, useState } from 'react'
 import license from '../../../../LICENSE?raw'
 import type { Preference } from './settingsPreferences'
@@ -36,7 +37,7 @@ export function AdditionalPanel({item,value,confirm,close,visit}:Props) {
     case 'logs':
     case 'presetExport':
     case 'backup': return <>
-      <p>预览导出内容，不写入文件或发送数据</p>
+      <p>{item.panel==='presetExport'?'导出所选类型的内置和个人预设为 JSON 文件':'预览导出内容，不写入文件或发送数据'}</p>
       <div className="media-scroll settings-backup">{options.map((label)=>
         <button key={label} role="checkbox" aria-checked={checked.includes(label)} onClick={()=>setChecked(checked.includes(label)?checked.filter(x=>x!==label):[...checked,label])}>
           <span>{label}</span>
@@ -49,9 +50,15 @@ export function AdditionalPanel({item,value,confirm,close,visit}:Props) {
       <input hidden ref={file} type="file" accept=".spmusic-settings,.spmusic-backup" onChange={e=>{if(e.target.files?.length) close()}}/>
       <button className="media-action" onClick={()=>file.current?.click()}>选择文件</button>
     </>
-    case 'text':return <>
-      <input autoFocus aria-label={item.title} value={text} onChange={e=>setText(e.target.value)} onKeyDown={e=>{if(e.key==='Enter' && !e.nativeEvent.isComposing) confirm(text)}}/>
-      <footer><button onClick={close}>取消</button><button onClick={()=>confirm(text)}>确定</button></footer>
+    case 'text': {
+      const agent = item.title === '串流请求标识'
+      const invalid = agent && !validAgent(text)
+      const save = () => { if (!invalid) confirm(agent ? text.trim() : text) }
+      return <>
+      <input autoFocus aria-label={item.title} aria-invalid={invalid} placeholder={agent ? 'SpMusic/0.1' : undefined} value={text} onChange={e=>setText(e.target.value)} onKeyDown={e=>{if(e.key==='Enter' && !e.nativeEvent.isComposing) save()}}/>
+      {invalid && <p role="alert">请输入最多 256 个可打印的 ASCII 字符</p>}
+      <footer><button onClick={close}>取消</button><button disabled={invalid} onClick={save}>确定</button></footer>
     </>
+    }
   }
 }

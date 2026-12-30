@@ -1,0 +1,98 @@
+.ai-control-summary {
+  padding-top: 8px;
+  padding-bottom: 12px;
+  color: var(--app-text);
+  line-height: 1.5;
+}
+.ai-control-summary strong {
+  color: var(--ink);
+  font-weight: 500;
+}
+.ai-control-summary[data-running='false'] strong {
+  color: var(--player-muted);
+}
+.ai-control-summary small {
+  margin-top: 4px;
+  overflow-wrap: anywhere;
+}
+.ai-control-actions {
+  padding-top: 8px;
+  padding-bottom: 24px;
+}
+.ai-control-port-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-top: 14px;
+}
+.ai-control-port-row input {
+  background: var(--app-surface);
+  color: var(--app-text-strong);
+  border: 1.5px solid var(--line);
+  border-radius: 32px;
+  min-height: 56px;
+  width: 170px;
+  padding: 6px 22px;
+  font-size: var(--settings-label);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.ai-control-port-row input:disabled {
+  opacity: .38;
+  cursor: default;
+}
+.ai-control-port-row input:focus-visible {
+  outline: 3px solid var(--ink);
+  outline-offset: 2px;
+}
+.ai-control-risk {
+  color: var(--ink);
+  font-size: var(--settings-label) !important;
+  text-decoration: underline;
+}
+.ai-control-snippet {
+  margin: 18px 0 8px;
+  padding: 18px 20px;
+  border-radius: 18px;
+  background: var(--app-surface);
+  color: var(--app-text);
+  font: .84em/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.ai-control-audit-row {
+  padding: 20px var(--gutter);
+  border-top: 1px solid var(--line);
+}
+.ai-control-audit-row:last-of-type {
+  border-bottom: 1px solid var(--line);
+}
+.ai-control-audit-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px 20px;
+}
+.ai-control-audit-state {
+  font-size: var(--settings-label);
+  color: var(--ink);
+}
+.ai-control-audit-state[data-ok='false'] {
+  color: var(--player-muted);
+}
+.ai-control-audit-row small {
+  margin-top: 4px;
+  color: var(--player-muted);
+}
+@media (width < 520px) {
+  .ai-control-port-row input {
+    min-height: 46px;
+    width: 140px;
+    padding-inline: 16px;
+  }
+  .ai-control-snippet {
+    padding: 14px 16px;
+  }
+}

@@ -72,7 +72,7 @@ async function open(seed = null, readFailure = false) {
     })
     observer.observe(document, { childList: true, subtree: true })
   }, { key, seed, readFailure })
-  await page.goto(origin)
+  await page.goto(origin, { timeout: 45000 })
   await page.locator('.player-shell').waitFor()
   return { page, errors }
 }
@@ -183,8 +183,21 @@ try {
   await assertView(navigation.page, 'playlists')
   await navigation.page.getByRole('button', { name: '返回媒体库', exact: true }).click()
   await assertView(navigation.page, 'media-library')
-  await navigation.page.getByRole('button', { name: '更多媒体库操作' }).click()
-  await navigation.page.getByRole('menuitem', { name: '打开播放界面', exact: true }).click()
+  const more = navigation.page.getByRole('button', { name: '更多媒体库操作' })
+  await more.click()
+  const menu = navigation.page.getByRole('dialog', { name: '媒体库', exact: true })
+  assert.deepEqual(await menu.getByRole('button').allTextContents(), ['选择文件夹', '重新扫描', '列表选项'])
+  assert.ok(await menu.getByRole('button', { name: '重新扫描' }).isDisabled())
+  await menu.getByRole('button', { name: '列表选项' }).click()
+  const editor = navigation.page.getByRole('dialog', { name: '列表选项：媒体库' })
+  await editor.getByRole('radio', { name: '网格', exact: true }).click()
+  await editor.getByRole('button', { name: '关闭' }).click()
+  await navigation.page.locator('.media-library-grid[data-layout="网格"]').waitFor()
+  await more.click()
+  await menu.getByRole('button', { name: '选择文件夹' }).click()
+  await navigation.page.getByRole('dialog', { name: '文件夹选择' }).waitFor()
+  await navigation.page.keyboard.press('Escape')
+  await navigation.page.locator('.playlist-playback-track-button').first().click()
   await assertView(navigation.page, 'player')
   // This header control collapses the player, so it restores the overview
   // visited above. The dock's explicit active-list shortcut is tested separately

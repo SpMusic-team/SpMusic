@@ -16,7 +16,7 @@ function read(name: string) {
 }
 function select(values: PreviewValues) {
   return Object.fromEntries(Object.entries(values).filter(([name, value]) =>
-    /^(媒体库|列表|搜索|队列|播放列表|随机播放|扫描器)\//.test(name) &&
+    name !== '专辑封面/高分辨率' && /^(媒体库|列表|搜索|队列|播放列表|随机播放|扫描器|专辑封面|背景|系统媒体控制|通知|耳机与设备)\//.test(name) &&
     ['boolean','string','number'].includes(typeof value)))
 }
 let current = select(read(key))
@@ -51,8 +51,12 @@ export function rememberTime(path:string, duration:number, time:number, ended:bo
   try { localStorage.setItem(positions, JSON.stringify(entries)) }
   catch (error) { console.error('无法保存长音轨进度', error) }
 }
+const categoryKey = '列表/媒体库列表选项'
+export function saveCategoryOptions(value: string) {
+  saveLibraryPreferences({ ...current, [categoryKey]: value })
+}
 export function categoryOptions(search = false) {
-  const raw = current[search ? '搜索/搜索分类' : '列表/媒体库列表选项']
+  const raw = current[search ? '搜索/搜索分类' : categoryKey]
   if (typeof raw === 'string' && raw) {
     try {
       const result = JSON.parse(raw)

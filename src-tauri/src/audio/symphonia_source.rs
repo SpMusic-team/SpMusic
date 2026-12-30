@@ -44,6 +44,8 @@ pub(crate) struct SymphoniaAudioSource {
     format: Box<dyn FormatReader>,
     indexed_matroska: Option<IndexedMatroska>,
     path: PathBuf,
+    is_encrypted: bool,
+    effective_extension: Option<String>,
     track_id: u32,
     total_duration: Option<Time>,
     reported_duration: Option<Duration>,
@@ -66,16 +68,36 @@ impl SymphoniaAudioSource {
             decoder = "symphonia",
             "opening Symphonia audio source",
         );
+        if let Some(decrypted) =
+            super::encrypted::open_decrypted_audio(path, super::encrypted::OpenOptions::playback())?
+        {
+            let effective_extension = decrypted.inner_extension;
+            let reported_duration =
+                adts_scanned_duration_encrypted(path, effective_extension.as_deref())?;
+            let mut source = Self::open_media_source(
+                path,
+                Box::new(decrypted.reader),
+                effective_extension.as_deref(),
+                reported_duration,
+                started_at,
+                false,
+            )?;
+            source.is_encrypted = true;
+            source.effective_extension = effective_extension;
+            return Ok(source);
+        }
         let reported_duration = adts_scanned_duration(path)?;
         let file = File::open(path)?;
-        Self::open_media_source(path, Box::new(file), reported_duration, started_at, false)
+        let ext = path.extension().and_then(|extension| extension.to_str());
+        Self::open_media_source(path, Box::new(file), ext, reported_duration, started_at, false)
     }
 
     pub(crate) fn open_stream(
         path: &Path,
         source: Box<dyn MediaSource>,
     ) -> Result<Self, SymphoniaError> {
-        Self::open_media_source(path, source, None, Instant::now(), true)
+        let ext = path.extension().and_then(|extension| extension.to_str());
+        Self::open_media_source(path, source, ext, None, Instant::now(), true)
     }
 
     /// PCM containers declare exact uncompressed frame counts. Comparing
@@ -114,6 +136,7 @@ impl SymphoniaAudioSource {
     fn open_media_source(
         path: &Path,
         source: Box<dyn MediaSource>,
+        extension_hint: Option<&str>,
         reported_duration: Option<Duration>,
         started_at: Instant,
         network: bool,
@@ -121,7 +144,7 @@ impl SymphoniaAudioSource {
         let mut media_source = MediaSourceStream::new(source, Default::default());
         let mut hint = Hint::new();
 
-        if let Some(extension) = path.extension().and_then(|extension| extension.to_str()) {
+        if let Some(extension) = extension_hint {
             hint.with_extension(extension);
         }
 
@@ -192,6 +215,8 @@ impl SymphoniaAudioSource {
             format,
             indexed_matroska: None,
             path: path.to_path_buf(),
+            is_encrypted: false,
+            effective_extension: extension_hint.map(str::to_owned),
             track_id,
             total_duration,
             reported_duration,
@@ -548,7 +573,7 @@ impl Source for SymphoniaAudioSource {
 
     fn try_seek(&mut self, pos: Duration) -> Result<(), rodio::source::SeekError> {
         let started_at = Instant::now();
-        if is_matroska_path(&self.path) {
+        if !self.is_encrypted && is_matroska_path(&self.path) {
             if self.matroska_indexed_seek(pos).is_ok() {
                 return Ok(());
             }
@@ -559,13 +584,17 @@ impl Source for SymphoniaAudioSource {
             );
             return self.linear_seek(pos);
         }
+        let is_ogg = is_ogg_path(&self.path)
+            || self
+                .effective_extension
+                .as_deref()
+                .is_some_and(is_ogg_extension);
         if self.codec == CODEC_TYPE_OPUS {
             // A fresh decoder plus Ogg's native page index avoids carrying stale Opus state
             // across the discontinuity. Decode the recommended pre-roll before exposing the
             // requested frame. Symphonia 0.5.5 Matroska seek is not reliable, so WebM keeps
             // the sample-accurate linear fallback.
-            if is_ogg_path(&self.path) && self.reopen_indexed_seek(pos, OPUS_SEEK_PRE_ROLL).is_ok()
-            {
+            if is_ogg && self.reopen_indexed_seek(pos, OPUS_SEEK_PRE_ROLL).is_ok() {
                 return Ok(());
             }
             tracing::debug!(
@@ -591,7 +620,7 @@ impl Source for SymphoniaAudioSource {
             }
             return self.linear_seek(pos);
         }
-        if self.codec == CODEC_TYPE_VORBIS && is_ogg_path(&self.path) {
+        if self.codec == CODEC_TYPE_VORBIS && is_ogg {
             if self.reopen_indexed_seek(pos, VORBIS_SEEK_PRE_ROLL).is_ok() {
                 return Ok(());
             }
@@ -619,14 +648,42 @@ impl Source for SymphoniaAudioSource {
     }
 }
 
+fn is_ogg_extension(extension: &str) -> bool {
+    ["ogg", "oga", "opus"]
+        .iter()
+        .any(|candidate| extension.eq_ignore_ascii_case(candidate))
+}
+
 fn is_ogg_path(path: &Path) -> bool {
     path.extension()
         .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| {
-            ["ogg", "oga", "opus"]
-                .iter()
-                .any(|candidate| extension.eq_ignore_ascii_case(candidate))
-        })
+        .is_some_and(is_ogg_extension)
+}
+
+fn adts_scanned_duration_encrypted(
+    path: &Path,
+    effective_extension: Option<&str>,
+) -> Result<Option<Duration>, SymphoniaError> {
+    use std::io::Read;
+
+    if effective_extension.is_some_and(|ext| !ext.eq_ignore_ascii_case("aac")) {
+        return Ok(None);
+    }
+    let Some(mut decrypted) =
+        super::encrypted::open_decrypted_audio(path, super::encrypted::OpenOptions::playback())?
+    else {
+        return Ok(None);
+    };
+    let mut header = [0_u8; 2];
+    let is_adts = decrypted.reader.read_exact(&mut header).is_ok()
+        && header[0] == 0xff
+        && header[1] & 0xf6 == 0xf0;
+    if !is_adts {
+        return Ok(None);
+    }
+    use std::io::{Seek, SeekFrom};
+    decrypted.reader.seek(SeekFrom::Start(0))?;
+    scan_adts_media_source(Box::new(decrypted.reader))
 }
 
 fn adts_scanned_duration(path: &Path) -> Result<Option<Duration>, SymphoniaError> {
@@ -642,7 +699,11 @@ fn adts_scanned_duration(path: &Path) -> Result<Option<Duration>, SymphoniaError
         return Ok(None);
     }
 
-    let media_source = MediaSourceStream::new(Box::new(File::open(path)?), Default::default());
+    scan_adts_media_source(Box::new(File::open(path)?))
+}
+
+fn scan_adts_media_source(source: Box<dyn MediaSource>) -> Result<Option<Duration>, SymphoniaError> {
+    let media_source = MediaSourceStream::new(source, Default::default());
     let mut format = get_probe()
         .format(
             &Hint::new(),

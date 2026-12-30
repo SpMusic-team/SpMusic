@@ -1,3 +1,4 @@
+import { cachedAudio } from '../services/audioPreferences'
 import { useEffect, useEffectEvent, useRef, useState, type CSSProperties } from 'react'
 
 type Props = {
@@ -9,7 +10,13 @@ export function Control({label,value,set,min=0,max=100,step=1,reset=0,suffix='%'
   const fraction = log ? Math.log(value/min)/Math.log(max/min) : (value-min)/(max-min)
   const digits = step === 1 ? 0 : step === .1 ? 1 : 2
   const [draft,setDraft] = useState<string>()
-  const text = value.toFixed(digits) + suffix
+  const [prefs] = useState(cachedAudio)
+  const tone = label==='高音'||label==='低音'
+  const mode = vertical ? prefs['均衡器/均衡器值'] ?? '分贝' : tone ? prefs['均衡器/音调值'] ?? '%' : undefined
+  const scale = mode==='分贝' && tone ? .15 : mode==='%' && vertical ? 100/15 : 1
+  const unit = mode==='分贝'?'dB':mode==='%'?'%':suffix
+  const display = (value*scale).toFixed(scale===1?digits:1)
+  const text = display + unit
   const change = (v: number) => {
     if (!disabled) set(Number(Math.min(max,Math.max(min,v)).toFixed(digits)))
   }
@@ -74,8 +81,8 @@ export function Control({label,value,set,min=0,max=100,step=1,reset=0,suffix='%'
         </svg>
         <span className="eq-pointer" /></>}
     </div>
-    <label className="eq-readout"><span>{label}{suffix && <small> {suffix}</small>}</span>
-      <input aria-label={label+'数值'} inputMode="decimal" disabled={disabled} value={draft ?? value.toFixed(digits)}
+    <label className="eq-readout"><span>{label}{mode!=='隐藏' && unit && <small> {unit}</small>}</span>
+      <input hidden={mode==='隐藏'} aria-label={label+'数值'} inputMode="decimal" disabled={disabled} value={draft ?? display}
         onFocus={e=>e.currentTarget.select()}
         onChange={e=>setDraft(e.target.value)}
         onKeyDown={e=>{
@@ -85,7 +92,7 @@ export function Control({label,value,set,min=0,max=100,step=1,reset=0,suffix='%'
         }}
         onBlur={e=>{
           const raw=e.currentTarget.value.trim().replace(',','.')
-          if(raw && Number.isFinite(Number(raw))) change(Number(raw))
+          if(raw && Number.isFinite(Number(raw))) change(Number(raw)/scale)
           setDraft(undefined)
         }} />
     </label>

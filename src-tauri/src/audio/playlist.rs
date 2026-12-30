@@ -12,7 +12,7 @@ use super::{
 
 const SUPPORTED_AUDIO_EXTENSIONS: &[&str] = &[
     "mp3", "wav", "flac", "ogg", "oga", "opus", "aac", "m4a", "m4b", "mp4", "aif", "aiff", "caf",
-    "mka", "mkv", "webm", "weba",
+    "mka", "mkv", "webm", "weba", "dsf", "dff", "dsdiff",
 ];
 const SUPPORTED_M3U8_EXTENSIONS: &[&str] = &["m3u8", "m3u"];
 
@@ -21,7 +21,9 @@ pub(crate) fn default_filters() -> Vec<AudioFileFilter> {
         name: "Audio".to_string(),
         extensions: SUPPORTED_AUDIO_EXTENSIONS
             .iter()
-            .map(|extension| (*extension).to_string())
+            .copied()
+            .chain(super::encrypted::ENCRYPTED_AUDIO_EXTENSIONS.iter().copied())
+            .map(str::to_string)
             .collect(),
     }]
 }
@@ -30,6 +32,7 @@ pub(crate) fn source_filters() -> Vec<AudioFileFilter> {
     let mut extensions = SUPPORTED_AUDIO_EXTENSIONS
         .iter()
         .copied()
+        .chain(super::encrypted::ENCRYPTED_AUDIO_EXTENSIONS.iter().copied())
         .chain(SUPPORTED_M3U8_EXTENSIONS.iter().copied())
         .map(str::to_string)
         .collect::<Vec<_>>();
@@ -161,10 +164,19 @@ pub(crate) fn scan_library_tree(
         )
     })?;
     let mut sheets = Vec::new();
-    let mut playlist =
-        load_recursive_library_playlist(&directory, modified_at_ms(&metadata), &mut sheets)?;
+    let mut filter = filters
+        .as_ref()
+        .map(|options| crate::library_settings::ScanFilter::new(&directory, options));
+    let mut playlist = load_recursive_library_playlist(
+        &directory,
+        modified_at_ms(&metadata),
+        &mut sheets,
+        filter.as_mut(),
+    )?;
+    if let Some(filter) = filter {
+        filter.finish();
+    }
     if let Some(options) = filters {
-        crate::library_settings::filter(&mut playlist, &options);
         if options.parse_cue {
             sheets.sort();
             super::virtual_track::expand(
@@ -182,6 +194,7 @@ fn load_recursive_library_playlist(
     root: &Path,
     root_modified_at_ms: Option<u64>,
     sheets: &mut Vec<PathBuf>,
+    mut filter: Option<&mut crate::library_settings::ScanFilter<'_>>,
 ) -> Result<AudioFolderPlaylist, AudioCommandError> {
     let mut pending = vec![(root.to_path_buf(), root_modified_at_ms)];
     let mut visited = HashSet::new();
@@ -254,6 +267,9 @@ fn load_recursive_library_playlist(
             } else if metadata.is_file()
                 && has_supported_audio_extension(&normalized)
                 && sources.insert(normalized.clone())
+                && filter
+                    .as_mut()
+                    .is_none_or(|f| f.accepts(&normalized, &metadata))
             {
                 tracks.push(folder_track_ref_with_metadata(
                     &normalized,
@@ -840,6 +856,7 @@ pub(crate) fn has_supported_audio_extension(path: &Path) -> bool {
         .is_some_and(|extension| {
             SUPPORTED_AUDIO_EXTENSIONS
                 .iter()
+                .chain(super::encrypted::ENCRYPTED_AUDIO_EXTENSIONS.iter())
                 .any(|supported| extension.eq_ignore_ascii_case(supported))
         })
 }

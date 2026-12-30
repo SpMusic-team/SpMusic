@@ -7,7 +7,7 @@ const blur = ['减少模糊','加深模糊'] as const
 const readability = note('有些皮肤可能调整该选项以提升文本的可读性')
 export const backgroundPages: Record<string,Preference[]> = {
   背景: [
-    toggle('主屏幕背景效果',undefined,true), toggle('列表背景',undefined,true), toggle('歌词背景',undefined,true),
+    toggle('主屏幕背景效果',undefined,true), toggle('列表背景','使用播放封面或主题渐变作为列表背景',false), toggle('歌词背景',undefined,true),
     hint('皮肤可能覆盖、变更或完全禁用背景\n\n将歌词和列表背景变暗以提升文本的可读性'),
     slider('渐变背景',4,10,'无','最大'),
     {...dialog('背景渐变色'), editor:'color', initial:'#000000'},
@@ -17,26 +17,29 @@ export const backgroundPages: Record<string,Preference[]> = {
     slider('背景亮度',100,200,'','','%'), readability,
     slider('背景饱和度',100,200,'','','%'), readability,
     heading('列表'),hint('相对于皮肤定义的列表背景，100% - 不变'),
-    ...['虚化','细节','亮度','饱和度'].map(name=>slider('列表背景'+name,100,200,...blur,'%',50)),reset,
+    slider('列表背景虚化',100,200,...blur,'%',50),
+    slider('列表背景细节',100,200,'纯色，更少细节','更多细节','%',50),
+    slider('列表背景亮度',100,200,'更暗','更亮','%',50),
+    slider('列表背景饱和度',100,200,'灰度','更鲜艳','%',50),reset,
   ],
 }
 
 export const coverPages: Record<string,Preference[]> = {
   专辑封面: [
     heading('下载'),
-    toggle('下载专辑封面','自动搜索并下载丢失的专辑封面'),
-    toggle('下载艺术家图像','包括专辑艺术家和作曲家。如果禁用，将使用曲目专辑封面'),
+    toggle('下载专辑封面','播放或浏览时通过 iTunes 查找缺失的封面'),
+    toggle('下载艺术家图像','从维基百科查找艺术家、专辑艺术家及作曲家的图片。关闭后使用曲目封面'),
     toggle('高分辨率','下载更高分辨率的专辑封面会使用更多的存储空间或网络流量'),
     choice('封面自动下载',['关闭','仅非计量网络','允许所有网络'],1),
-    {...dialog('重设负状态','重设所有专辑和艺术家图像的“未找到”状态'),message:'这将会强制 SPMusic 再次搜索之前没找到的专辑和艺术家图片'},
-    {...dialog('清除缓存','SPMusic 图片缓存将被删除'),message:'SPMusic 图片缓存将被删除'},
+    {...dialog('重设负状态','重设所有专辑和艺术家图像的“未找到”状态'),action:'确定',message:'下次播放或浏览时将重新搜索之前没找到的图片。'},
+    {...dialog('清除缓存','删除自动下载的图片和本地缩略图'),action:'确定',message:'删除自动下载的图片和本地缩略图？手动选择和原始文件会保留。开启自动下载后可重新获取。'},
     heading('高级选项'),
     toggle('强制默认图像','总是显示默认图像，替代其它专辑封面'),
     choice('封面显示质量',['节省内存','标准','高分辨率'],1),
     link('系统媒体控制','设置系统媒体面板中显示的封面'),
-    toggle('可按标题/文件名搜索','当在音轨中未找到标签时也搜索专辑封面',true),
+    toggle('可按标题/文件名搜索','缺少专辑名时，向 iTunes 发送艺人及歌名或文件名',true),
     toggle('优先使用已下载的专辑封面','优先采用下载的专辑封面，而不是同文件夹中的 Cover.jpg/AlbumArt.jpg'),
-    choice('纵横比',['默认','保持纵横比','正方形'],1,'始终保持专辑封面/图片的纵横比。较高的图片在部分界面中将无法完整显示'),
+    choice('纵横比',['默认','保持纵横比','正方形'],0,'默认居中裁切并铺满封面。保持纵横比可显示完整图片。播放列表横向封面和页面头图始终铺满'),
     {...toggle('流媒体优先使用音轨的封面','基于流媒体标题/艺术家显示专辑封面，而不是基于流媒体名称'),extra:'增加流量使用量'},reset,
   ],
 }

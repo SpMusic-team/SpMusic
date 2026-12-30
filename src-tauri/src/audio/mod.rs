@@ -1,6 +1,13 @@
+#[cfg(windows)]
+mod asio;
+mod dsd;
+mod render;
 mod chapters;
 mod controller;
+pub(crate) mod automatic_art;
 mod cover_cache;
+#[cfg(windows)]
+pub(crate) use cover_cache::notification_thumbnail;
 mod cover_pixels;
 mod cue;
 pub(crate) mod virtual_track;
@@ -10,23 +17,28 @@ mod duration;
 // Process-local duration cache for the authoritative playlist duration channel.
 // Read and written only by `playlist_duration.rs`; it never persists to disk.
 mod duration_cache;
+pub(crate) mod encrypted;
 mod error;
 mod folder_cover;
 mod lyrics_cache;
-mod metadata;
+pub(crate) mod metadata;
 pub(crate) mod network;
 mod network_icy;
 mod playlist;
 pub(crate) mod playlist_cover;
 mod playlist_duration;
 mod playlist_summary;
+pub(crate) mod preferences;
+mod exclusive;
+mod resample;
 mod runtime;
+pub(crate) mod interruption;
 mod source;
 mod symphonia_source;
 // Only explicit lyrics and tag save commands mutate audio files.
 mod tag_writer;
 pub(crate) mod info;
-mod analysis;
+pub(crate) mod analysis;
 mod types;
 mod visualization;
 

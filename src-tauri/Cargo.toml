@@ -7,8 +7,17 @@ license = ""
 repository = ""
 edition = "2021"
 rust-version = "1.89"
+default-run = "app"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+
+[[bin]]
+name = "app"
+path = "src/main.rs"
+
+[[bin]]
+name = "spm"
+path = "src/bin/spm.rs"
 
 [lib]
 name = "app_lib"
@@ -67,7 +76,10 @@ zune-jpeg = "0.5.15"
 jpeg-decoder = { version = "0.3.2", default-features = false }
 # Use image's existing PNG decoder directly for row-wise playlist reduction.
 png = "0.18.1"
-reqwest = { version = "=0.13.4", default-features = false, features = ["blocking", "rustls"] }
+tokio = { version = "1", features = ["time"] }
+md5 = "0.8"
+aes = "0.8"
+reqwest = { version = "=0.13.4", default-features = false, features = ["blocking", "rustls", "form"] }
 image = { version = "0.25.10", default-features = false, features = [
   "bmp",
   "gif",
@@ -78,12 +90,22 @@ image = { version = "0.25.10", default-features = false, features = [
 windows = { version = "0.54.0", features = [
   "implement",
   "ApplicationModel_DataTransfer",
+  "Networking_Connectivity",
+  "System",
+  "Win32_Security_Credentials",
   "Foundation_Collections",
+  "Networking_Connectivity",
+  "Media",
+  "Data_Xml_Dom",
+  "UI_Notifications",
+  "Storage_Streams",
+  "Win32_System_RemoteDesktop",
   "Storage",
   "Win32_System_WinRT",
   "Win32_Foundation",
   "Win32_Graphics_Imaging",
   "Win32_Media_Audio",
+  "Win32_Devices_DeviceAndDriverInstallation",
   "Win32_System_Com",
   "Win32_Storage_FileSystem",
   "Win32_UI_Shell_PropertiesSystem",
@@ -98,5 +120,6 @@ tauri-plugin-single-instance = "=2.4.1"
 trash = "=5.2.9"
 
 [target.'cfg(target_os = "windows")'.dependencies]
+winreg = "0.55.0"
 webview2-com = "=0.38.2"
 windows-core-061 = { package = "windows-core", version = "=0.61.2" }

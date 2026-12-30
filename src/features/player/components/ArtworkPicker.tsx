@@ -1,18 +1,27 @@
+import { useArtPreferences, useDisplayedArt } from '../hooks/useDisplayedArt'
+import type { TrackSummary } from '../model/playerTypes'
 import { useAppearanceMotion } from '@/features/appearance/hooks/useAppearance'
 import { useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { AudioLines, LoaderCircle, RotateCcw, Settings, Search } from 'lucide-react'
 import { toast } from 'sonner'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
-import { ArtPickerContext, useHighResolution, setHighResolution, choices, Choices, OpenArtwork, useChoice, type ArtRequest, type ArtTarget, type Choice } from '../hooks/artChoices'
+import { ArtPaths, ArtPickerContext, useHighResolution, setHighResolution, choices, Choices, OpenArtwork, useChoice, type ArtRequest, type ArtTarget, type Choice } from '../hooks/artChoices'
 import { audioCoverArtUrl, folderPictures, probeAudioPlaylistCover, searchPictures } from '../services/audioCommands'
 import '../styles/player/artwork-picker.css'
 
-export function ChosenArt({ artKey, children }: { artKey?: string; children: ReactNode }) {
-  const url = useChoice(artKey ?? '')
+export function ChosenArt({ artKey, track, artistName, children }: { artKey?: string; track?: TrackSummary; artistName?: string; children: ReactNode }) {
+  const url = useDisplayedArt(artKey ?? '', track, artistName)
   return url === undefined ? children : url ? <img className="chosen-art" src={url} alt="" /> : <AudioLines className="chosen-empty" />
 }
 
 export function ArtworkProvider({ paths, children }: { paths: Map<string, string>; children: ReactNode }) {
+  const prefs = useArtPreferences()
+  useEffect(() => {
+    const root = document.documentElement
+    root.dataset.artAspect = String(prefs['专辑封面/纵横比'] ?? '默认')
+    root.dataset.defaultArt = String(prefs['专辑封面/强制默认图像'] === true)
+    return () => { delete root.dataset.artAspect; delete root.dataset.defaultArt }
+  }, [prefs])
   const [target, setTarget] = useState<ArtTarget>()
   const [urls, setUrls] = useState(new Map<string, string | null>())
   const publish = useCallback((saved: Choice[]) => {
@@ -46,12 +55,12 @@ export function ArtworkProvider({ paths, children }: { paths: Map<string, string
     setTarget({ key: 'song:' + path, title: request.title, path,
       query: /^https?:/i.test(path) ? undefined : (request.artist + ' ' + request.title).trim() })
   }, [paths])
-  return <OpenArtwork.Provider value={open}><Choices.Provider value={values}>
+  return <ArtPaths.Provider value={paths}><OpenArtwork.Provider value={open}><Choices.Provider value={values}>
     <ArtPickerContext.Provider value={target ? {
       target, close: () => setTarget(undefined),
       save: async image => publish(await choices(image === undefined ? target.key : { key: target.key, members: target.members, image })),
     } : null}>{children}</ArtPickerContext.Provider>
-  </Choices.Provider></OpenArtwork.Provider>
+  </Choices.Provider></OpenArtwork.Provider></ArtPaths.Provider>
 }
 
 async function resize(source: Blob, high: boolean) {

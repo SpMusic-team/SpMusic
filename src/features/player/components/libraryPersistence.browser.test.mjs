@@ -127,6 +127,7 @@ const clear = async () => {
 try {
   await visit()
   await importChoice('a')
+  assert.equal(await page.evaluate(() => window.calls.find(call => call.command === 'library_scan_folder').args.filters.startup), false, 'manual scans refresh the filter cache')
   await importChoice('b')
   await importChoice('m3u8')
   await page.waitForFunction(() => JSON.parse(localStorage.getItem('spmusic-test-native-library-registry') || '[]').length === 2)
@@ -137,6 +138,7 @@ try {
   await visit()
   await page.waitForFunction(() => window.viewModel.playlist.library.allSongs.length === 3)
   assert.deepEqual(await songs(), ['a-0', 'shared', 'b-0'], 'reloaded app rescans both folders')
+  assert.deepEqual(await page.evaluate(() => window.calls.filter(call => call.command === 'library_scan_folder').map(call => call.args.filters.startup)), [true, true], 'startup scans may reuse unchanged durations')
   assert.equal(await page.evaluate(() => window.viewModel.playlist.library.items.filter(item=>item.sourceKind!=='folder').length), 0, 'folder restore creates no user playlists')
   assert.equal(await page.evaluate(() => window.viewModel.playback.track?.id ?? null), null, 'restore does not start playback')
   assert.deepEqual(await page.evaluate(() => window.calls.filter(call => call.command === 'library_scan_folder').map(call => call.args.path)), ['/audio/a', '/audio/a/b'], 'restore uses direct directory scan')

@@ -1,3 +1,4 @@
+import { defaultLyricsSearch } from '../services/networkSettings'
 import { choice, dialog, heading, hint, link, note, radio, reset, toggle, type Preference } from './settingsPreferences'
 import type { AppearanceColors } from '@/features/appearance/model/appearanceTypes'
 
@@ -200,7 +201,7 @@ export const appearancePages: Record<string, Preference[]> = {
     choice('歌词大小', ['小字体','默认','大字体'], 1),
     hint('优先读取曲目标签或本地 LRC 文件'),
     choice('未找到歌词时',['不处理','用默认浏览器搜索','自定义搜索网址']),
-    { ...dialog('自定义网址', '用于自定义网址打开的浏览器'), initial: 'https://www.google.com/search?q=lyrics %ARTIST% %TITLE%' },
+    { ...dialog('自定义网址', '使用 HTTPS，%TITLE% 代表歌名，%ARTIST% 代表艺人'), initial: defaultLyricsSearch },
     heading('扫描器'), dialog('重新扫描歌词标签', '强制重新扫描可能包含歌词标签的音轨，包含SYLT'),
     toggle('扫描 LRC 文件', '如果开启，SPMusic 在音乐文件夹搜索 LRC 文件，通过 LRC 文件的标签、名字和文件夹进行匹配', true),
     toggle('总是使用 UTF-8', '如果关闭，标签编码设置将使用非 Unicode 文件', true), reset,

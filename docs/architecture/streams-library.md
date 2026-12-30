@@ -6,7 +6,7 @@ status: "active"
 owner_agent: "lead"
 version_scope: "project"
 created: "2026-11-05"
-updated: "2026-11-06"
+updated: "2026-12-28"
 source_documents:
   - "user request: 按 Figma 实现流根页面，并同时实现添加地址、导入和真实播放"
   - "https://www.figma.com/design/V4Gbm9HJrUOsTiwXl2XcXV/SpMusic?node-id=9244-12914"
@@ -72,11 +72,11 @@ type StreamDescriptorFields = {
 
 前端继续使用既有 load-and-play 命令，将 URL 作为 `path` 传入；后端先将输入解析为内部 `File | Stream` 源，再进入相应分支。URL 不得先转为 `PathBuf` 后丢失语义。加载结果和当前曲目携带 `sourceKind='stream'`，使用同一稳定 ID。流跳过本地路径校验、Lofty、歌词、文件封面、全量时长扫描等管线。
 
-网络与解码由专用 worker 负责。阻塞 HTTP 响应读取和 Symphonia 解码不得发生在 runtime 命令循环或音频回调中。固定容量 PCM 队列限制预读内存；实现必须给出队列块大小与容量，并计入 HTTP/探测缓冲。禁止无界 channel、无限 Vec 或落盘累积整个直播。生产者满队列时等待且持续检查取消；消费者不等待网络数据。
+网络与解码由专用 worker 负责。阻塞 HTTP 响应读取和 Symphonia 解码不得发生在 runtime 命令循环或音频回调中。PCM 队列按每块 4096 个 i16 样本将 0.50–4.00 MB 的容量向下取整，默认 1 MB，限制预读内存；实现必须给出队列块大小与容量，并计入 HTTP/探测缓冲。禁止无界 channel、无限 Vec 或落盘累积整个直播。生产者满队列时等待且持续检查取消；消费者不等待网络数据。
 
 Tauri IPC 层同样不得同步等待 runtime 回复。所有会等待 runtime channel 的命令（包括加载播放、播放/暂停/停止、播放过渡、seek、音量和状态/当前曲目读取）使用异步命令，并将阻塞的 controller 调用放入 `spawn_blocking`。首帧准备期间，状态轮询也不能占住 WebView IPC 主线程，否则后续停止和换曲命令无法进入 controller，工作线程内部的取消机制便无法由界面触发。异步包装保留既有命令名、参数与返回结构。
 
-连接超时 5 秒、读无进展超时 5 秒，超时约束是每次无进展，不是直播累计播放寿命。初始首帧准备需要可取消等待，且在返回播放成功前至少成功解码第一帧。Stop、切换新曲目、替换 generation、销毁会话应从 controller 一侧立即使取消 token 生效，不依赖 runtime 消费 Stop 请求才取消。取消后调用方立即结束等待，阻塞 worker 最迟在网络超时内退出；旧 generation 不能提交状态、播放声音或发布迟到错误。
+连接、首帧准备及读取无进展的超时默认 30 秒，允许设置 0–60 秒，0 表示不限，超时约束是每次无进展，不是直播累计播放寿命。初始首帧准备需要可取消等待，且在返回播放成功前至少成功解码第一帧。Stop、切换新曲目、替换 generation、销毁会话应从 controller 一侧立即使取消 token 生效，不依赖 runtime 消费 Stop 请求才取消。取消后调用方立即结束等待，worker 每 10 毫秒检查等待中的网络操作能否取消；旧 generation 不能提交状态、播放声音或发布迟到错误。
 
 中途网络或解码失败通过与 generation 绑定的共享错误状态回到 runtime，必须进入 `Error`，不得将错误吞成正常 `Ended`。正常有限响应 EOF 可以 `Ended`；直播断线不自动重试。暂时队列欠载可输出静音，网络错误/超时最终必须停止并报告失败，不能无限静音假装仍可播放。
 

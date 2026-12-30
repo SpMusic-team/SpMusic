@@ -149,7 +149,11 @@ async function verifyOverview(page, reducedMotion) {
       await new Promise(requestAnimationFrame)
       document.querySelector('.media-library-more').click()
     })
-    await page.getByRole('menuitem', { name: '打开播放界面', exact: true }).click()
+    const menu = page.getByRole('dialog', { name: '媒体库', exact: true })
+    await menu.waitFor()
+    await page.keyboard.press('Escape')
+    await menu.waitFor({ state: 'hidden' })
+    await page.locator('.playlist-playback-dock:not([inert]) .playlist-playback-track-button').first().click()
     if (smoke) console.log('Overview player action', await page.evaluate(() => ({
       playlistOpen: window.viewModel.playlist.isOpen,
       libraryOpen: window.viewModel.playlist.library.isOpen,

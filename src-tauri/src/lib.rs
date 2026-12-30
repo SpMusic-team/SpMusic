@@ -1328,6 +1328,8 @@ pub fn run() {
             app.manage(AudioController::new(app.handle().clone(), audio_cache_dir));
 
             if let Some(window) = app.get_webview_window("main") {
+                #[cfg(target_os = "android")]
+                init_android_ndk_context(&window);
                 #[cfg(windows)]
                 system_media::install(&window);
                 app.manage(WebviewMemoryCoordinator::install(&window));
@@ -1438,6 +1440,87 @@ mod linux_env_tests {
 
 #[cfg(not(target_os = "linux"))]
 fn configure_linux_environment() {}
+
+#[cfg(target_os = "android")]
+mod android_ndk_context {
+    use std::sync::{Condvar, Mutex, Once, OnceLock};
+    use std::time::Duration;
+
+    static READY: OnceLock<(Mutex<bool>, Condvar)> = OnceLock::new();
+    static INIT: Once = Once::new();
+
+    fn gate() -> &'static (Mutex<bool>, Condvar) {
+        READY.get_or_init(|| (Mutex::new(false), Condvar::new()))
+    }
+
+    fn mark_ready() {
+        let (lock, cvar) = gate();
+        if let Ok(mut ready) = lock.lock() {
+            *ready = true;
+            cvar.notify_all();
+        }
+    }
+
+    pub(crate) fn init(window: &tauri::WebviewWindow) {
+        INIT.call_once(|| {
+            let result = window.with_webview(|webview| {
+                webview.jni_handle().exec(|env, activity, _webview| {
+                    match (env.get_java_vm(), env.new_global_ref(activity)) {
+                        (Ok(vm), Ok(global_activity)) => {
+                            unsafe {
+                                ndk_context::initialize_android_context(
+                                    vm.get_java_vm_pointer().cast(),
+                                    global_activity.as_raw().cast(),
+                                );
+                            }
+                            std::mem::forget(global_activity);
+                            tracing::info!(
+                                operation = "app.android.ndk_context",
+                                "initialized Android ndk-context for audio backend",
+                            );
+                        }
+                        (vm_res, act_res) => {
+                            tracing::warn!(
+                                operation = "app.android.ndk_context",
+                                vm_err = ?vm_res.err(),
+                                activity_err = ?act_res.err(),
+                                "failed to initialize Android ndk-context",
+                            );
+                        }
+                    }
+                    mark_ready();
+                });
+            });
+            if let Err(error) = result {
+                tracing::warn!(
+                    operation = "app.android.ndk_context",
+                    error = %error,
+                    "failed to schedule Android ndk-context initialization",
+                );
+                mark_ready();
+            }
+        });
+    }
+
+    pub(crate) fn wait_ready() {
+        let (lock, cvar) = gate();
+        if let Ok(guard) = lock.lock() {
+            if !*guard {
+                let _ = cvar.wait_timeout_while(guard, Duration::from_secs(10), |ready| !*ready);
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "android")]
+fn init_android_ndk_context(window: &tauri::WebviewWindow) {
+    android_ndk_context::init(window);
+}
+
+pub(crate) fn wait_for_android_ndk_context() {
+    #[cfg(target_os = "android")]
+    android_ndk_context::wait_ready();
+}
 
 fn init_tracing() {
     static INIT: Once = Once::new();

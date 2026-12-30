@@ -39,4 +39,13 @@ fn main() {
         );
         println!("cargo:rustc-link-arg-tests={}", resource.display());
     }
+
+    // Android audio output (`rodio` -> `cpal` -> `oboe`) compiles C++ code
+    // statically into `libapp_lib.so`. Link NDK's static C++ runtime and ABI
+    // so Android's dynamic linker resolves `__cxa_pure_virtual` and C++
+    // exception/RTTI symbols cleanly at `System.loadLibrary("app_lib")`.
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android") {
+        println!("cargo:rustc-link-lib=c++_static");
+        println!("cargo:rustc-link-lib=c++abi");
+    }
 }

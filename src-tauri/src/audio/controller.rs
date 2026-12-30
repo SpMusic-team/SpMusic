@@ -212,6 +212,7 @@ impl AudioController {
         let runtime_lyrics_cache = Arc::clone(&lyrics_cache);
 
         thread::spawn(move || {
+            crate::wait_for_android_ndk_context();
             tracing::info!(
                 operation = "audio.controller.runtime_thread",
                 "started audio runtime thread",

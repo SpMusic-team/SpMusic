@@ -11,6 +11,7 @@ const AUDIO_DEVICE_POLL_INTERVAL: Duration = Duration::from_millis(500);
 pub(super) fn start_audio_device_watcher(tx: Sender<AudioDeviceEvent>) -> AudioDeviceWatcherHandle {
     let (stop_tx, stop_rx) = mpsc::channel::<()>();
     let join_handle = thread::spawn(move || {
+        crate::wait_for_android_ndk_context();
         let mut last_signature = current_output_device_signature();
         tracing::info!(
             operation = "audio.device.watcher.run",

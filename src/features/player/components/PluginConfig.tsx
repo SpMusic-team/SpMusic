@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { color, configure, type InstalledPack, type Registry } from '@/features/plugins/accentPack'
+import { ColorPickerPopover } from './ColorPicker'
 import { PressFeedbackButton } from './PressFeedbackButton'
 
 type Props = {
@@ -44,8 +45,12 @@ export function PluginConfig({ pack, enabled, toggle, save, still }: Props) {
         <span className="appearance-title">{label}</span>
         <input type="text" aria-label={label} spellCheck={false} maxLength={7} value={draft[key]}
           aria-invalid={!color(draft[key])} onChange={event => update(event.target.value)}/>
-        <input type="color" aria-label={label + '取色器'} value={color(draft[key]) ? draft[key] : initial[key]}
-          onChange={event => update(event.target.value)}/>
+        <ColorPickerPopover
+          ariaLabel={label + '取色器'}
+          value={color(draft[key]) ? draft[key] : initial[key]}
+          allowAlpha={false}
+          onChange={update}
+        />
       </div>
     })}
     <div className="appearance-choice">

@@ -17,7 +17,6 @@
 .media-color { display: block; width: 94px; height: 46px; border-radius: 24px; margin-top: 10px; border: 1px solid var(--player-outline-variant); }
 .media-tokens { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 14px; font-size: var(--settings-label); }
 .media-tokens span { padding: 8px 20px; border-radius: 30px; background: var(--player-outline-variant); }
-.appearance-sheet .media-picker { width: auto; height: 86px; border: none; padding: 0; }
 .media-scroll { overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; overflow-wrap: anywhere; }
 .media-scroll button { text-align: left; }
 .media-scroll button[role=checkbox], .media-scroll button[role=radio] {

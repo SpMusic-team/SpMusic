@@ -51,5 +51,5 @@
   height: 2.25em;
 }
 .plugin-color input[type=text] { width: 9ch; padding: 0 .45em; font-family: monospace; }
-.plugin-color input[type=color] { width: 2.25em; padding: 4px; cursor: pointer; }
+.plugin-color .cp-trigger-btn { width: 2.25em; height: 2.25em; justify-content: center; border-radius: 12px; }
 .plugin-settings [role=status]:not(:empty) { margin-top: 14px; }

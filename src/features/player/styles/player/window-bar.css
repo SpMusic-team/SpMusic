@@ -1,11 +1,12 @@
+.player-shell { --window-bar-height: 40px; }
 .window-bar {
   position: fixed;
   top: 0;
   left: 0;
   z-index: 40;
   width: 100%;
-  height: 40px;
-  min-height: 40px;
+  height: var(--window-bar-height);
+  min-height: var(--window-bar-height);
   padding: 0 20px;
   display: flex;
   align-items: center;
@@ -26,7 +27,7 @@
   -webkit-app-region: no-drag;
 }
 .window-bar { cursor: grab; }
-.window-bar[data-playlist-open="true"] { background: var(--app-bg); }
+.player-shell:where(:has(.search-page:not([hidden]))) .window-bar { background: var(--app-bg); }
 .window-bar:active { cursor: grabbing; }
 .window-bar[data-fullscreen="true"] { cursor: default; -webkit-app-region: no-drag; }
 .window-bar[data-fullscreen="true"][data-hide-in-fullscreen="true"] { opacity: 0; pointer-events: none; }

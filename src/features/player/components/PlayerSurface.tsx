@@ -1,4 +1,5 @@
 import { useSystemMedia } from '../hooks/useSystemMedia'
+import { usePlaylistMemoryTarget } from '../hooks/usePlaylistMemoryTarget'
 import { activeBackgroundMode, backgroundPreferences } from '../model/backgroundPreferences'
 import { useArtPreferences, useDisplayedArt } from '../hooks/useDisplayedArt'
 import { Equalizer } from './Equalizer'
@@ -125,6 +126,7 @@ export type PlayerSurfaceDevAudioTools = {
 
 export type PlayerSurfaceProps = {
   viewModel: PlayerUiViewModel
+  memoryTargetVisible?: boolean
   preloadAllSongs?: boolean
   onPlaylistNavigationSettled?: () => void
   startupReady?: boolean
@@ -376,7 +378,7 @@ type AmbientArtworkProps = {
 
 const AmbientArtwork = memo(function AmbientArtwork({ layer, role, progress, maxBackingEdge, outgoingHandoffOpacity, outgoingReturnToCenter }: AmbientArtworkProps) {
   useArtworkResourceConsumer(layer?.resource)
-  const opacity = useMotionValue(0)
+  const opacity = useMotionValue(!role && layer?.phase === 'active' ? 1 : 0)
   useLayoutEffect(() => {
     const update = (value: number) => {
       const regular = role === 'outgoing'
@@ -981,6 +983,7 @@ const MemoSearchPanel = memo(SearchPanel)
 
 export function PlayerSurface({
   viewModel,
+  memoryTargetVisible = false,
   preloadAllSongs = false,
   onPlaylistNavigationSettled,
   startupReady = true,
@@ -1243,6 +1246,12 @@ export function PlayerSurface({
     return () => window.clearTimeout(timer)
   }, [coverDragActive, deferredLyricsTrackId])
   const [moreMenuOpen, setMoreMenuOpen] = useState(false)
+  const playerStageRef = useRef<HTMLElement>(null)
+  const [stageMounted, setStageMounted] = useState(!playlist.isOpen)
+  const bindPlayerStage = useCallback((stage: HTMLElement | null) => {
+    playerStageRef.current = stage
+    setStageMounted(stage !== null)
+  }, [])
   const playlistCloseRequestedRef = useRef(false)
   const observedTrackContextRef = useRef({
     trackId: track?.id ?? null,
@@ -1284,15 +1293,17 @@ export function PlayerSurface({
     playlist.isOpen || searchOpen ? 256 : quality === '节省内存' ? 512 : undefined,
     quality === '高分辨率',
   )
+  // A library-first launch only needs the dock and readiness probe. Once the
+  // player has painted, keep its canvas through subsequent route changes.
+  const [playerMountedOnce, setPlayerMountedOnce] = useState(!playlist.isOpen)
+  if (!playerMountedOnce && !playlist.isOpen) setPlayerMountedOnce(true)
+  // AnimatePresence retains the outgoing player through its last paint.
+  usePlaylistMemoryTarget(
+    memoryTargetVisible && (searchOpen || !stageMounted),
+    libraryRouteKey?.startsWith('tracks:') ? 'tracks' : libraryRouteKey ?? undefined,
+  )
   const [startupArtworkTimedOut, setStartupArtworkTimedOut] = useState(false)
   const [startupSurfaceSettled, setStartupSurfaceSettled] = useState(false)
-  const [playlistDetailOpaque, setPlaylistDetailOpaque] = useState(false)
-  const isPlaylistDetailOpen = playlist.isOpen && !playlist.library?.isOpen
-  if (!isPlaylistDetailOpen && playlistDetailOpaque) setPlaylistDetailOpaque(false)
-  const handlePlaylistDetailEntrySettled = useCallback(() => {
-    setPlaylistDetailOpaque(true)
-    onPlaylistNavigationSettled?.()
-  }, [onPlaylistNavigationSettled])
   useEffect(() => {
     if (!startupReady || currentArtworkReady || startupArtworkTimedOut || startupSurfaceSettled) return
     const watchdog = window.setTimeout(() => setStartupArtworkTimedOut(true), 15_000)
@@ -1695,7 +1706,6 @@ export function PlayerSurface({
   const [pendingVisualPlaybackState, setPendingVisualPlaybackState] = useState<PlaybackVisualState | null>(null)
   const visualPlaybackState = pendingVisualPlaybackState ?? realPlaybackState
   const [playbackTransitionPending, setPlaybackTransitionPending] = useState(false)
-  const playerStageRef = useRef<HTMLElement>(null)
   useLayoutEffect(() => {
     if (visualizationMode !== 'fade' || playlist.isOpen) return
     let frameId = 0
@@ -3717,15 +3727,14 @@ export function PlayerSurface({
         aria-hidden={!firstSurfaceReady || undefined}
         data-library-open={playlist.isOpen || searchOpen || undefined}
         data-library-overview={searchOpen || playlist.isOpen && playlist.library?.route?.view === 'overview' || undefined}
-        data-playlist-detail-settled={playlistDetailOpaque ? 'true' : undefined}
         data-content-state={contentState}
         data-playlist-transport-only-busy={playlistTransportOnlyBusy ? '' : undefined}
         data-window-fullscreen={nativeWindowState.fullscreen}
         aria-busy={contentState === 'loading'}
         aria-labelledby="app-title"
       >
-        {!playlistDetailOpaque && !dockArtworkLayer && <div className="ambient-cover" aria-hidden="true" />}
-        {!playlistDetailOpaque ? artworkSlots.map((layer, slot) => (
+        {playerMountedOnce && !dockArtworkLayer && <div className="ambient-cover" aria-hidden="true" />}
+        {playerMountedOnce && artworkSlots.map((layer, slot) => (
           <AmbientArtwork
             key={`ambient-slot:${slot}`}
             maxBackingEdge={ambientBackingEdge}
@@ -3749,7 +3758,7 @@ export function PlayerSurface({
             outgoingReturnToCenter={retiringTrackCardSession?.outgoingLayerId === layer?.id && layer?.phase === 'exiting'
               ? retiringTrackCardSession?.outgoingReturnToCenter : renderedTrackCardSession?.outgoingReturnToCenter}
           />
-        )) : null}
+        ))}
         {playlist.isOpen ? artworkSlots.map((layer, slot) => (
           <ArtworkReadinessProbe
             key={`artwork-readiness:${slot}`}
@@ -3788,14 +3797,15 @@ export function PlayerSurface({
             <AnimatePresence initial={false}>
               {!playlist.isOpen ? <motion.section
             key="player-detail"
-            ref={playerStageRef}
+            ref={bindPlayerStage}
             className="player-stage"
             data-playback-state={visualPlaybackState}
             style={playbackTransitionStyle}
-            initial={{ opacity: appearanceMotion.disabled ? 1 : 0 }}
+            // The exiting library backdrop already reveals the player. Paint it underneath from frame one.
+            initial={false}
             animate={{ opacity: 1 }}
             exit={{ opacity: appearanceMotion.disabled ? 1 : 0 }}
-            transition={appearanceMotion.layoutTransition}
+            transition={appearanceMotion.playerViewTransition}
             onTransitionEnd={handlePlaybackVisualTransitionEnd}
             aria-label={appCopy.shellLabel}
           >
@@ -4005,7 +4015,8 @@ export function PlayerSurface({
                 has unmounted. Give the backdrop its own exit so it cannot cover
                 the entering player throughout those page transitions. */}
             {playlist.isOpen ? <motion.div key="library-navigation-background" className="library-navigation-background" aria-hidden="true"
-              variants={appearanceMotion.variants.backdrop} transition={appearanceMotion.layoutTransition}
+              data-overview={playlist.library?.route?.view === 'overview' || undefined}
+              variants={appearanceMotion.variants.backdrop} transition={appearanceMotion.playerViewTransition}
               initial="initial" animate="animate" exit="exit">{listBackground}</motion.div> : null}
             {playlist.isOpen && playlist.library?.route?.view === 'overview' ? <MediaLibraryPanel key="media-library-overview" playlist={playlist} /> : null}
             {playlist.isOpen && playlist.library?.route?.view === 'category' && playlist.library.route.categoryId === 'bookmarks' ? <BookmarksPanel onOpenLibrarySettings={openLibrarySettings} key="bookmarks" playlist={playlist} allSongsCoverStore={allSongsCoverStore} librarySidebarOpen={librarySidebarOpen} onLibrarySidebarOpenChange={setCompactSidebarOpen} /> : null}
@@ -4033,7 +4044,7 @@ export function PlayerSurface({
             ) : null}
             {playlist.isOpen && !playlist.library?.isOpen ? (
               <OwnedPlaylistPanel
-              onEntrySettled={handlePlaylistDetailEntrySettled}
+              onEntrySettled={onPlaylistNavigationSettled}
               controllerMode={controllerMode}
               key={playlist.deleteScope ?? playlist.library?.currentScope ?? playlist.playlistName ?? 'playlist'}
               ownerStateRef={playlistWindowOwnersRef}

@@ -102,8 +102,23 @@ const browser = await chromium.launch({ headless:true, channel:'msedge' })
 const screenshotDirectory = process.env.SPMUSIC_SCREENSHOT_DIR || join(tmpdir(), 'spmusic-playlist-motion')
 mkdirSync(screenshotDirectory, {recursive:true})
 const report = []
-async function open(width=2560,height=1440,kind='shell',reducedMotion='reduce') {
-  const page = await browser.newPage({viewport:{width,height},reducedMotion,colorScheme:'light'})
+async function open(width=2560,height=1440,kind='shell',reducedMotion='reduce',deviceScaleFactor=1) {
+  const page = await browser.newPage({viewport:{width,height},reducedMotion,colorScheme:'light',deviceScaleFactor})
+  if (deviceScaleFactor === 2) {
+    const hook = await (await fetch(origin+'/src/features/player/hooks/usePlaylistMemoryTarget.ts')).text()
+    await page.route('**/hooks/usePlaylistMemoryTarget.ts*', route => route.fulfill({
+      contentType:'text/javascript',
+      body:hook.replace(/import \{ invoke, isTauri \} from [^;]+;/, `
+        const isTauri = () => true
+        window.memoryRequests = []
+        const invoke = async (command, args) => {
+          if (command === 'set_playlist_list_visible') window.memoryRequests.push({
+            low: args.visible, stage: !!document.querySelector('.player-stage')
+          })
+        }
+      `),
+    }))
+  }
   await page.addInitScript(()=>localStorage.setItem('spmusic.player.startup-page.v1','media-library'))
   page.setDefaultTimeout(10000)
   const errors = []
@@ -252,18 +267,41 @@ async function dockScrollProjection(page) {
 async function ordinaryPlayerReturn(page) {
   const samples=await page.evaluate(async()=>{
     const samples=[],start=performance.now()
-    const capture=()=>samples.push({time:performance.now()-start,
+    let ambient = document.querySelector('.ambient-cover-image')
+    const opacity = selector => {
+      let node = document.querySelector(selector)
+      if (!node) return 0
+      let alpha = 1
+      for (; node; node = node.parentElement) {
+        const style = getComputedStyle(node)
+        if (style.display === 'none' || style.visibility === 'hidden') return 0
+        alpha *= Number(style.opacity)
+      }
+      return alpha
+    }
+    const capture=()=>{
+      ambient ??= document.querySelector('.ambient-cover-image')
+      samples.push({time:performance.now()-start,
+      stage: Boolean(document.querySelector('.player-stage')),
+      ambientVisible: ambient?.isConnected && getComputedStyle(ambient).visibility === 'visible',
+      backdrop: opacity('.library-navigation-background'),
+      ambientRetained: ambient ? ambient.isConnected : !document.querySelector('.player-stage'),
       owner:document.querySelector('.player-shell').hasAttribute('data-controller-background-present'),
       docks:[...document.querySelectorAll('.playlist-playback-dock')].map(element=>{
         const rect=element.querySelector('.controller-shared-background').getBoundingClientRect()
         const cover=element.querySelector('.playlist-playback-cover').getBoundingClientRect()
         return {visible:getComputedStyle(element).visibility!=='hidden',superseded:element.hasAttribute('data-dock-superseded'),x:rect.x,y:rect.y,width:rect.width,height:rect.height,coverWidth:cover.width,coverHeight:cover.height}
       })})
+    }
     capture()
     document.querySelector('.playlist-playback-track[data-swipe-plane="current"] .playlist-playback-track-button').click()
     while(performance.now()-start<800){await new Promise(requestAnimationFrame);capture()}
     return samples
   })
+  assert(samples[1]?.stage && samples[1].ambientVisible,
+    'ready artwork and player mount together on the first frame after clicking the dock')
+  assert.equal(samples.at(-1).backdrop, 0, 'the backdrop releases after the player paints')
+  assert(samples.every(sample=>sample.ambientRetained), 'the ambient artwork canvas survives the return to the player')
   const initial=samples[0].docks[0]
   const exiting=samples.filter(sample=>sample.time>20&&sample.docks.length)
   assert(exiting.length>2,'ordinary player return retains its original projected dock')
@@ -470,6 +508,22 @@ if (process.env.SPMUSIC_PROGRESS_FOCUSED === '1') {
 }
 
 try {
+  {
+    const {page, errors} = await open(1439,959,'shell','no-preference',2)
+    await importSource(page,'handoff')
+    await page.locator('.media-library-category[data-category-id="playlists"]').click()
+    await settled(page,'.playlist-management')
+    await page.waitForFunction(()=>window.memoryRequests.at(-1)?.low)
+    await page.evaluate(()=>{window.memoryRequests.length=0})
+    await page.locator('.playlist-playback-track[data-swipe-plane="current"] .playlist-playback-track-button').click()
+    await page.locator('.playlist-playback-dock').waitFor({state:'detached'})
+    assert.deepEqual(await page.evaluate(()=>window.memoryRequests[0]), {low:false,stage:true})
+    await page.locator('.window-bar').getByRole('button',{name:'播放列表',exact:true}).click()
+    await page.waitForFunction(()=>window.memoryRequests.at(-1)?.low)
+    assert.deepEqual(await page.evaluate(()=>window.memoryRequests.filter(r=>r.low)), [{low:true,stage:false}])
+    assert.deepEqual(errors,[])
+    await page.close()
+  }
   for(const [width,height] of (process.env.SPMUSIC_MOTION_FOCUSED==='1'?[[1280,900]]:[[1280,900],[480,800]])) {
   const prefix=width===1280?'':'narrow-'
   const {page,errors}=await open(width,height,'shell','no-preference')

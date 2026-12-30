@@ -36,7 +36,7 @@ export function TrackMeta({ layer, ownsPlayerViewTransition, interactive = false
       key={sharedLayoutId ?? 'unshared-copy'}
       className="track-pills"
       layoutId={sharedLayoutId}
-      transition={{ layout: appearanceMotion.layoutTransition }}
+      transition={{ layout: appearanceMotion.playerViewTransition }}
       aria-live={phase === 'active' ? 'polite' : undefined}
     >
       {track ? <>

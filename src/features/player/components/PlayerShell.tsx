@@ -34,7 +34,6 @@ import { DevAudioToolsAvailability, DevAudioToolsSlot } from '@/features/player/
 import { PlayerSurface } from '@/features/player/components/PlayerSurface'
 import { playlistScope, useAudioPlayer } from '@/features/player/hooks/useAudioPlayer'
 import { usePlaylistLibraryDurations } from '@/features/player/hooks/usePlaylistDuration'
-import { usePlaylistMemoryTarget } from '@/features/player/hooks/usePlaylistMemoryTarget'
 import { readLayoutLevel } from '@/features/player/hooks/useCollectionLayout'
 import {
   PLAYLIST_LAYOUT_STORAGE_KEY, PLAYLIST_SONG_LAYOUTS,
@@ -171,16 +170,6 @@ export function PlayerShell() {
     player.rescanSelectedLibraryFolders,player.rescanPlaylists)
   const memoryTargetVisible = player.startupRestoreReady
     && (isSearchOpen || (isPlaylistOpen && (libraryRoute.view === 'tracks' || libraryRoute.view === 'category')))
-  const memoryTargetRouteKey = isSearchOpen
-    ? 'search'
-    : !isPlaylistOpen
-      ? 'player'
-      : libraryRoute.view === 'tracks'
-        ? 'tracks'
-        : libraryRoute.view === 'category'
-          ? `category:${libraryRoute.categoryId}`
-          : 'overview'
-  usePlaylistMemoryTarget(memoryTargetVisible, memoryTargetRouteKey)
   const committedFolderSettings = player.folderSelection.committed
   const [locationSettings, setLocationSettings] = useState(committedFolderSettings)
   if (locationSettings !== committedFolderSettings) {
@@ -1330,6 +1319,7 @@ export function PlayerShell() {
       {(isAvailable) => (
         <PlayerSurface
           viewModel={viewModel}
+          memoryTargetVisible={memoryTargetVisible}
           preloadAllSongs={Boolean(!isPlaylistOpen && player.startupRestoreReady && (player.playbackQueueKind === 'queue' || player.playbackQueueKind === 'streams' || player.playbackQueueKind === 'lowest-rated' || player.playbackQueueKind === 'highest-rated' || player.playbackQueueKind === 'most-played' || player.playbackQueueKind === 'all-songs' || player.playbackQueueKind === 'recent-played' || player.playbackQueueKind === 'recent-added' || player.playbackQueueKind === 'long-tracks'))}
           onPlaylistNavigationSettled={() => setPlaylistArtworkSettled(true)}
           startupReady={player.startupRestoreReady && (startupRowsReady || startupRowsTimedOut)}

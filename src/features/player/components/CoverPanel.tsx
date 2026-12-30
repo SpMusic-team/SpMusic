@@ -78,7 +78,7 @@ export const CoverPanel = memo(function CoverPanel({
         key={sharedLayoutId ?? 'unshared-cover'}
         className="cover-frame"
         layoutId={sharedLayoutId}
-        transition={{ layout: appearanceMotion.layoutTransition }}
+        transition={{ layout: appearanceMotion.playerViewTransition }}
       >
         <div
           className="cover-art"

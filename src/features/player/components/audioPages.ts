@@ -85,7 +85,7 @@ export const audioPages: Record<string, Preference[]> = {
     select('抖动',dither),hint('仅在 Sinc 重采样后量化为 16 位时添加抖动。'),reset,
   ],
   音频输出: [
-    hint('输出设置在下次打开音轨时生效。先为设备类别绑定系统中的实际输出，再选择该类别。'),
+    hint('输出设置在下次打开音轨时生效。可视化和歌词时延按驱动分别保存。先为设备类别绑定系统中的实际输出，再选择该类别。'),
     select('输出设备',['跟随系统默认',...devices.slice(1)]),
     ...devices.map(name => ({ ...link(name), device:true })),heading('其他'),{...link('高级选项'),target:outputAdvanced},reset,
   ],

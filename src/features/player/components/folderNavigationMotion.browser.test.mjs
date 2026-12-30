@@ -48,10 +48,10 @@ async function open({width=1280,motion='no-preference',large=false}={}){
 }
 async function waitSettled(page,path){
  await page.waitForFunction(path=>{
-  const panes=[...document.querySelectorAll('.folder-hierarchy-content')]
+  const panes=[...document.querySelectorAll('.folder-hierarchy-content:not(.search-page)')]
   return panes.length===1&&panes[0].dataset.directoryPath===path&&!panes[0].closest('[inert],[aria-hidden="true"]')
  },path).catch(async error=>{
-  const diagnostic=await page.locator('.folder-hierarchy-content').evaluateAll(nodes=>nodes.map(node=>({directory:node.dataset.directoryPath,inert:node.hasAttribute('inert'),hidden:node.getAttribute('aria-hidden'),className:node.className,animations:node.getAnimations({subtree:true}).map(animation=>({target:animation.effect?.target?.className,state:animation.playState}))})))
+  const diagnostic=await page.locator('.folder-hierarchy-content:not(.search-page)').evaluateAll(nodes=>nodes.map(node=>({directory:node.dataset.directoryPath,inert:node.hasAttribute('inert'),hidden:node.getAttribute('aria-hidden'),className:node.className,animations:node.getAnimations({subtree:true}).map(animation=>({target:animation.effect?.target?.className,state:animation.playState}))})))
   writeFileSync(`${directory}/${page.viewportSize().width}-${path.replaceAll('/','_')||'root'}-settle-failure.json`,JSON.stringify(diagnostic,null,2));console.error('FOLDER_NAVIGATION_SETTLE_FAILURE',JSON.stringify(diagnostic))
   await page.screenshot({path:`${directory}/${page.viewportSize().width}-settle-failure.png`});throw error
  })
@@ -71,12 +71,12 @@ async function trace(page,{name,sourceSelector,targetSelector,action,finalPath,p
  cdp.on('Page.screencastFrame',frame=>{painted.push(frame);void cdp.send('Page.screencastFrameAck',{sessionId:frame.sessionId}).catch(()=>{})})
  await cdp.send('Page.startScreencast',{format:'png',maxWidth:page.viewportSize().width,maxHeight:1000,everyNthFrame:1})
  const promise=page.evaluate(async({sourceSelector,targetSelector,targetTitleSelector})=>{
-  const box=node=>{const r=node.getBoundingClientRect();let opacity=1;for(let p=node;p;p=p.parentElement){const s=getComputedStyle(p);opacity*=Number(s.opacity);if(s.display==='none'||s.visibility==='hidden')opacity=0}const pane=node.closest('.folder-hierarchy-content'),group=pane?new DOMMatrixReadOnly(getComputedStyle(pane).transform):new DOMMatrixReadOnly();return{x:r.x,y:r.y,width:r.width,height:r.height,opacity,offsetWidth:node.offsetWidth,offsetHeight:node.offsetHeight,localTransform:getComputedStyle(node).transform,groupScale:group.a,groupTransform:group.toString()}}
+  const box=node=>{const r=node.getBoundingClientRect();let opacity=1;for(let p=node;p;p=p.parentElement){const s=getComputedStyle(p);opacity*=Number(s.opacity);if(s.display==='none'||s.visibility==='hidden')opacity=0}const pane=node.closest('.folder-hierarchy-content:not(.search-page)'),group=pane?new DOMMatrixReadOnly(getComputedStyle(pane).transform):new DOMMatrixReadOnly();return{x:r.x,y:r.y,width:r.width,height:r.height,opacity,offsetWidth:node.offsetWidth,offsetHeight:node.offsetHeight,localTransform:getComputedStyle(node).transform,groupScale:group.a,groupTransform:group.toString()}}
   const start=performance.now(),frames=[];window.folderTraceReady=true
   while(performance.now()-start<800){
    const source=[...document.querySelectorAll(sourceSelector)].map(box),target=[...document.querySelectorAll(targetSelector)].map(box)
    const visibleImages=[...document.querySelectorAll(sourceSelector+' img,'+targetSelector+' img')].map(img=>({src:img.src,ready:img.complete&&img.naturalWidth>0,...box(img)})).filter(img=>img.opacity>.01&&img.width>1&&img.height>1)
-   frames.push({time:performance.now(),source,target,title:[...document.querySelectorAll(targetTitleSelector)].map(box),visibleImages,revocations:[...window.revocations],panes:document.querySelectorAll('.folder-hierarchy-content').length})
+   frames.push({time:performance.now(),source,target,title:[...document.querySelectorAll(targetTitleSelector)].map(box),visibleImages,revocations:[...window.revocations],panes:document.querySelectorAll('.folder-hierarchy-content:not(.search-page)').length})
    await new Promise(requestAnimationFrame)
   }
   return frames
@@ -87,7 +87,7 @@ async function trace(page,{name,sourceSelector,targetSelector,action,finalPath,p
  await cdp.send('Page.stopScreencast');await cdp.detach()
  writeFileSync(`${directory}/${name}-captured.json`,JSON.stringify({before,frames,paintedFrames:painted.length},null,2))
  await waitSettled(page,finalPath).catch(async error=>{
-  const diagnostic=await page.locator('.folder-hierarchy-content').evaluateAll(nodes=>nodes.map(node=>({directory:node.dataset.directoryPath,key:node.dataset.navigationKey,root:node.dataset.folderRoot,inert:node.hasAttribute('inert'),hidden:node.getAttribute('aria-hidden'),className:node.className,animations:node.getAnimations({subtree:true}).map(animation=>({target:animation.effect?.target?.className,state:animation.playState}))})))
+  const diagnostic=await page.locator('.folder-hierarchy-content:not(.search-page)').evaluateAll(nodes=>nodes.map(node=>({directory:node.dataset.directoryPath,key:node.dataset.navigationKey,root:node.dataset.folderRoot,inert:node.hasAttribute('inert'),hidden:node.getAttribute('aria-hidden'),className:node.className,animations:node.getAnimations({subtree:true}).map(animation=>({target:animation.effect?.target?.className,state:animation.playState}))})))
   writeFileSync(`${directory}/${name}-failure.json`,JSON.stringify(diagnostic,null,2));console.error('FOLDER_NAVIGATION_PRESENCE_FAILURE',JSON.stringify(diagnostic))
   await page.screenshot({path:`${directory}/${name}-failure.png`});throw error
  })
@@ -104,7 +104,7 @@ async function trace(page,{name,sourceSelector,targetSelector,action,finalPath,p
  const offscreenFlying=projection?[]:candidates.filter(rect=>rect.groupScale<.99||rect.groupScale>1.51||Math.abs(rect.width/rect.groupScale-rect.offsetWidth)>1||Math.abs(rect.height/rect.groupScale-rect.offsetHeight)>1||!['none','matrix(1, 0, 0, 1, 0, 0)'].includes(rect.localTransform))
  const titleIntermediate=frames.flatMap(frame=>frame.title).filter(rect=>rect.opacity>.01&&distance(rect,beforeTitle)>2&&distance(rect,afterTitle)>2)
  const revokedVisible=frames.flatMap(frame=>frame.visibleImages.filter(img=>img.src.startsWith('blob:')&&frame.revocations.some(record=>record.url===img.src)))
- const result={name,before,after,frames:frames.length,paintedFrames:painted.length,intermediateFrames:intermediate.length,titleIntermediateFrames:titleIntermediate.length,sameCoverUrl:Boolean(sourceUrl&&sourceUrl===targetUrl),revokedVisible:revokedVisible.length,maxPanes:Math.max(...frames.map(frame=>frame.panes)),finalPanes:await page.locator('.folder-hierarchy-content').count()}
+ const result={name,before,after,frames:frames.length,paintedFrames:painted.length,intermediateFrames:intermediate.length,titleIntermediateFrames:titleIntermediate.length,sameCoverUrl:Boolean(sourceUrl&&sourceUrl===targetUrl),revokedVisible:revokedVisible.length,maxPanes:Math.max(...frames.map(frame=>frame.panes)),finalPanes:await page.locator('.folder-hierarchy-content:not(.search-page)').count()}
  report.push(result);writeFileSync(`${directory}/${name}.json`,JSON.stringify({result,frames},null,2))
  for(const[index,label]of[[0,'first'],[Math.floor(painted.length/2),'middle'],[painted.length-1,'last']])if(painted[index])writeFileSync(`${directory}/${name}-${label}.png`,Buffer.from(painted[index].data,'base64'))
  console.log('FOLDER_NAVIGATION_MOTION',JSON.stringify(result))
@@ -113,7 +113,13 @@ async function trace(page,{name,sourceSelector,targetSelector,action,finalPath,p
   expect(intermediate.length>=2,`${name}: cover geometry has intermediate frames between its card and hero bounds`)
   expect(titleIntermediate.length>=2,`${name}: title geometry has intermediate frames between its card and hero slots`)
  }
- expect(result.sameCoverUrl,`${name}: the card and its directory hero reuse the same decoded source URL`)
+ // Cards and detail artwork use separate resolution tiers. Test the pixels
+ // that survive the handoff, since their decoded blob URLs may differ.
+ if(projection&&motion==='no-preference'){
+  const blank=frames.filter(frame=>frame.source.length&&frame.target.length&&
+   !frame.visibleImages.some(img=>img.ready&&img.src.startsWith('blob:')&&img.opacity>.05))
+  expect(!blank.length,`${name}: ${blank.length} blank frames during cover projection`)
+ }
  expect(!revokedVisible.length,`${name}: no visible projected cover URL is revoked`)
  if(!projection)expect(!offscreenFlying.length,`${name}: incoming pane follows the playlist local 1.5-to-1 scale without extra cover projection`)
  expect(result.maxPanes<=2,`${name}: at most outgoing and incoming panes coexist`)
@@ -126,30 +132,30 @@ try{
   const{page,errors}=await open({width})
   const rootCover='[data-folder-path="/music"] .folder-cover',hero='.folder-hierarchy-content[data-directory-path="/music"] .playlist-hero-artwork'
   await page.locator('[data-folder-path="/music"]').scrollIntoViewIfNeeded()
-  await page.locator('.folder-hierarchy-content').evaluate(node=>{node.scrollTop+=100})
-  const rootScroll=await page.locator('.folder-hierarchy-content').evaluate(node=>node.scrollTop)
+  await page.locator('.folder-hierarchy-content:not(.search-page)').evaluate(node=>{node.scrollTop+=100})
+  const rootScroll=await page.locator('.folder-hierarchy-content:not(.search-page)').evaluate(node=>node.scrollTop)
   await page.waitForFunction(()=>document.querySelector('[data-folder-path="/music"] .folder-cover-image')?.complete)
   const rootEntry=await trace(page,{name:'root-to-directory',sourceSelector:rootCover,targetSelector:hero,finalPath:'/music',action:()=>page.locator('[data-folder-path="/music"]').click()})
-  await page.locator('.folder-hierarchy-content').evaluate(node=>{node.scrollTop=100})
-  const parentScroll=await page.locator('.folder-hierarchy-content').evaluate(node=>node.scrollTop)
+  await page.locator('.folder-hierarchy-content:not(.search-page)').evaluate(node=>{node.scrollTop=100})
+  const parentScroll=await page.locator('.folder-hierarchy-content:not(.search-page)').evaluate(node=>node.scrollTop)
   const childCover='.folder-hierarchy-content[data-directory-path="/music"] [data-folder-path="/music/Album"] .folder-cover',childHero='.folder-hierarchy-content[data-directory-path="/music/Album"] .playlist-hero-artwork'
   const childEntry=await trace(page,{name:'parent-to-child',sourceSelector:childCover,targetSelector:childHero,finalPath:'/music/Album',action:()=>page.locator('[data-folder-path="/music/Album"]').click()})
   const deepCover='.folder-hierarchy-content[data-directory-path="/music/Album"] [data-folder-path="/music/Album/Disc"] .folder-cover',deepHero='.folder-hierarchy-content[data-directory-path="/music/Album/Disc"] .playlist-hero-artwork'
   await trace(page,{name:'child-to-grandchild',sourceSelector:deepCover,targetSelector:deepHero,finalPath:'/music/Album/Disc',action:()=>page.locator('[data-folder-path="/music/Album/Disc"]').click()})
   await trace(page,{name:'grandchild-to-child',sourceSelector:deepHero,targetSelector:deepCover,finalPath:'/music/Album',action:()=>page.getByRole('button',{name:'返回上一级文件夹',exact:true}).click()})
   const childReturn=await trace(page,{name:'child-to-parent',sourceSelector:childHero,targetSelector:childCover,finalPath:'/music',action:()=>page.getByRole('button',{name:'返回上一级文件夹',exact:true}).click()})
-  expect(parentScroll>0&&await page.locator('.folder-hierarchy-content').evaluate(node=>node.scrollTop)===parentScroll,`${width}: returning parent restores nonzero scrollTop`)
+  expect(parentScroll>0&&await page.locator('.folder-hierarchy-content:not(.search-page)').evaluate(node=>node.scrollTop)===parentScroll,`${width}: returning parent restores nonzero scrollTop`)
   expect(Math.abs(childReturn.after.y-childEntry.before.y)<1,`${width}: returning parent restores card geometry`)
   const rootReturn=await trace(page,{name:'directory-to-root',sourceSelector:hero,targetSelector:rootCover,finalPath:'',action:()=>page.getByRole('button',{name:'返回上一级文件夹',exact:true}).click()})
   expect(Math.abs(rootReturn.after.y-rootEntry.before.y)<1,`${width}: returning root restores the clicked card's scroll position`)
-  expect(rootScroll>0&&await page.locator('.folder-hierarchy-content').evaluate(node=>node.scrollTop)===rootScroll,`${width}: returning root restores nonzero scrollTop`)
+  expect(rootScroll>0&&await page.locator('.folder-hierarchy-content:not(.search-page)').evaluate(node=>node.scrollTop)===rootScroll,`${width}: returning root restores nonzero scrollTop`)
   for(let i=0;i<3;i++){
    await page.locator('[data-folder-path="/music"]').dispatchEvent('click')
    await page.waitForFunction(()=>window.vm.playlist.library.folderLocation?.directoryPath==='/music')
    await page.evaluate(()=>window.vm.playlist.library.onFolderLocationChange(null))
    await waitSettled(page,'')
   }
-  expect(await page.locator('.folder-hierarchy-content').count()===1,'rapid enter/back leaves one root page')
+  expect(await page.locator('.folder-hierarchy-content:not(.search-page)').count()===1,'rapid enter/back leaves one root page')
   const leases=await page.evaluate(()=>[...(window.folderCoverStore.leases??[])])
   console.log('FOLDER_NAVIGATION_LEASES',width,JSON.stringify(leases))
   expect(leases.length===0,`${width}: transition leases are released after rapid return`)
@@ -164,7 +170,7 @@ try{
  {
   const{page,errors}=await open({large:true})
   await page.locator('[data-folder-path="/big"]').click();await waitSettled(page,'/big')
-  await page.locator('.folder-hierarchy-content').evaluate(node=>{node.scrollTop=900})
+  await page.locator('.folder-hierarchy-content:not(.search-page)').evaluate(node=>{node.scrollTop=900})
   await page.waitForFunction(()=>document.querySelector('.playlist-hero').getBoundingClientRect().bottom<40)
   await trace(page,{name:'offscreen-return',sourceSelector:'.playlist-hero-artwork',targetSelector:'[data-folder-path="/big"] .folder-cover',finalPath:'',projection:false,action:()=>page.evaluate(()=>window.vm.playlist.library.onFolderLocationChange(null))})
   assert.deepEqual(errors,[]);await page.close()
@@ -174,7 +180,7 @@ try{
   await page.locator('[data-folder-path="/music"]').scrollIntoViewIfNeeded()
   await trace(page,{name:'reduced-enter',sourceSelector:'[data-folder-path="/music"] .folder-cover',targetSelector:'.folder-hierarchy-content[data-directory-path="/music"] .playlist-hero-artwork',finalPath:'/music',motion:'reduce',action:()=>page.locator('[data-folder-path="/music"]').click()})
   await page.getByRole('button',{name:'返回上一级文件夹',exact:true}).click();await waitSettled(page,'')
-  expect(await page.locator('.folder-hierarchy-content').evaluate(node=>node.getAnimations({subtree:true}).filter(animation=>animation.constructor.name!=='CSSTransition').length)===0,'reduced motion leaves no active navigation animation')
+  expect(await page.locator('.folder-hierarchy-content:not(.search-page)').evaluate(node=>node.getAnimations({subtree:true}).filter(animation=>animation.constructor.name!=='CSSTransition').length)===0,'reduced motion leaves no active navigation animation')
   assert.deepEqual(errors,[]);await page.close()
  }
  writeFileSync(`${directory}/report.json`,JSON.stringify({report,failures},null,2))

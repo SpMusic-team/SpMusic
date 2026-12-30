@@ -164,7 +164,8 @@
   visibility: visible;
   transition: opacity 200ms linear(0, .14 7%, .44 26%, .71 44%, .84 57%, .96 76%, 1);
 }
-.player-settings:not([data-still]) .settings-search[data-open=true] .settings-scroll { animation: settings-reveal 170ms step-end; }
+/* A result page unmounts immediately on Back. Restore its search results in the same paint. */
+.settings-search[data-open=true][data-returning] { transition: none; }
 
 .settings-row:active, .settings-popup button:enabled:active { background-color: color-mix(in srgb, var(--app-text-strong) 18%, transparent); }
 @keyframes settings-press { from { clip-path: inset(0 48% round 32px); } to { clip-path: inset(0 round 32px); } }

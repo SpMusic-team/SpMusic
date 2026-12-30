@@ -308,6 +308,7 @@ async function harness(options = {}) {
       },
     }
     const coverOwnerAdmissionWidth = () => window.ownerWidth
+    const VIEWPORT_PATH_BATCH = 12
     const openingPathLimit = (width, phase) => !phase || width < 4 ? width : Math.max(width, phase === 'navigation' ? 24 : 12)
     const subscribeCoverOwnerWidth = () => () => {}
     const createImageBitmap = () => globalThis.__libraryArtworkTest.createImageBitmap()
@@ -829,8 +830,27 @@ test('dense prefetch waits for visible reads and proceeds one at a time', async 
   }
 })
 
+test('visible playlist previews overlap only small path reads after a width report', async () => {
+  const waiting = []
+  const h = await harness({ ownerWidth: 4, trackCount: 20, beforeTrackDecode(input, options) {
+    return new Promise(resolve => waiting.push({ input, options, resolve }))
+  } })
+  try {
+    h.render(true, null)
+    const visible = h.sources[0].tracks.slice(0, 16).map(track => track.sourcePath)
+    await h.show(visible)
+    assert.equal(waiting.length, 12)
+    assert(waiting.every(({ input, options }) => visible.includes(input.sourcePath)
+      && input.maxEdge === 256 && options.priority === 0 && options.openingTile === 'viewport'))
+  } finally {
+    h.unmount()
+    for (const item of waiting) item.resolve()
+  }
+})
+
 async function checkVisibleOverlap(ownerWidth, atScrollStart) {
-  const limit = ownerWidth + 2
+  const pathWidth = ownerWidth >= 4 ? 12 : ownerWidth
+  const limit = pathWidth + 2
   const waiting = []
   const h = await harness({ ownerWidth, trackCount: 20, beforeTrackDecode: (input, options) => {
     if (input.sourcePath.endsWith('/0.flac')) return
@@ -845,7 +865,8 @@ async function checkVisibleOverlap(ownerWidth, atScrollStart) {
       atScrollStart, visibleIds: ids.slice(0, 16), prefetchIds: ids.slice(16),
     })
     await h.flush()
-    assert.equal(waiting.length, ownerWidth)
+    assert.equal(waiting.length, pathWidth)
+    assert(waiting.every(item => item.options.openingTile === (ownerWidth >= 4 ? 'viewport' : undefined)))
     for (let i = 0; i < limit; i++) {
       waiting[i].options.onPredecodeStart()
       await h.flush()
@@ -855,7 +876,7 @@ async function checkVisibleOverlap(ownerWidth, atScrollStart) {
     api.setVisibleTrackIds(detail.sourcePath, ids, false, true, {
       atScrollStart: false, scrollingFast: true, visibleIds: ids, sweepIds: ids,
     })
-    for (const item of waiting.slice(ownerWidth)) item.resolve()
+    for (const item of waiting.slice(pathWidth)) item.resolve()
     await h.flush()
     assert.equal(waiting.length, limit, 'fast scrolling prevents new admissions while earlier decodes drain')
     h.unmount()

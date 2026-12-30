@@ -67,6 +67,8 @@ const aliases:Record<string,string> = {
   '接入 AI 操作':'AI MCP CLI GPT ChatGPT Claude Cursor Codex Agent 命令行 远程控制 自动化',
   '启用 AI 操作':'AI MCP CLI 开关',
   '启用本地 HTTP MCP 服务':'Streamable HTTP MCP 端口',
+  手势操作:'触摸 触控 鼠标 Surface Pen',封面上滑:'歌词向上划动',第二行长按:'副标题长按',
+  界面字号:'界面缩放 字号倍率',曲目副标题:'艺术家 专辑 第二行',
   评价类型:'评分模式 五星评分 赞 踩',固定播放控制器:'播放控制器 可移动 固定 静态导航栏',
   主题模式:'暗色 亮色 夜间 跟随系统 皮肤 设置主题',
   主题管理:'皮肤 主题工作室 自定义主题 导入主题 导出主题 复制主题 删除主题 Nord Rosé Pine Catppuccin',
@@ -607,7 +609,7 @@ export function PlayerSettings({ searchRef, desktop, direct, initial, sidebar, i
           </div>
         </div>
       })}
-      <div inert={!showingSearch} data-open={showingSearch} data-behind={path.at(-2)===searchPage || undefined} className="settings-search">
+      <div inert={!showingSearch} data-open={showingSearch} data-returning={reverse && showingSearch || undefined} data-behind={path.at(-2)===searchPage || undefined} className="settings-search">
         <form onSubmit={event => { event.preventDefault(); remember(); if (matches.length && term) select(matches[0].destination) }}>
           <button type="button" aria-label="返回设置" onClick={back}><Glyph name="ArrowLeft" /></button>
           <input ref={input} aria-label="搜索设置" placeholder="搜索" value={query} autoComplete="off" onChange={event => setQuery(event.target.value)} />

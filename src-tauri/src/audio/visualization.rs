@@ -11,7 +11,7 @@ use std::{
 use rodio::Source;
 use rustfft::{num_complex::Complex, Fft, FftPlanner};
 use serde::Serialize;
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 
 use super::source::AudioSource;
 
@@ -61,6 +61,8 @@ pub(crate) struct AudioVisualizationFrame {
     pub generation: u64,
     pub track_id: String,
     pub bars: Vec<f32>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub pcm: Vec<i16>,
 }
 
 pub(crate) struct QueuedVisualizationFrame {
@@ -103,6 +105,7 @@ pub(crate) fn run_visualization_bridge(
     rx: Receiver<QueuedVisualizationFrame>,
     session: Arc<VisualizationSession>,
 ) {
+    let pcm = app_handle.state::<crate::VisualizationPcm>();
     let mut processor = SpectrumProcessor::new();
     let mut last_emit: Option<Instant> = None;
     while let Ok(chunk) = rx.recv() {
@@ -129,6 +132,16 @@ pub(crate) fn run_visualization_bridge(
             generation: chunk.generation,
             track_id: chunk.track_id,
             bars: bars.to_vec(),
+            pcm: if pcm.0.load(Ordering::Relaxed) {
+                chunk.samples.chunks_exact(chunk.channels).take(512)
+                    .map(|frame| {
+                        let sum = frame.iter().map(|&s| i32::from(s)).sum::<i32>();
+                        (sum / chunk.channels as i32) as i16
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            },
         };
         if let Err(error) = app_handle.emit(AUDIO_VISUALIZATION_FRAME_EVENT, frame) {
             tracing::warn!(
@@ -654,9 +667,11 @@ mod tests {
             generation: 12,
             track_id: "local-track".to_owned(),
             bars: vec![0.0, 0.5, 1.0],
+            pcm: vec![0, -123, 456],
         })
         .expect("frame serializes");
         assert_eq!(value["generation"], 12);
+        assert_eq!(value["pcm"], serde_json::json!([0, -123, 456]));
         assert_eq!(value["trackId"], "local-track");
         assert_eq!(value["bars"], serde_json::json!([0.0, 0.5, 1.0]));
     }

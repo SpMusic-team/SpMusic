@@ -15,9 +15,9 @@ type Props = {
   // Reduced motion also uses local projection while the header is visible.
   offscreen: boolean
   artworkLayoutId?: string
-  artworkTransition?: Transition
   titleLayoutId?: string
   transition: Transition
+  artworkTransition?: Transition
   songKey?: string
   coverKey?: string
   className?: string
@@ -30,7 +30,7 @@ export function CollectionHero({ artwork, artworkRef, category, title, metadata,
   return <header className={cn('playlist-hero', className)} data-hero-offscreen={offscreen ? 'true' : undefined} data-song-key={songKey} data-cover-key={coverKey}>
     <motion.div key={localProjection ? 'hero-artwork-local' : 'hero-artwork-shared'} ref={artworkRef}
       className="playlist-hero-artwork" aria-hidden="true" layoutId={artworkLayoutId}
-      layoutCrossfade={false} transition={{ layout: artworkTransition ?? transition }}>{artwork}</motion.div>
+      layoutCrossfade={artworkTransition === undefined} transition={{ layout: artworkTransition ?? transition }}>{artwork}</motion.div>
     {category}
     {close}
     <div className="playlist-hero-copy">

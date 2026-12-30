@@ -266,9 +266,7 @@
   border-radius: 30px;
   --controller-background-shadow: 0 4px 4px rgb(0 0 0 / var(--player-controls-shadow));
   color: var(--player-blue);
-  /* Motion retains its original opacity timeline and presence completion;
-     onUpdate sends that opacity to the content, leaving the surface opaque. */
-  opacity: 1 !important;
+  /* Fade the entire dock together so its surface cannot obscure the incoming controls. */
 }
 
 /* Retain outgoing geometry for shared layout, but only one dock owns pixels. */

@@ -18,6 +18,9 @@ const service = (await (await fetch(origin + '/src/features/player/services/audi
   .replace(/import \{ listen \} from [^;]+;/,
     'const listen=async()=>()=>{};')
 assert(service.includes('window.backendInvoke'))
+const tray = (await (await fetch(origin + '/src/features/player/hooks/useSystemTrayActions.ts')).text())
+  .replace(/import \{ invoke, isTauri \} from [^;]+;/, 'const isTauri=()=>true,invoke=async(command,args)=>{if(command==="tray_icon_set")window.icon=args.style};')
+  .replace(/import \{ listen \} from [^;]+;/, 'const listen=async(_,fn)=>{window.restoreTray=()=>fn({payload:{action:"restored"}});return ()=>{};};')
 const realSurface = await (await fetch(origin + '/src/features/player/components/PlayerSurface.tsx')).text()
 const surface = `
 import React from '${dependency('react.js')}';
@@ -56,8 +59,14 @@ const hangSummary=new URLSearchParams(location.search).has('hangSummary');
 const hangDuration=new URLSearchParams(location.search).has('hangDuration');
 window.backendInvoke=async(command,args)=>{
  window.calls.push(command);
+ if(command==='audio_storage_ready'){
+  if(args.path!==path)throw Error('wrong storage path');
+  if(location.search.includes('offline'))return new Promise(()=>{});
+  return window.calls.filter(c=>c===command).length>=2;
+ }
  if(command==='library_get_playlists')return [];
- if(command==='library_get_folders')return {folders:selectAllSongs?['/music']:[]};
+ if(command==='library_get_folders')return {revision:1,roots:selectAllSongs?[{path:'/music',selected:true,directoryRules:[]}]:[]};
+ if(command==='library_get_streams')return {...playlist,sourceKind:'streams',sourcePath:'streams:library',tracks:[]};
  if(command==='audio_get_state')return {...state};
  if(command==='audio_get_current_track')return state.currentTrackId?track:null;
  if(command==='audio_get_output_info')return null;
@@ -106,13 +115,19 @@ try {
     await page.locator('.all-songs-list .playlist-card').first().click()
     await page.waitForFunction(() => window.vm?.playback.track?.id === 'song'
       && window.vm?.playback.isPlaying
-      && JSON.parse(localStorage.getItem('spmusic.player.session.v1') ?? 'null')?.playlist.folderMode === 'library')
+      && JSON.parse(localStorage.getItem('spmusic.player.session.v1') ?? 'null')?.playlist.customPlaylist?.playbackQueue?.kind === 'all-songs')
+    await page.waitForFunction(() => window.vm.timeline.durationSeconds === 180)
     await page.evaluate(() => { window.vm.timeline.onPreviewStart(); window.vm.timeline.onCommit(42.5) })
     await page.waitForFunction(() => window.calls.includes('audio_seek')
-      && JSON.parse(localStorage.getItem('spmusic.player.session.v1') ?? 'null')?.positionMs >= 42_500)
+      && JSON.parse(localStorage.getItem('spmusic.player.session.position.v1') ?? localStorage.getItem('spmusic.player.session.v1') ?? 'null')?.positionMs >= 42_500)
+      .catch(async error => {
+        console.error(await page.evaluate(() => ({calls:window.calls, timeline:window.vm.timeline, saved:localStorage.getItem('spmusic.player.session.v1')})))
+        throw error
+      })
     const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('spmusic.player.session.v1')))
     assert.equal(saved.sourcePath, '/music/sub/song.flac')
-    assert.deepEqual(saved.playlist, { sourceKind: 'folder', sourcePath: '/music', folderMode: 'library' })
+    assert.equal(saved.playlist.sourceKind, 'custom')
+    assert.equal(saved.playlist.customPlaylist.tracks[0].sourcePath, saved.sourcePath)
     assert.equal(saved.wasPlaying, true)
     await page.reload()
     await page.waitForFunction(() => window.visibleFrames?.length > 0)
@@ -125,7 +140,9 @@ try {
     assert.deepEqual(errors, [])
     await page.close()
   }
-  for (const [wasPlaying, wasPaused, sourcePath, folderMode, registeredLibrary, expectedScan] of [
+  for (const [wasPlaying, wasPaused, sourcePath, folderMode, registeredLibrary, expectedScan, optIn = false] of [
+    [true, false, '/music/song.flac', 'file', false, 'audio_list_folder_tracks', true],
+    [false, true, '/music/song.flac', 'file', false, 'audio_list_folder_tracks', true],
     [true, false, '/music/song.flac', undefined, true, 'library_scan_folder'],
     [false, true, '/music/song.flac', undefined, false, 'audio_list_folder_tracks'],
     [false, true, '/music/song.flac', 'library', false, 'library_scan_folder'],
@@ -141,6 +158,11 @@ try {
     await page.route('**/__playback_session_real_surface.js', route => route.fulfill({ contentType: 'text/javascript', body: realSurface }))
     await page.route('**/__playback_session_fixture.js', route => route.fulfill({ contentType: 'text/javascript', body: fixture }))
     await page.route('**/__playback_session_test?*', route => route.fulfill({ contentType: 'text/html', body: html }))
+    await page.route('**/src/features/player/hooks/useSystemTrayActions.ts*', route => route.fulfill({ contentType: 'text/javascript', body: tray }))
+    if (optIn) await page.addInitScript(() => localStorage.setItem('spmusic.library.preferences.v1', JSON.stringify({
+      '行为/托盘图标': '深色', '启动与恢复/从托盘恢复时继续播放': true,
+      '启动与恢复/启动时恢复播放': true, '启动与恢复/等待存储就绪': true,
+    })))
     await page.addInitScript(snapshot => localStorage.setItem('spmusic.player.session.v1', JSON.stringify(snapshot)), {
       version: 1, sourcePath,
       playlist: { sourceKind: 'folder', sourcePath: '/music', ...(folderMode ? { folderMode } : {}) },
@@ -165,6 +187,19 @@ try {
     assert(!calls.includes(expectedScan === 'audio_list_folder_tracks' ? 'library_scan_folder' : 'audio_list_folder_tracks'))
     assert(calls.indexOf('audio_load_file') < calls.indexOf('audio_seek'))
     assert(calls.indexOf('audio_seek') < calls.indexOf('audio_pause'))
+    assert.equal(await page.evaluate(() => window.icon), optIn ? 'dark' : undefined)
+    if (optIn && wasPlaying) {
+      await page.waitForFunction(() => window.vm.playback.isPlaying)
+      const events = await page.evaluate(() => window.calls)
+      assert.equal(events.filter(event => event === 'audio_storage_ready').length, 2)
+      assert(events.lastIndexOf('audio_storage_ready') < events.indexOf(expectedScan))
+      assert(events.indexOf('audio_pause') < events.indexOf('audio_play'))
+      assert.equal(events.filter(event => event === 'audio_play').length, 1)
+      assert.deepEqual(errors, [])
+      await page.close()
+      continue
+    }
+    assert(!calls.includes('audio_storage_ready'))
     assert(!calls.includes('audio_play'))
     const frames = await page.evaluate(() => window.visibleFrames)
     assert.equal(frames[0].track, 'song')
@@ -173,6 +208,11 @@ try {
     assert.equal(frames[0].queueOpen, true)
     assert(frames.every(frame => frame.track === 'song' && frame.content === 'track' && frame.phase !== 'playing'))
     assert.equal(await page.evaluate(() => window.vm.playback.isPlaying), false)
+    await page.evaluate(() => { window.restoreTray(); window.restoreTray() })
+    if (optIn) await page.waitForFunction(() => window.vm.playback.isPlaying)
+    await page.evaluate(() => window.restoreTray())
+    assert.equal(await page.evaluate(() => window.calls.filter(c => c === 'audio_play').length), optIn ? 1 : 0)
+    assert.equal(await page.evaluate(() => window.calls.filter(c => c === 'audio_pause').length), 1)
     assert.deepEqual(errors, [])
     await page.close()
   }
@@ -190,6 +230,13 @@ try {
   await page.waitForFunction(() => window.visibleFrames?.length > 0)
   assert.equal(await page.evaluate(() => localStorage.getItem('spmusic.player.session.v1')), null)
   assert.equal((await page.evaluate(() => window.visibleFrames))[0].track, null)
+  await page.addInitScript(() => localStorage.setItem('spmusic.library.preferences.v1', JSON.stringify({
+    '启动与恢复/启动时恢复播放': true, '启动与恢复/等待存储就绪': true,
+  })))
+  await page.goto(origin + '/__playback_session_test?offline=1')
+  await page.waitForFunction(() => window.visibleFrames?.length > 0)
+  assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('spmusic.player.session.v1')).positionMs), 42_500)
+  assert(await page.evaluate(() => window.calls.includes('audio_storage_ready') && !window.calls.includes('audio_load_file') && !window.calls.includes('audio_play')))
   await page.close()
   const emptyPage = await browser.newPage()
   await emptyPage.route('**/src/features/player/services/audioCommands.ts*', route => route.fulfill({ contentType: 'text/javascript', body: service }))

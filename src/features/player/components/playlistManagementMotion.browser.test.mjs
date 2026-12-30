@@ -170,19 +170,18 @@ async function settled(page, target) {
 
 async function transition(page, selector, direction, evidenceName, scale=1) {
   const dockClip=await page.locator('.playlist-playback-dock').boundingBox()
-  async function dockInkPixels() {
-    const png=await page.screenshot({clip:dockClip})
-    return page.evaluate(async bytes=>{
+  async function dockInkPixels(png) {
+    return page.evaluate(async ({bytes,clip})=>{
       const bitmap=await createImageBitmap(new Blob([new Uint8Array(bytes)],{type:'image/png'}))
       const canvas=document.createElement('canvas');canvas.width=bitmap.width;canvas.height=bitmap.height
       const context=canvas.getContext('2d');context.drawImage(bitmap,0,0);bitmap.close()
-      const pixels=context.getImageData(0,0,canvas.width,100).data
+      const pixels=context.getImageData(clip.x,clip.y,clip.width,100).data
       let ink=0
       for(let index=0;index<pixels.length;index+=4)if(pixels[index]*.2126+pixels[index+1]*.7152+pixels[index+2]*.0722<170)ink++
       return ink
-    },Array.from(png))
+    },{bytes:Array.from(png),clip:dockClip})
   }
-  const baselineInk=await dockInkPixels()
+  const baselineInk=await dockInkPixels(await page.screenshot())
   const tracePromise = page.evaluate(async ({selector,direction}) => {
     const scope=window.viewModel.playlist.library.currentScope
     function geometry(element) {
@@ -208,12 +207,14 @@ async function transition(page, selector, direction, evidenceName, scale=1) {
     const opacity = Number(getComputedStyle(element).opacity)
     return opacity > .15 && opacity < .85
   }))
-  await page.screenshot({path:join(screenshotDirectory,evidenceName+'-middle.png')})
-  const middleInk=await dockInkPixels()
+  const middle=await page.screenshot({path:join(screenshotDirectory,evidenceName+'-middle.png')})
   await page.waitForFunction(()=>window.motionSampleElapsed>400)
-  await page.screenshot({path:join(screenshotDirectory,evidenceName+'-late.png')})
-  const lateInk=await dockInkPixels()
+  const late=await page.screenshot({path:join(screenshotDirectory,evidenceName+'-late.png')})
   const samples = await tracePromise
+  // Measure the exact captured frames, without a second screenshot or PNG
+  // deserialization blocking the renderer during the transition.
+  const middleInk=await dockInkPixels(middle)
+  const lateInk=await dockInkPixels(late)
   writeFileSync(join(screenshotDirectory,evidenceName+'-trace.json'),JSON.stringify(samples,null,2))
   assert(middleInk>=baselineInk*.8&&lateInk>=baselineInk*.8,'dock artwork/text remain painted; baseline '+baselineInk+', middle '+middleInk+', late '+lateInk)
   const start = samples[0].covers[0]
@@ -286,6 +287,7 @@ async function ordinaryPlayerReturn(page) {
       ambientVisible: ambient?.isConnected && getComputedStyle(ambient).visibility === 'visible',
       backdrop: opacity('.library-navigation-background'),
       ambientRetained: ambient ? ambient.isConnected : !document.querySelector('.player-stage'),
+      controls: Math.max(opacity('.playlist-playback-content'), opacity('.control-dock .control-row')),
       owner:document.querySelector('.player-shell').hasAttribute('data-controller-background-present'),
       docks:[...document.querySelectorAll('.playlist-playback-dock')].map(element=>{
         const rect=element.querySelector('.controller-shared-background').getBoundingClientRect()
@@ -302,6 +304,7 @@ async function ordinaryPlayerReturn(page) {
     'ready artwork and player mount together on the first frame after clicking the dock')
   assert.equal(samples.at(-1).backdrop, 0, 'the backdrop releases after the player paints')
   assert(samples.every(sample=>sample.ambientRetained), 'the ambient artwork canvas survives the return to the player')
+  assert(samples.every(sample=>sample.controls >= .45), 'the control bar never fades to an empty background')
   const initial=samples[0].docks[0]
   const exiting=samples.filter(sample=>sample.time>20&&sample.docks.length)
   assert(exiting.length>2,'ordinary player return retains its original projected dock')
@@ -310,6 +313,25 @@ async function ordinaryPlayerReturn(page) {
   assert(exiting.some(sample=>sample.docks.some(dock=>Math.abs(dock.coverWidth-initial.coverWidth)>2||Math.abs(dock.coverHeight-initial.coverHeight)>2)),'ordinary dock-to-player shared cover still interpolates')
   assert.equal(samples.at(-1).owner,false,'ordinary return releases owner on actual cleanup')
   assert.equal(samples.at(-1).docks.length,0,'ordinary return removes the original dock')
+  const overlay = await page.evaluate(async () => {
+    window.viewModel.search.onOpenChange(true)
+    const frames = []
+    for (let i = 0; i < 8; i++) {
+      await new Promise(requestAnimationFrame)
+      const dock = document.querySelector('.playlist-playback-dock')
+      if (!dock || !document.querySelector('.search-page:not([hidden])')) continue
+      const cover = dock.querySelector('.playlist-playback-cover')
+      frames.push({ opacity: Number(getComputedStyle(dock).opacity), width: cover.getBoundingClientRect().width })
+    }
+    return frames
+  })
+  assert(overlay.length && overlay.every(frame=>frame.opacity===1 && Math.abs(frame.width-overlay[0].width)<1),
+    'search immediately paints a stationary dock when it hides the player')
+  await page.locator('.playlist-playback-nav-button[aria-label="均衡器"]').click()
+  await page.locator('.eq-page').waitFor()
+  await page.locator('.playlist-playback-track-button').first().click()
+  await page.locator('.eq-page').waitFor({state:'hidden'})
+  await page.locator('.playlist-playback-dock').waitFor({state:'detached'})
   await page.locator('.window-bar').getByRole('button',{name:'播放列表',exact:true}).click()
   await settled(page,'.playlist-panel')
   return {ordinaryPlayerReturn:{retainedFrames:exiting.length,sharedGeometry:true,released:true}}

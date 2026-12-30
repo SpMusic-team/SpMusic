@@ -432,6 +432,7 @@ try {
   assert.equal(await page.locator('.playlist-playback-dock:not([data-dock-superseded])').filter({visible:true}).count(),1,'one active playback controller')
   assert.equal(await search().locator('.search-section-heading [data-slot="separator"]').count(),await search().locator('[data-search-category]').count(),'all result categories have separators')
   await search().getByRole('button',{name:'搜索视图选项',exact:true}).click()
+  await page.getByRole('menuitemradio').first().waitFor()
   assert.equal(await page.getByRole('menuitemradio').count(),7,'only row/text layout choices')
   assert.equal(await page.getByRole('menuitemradio',{name:'三列封面视图',exact:true}).count(),0,'card layout not available')
   await page.getByRole('menuitemradio',{name:'单列紧凑文本视图',exact:true}).click()

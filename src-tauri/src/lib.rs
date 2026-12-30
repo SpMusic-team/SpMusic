@@ -13,6 +13,7 @@ mod library_deletion;
 mod library_folder_directories;
 mod library_folders;
 mod library_settings;
+mod visualization_presets;
 mod library_playlist_addition;
 mod library_playlist_resolution;
 mod library_playlists;
@@ -201,6 +202,16 @@ fn library_remove_streams(
     input: library_streams::RemoveStreamsInput,
 ) -> Result<AudioFolderPlaylist, LibraryError> {
     state.remove(input)
+}
+
+#[tauri::command]
+async fn audio_storage_ready(path: String) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = audio::virtual_track::physical(std::path::Path::new(&path));
+        path.is_absolute() && audio::has_supported_audio_extension(path) && path.is_file()
+    })
+    .await
+    .map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -817,6 +828,14 @@ async fn with_audio_controller<T: Send + 'static>(
         .map_err(|_| audio_error(AudioErrorCode::InternalError, "音频命令工作线程异常", true))
 }
 
+#[derive(Default)]
+struct VisualizationPcm(std::sync::atomic::AtomicBool);
+
+#[tauri::command]
+fn audio_visualization_pcm(state: State<'_, VisualizationPcm>, enabled: bool) {
+    state.0.store(enabled, std::sync::atomic::Ordering::Relaxed);
+}
+
 #[tauri::command]
 fn audio_get_output_info() -> Option<AudioOutputInfo> {
     tracing::debug!(command = "audio_get_output_info", "Tauri command invoked");
@@ -1092,6 +1111,8 @@ pub fn run() {
             fonts::fonts_import_custom,
             fonts::fonts_read_custom_bytes,
             fonts::fonts_delete_custom,
+            system_tray::tray_icon_set,
+            audio_storage_ready,
             system_tray::window_close_behavior_get,
             system_tray::window_close_behavior_set,
             webview_memory_mode::get_webview_memory_mode,
@@ -1142,6 +1163,9 @@ pub fn run() {
             library_reorder_playlist_tracks,
             library_rescan_playlists,
             library_select_folders,
+            visualization_presets::visualization_folder,
+            visualization_presets::visualization_scan,
+            visualization_presets::visualization_presets,
             library_add_folder,
             library_clear_folders,
             library_scan_folder,
@@ -1167,6 +1191,7 @@ pub fn run() {
             audio_get_state,
             audio_get_current_track,
             audio_get_output_info,
+            audio_visualization_pcm,
             audio_load_cover_pixels,
             audio_begin_playlist_cover_window,
             audio_playlist_decode_permit_width,
@@ -1239,6 +1264,7 @@ pub fn run() {
             // only restore expanded modes after the frontend reports readiness.
             app.manage(window_state::StartupWindowReveal::new(restore_mode));
             app.manage(app_paths);
+            app.manage(VisualizationPcm::default());
             app.manage(AudioController::new(app.handle().clone(), audio_cache_dir));
 
             if let Some(window) = app.get_webview_window("main") {

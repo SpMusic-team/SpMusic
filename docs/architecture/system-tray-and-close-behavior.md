@@ -6,7 +6,7 @@ status: "active"
 owner_agent: "lead"
 version_scope: "project"
 created: "2026-12-22"
-updated: "2026-12-22"
+updated: "2026-12-29"
 source_documents:
   - "user request: 关闭窗口后常驻系统托盘（类似 QQ/微信），带设置项、基础播放控制菜单与单实例唤起"
   - "src-tauri/src/system_tray.rs"
@@ -39,6 +39,7 @@ source_documents:
 
 | 命令 | 入参 | 返回值 | 说明 |
 | --- | --- | --- | --- |
+| `tray_icon_set` | `{ style: "default" \| "light" \| "dark" }` | 无 | 切换内置托盘图标，托盘不可用时返回错误。 |
 | `window_close_behavior_get` | 无 | `WindowCloseBehaviorSettings` | 读取当前持久化的关闭行为与系统托盘可用状态。 |
 | `window_close_behavior_set` | `{ closeBehavior: "minimizeToTray" \| "exit" }` | `WindowCloseBehaviorSettings` | 原子保存关闭行为并立即作用于后续关闭事件。 |
 
@@ -58,12 +59,13 @@ type WindowCloseBehaviorSettings = {
 托盘右键菜单触发播放控制时，后端向 `main` 窗口发送事件 `spmusic://tray-action`，负载为：
 
 ```ts
-type SystemTrayAction = 'togglePlayback' | 'previous' | 'next'
+type SystemTrayAction = 'togglePlayback' | 'previous' | 'next' | 'restored'
 // payload: { action: SystemTrayAction }
 ```
 
 前端在 `PlayerShell` 中监听该事件并复用现有播放器控制：
 
+- `restored`：由托盘重新显示隐藏或最小化的窗口时发送。启用托盘续播时只继续已暂停的当前歌曲。
 - `togglePlayback`：仅在已有当前曲目时调用 `togglePlayback()`，避免无曲目时在隐藏窗口状态下弹出系统文件选择框。
 - `previous` / `next`：调用与播放器一致的上一首 / 下一首逻辑，遵守当前队列、循环与随机播放状态。
 

@@ -61,7 +61,7 @@ export const libraryPages: Record<string,Preference[]> = {
     toggle('忽略视频曲目','扫描时跳过检测到视频轨的 MP4、MKV 和 WebM 文件',true),
     heading('高级设置'),
     toggle('音轨进度保存与恢复','推荐播客（Podcasts）和长专辑使用',true),
-    toggle('长音轨前后跳转 10 秒','将分类切换按钮改为快退和快进',true),
+    toggle('长音轨前后跳转 10 秒','将上下曲按钮改为快退和快进',true),link('播放器界面'),
     {...slider('音轨进度与 -10/+10秒按钮的触发时长',45,60,'','',' 分钟。'),valuePrefix:'至少：'},
     {...slider('计入播放次数',50,100,'','','% 后再计入播放次数'),valuePrefix:'音轨播放至少 '},
     hint('长音轨进度按本地文件保存，从书签播放时优先使用书签位置。'),

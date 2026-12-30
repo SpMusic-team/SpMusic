@@ -51,3 +51,11 @@ button.track-pill:disabled { opacity: 1; }
   max-width: min(100%, var(--player-track-title-max-width));
   font-size: calc(32 * var(--prototype-unit));
 }
+
+.player-shell[data-bold-title] .track-pills .title-pill { font-weight: 700; }
+.player-shell[data-plain-titles] .track-pills .track-pill {
+  background: transparent;
+  box-shadow: none;
+  color: var(--foreground);
+  text-shadow: 0 0 5px var(--background);
+}

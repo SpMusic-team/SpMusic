@@ -30,9 +30,9 @@ export const behaviorPages:Record<string,Preference[]> = {
     ...(import.meta.env.DEV ? [{kind:'desktop' as const,title:'开发音频控制台',description:'检查真实音频后端状态'}] : []),
   ],
   启动与恢复:[
-    toggle('启动时恢复播放','启动后继续播放上次的歌曲'),
-    toggle('从托盘恢复时继续播放','重新打开主窗口时恢复播放'),
-    toggle('等待存储就绪','启动播放前等待可移动磁盘或网络目录就绪'),
+    toggle('启动时恢复播放','仅当上次退出时正在播放，才从保存的进度继续播放'),
+    toggle('从托盘恢复时继续播放','通过托盘重新打开主窗口时，继续播放已暂停的歌曲'),
+    toggle('等待存储就绪','启动续播前最多等待 10 秒，让可移动磁盘或网络目录就绪'),
     link('启动页面'),reset,
   ],
   系统媒体控制:[

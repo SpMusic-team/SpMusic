@@ -21,7 +21,7 @@ import {
 import type { PlaylistCoverImage } from '@/features/player/model/playerUiViewModel'
 import type { AllSongsItem } from '@/features/player/model/playerUiViewModel'
 import { beginAudioPlaylistCoverWindow, type AudioThumbnailPathMaxEdge } from '@/features/player/services/audioCommands'
-import { coverOwnerAdmissionWidth, openingPathLimit, scheduleFolderThumbnail, scheduleTrackThumbnail, subscribeCoverOwnerWidth } from '@/features/player/services/playlistCoverScheduler'
+import { coverOwnerAdmissionWidth, openingPathLimit, VIEWPORT_PATH_BATCH, scheduleFolderThumbnail, scheduleTrackThumbnail, subscribeCoverOwnerWidth } from '@/features/player/services/playlistCoverScheduler'
 import {
   attemptFolderThumbnailPath,
   attemptTrackThumbnailPath,
@@ -778,7 +778,7 @@ export function useAllSongsWindow(items: readonly AllSongsCoverItem[], panelRef:
       // Cover work is independent of the whole-library summary/duration pass.
       // Keep a small first-screen demand alive while that pass hides the list.
       const width = coverOwnerAdmissionWidth()
-      const dense = width >= 4 && runtime.visible.size >= 64
+      const dense = width >= 4 && runtime.visible.size >= VIEWPORT_PATH_BATCH
       const limit = dense ? openingPathLimit(width, 'viewport') : width
       while (runtime.coverActive < limit) {
         const extra = runtime.coverActive >= width

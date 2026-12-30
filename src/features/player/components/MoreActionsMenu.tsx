@@ -1,3 +1,6 @@
+import { usePlayerHold } from '../hooks/usePlayerHold'
+import { useLibraryPreferences } from '../hooks/useLibraryPreferences'
+import { toast as gestureToast } from 'sonner'
 import { OpenArtwork } from '../hooks/artChoices'
 import { ShareTracks } from '../hooks/shareTracks'
 import { OpenTrackInfo } from '../hooks/openTrackInfo'
@@ -118,6 +121,13 @@ export function MoreActionsMenu({
   const openArtwork = useContext(OpenArtwork)
   const openInfo = useContext(OpenTrackInfo)
   const actions = suppliedActions?.trackId === track.id ? suppliedActions : undefined
+  const showMenuButton = useLibraryPreferences()['手势操作/显示菜单按钮'] !== false
+  const menuHold = usePlayerHold('长按菜单按钮', track.id, !!actions?.disabled || !showMenuButton, action => {
+    if (action === '添加书签' && actions?.onBookmark) actions.onBookmark()
+    else if (action === '歌曲信息' && track.sourcePath && openInfo) openInfo({ ...track, path: track.sourcePath })
+    else if (action === '专辑封面' && track.sourcePath && openArtwork) openArtwork({ ...track, path: track.sourcePath })
+    else gestureToast.info('当前曲目不支持此操作')
+  })
   const [deletion, setDeletion] = useState<{ snapshot: PlaylistDeleteSnapshot; action: PlaylistDeleteAction } | null>(null)
   const [deleteMode, setDeleteMode] = useState<'list' | 'files'>('list')
   const [busy, setBusy] = useState(false)
@@ -196,12 +206,13 @@ export function MoreActionsMenu({
 
   return (
     <Dialog open={open} onOpenChange={next => { if (next) { refreshMembership(); actions?.onPrepareNavigation?.() } onOpenChange?.(next) }}>
-      <Tooltip>
+      {showMenuButton && <Tooltip>
         <TooltipTrigger
           render={
             <DialogTrigger
               render={
                 <PressFeedbackButton
+                  {...menuHold}
                   className={cn(
                     buttonVariants({ variant: 'ghost', size: 'icon' }),
                     'cover-press-feedback-button more-button',
@@ -217,7 +228,7 @@ export function MoreActionsMenu({
           }
         />
         <TooltipContent>{appCopy.controls.more}</TooltipContent>
-      </Tooltip>
+      </Tooltip>}
 
       <DialogContent ref={measureMenu} initialFocus={() => menuFocusRef.current} className="more-actions-menu" overlayClassName="more-actions-overlay" showCloseButton={false}>
         <div className="more-actions-scroll" onScroll={(event) => syncScrollMarker(event.currentTarget)}>

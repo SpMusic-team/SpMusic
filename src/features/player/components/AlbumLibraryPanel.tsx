@@ -185,7 +185,7 @@ const AlbumCard = memo(function AlbumCard({ album, coverItem, store, level, sele
     data-song-key={album.coverSong?.key} data-cover-key={coverItem.key} data-folder-variant={layout.variant} data-folder-size={layout.size} data-folder-level={level}
     style={artist ? { ...layout.style, ...artistStyle } as React.CSSProperties : layout.style}
     aria-label={`${selectMode ? '选择' : '打开'}${genre ? '流派' : year ? '年份' : artist ? categoryLabel : '专辑'} ${album.name}`} aria-pressed={selectMode ? selected : undefined} onClick={event => { if (!longPress.consumeClick(event)) onActivate(album) }} onPointerDown={longPress.onPointerDown} onContextMenu={longPress.onContextMenu}>
-    {layout.coverWidth ? <motion.span className="folder-cover" key={`cover:${projectionKey}`} layoutDependency={album.key} layoutId={sharedProjection ? `${identityPrefix}-cover:${album.key}` : undefined} layoutCrossfade={false} transition={{ layout: transition }}>
+    {layout.coverWidth ? <motion.span className="folder-cover" key={`cover:${projectionKey}`} layoutDependency={album.key} layoutId={sharedProjection ? `${identityPrefix}-cover:${album.key}` : undefined} layoutCrossfade transition={{ layout: transition }}>
       <ChosenArt artistName={artist ? album.name : undefined} track={!genre && !year ? (album.coverSong ?? album.songs[0])?.track : undefined} artKey={(artist ? identityPrefix : 'album') + ':' + album.key}><AlbumCover song={coverItem} store={store} artist={artist} /></ChosenArt>
       {selectMode && onEnterSelectMode && !artist ? <SongCardCheckbox /> : null}
     </motion.span> : null}
@@ -410,9 +410,9 @@ function AlbumScene({ albums: rootEntries, allAlbums, categoryId = 'album', play
     if (row) panel.scrollTop += row.getBoundingClientRect().top - panel.getBoundingClientRect().top - 8
   }
   const heroCover = hasHero ? album?.coverSong : undefined
-  // The single hero stays warm while scrolling within this detail. Only an
-  // exiting panel withdraws demand.
-  const heroTier = useHeroTier(present && hasHero)
+  // The outgoing scene stops requesting artwork through useAllSongsWindow,
+  // but its leased image must keep the same cache identity until unmount.
+  const heroTier = useHeroTier(hasHero)
   const heroCoverItem = useMemo(
     () => hasHero && album ? collectionCover(album, heroPrefix, heroTier) : undefined,
     [hasHero, album, heroPrefix, heroTier],

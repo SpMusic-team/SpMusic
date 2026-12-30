@@ -1,3 +1,4 @@
+import { clearPresetRatings, refreshPresets, usePresetCatalog } from './visualizationOptions'
 import { ScrobbleAccount } from './ScrobbleAccount'
 import { onlineEvents } from '../hooks/useOnlinePlayback'
 import { clearAutomaticArt } from '../hooks/useDisplayedArt'
@@ -40,7 +41,7 @@ import {
   type SettingsFontChoice,
   type VolumeStepChoice,
 } from '../model/playerSettingsPreferences'
-import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react'
+import { useRef, useState, useSyncExternalStore, type CSSProperties } from 'react'
 import { mediaCommands, subscribeMediaCommands } from '../model/mediaCommandHistory'
 import { PressFeedbackButton } from './PressFeedbackButton'
 import { Dialog } from '@base-ui/react/dialog'
@@ -49,6 +50,7 @@ import { activeBackgroundMode, savedModeKey } from '../model/backgroundPreferenc
 import { backgroundPages, coverPages, libraryPages } from './mediaSettingsPages'
 import { MediaEditor, MediaSummary } from './MediaSettingsControls'
 import { visualizationPages } from './visualizationPages'
+import { buttonOptions, defaultButtons } from '../model/desktopAppearance'
 import { appearancePages } from './appearancePages'
 import { audioPages, deviceRows, devices, driverFor, gain, outputValues } from './audioPages'
 import { parsePresets, presetAction } from '../model/audioPresets'
@@ -108,7 +110,7 @@ function Slider({ item, value, change }: { item: Preference, value: number, chan
   const display = item.title === '网络串流超时' && value === 0 ? '不限'
     : (item.title === '网络流缓冲区' ? value.toFixed(2) : String(value)) + unit
   return <div className="appearance-slider" style={{ '--filled': (value - min) * 100 / (max - min) + '%' } as CSSProperties}>
-    {item.title !== '可视化、歌词时延' && item.title !== '随机播放取样' && <output>{item.title === '重新配置延迟' && !value ? '默认延迟' : (item.valuePrefix ?? '') + display}</output>}
+    {item.title !== '随机播放取样' && <output>{item.title === '重新配置延迟' && !value ? '默认延迟' : (item.valuePrefix ?? '') + display}</output>}
     {left && <div><span>{left}</span>{min < 0 && <span>0</span>}{left === '无' && item.title !== '渐变背景' && <span>正常</span>}<span>{right}</span></div>}
     <label data-continuous={count > 20 || undefined}>
       {count <= 20 && Array.from({length: count + 1}, (_, i) => <i key={i} data-filled={min + i * step <= value} />)}
@@ -133,7 +135,7 @@ export function Sheet({ item, value, change, dismiss, still, theme, values, navi
   const destination = useRef('')
   const file = useRef<HTMLInputElement>(null)
   const [open, setOpen] = useState(true)
-  const [draft, setDraft] = useState(String(value ?? ''))
+  const [draft, setDraft] = useState(String(value ?? defaultButtons))
   function confirm(value: string) {
     if (title==='自定义网址') {
       value = value.trim()
@@ -148,9 +150,12 @@ export function Sheet({ item, value, change, dismiss, still, theme, values, navi
     change(value)
     setOpen(false)
   }
-  const choices = item.options ?? null
+  const choices = item.options
+  const buttons = title === '自定义播放按钮'
+  const selected = draft.split('、').filter(Boolean)
   const message = item.message ?? (title === '恢复默认值' ? '本页的所有设置都将会恢复成默认值'
-    : '确定要执行此操作吗？')
+    : title === '恢复按钮布局' ? '播放器屏幕按钮将恢复为默认布局'
+    : item.description ?? '确定要执行此操作吗？')
   return <Dialog.Root open={open} onOpenChange={setOpen} onOpenChangeComplete={shown => { if (!shown) { dismiss(); if (destination.current) navigate(destination.current) } }}>
     <Dialog.Portal>
       <Dialog.Backdrop data-slot="dialog-overlay" className="appearance-scrim folder-root-menu-overlay" style={colors} data-still={still || undefined} />
@@ -161,6 +166,9 @@ export function Sheet({ item, value, change, dismiss, still, theme, values, navi
         <Dialog.Title data-slot="dialog-title" className="playlist-selection-delete-title">{info && <Info/>}{item.caption ?? title}</Dialog.Title>
         {item.panel ? <AdditionalPanel item={item} value={String(value)} confirm={confirm} close={()=>setOpen(false)} visit={name=>{destination.current=name;setOpen(false)}}/> : item.editor ? <MediaEditor item={item} value={String(value)} confirm={confirm} close={() => setOpen(false)} /> : info ? <AudioInfo values={values} navigate={name => { destination.current = name; setOpen(false) }} /> : choices ? <div className="appearance-sheet-list" role="radiogroup" aria-label={title}>
           {choices.map(option => <button key={option} role="radio" aria-checked={value === option} onClick={() => confirm(option)}><span dir="auto">{option}</span></button>)}
+        </div> : buttons ? <div className="appearance-sheet-list">
+          {buttonOptions.map(option => <button key={option} role="checkbox" aria-checked={selected.includes(option)}
+            onClick={() => setDraft((selected.includes(option) ? selected.filter(x => x !== option) : [...selected, option]).join('、'))}>{option}</button>)}
         </div> : title === '自定义网址' ? <input aria-label={title} value={draft} onChange={e => setDraft(e.target.value)} /> : <p data-slot="dialog-description" className="playlist-selection-delete-description">{message}</p>}
         {item.editor || item.panel ? null : title === '导入 AutoEq 预设' ? <>
           <input type="file" hidden accept=".txt,.json" ref={file} onChange={async event => {
@@ -185,26 +193,26 @@ export function Sheet({ item, value, change, dismiss, still, theme, values, navi
   </Dialog.Root>
 }
 
-// Preview only. Never enumerate folders or change the user's preset ratings.
 function PresetScan({ item, theme, values, navigate, still }: Pick<Props,'theme'|'values'|'navigate'|'still'> & {item: Preference}) {
   const [confirming,setConfirming] = useState(false)
   const [busy,setBusy] = useState(false)
+  const [status,setStatus] = useState('')
   const Button = still ? 'button' : PressFeedbackButton
-  useEffect(() => {
-    if (!busy) return
-    const timer = window.setTimeout(() => setBusy(false), item.message ? 1250 : 550)
-    return () => window.clearTimeout(timer)
-  }, [busy,item.message])
+  const run = async () => {
+    setBusy(true)
+    try { setStatus(await refreshPresets(item.message ? 'full' : 'scan')) }
+    finally { setBusy(false) }
+  }
   return <>
     <Button className="appearance-line" aria-label={item.title} aria-busy={busy} disabled={busy}
-      onClick={() => item.message ? setConfirming(true) : setBusy(true)}>
+      onClick={() => item.message ? setConfirming(true) : void run()}>
       <span className="appearance-label">
         <span className="appearance-title">{item.title}</span>
-        <small aria-live="polite">{busy ? '正在扫描预设…' : item.description}</small>
+        <small aria-live="polite">{busy ? '正在扫描预设…' : status || item.description}</small>
       </span>
     </Button>
     {confirming && <Sheet theme={theme} item={item} values={values} navigate={navigate} value="" still={still}
-      dismiss={() => setConfirming(false)} change={() => setBusy(true)}/>}
+      dismiss={() => setConfirming(false)} change={() => void run()}/>}
   </>
 }
 
@@ -237,6 +245,7 @@ export function SettingsPreview({ desktop, active, close, theme, page, values, u
   }
   const [sheet, setSheet] = useState<Preference>()
   const RowButton = still ? 'button' : PressFeedbackButton
+  const catalog = usePresetCatalog(page === '可视化')
   const info = useOutputInfo(devices.includes(page) || page==='音频输出检测日志')
   const commands = useSyncExternalStore(subscribeMediaCommands, mediaCommands)
   const rows = page==='最近处理的命令' && commands.length
@@ -315,13 +324,14 @@ export function SettingsPreview({ desktop, active, close, theme, page, values, u
       default: break
     }
     if (item.title==='评价类型' && values[keyOf(item)]===undefined) return desktop.ratingMode==='stars'?'5 星级总分评价':'顶/踩'
-    return values[keyOf(item)] ?? item.initial ?? ''
+    return values[keyOf(item)] ?? item.initial ?? (item.title==='自定义播放按钮'?defaultButtons:'')
   }
   const defaultValueOf = (row: Preference): Value => {
     if (row.title === '主屏幕背景效果') return true
     if (row.title === '背景虚化') return blurSliderFromPercent(defaultAppearance.player.backgroundBlur)
     if (row.title === '背景亮度') return defaultAppearance.player.backgroundBrightness
     if (row.title === '背景饱和度') return defaultAppearance.player.backgroundSaturation
+    if (row.title === '自定义播放按钮') return defaultButtons
     return row.initial ?? ''
   }
   function change(item: Preference, value: Value) {
@@ -340,15 +350,15 @@ export function SettingsPreview({ desktop, active, close, theme, page, values, u
       })
       return
     }
-    const reset = title==='恢复默认值'
+    const reset = title==='恢复默认值' || title==='恢复按钮布局'
     const editable = (row:Preference) => row.kind!=='dialog' || row.options || (row.editor && row.editor!=='export') ||
-      row.panel==='text' || row.title==='自定义网址'
+      row.panel==='text' || ['自定义网址','自定义播放按钮'].includes(row.title)
     if (editable(item) && value!==valueOf(item)) {
       desktop.record(page,title,title==='主菜单中显示设置'?Number(value):undefined)
     }
     if (reset) {
       for (const row of rows) {
-        if (!editable(row)) continue
+        if (!editable(row) || (title==='恢复按钮布局' && row.title!=='自定义播放按钮')) continue
         if (row.title==='主菜单中显示设置') {
           if (desktop.recentLimit!==row.initial) desktop.record(page,row.title,Number(row.initial))
         } else if (valueOf(row)!==defaultValueOf(row)) {
@@ -555,6 +565,9 @@ export function SettingsPreview({ desktop, active, close, theme, page, values, u
         return
       default: break
     }
+    if (page === '可视化' && !value && (title === '柱状频谱/内建预设' || title === '内建预设值')) {
+      clearPresetRatings(title === '内建预设值')
+    }
     if (item.title === '完整扫描') return scan(true)
     if (title === '重置统计数据') return desktop.librarySettings?.resetStatistics?.()
     if (item.editor === 'export') {
@@ -652,6 +665,7 @@ export function SettingsPreview({ desktop, active, close, theme, page, values, u
           draft.player.backgroundVignette = defaultAppearance.player.backgroundVignette
         })
       } else if (page === '可视化') {
+        if (catalog.folder) void refreshPresets('clear')
         updatePrefs({ showVisualizationOnHome: defaultPlayerSettingsPreferences.showVisualizationOnHome })
       } else if (page === '高级选项') {
         updatePrefs({ volumeStep: defaultPlayerSettingsPreferences.volumeStep })
@@ -661,6 +675,8 @@ export function SettingsPreview({ desktop, active, close, theme, page, values, u
           if ((page === '音频输出' ? devices : [page]).some(device => key.startsWith(device+'/'))) delete next[key]
         }
       }
+    } else if (item.title === '恢复按钮布局') {
+      delete next['播放器界面/自定义播放按钮']
     } else {
       next[keyOf(item)] = value
     }
@@ -686,6 +702,14 @@ export function SettingsPreview({ desktop, active, close, theme, page, values, u
       </span>
       {scanning && <i className="library-spinner"/>}
     </RowButton>
+    if (title === '预设文件夹') return <>
+      <RowButton className="appearance-line" aria-label={title} onClick={() => void refreshPresets('folder')}>
+        <span className="appearance-label"><span className="appearance-title">{title}</span>
+          <small style={{overflowWrap:'anywhere'}}>{catalog.folder ? catalog.folder + ' · ' + catalog.items.length + ' 个预设' : description}</small>
+        </span>
+      </RowButton>
+      {catalog.folder && <RowButton className="appearance-line" onClick={() => void refreshPresets('clear')}>移除文件夹（保留原文件）</RowButton>}
+    </>
     if (kind === 'scan') return <PresetScan item={item} theme={sheetTheme} values={values} navigate={navigate} still={still}/>
     if (kind === 'warning') return <><TriangleAlert aria-hidden/>{title}</>
     if (kind === 'audio') return <AudioDetail item={item} values={values} navigate={navigate}/>

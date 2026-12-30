@@ -11,7 +11,7 @@ import { readLibraryAddedTimes, writeLibraryAddedTimes } from '../model/allSongs
 import { isStreamSource, STREAMS_SCOPE, validStreamsPlaylist } from '../model/streams'
 import { isPlayerDragDiagnosticsRecording, playerDragDiagnosticId, recordPlayerDragDiagnostic, registerPlayerDragDiagnosticSnapshot } from '@/features/player/diagnostics/playerDragDiagnostics'
 import { folderSelectionPath, isRootSelectionActive, projectSelectedFolder } from '@/features/player/model/folderSelection'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { readBookmarks, writeBookmarks, type BookmarkEntry } from '../model/bookmarks'
 import {
@@ -63,7 +63,7 @@ import {
   type PlaylistHeroSource,
 } from '@/features/player/model/playlistArtworkStore'
 import { playlistArtworkRevision } from '@/features/player/model/playlistArtworkRevision'
-import { DEFAULT_MAX_CONCURRENT, maxConcurrentWidth, openingPathLimit, setMaxConcurrent, schedulePlaylistCoverPixels, scheduleTrackThumbnail } from '@/features/player/services/playlistCoverScheduler'
+import { DEFAULT_MAX_CONCURRENT, maxConcurrentWidth, openingPathLimit, VIEWPORT_PATH_BATCH, setMaxConcurrent, schedulePlaylistCoverPixels, scheduleTrackThumbnail } from '@/features/player/services/playlistCoverScheduler'
 import {
   attemptPlaylistCoverThumbnailPath,
   attemptTrackThumbnailPath,
@@ -145,6 +145,7 @@ import {
   importAudioPlaylist,
   isAudioCoverPixelsError,
   isAudioCommandError,
+  audioStorageReady,
   listAudioFolderTracks,
   listenAudioTrackDetailsChanged,
   listenAudioStateChanged,
@@ -412,6 +413,25 @@ function playlistHeroReadBytes(edge: PlaylistArtworkEdge): number {
     edge * edge * 4 + thumbnailPathMaxBytesForEdge(edge),
     playlistArtworkBytes(pixelEdgeWithin(edge)),
   )
+}
+
+async function waitForStartupStorage(path: string, cancelled: () => boolean) {
+  // A disconnected network share can block a single filesystem call.
+  // Bound the entire wait, including the probe currently running in Rust.
+  let timer: number | undefined
+  const timeout = new Promise<null>(resolve => {
+    timer = window.setTimeout(() => resolve(null), 10_000)
+  })
+  try {
+    while (!cancelled()) {
+      const ready = await Promise.race([audioStorageReady(path), timeout])
+      if (ready !== false) return ready === true
+      if (await Promise.race([new Promise<void>(resolve => window.setTimeout(resolve, 500)), timeout]) === null) break
+    }
+    return false
+  } finally {
+    window.clearTimeout(timer)
+  }
 }
 
 async function scanSelectedFolder(path:string, startup=false) {
@@ -721,6 +741,8 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
   const savedSessionRef = useRef(savedSession)
   const sessionRestorePendingRef = useRef(savedSession !== null)
   const sessionRestoreStartedRef = useRef(false)
+  const startupResumeIdRef = useRef<number | null>(null)
+  const waitingForStorageRef = useRef(false)
   const startupRestoreTimedOutRef = useRef(false)
   const [startupRestoreReady, setStartupRestoreReady] = useState(savedSession === null)
   const scrobbleRef = useOnlinePlayback()
@@ -3640,7 +3662,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
       const width = playlistVisualAdmissionWidth()
       const detailOpen = libraryVisibleRef.current && showPlaylistArtworkRef.current
       const denseLanding = detailOpen && width >= 4 && !playlistScrollingFastRef.current
-        && playlistVisualRequiredIdsRef.current.size >= 64
+        && playlistVisualRequiredIdsRef.current.size >= VIEWPORT_PATH_BATCH
       const effectiveWidth = detailOpen
         ? denseLanding ? openingPathLimit(width, 'viewport') : Math.min(width, 6)
         : width
@@ -3765,7 +3787,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
               const priority = job.trackId === currentTrackId ? 0
                 : libraryVisibleRef.current && playlistVisualRequiredIdsRef.current.has(job.trackId) ? 1 : 2
               const denseLanding = libraryVisibleRef.current && showPlaylistArtworkRef.current
-                && !playlistScrollingFastRef.current && playlistVisualRequiredIdsRef.current.size >= 64
+                && !playlistScrollingFastRef.current && playlistVisualRequiredIdsRef.current.size >= VIEWPORT_PATH_BATCH
               const currentPlaylist = folderPlaylistRef.current
               const verifiedCacheKey = !job.forcePixels && currentPlaylist
                 ? `${job.scope}\u0000${job.normalizedSourcePath}\u0000${playlistArtworkRevision(currentPlaylist)}\u0000256`
@@ -6723,7 +6745,8 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
       // state. A late response must not repaint the startup placeholder.
       startupRestoreTimedOutRef.current = true
       sessionRestorePendingRef.current = false
-      clearSavedPlaybackSession()
+      if (!waitingForStorageRef.current) clearSavedPlaybackSession()
+      else toast.error('存储未就绪，已保留上次播放记录')
       selectionRequestIdRef.current += 1
       audioStateRequestGenerationRef.current += 1
       pendingSelectionRef.current = null
@@ -6767,6 +6790,20 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
         // Let StrictMode's mount cleanup run before issuing a native command.
         await Promise.resolve()
         if (cancelled()) return
+        const behavior = libraryPreferences()
+        const resume = saved.wasPlaying && behavior['启动与恢复/启动时恢复播放'] === true
+        const wait = resume && behavior['启动与恢复/等待存储就绪'] === true && !isStreamSource(saved)
+        if (wait) {
+          waitingForStorageRef.current = true
+          const interrupted = () => cancelled() || selectionRequestIdRef.current !== 0
+          const ready = await waitForStartupStorage(saved.sourcePath, interrupted)
+          if (interrupted()) return
+          if (!ready) {
+            toast.error('存储未就绪，已保留上次播放记录')
+            return
+          }
+          waitingForStorageRef.current = false
+        }
         let folderMode = saved.playlist.folderMode
         if (saved.playlist.sourceKind === 'folder' && !folderMode) {
           // Older snapshots did not record whether this was a recursive library
@@ -6782,7 +6819,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
             folderMode = 'library'
           }
         }
-        const playlist = saved.playlist.sourceKind === 'custom'
+        let playlist = saved.playlist.sourceKind === 'custom'
           ? (saved.playlist.customPlaylist && isPersistedCustomPlaylist(saved.playlist.customPlaylist)
             ? sessionPlaylistDescriptorsRef.current.get(playlistScope(saved.playlist.customPlaylist)) ?? saved.playlist.customPlaylist
             : saved.playlist.customPlaylist ?? null)
@@ -6792,6 +6829,18 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
               ? await listAudioFolderTracks(saved.sourcePath)
               : await scanSelectedFolder(saved.playlist.sourcePath)
         if (cancelled() || selectionRequestIdRef.current !== 0) return
+        // The registry may have marked the track offline before the drive mounted.
+        if (wait && playlist?.sourceKind === 'm3u8' && !playlist.tracks.some(item =>
+          item.available && normalizeAudioSourcePath(item.sourcePath) === normalizeAudioSourcePath(saved.sourcePath))) {
+          const scope = playlistScope(playlist)
+          playlist = (await getLibraryPlaylists()).find(item => playlistScope(item) === scope) ?? null
+          if (cancelled() || selectionRequestIdRef.current !== 0) return
+          if (playlist) {
+            sessionPlaylistDescriptorsRef.current.set(scope, playlist)
+            const refreshed = playlist
+            setSessionPlaylists(previous => previous.map(item => playlistScope(item) === scope ? refreshed : item))
+          }
+        }
         if (playlist?.sourceKind === 'folder' && folderMode !== 'file') {
           libraryPlaylistObjectsRef.current.add(playlist)
         }
@@ -6825,8 +6874,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
           if (cancelled() || selectionRequestIdRef.current !== restoreSelectionId) return
           applyAudioState(adjusted)
         }
-        // A saved transport state is historical. Startup always presents the
-        // restored position paused, including sessions saved while playing.
+        // Confirm the position and volume before allowing opt-in playback.
         const pausedState = await pauseAudio()
         if (cancelled() || selectionRequestIdRef.current !== restoreSelectionId
           || pausedState.currentTrackId !== target.id) return
@@ -6847,9 +6895,11 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
         setQueueOpen(saved.queueOpen)
         setVolume(saved.volume)
         confirmedVolumeRef.current = saved.volume
+        if (resume) startupResumeIdRef.current = restoreSelectionId
       } catch (error) {
         if (!cancelled() && selectionRequestIdRef.current === (restoreSelectionId ?? 0)) {
-          clearSavedPlaybackSession()
+          if (!waitingForStorageRef.current) clearSavedPlaybackSession()
+          else toast.error('无法检查存储：' + String(error))
           console.warn('恢复上次播放失败', error)
           // A partially restored native track must never become the first
           // visible loading frame. If possible, expose its confirmed paused
@@ -6890,6 +6940,16 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
     playlistRestorePending,
     streamsLoading,
   ])
+
+  // Use the committed paused state as the transport rollback point.
+  const resumeStartup = useEffectEvent(() => {
+    const id = startupResumeIdRef.current
+    startupResumeIdRef.current = null
+    if (id !== null && id === selectionRequestIdRef.current) resumePausedTrack()
+  })
+  useEffect(() => {
+    if (startupRestoreReady) resumeStartup()
+  }, [startupRestoreReady])
 
   useEffect(() => () => visualTimelineClock.dispose(), [visualTimelineClock])
 
@@ -7274,6 +7334,18 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
       && track
       && duration > 0
     ) requestRealAudioSeek(nextProgress)
+  }
+
+  function resumeFromTray() {
+    if (libraryPreferences()['启动与恢复/从托盘恢复时继续播放'] === true) resumePausedTrack()
+  }
+
+  function resumePausedTrack() {
+    if (sessionRestorePendingRef.current || audioSelectionInProgressRef.current
+      || transportOperationInProgress() || timelineInteractionRef.current === 'seeking'
+      || !track || !currentTrackId || latestAudioStateRef.current?.currentTrackId !== currentTrackId
+      || latestAudioStateRef.current.phase !== 'paused') return
+    queueTransportRequest({ phase: 'playing', restart: false })
   }
 
   function togglePlayback() {
@@ -8382,6 +8454,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
 
   return {
     startupRestoreReady,
+    resumeFromTray,
     hadSavedSession: savedSession !== null,
     track,
     artwork: presentationArtwork,

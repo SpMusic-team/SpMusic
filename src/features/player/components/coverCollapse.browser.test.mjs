@@ -134,10 +134,11 @@ async function tapMovingCover(context, hold = 0) {
   // Confirm a target before input. Never cancel/retry a first touch or turn a
   // quick tap into a 60ms hold to make the destination assertion pass.
   const handle = await page.waitForFunction(() => {
-    for (const button of document.querySelectorAll('.cover-collapse-button')) {
+    const targets = '.cover-collapse-button, .cover-input-region'
+    for (const button of document.querySelectorAll(targets)) {
       const box = button.getBoundingClientRect()
       const x = box.x + box.width / 2, y = box.y + box.height * .35
-      if (document.elementFromPoint(x, y)?.closest('.cover-collapse-button')) return { x, y }
+      if (document.elementFromPoint(x, y)?.closest(targets)) return { x, y }
     }
     return false
   })
@@ -146,7 +147,7 @@ async function tapMovingCover(context, hold = 0) {
   if (hold) await page.waitForTimeout(hold)
   await touch('touchEnd')
   const down = await page.evaluate(() => window.inputTrace.filter(e => e.type === 'pointerdown').at(-1))
-  assert(down?.cls.includes('cover-collapse-button'), 'first touch must actually start on the sampled cover: ' + JSON.stringify(down))
+  assert(down?.cls.includes('cover-collapse-button') || down?.cls.includes('cover-input-region'), 'first touch must actually start on the sampled cover: ' + JSON.stringify(down))
 }
 
 async function assertFirstQuickCollapsed(context, point, baseline) {
@@ -538,16 +539,17 @@ try {
       await assertCollapsed(context.page)
     })
   }
-  await check('long touch still collapses once without preview or selection', async context => {
+  await check('long touch opens more actions without collapse or selection', async context => {
     await tap(context, 3, 2, 700)
-    await assertCollapsed(context.page)
+    await context.page.locator('.more-actions-menu').waitFor()
+    await assertPlayerStable(context.page)
   })
   await check('holding still retains the original rendered cover without a preview', async context => {
     const { page, point, touch } = context
     await page.evaluate(() => { window.retainedCover = document.querySelector('.track-card-plane[data-track-card-phase="active"] .cover-frame') })
     const { x, y } = await point()
     await touch('touchStart', { x, y })
-    await page.waitForTimeout(400)
+    await page.waitForTimeout(180)
     const held = await page.evaluate(() => ({ same: window.retainedCover === document.querySelector('.track-card-plane[data-track-card-phase="active"] .cover-frame'), prepares: window.previewEvents.filter(e => e.type === 'prepare').length, transform: getComputedStyle(window.retainedCover.parentElement.parentElement).transform, requests: window.playlistRequests }))
     assert(held.same, 'pointerdown must not remount the cover')
     assert.equal(held.prepares, 0)

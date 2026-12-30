@@ -272,9 +272,9 @@ function FolderHierarchyScene({ categoryId = 'folders', playlist, allSongsCoverS
     kind: 'folder', key: coverKey(location?.rootPath ?? item.path, item.path),
     rootPath: location?.rootPath ?? item.path, directoryPath: item.path, available: item.status === 'ready',
   })), [flat, visibleDirectories, location, coverKey])
-  // The single hero stays warm while scrolling within this detail. Only an
-  // exiting panel withdraws demand.
-  const heroTier = useHeroTier(present && Boolean(location))
+  // The outgoing scene stops requesting artwork through useAllSongsWindow,
+  // but its leased image must keep the same cache identity until unmount.
+  const heroTier = useHeroTier(Boolean(location))
   const heroCover = useMemo<AllSongsCoverItem | undefined>(() => flat
     ? location ? flatFolderCover(location.directoryPath, directSongs, heroTier) : undefined
     : location ? {

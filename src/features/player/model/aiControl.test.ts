@@ -54,6 +54,11 @@ test('buildClientConfig generates stdio, http and cli snippets', () => {
   assert.equal(http.mcpServers.spmusic.headers.Authorization, 'Bearer secret-token')
 
   const cli = buildClientConfig('cli', { cliPath: 'spm' })
-  assert.ok(cli.includes('"spm" status --json'))
-  assert.ok(cli.includes('codex mcp add spmusic'))
+  assert.ok(cli.includes('& $spm --no-launch --json status'))
+  assert.ok(cli.includes('play-track --path'))
+  assert.ok(!cli.includes('codex mcp add'))
+  assert.match(buildClientConfig('cli', {}), /缺少 spm.exe/)
+  const dot = buildClientConfig('cli', { cliPath: "D:\\Dot's Music\\spm.exe", token: 'never-print' })
+  assert.ok(dot.includes("Dot''s Music"))
+  assert.ok(!dot.includes('never-print'))
 })

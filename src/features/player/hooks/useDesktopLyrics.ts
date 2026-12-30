@@ -11,7 +11,10 @@ import {
   subscribeDesktopLyricsPreferences,
   type DesktopLyricsPreferences,
 } from '../model/desktopLyricsPreferences'
-import { libraryPreferences, saveLibraryPreferences } from '../model/libraryPreferences'
+import {
+  persistPlayerSettingsPreferences,
+  readPlayerSettingsPreferences,
+} from '../model/playerSettingsPreferences'
 import { desktopLyricSnapshot } from '../model/lyricTimeline'
 import type { PlayerTimelineViewModel } from '../model/playerUiViewModel'
 import type { LyricWord, Track } from '../model/playerTypes'
@@ -66,6 +69,7 @@ export function useDesktopLyrics(
   { positionSeconds, visualClock }: PlayerTimelineViewModel,
   offsetMs: number,
   isPlaying = false,
+  onNudgeLyricsOffset?: (deltaMs: number) => void,
 ): DesktopLyricsController {
   const { appearance, resolvedColorScheme, motion: { disabled: motionDisabled } } = useAppearance()
   const primary = appearance.colorSchemes[resolvedColorScheme].accent
@@ -185,12 +189,13 @@ export function useDesktopLyrics(
         } else if (command.type === 'setAlwaysOnTop') {
           void setAlwaysOnTop(command.alwaysOnTop)
         } else if (command.type === 'nudgeOffset') {
-          const currentPrefs = libraryPreferences()
-          const currentOffset = typeof currentPrefs['歌词/歌词时间偏移'] === 'number'
-            ? currentPrefs['歌词/歌词时间偏移']
-            : 0
-          const nextOffset = Math.max(-5000, Math.min(5000, currentOffset + command.deltaMs))
-          saveLibraryPreferences({ ...currentPrefs, '歌词/歌词时间偏移': nextOffset })
+          if (onNudgeLyricsOffset) {
+            onNudgeLyricsOffset(command.deltaMs)
+          } else {
+            const current = readPlayerSettingsPreferences()
+            const nextOffset = Math.max(-5000, Math.min(5000, current.lyricsOffsetMs + command.deltaMs))
+            persistPlayerSettingsPreferences({ ...current, lyricsOffsetMs: nextOffset })
+          }
         }
       }),
     ]
@@ -198,7 +203,7 @@ export function useDesktopLyrics(
     return () => {
       for (const listener of listeners) void listener.then(stop => stop(), () => {})
     }
-  }, [setAlwaysOnTop, setLocked, updatePrefs])
+  }, [onNudgeLyricsOffset, setAlwaysOnTop, setLocked, updatePrefs])
 
   useEffect(() => {
     if (!enabled || !ready) return

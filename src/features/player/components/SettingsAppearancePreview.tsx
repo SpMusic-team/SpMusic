@@ -302,9 +302,10 @@ export function SettingsPreview({ desktop, active, close, theme, page, values, u
       case '显示进度时间': return appearance.player.controls.visibility.timeLabels
       case '显示音量百分比': return appearance.player.controls.visibility.volumePercent
       case '当前歌词强调方式': return lyricEmphasisLabels[appearance.player.activeLyricEmphasis]
-      case '紧密判定阈值': return appearance.player.lyricsTightThresholdSeconds
-      case '紧密歌词间距': return appearance.player.lyricsTightSpacing
-      case '普通歌词间距': return appearance.player.lyricsNormalSpacing
+      case '歌词行间距':
+        return appearance.player.lyricsTightThresholdSeconds <= 0
+          ? appearance.player.lyricsNormalSpacing
+          : appearance.player.lyricsTightSpacing
       case '主题权限等级': return tierLabels[appearance.metadata.tier]
       case '我了解风险并启用自定义样式': return appearance.metadata.riskAcknowledged
       case '紧凑间距': return appearance.player.controls.density === 'compact'
@@ -505,19 +506,12 @@ export function SettingsPreview({ desktop, active, close, theme, page, values, u
       case '当前歌词强调方式':
         updateAppearance(draft => { draft.player.activeLyricEmphasis = keyForLabel(lyricEmphasisLabels, String(value), 'combined') })
         return
-      case '紧密判定阈值':
-        updateAppearance(draft => { draft.player.lyricsTightThresholdSeconds = Math.min(30, Math.max(0, Number(value))) })
-        return
-      case '紧密歌词间距':
-        updateAppearance(draft => {
-          const next = Math.min(48, Math.max(0, Number(value)))
-          draft.player.lyricsTightSpacing = Math.min(next, draft.player.lyricsNormalSpacing)
-        })
-        return
-      case '普通歌词间距':
+      case '歌词行间距':
         updateAppearance(draft => {
           const next = Math.min(120, Math.max(0, Number(value)))
-          draft.player.lyricsNormalSpacing = Math.max(next, draft.player.lyricsTightSpacing)
+          draft.player.lyricsTightThresholdSeconds = 0
+          draft.player.lyricsTightSpacing = Math.min(48, next)
+          draft.player.lyricsNormalSpacing = next
         })
         return
       case '主题权限等级': {

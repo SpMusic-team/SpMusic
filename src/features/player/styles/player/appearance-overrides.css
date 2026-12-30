@@ -97,3 +97,21 @@ body[data-player-auxiliary-button-style="outline"] .responsive-player-layout .co
 .player-shell[data-disable-rating] :is(.cover-feedback, .song-rating-badge) {
   display: none;
 }
+
+/* Honor all four active lyric emphasis modes (bold / scale / accent / combined) across responsive layouts. */
+body:is([data-player-lyric-emphasis="bold"], [data-player-lyric-emphasis="accent"]) .responsive-player-layout[data-player-layout] .lyrics-panel li[data-active="true"] {
+  font-size: var(--player-lyrics-font-size);
+  line-height: var(--player-lyrics-line-height);
+}
+body:is([data-player-lyric-emphasis="bold"], [data-player-lyric-emphasis="accent"]) .responsive-player-layout[data-player-layout] .lyrics-panel li[data-active="true"] .translation-line {
+  font-size: var(--player-lyrics-translation-font-size);
+  line-height: var(--player-lyrics-translation-line-height);
+}
+body:is([data-player-lyric-emphasis="scale"], [data-player-lyric-emphasis="combined"]) .responsive-player-layout[data-player-layout] .lyrics-panel li[data-active="true"] {
+  font-size: calc(var(--player-lyrics-font-size) * 1.18);
+  line-height: calc(var(--player-lyrics-line-height) * 1.16);
+}
+body:is([data-player-lyric-emphasis="scale"], [data-player-lyric-emphasis="combined"]) .responsive-player-layout[data-player-layout] .lyrics-panel li[data-active="true"] .translation-line {
+  font-size: calc(var(--player-lyrics-translation-font-size) * 1.14);
+  line-height: calc(var(--player-lyrics-translation-line-height) * 1.14);
+}

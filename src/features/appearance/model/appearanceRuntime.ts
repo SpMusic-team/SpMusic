@@ -23,6 +23,7 @@ const dataAttributes = [
   'data-player-auxiliary-button-style',
   'data-player-controls-time-labels',
   'data-player-volume-percent',
+  'data-player-lyric-emphasis',
   'data-tabular-nums',
   'data-spmusic-theme-scope',
 ] as const
@@ -77,6 +78,7 @@ export function applyAppearanceRuntime(
     'data-player-auxiliary-button-style': appearance.player.controls.auxiliaryButtons.style,
     'data-player-controls-time-labels': String(appearance.player.controls.visibility.timeLabels),
     'data-player-volume-percent': String(appearance.player.controls.visibility.volumePercent),
+    'data-player-lyric-emphasis': appearance.player.activeLyricEmphasis,
     'data-tabular-nums': String(appearance.typography.tabularNums),
     'data-spmusic-theme-scope': '',
   }

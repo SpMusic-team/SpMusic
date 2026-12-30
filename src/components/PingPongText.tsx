@@ -7,11 +7,12 @@ type PingPongTextProps = {
   as?: 'span' | 'strong'
   className?: string
   text: string
+  scroll?: boolean
 }
 
 const OVERFLOW_TOLERANCE = 1
 
-export function PingPongText({ as: Component = 'span', className, text }: PingPongTextProps) {
+export function PingPongText({ as: Component = 'span', className, text, scroll = true }: PingPongTextProps) {
   const { appearance, motion } = useAppearance()
   const viewportRef = useRef<HTMLSpanElement>(null)
   const movingTextRef = useRef<HTMLSpanElement>(null)
@@ -34,7 +35,7 @@ export function PingPongText({ as: Component = 'span', className, text }: PingPo
     stopAnimation()
     const distance = Math.max(0, movingText.scrollWidth - viewport.clientWidth)
     const overflow = distance > OVERFLOW_TOLERANCE
-    const animated = overflow && !motion.disabled
+    const animated = overflow && scroll && !motion.disabled
     setState((previous) => previous.animated === animated && previous.overflow === overflow
       ? previous
       : { animated, overflow })
@@ -69,7 +70,7 @@ export function PingPongText({ as: Component = 'span', className, text }: PingPo
 
     if (hoveredRef.current || focusedRef.current || document.hidden) animation.pause()
     animationRef.current = animation
-  }, [motion.disabled, stopAnimation, timing.scrollEdgePauseMs, timing.scrollPixelsPerSecond, timing.scrollStartDelayMs])
+  }, [scroll, motion.disabled, stopAnimation, timing.scrollEdgePauseMs, timing.scrollPixelsPerSecond, timing.scrollStartDelayMs])
 
   useLayoutEffect(() => {
     const viewport = viewportRef.current

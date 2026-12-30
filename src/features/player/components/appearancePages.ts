@@ -1,6 +1,17 @@
+import { gestureChoices, type GestureName } from '../model/playerGestures'
 import { defaultLyricsSearch } from '../services/networkSettings'
-import { choice, dialog, heading, hint, link, reset, toggle, type Preference } from './settingsPreferences'
+import { choice, dialog, heading, hint, link, radio, reset, toggle, type Preference } from './settingsPreferences'
 import type { AppearanceColors } from '@/features/appearance/model/appearanceTypes'
+
+function gestureOption(name: GestureName, description?: string): Preference {
+  const [options, index] = gestureChoices[name]
+  return { ...dialog(name, description), options: [...options], initial: options[index] }
+}
+
+const lyricsButton = {
+  ...choice('桌面歌词按钮', ['隐藏','有歌词时显示','总是显示'], 2, '空间足够时在播放栏显示。隐藏按钮不会关闭桌面歌词'),
+  id: '歌词/桌面歌词按钮',
+}
 
 function themeRange(title: string, initial: number, min: number, max: number, step = 1, unit = '%', description?: string): Preference {
   return { kind: 'range', title, description, initial, range: [min, max, step, '', '', unit] }
@@ -68,6 +79,11 @@ export const appearancePages: Record<string, Preference[]> = {
     { kind: 'desktop', title: '主题预设' },
     choice('主题模式', ['跟随系统', '亮色', '暗色'], 0, '切换应用与设置界面的亮色、暗色或跟随系统模式'),
     link('主题管理', '重命名、复制、导入导出主题包，编辑色板与自定义 CSS'),
+    link('皮肤','封面边缘、标题和进度条样式'),
+    link('列表','媒体库布局、列表操作和曲目信息'),
+    heading('显示与窗口'),
+    { ...dialog('曲目副标题','播放页曲名下方显示的内容'), options: ['艺术家和专辑','仅艺术家','专辑和艺术家'], initial: '艺术家和专辑' },
+    choice('窗口布局',['自动','紧凑'],0,'自动适应窗口大小，或在大窗口中也使用紧凑播放页'),
     heading('组件与风格'),
     link('字体与排版'),
     choice('图标包', ['SpMusic', 'Fluent', 'iOS'], 0),
@@ -136,6 +152,12 @@ export const appearancePages: Record<string, Preference[]> = {
     { kind: 'desktop', title: '自定义 CSS 编辑器' },
   ],
   播放器界面: [
+    link('皮肤','主题、封面和进度条样式'),
+    toggle('专辑封面动画', '切歌时使用封面过渡动画，受全局动画设置限制', true),
+    toggle('长文本动画显示', '播放页曲名和副标题过长时滚动显示', true),
+    link('手势操作','封面滑动、点按、长按与灵敏度'),
+    dialog('自定义播放按钮','可用按钮随窗口宽度变化。上下曲、播放和暂停始终保留'),
+    dialog('恢复按钮布局'), lyricsButton,
     heading('封面'),
     themeRange('封面圆角', 100, 0, 100, 1, '%'),
     themeRange('封面阴影', 100, 0, 100, 1, '%'),
@@ -155,6 +177,7 @@ export const appearancePages: Record<string, Preference[]> = {
     reset,
   ],
   歌词: [
+    lyricsButton, toggle('显示歌词译文','在播放页显示歌词中已有的翻译',true),
     heading('显示与排版'),
     link('字体与排版', '选择歌词独立字体、歌词字重与全局排版'),
     choice('歌词大小', ['小字体', '默认', '大字体'], 1),
@@ -167,6 +190,32 @@ export const appearancePages: Record<string, Preference[]> = {
     hint('优先读取曲目标签或本地 LRC 文件'),
     choice('未找到歌词时', ['不处理', '用默认浏览器搜索', '自定义搜索网址']),
     { ...dialog('自定义网址', '使用 HTTPS，%TITLE% 代表歌名，%ARTIST% 代表艺人'), initial: defaultLyricsSearch },
+    reset,
+  ],
+  皮肤: [
+    heading('播放页'),
+    radio('封面边缘', ['完整封面','边缘淡出']),
+    toggle('加粗曲目标题'),
+    toggle('文本背景','为曲名和副标题显示底色',true),
+    choice('进度条样式', ['默认','细线','加粗']),
+    reset,
+  ],
+  手势操作: [
+    hint('使用鼠标左键、手指或触控笔操作。右键和键盘快捷键保持不变。'),
+    heading('封面'),
+    gestureOption('封面单击'), gestureOption('封面长按'),
+    gestureOption('封面上滑'), gestureOption('封面下滑'), gestureOption('封面左右滑动'),
+    heading('曲目信息'),
+    gestureOption('标题点击'), gestureOption('标题长按'),
+    gestureOption('第二行点击','曲名下方的艺术家和专辑'), gestureOption('第二行长按'),
+    heading('播放控制'),
+    gestureOption('长按播放按钮'),
+    gestureOption('长按上一曲和下一曲','按住预览进度，松开跳转。按 Esc 取消'),
+    toggle('显示菜单按钮','隐藏后仍可通过封面或标题手势打开更多操作',true),
+    gestureOption('长按菜单按钮'), gestureOption('长按已播放时间'), gestureOption('长按音量按钮'),
+    heading('灵敏度'),
+    {kind:'range', title:'长按触发时间', description:'适用于播放页，不影响媒体库多选', initial:400, range:[300,1000,50,'快','慢',' ms']},
+    {kind:'range', title:'上下滑动距离', description:'封面上下滑动所需的最短距离',initial:64,range:[32,160,8,'短','长',' px']},
     reset,
   ],
 }

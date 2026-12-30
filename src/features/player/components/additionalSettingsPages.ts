@@ -63,6 +63,8 @@ export function dependentSetting(page:string,title:string,values:PreviewValues) 
       if (title==='发送专辑封面') return values['系统媒体控制/发送歌曲信息']===false
       if (title==='解锁后继续播放') return !values['系统媒体控制/锁定电脑时暂停']
       return title==='通话时音量' && values['系统媒体控制/通话期间']!=='降低音量'
+    case '手势操作':
+      return title==='长按菜单按钮' && values['手势操作/显示菜单按钮']===false
     case '启动与恢复':
       return title==='等待存储就绪' && !values['启动与恢复/启动时恢复播放']
     case '网络与串流':

@@ -97,3 +97,7 @@
 .star-rating::before { content: ""; position: absolute; inset: 0 auto 0 0; width: calc((var(--rating-visible-count) * 58 + var(--rating-padding, 40)) * var(--rating-unit)); pointer-events: none; border-radius: inherit; background: var(--rating-surface, var(--player-blue-soft)); box-shadow: var(--rating-shadow, 0 calc(4 * var(--rating-unit)) calc(4 * var(--rating-unit)) rgb(0 0 0 / 25%)); transition: width calc(var(--app-motion-prototype-smart) * .833333) var(--app-motion-easing); }
 .star-rating[data-motion-disabled="true"]::before, .star-rating[data-motion-disabled="true"] .star-rating-track { transition: none; }
 @media (prefers-reduced-motion: reduce) { .star-rating::before, .star-rating-track { transition: none; } }
+
+.player-shell[data-cover-fade] .cover-art[data-has-image="true"] .cover-image {
+  mask-image: linear-gradient(to bottom, black 65%, transparent);
+}

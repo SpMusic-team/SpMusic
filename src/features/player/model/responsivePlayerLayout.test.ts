@@ -517,3 +517,13 @@ test('非法 viewport 输入也返回确定结果且不产生 NaN 或 Infinity',
     assert.ok(Number.isFinite(result.decisionHeight))
   }
 })
+
+test('compact preference applies on wide desktops and keeps the small-window fallback', () => {
+  assert.equal(resolveResponsivePlayerLayout(1920,1080).layout,'full')
+  assert.equal(resolveResponsivePlayerLayout(1920,1080,undefined,true).layout,'compact')
+  assert.equal(resolveResponsivePlayerLayout(1920,1080,undefined,true).compactProfile,'compact-row-lyric')
+  assert.equal(resolveResponsivePlayerLayout(1024,1300,undefined,true).compactProfile,'compact-stacked-lyric')
+  for (const [width,height] of [[640,720],[580,660],[420,480]]) {
+    assert.deepEqual(resolveResponsivePlayerLayout(width,height,undefined,true),resolveResponsivePlayerLayout(width,height))
+  }
+})

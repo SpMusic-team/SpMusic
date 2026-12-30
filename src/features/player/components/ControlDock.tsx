@@ -1,7 +1,9 @@
+import { usePlayerHold, useSeekHold } from '../hooks/usePlayerHold'
+import { playbackControls } from '../model/desktopAppearance'
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type FocusEvent, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
 import { AnimatePresence, animate, motion, type Easing } from 'motion/react'
 import { Button } from '@/components/ui/button'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import { VisualizationMenu } from './VisualizationMenu'
 import { Slider } from '@/components/ui/slider'
 import { useAppearance, useAppearanceMotion, useSystemIcons } from '@/features/appearance/hooks/useAppearance'
 import { appCopy } from '@/features/player/model/playerCopy'
@@ -27,9 +29,11 @@ type ControlDockProps = Pick<PlayerUiViewModel, 'playback' | 'timeline' | 'volum
   playbackTransitionPending: boolean
   playbackVisualReady: boolean
   onPlayToggle: () => void
+  onHoldAction?: (action: string) => void
   settingsMenu: ReactNode
   desktopLyrics: { enabled: boolean; busy: boolean; toggle: () => void }
   visualizationMode: VisualizationMode
+  onVisualizationSettings: () => void
   onVisualizationModeChange: (mode: VisualizationMode) => void
   volumeStep?: number
 }
@@ -39,6 +43,7 @@ type ProgressControlProps = {
   timeline: PlayerTimelineViewModel
   disabled: boolean
   isPlaying: boolean
+  holdTrackId?: string
   showTimes?: boolean
   hidden?: boolean
   className?: string
@@ -82,12 +87,13 @@ type ExternalPlaybackModeControlsProps = {
 export function ExternalPlaybackModeControls({ playback, playbackInfo }: ExternalPlaybackModeControlsProps) {
   const { shufflePresentation, repeatPresentation, handleShuffleCycle, handleRepeatCycle } = usePlaybackModeControls(playback)
   const disabled = !playback.track
+  const { modes } = playbackControls(useLibraryPreferences())
 
   return (
     <div className="player-external-mode-row">
-      <IconButton className="external-mode-button" icon={shufflePresentation.icon} label={shufflePresentation.label} selected={shufflePresentation.pressed} disabled={disabled} pressFeedback pressFeedbackTone="secondary-container" onClick={handleShuffleCycle} />
+      {modes ? <IconButton className="external-mode-button" icon={shufflePresentation.icon} label={shufflePresentation.label} selected={shufflePresentation.pressed} disabled={disabled} pressFeedback pressFeedbackTone="secondary-container" onClick={handleShuffleCycle} /> : <span aria-hidden="true" />}
       {playbackInfo}
-      <IconButton className="external-mode-button" icon={repeatPresentation.icon} label={repeatPresentation.label} selected={repeatPresentation.pressed} disabled={disabled} pressFeedback pressFeedbackTone="secondary-container" onClick={handleRepeatCycle} />
+      {modes ? <IconButton className="external-mode-button" icon={repeatPresentation.icon} label={repeatPresentation.label} selected={repeatPresentation.pressed} disabled={disabled} pressFeedback pressFeedbackTone="secondary-container" onClick={handleRepeatCycle} /> : <span aria-hidden="true" />}
     </div>
   )
 }
@@ -96,11 +102,13 @@ export const ProgressControl = memo(function ProgressControl({
   timeline,
   disabled,
   isPlaying,
+  holdTrackId,
   showTimes = true,
   hidden = false,
   className,
   trackSwitchMotion,
 }: ProgressControlProps) {
+  const rewind = usePlayerHold('长按已播放时间', holdTrackId ?? '', disabled || !holdTrackId || !timeline.durationSeconds, () => timeline.onCommit(0))
   const [semanticPosition, setSemanticPosition] = useState(timeline.positionSeconds)
   const hiddenRef = useRef(hidden)
   const pointerPreviewRef = useRef(false)
@@ -452,7 +460,7 @@ export const ProgressControl = memo(function ProgressControl({
       data-times-hidden={!showTimes ? '' : undefined}
       aria-label={appCopy.progress.label}
     >
-      {showTimes ? <time ref={progressTimeRef} className="control-progress-time control-progress-time-start">{formattedPosition}</time> : null}
+      {showTimes ? <time {...rewind} ref={progressTimeRef} className="control-progress-time control-progress-time-start">{formattedPosition}</time> : null}
       <Slider
         ref={progressSliderRef}
         className="control-progress-slider"
@@ -503,14 +511,15 @@ export function ControlDock({
   playbackTransitionPending,
   playbackVisualReady,
   onPlayToggle,
+  onHoldAction,
   visualizationMode,
   onVisualizationModeChange,
+  onVisualizationSettings,
   volumeStep,
 }: ControlDockProps) {
   const systemIcons = useSystemIcons()
   const { appearance } = useAppearance()
   const appearanceMotion = useAppearanceMotion()
-  const [visualizationMenuOpen, setVisualizationMenuOpen] = useState(false)
   const selectionIntent = playback.selectionVisualIntent
   const selectionKey = selectionIntent
     ? `${selectionIntent.sequence}:${selectionIntent.requestId}:${selectionIntent.targetTrackId}` : null
@@ -534,6 +543,7 @@ export function ControlDock({
   }
   const activeBookmarkMotion = bookmarkSwitch.active === bookmarkMotion?.key ? bookmarkMotion : null
   const settings = useLibraryPreferences()
+  const buttons = playbackControls(settings, Boolean(playback.track?.lyrics.length), desktopLyrics.enabled)
   const jump = settings['媒体库/长音轨前后跳转 10 秒'] !== false && longEnough(timeline.durationSeconds * 1000)
   const disabled = !playback.track
   const playbackCommandBusy = playback.isAudioBusy
@@ -548,6 +558,10 @@ export function ControlDock({
     || playback.isSelectionPending
     || timeline.interaction === 'seeking'
     || (playback.isTransportBusy && !playbackTransitionPending)
+  const trackId = playback.track?.id ?? ''
+  const previousHold = useSeekHold(timeline, trackId, -1, disabled || navigationBusy || !!playback.track?.stream)
+  const nextHold = useSeekHold(timeline, trackId, 1, disabled || navigationBusy || !!playback.track?.stream)
+  const playHold = usePlayerHold('长按播放按钮', trackId, disabled || playToggleBusy || !onHoldAction, action => onHoldAction?.(action))
   const volumeControlDisabled = commandBusy
     || disabled
     || (volume.isDisabled && !volume.isBusy)
@@ -574,6 +588,7 @@ export function ControlDock({
       <ProgressControl
         timeline={timeline}
         disabled={commandBusy || disabled}
+        holdTrackId={playback.track?.stream ? undefined : trackId}
         isPlaying={playback.isPlaying}
         trackSwitchMotion={activeBookmarkMotion ? {
           key: activeBookmarkMotion.key,
@@ -595,28 +610,29 @@ export function ControlDock({
       />
       <div className="control-row">
         <div className="control-auxiliary control-auxiliary-start">
-          <DropdownMenu open={visualizationMenuOpen} onOpenChange={setVisualizationMenuOpen}>
-            <DropdownMenuTrigger render={
-              <Button aria-label="音频可视化" aria-haspopup="menu" aria-pressed={visualizationMode !== 'off'} data-selected={visualizationMode !== 'off'} size="icon" variant="ghost">
-                <systemIcons.audioWave aria-hidden="true" />
-              </Button>
-            } />
-            <DropdownMenuContent className="audio-visualization-menu" align="start" side="top" sideOffset={12}>
-              <DropdownMenuRadioGroup value={visualizationMode} onValueChange={(value) => {
-                onVisualizationModeChange(value as VisualizationMode)
-                setVisualizationMenuOpen(false)
-              }}>
-                <DropdownMenuRadioItem value="off">禁用可视化</DropdownMenuRadioItem>
-                <DropdownMenuRadioItem value="fade">可视化 · 淡出</DropdownMenuRadioItem>
-                <DropdownMenuRadioItem value="fullscreen">可视化 · 全屏</DropdownMenuRadioItem>
-              </DropdownMenuRadioGroup>
-            </DropdownMenuContent>
-          </DropdownMenu>
+          {buttons.visualization && <VisualizationMenu<VisualizationMode>
+            trigger={<Button title="单击切换可视化，长按或右键查看更多" data-visualization={visualizationMode}
+              aria-label="音频可视化" aria-pressed={visualizationMode !== 'off'} data-selected={visualizationMode !== 'off'} size="icon" variant="ghost">
+              <systemIcons.audioWave aria-hidden="true" />
+            </Button>}
+            choices={[
+              { value: 'off', label: '禁用可视化', icon: <systemIcons.audioWave opacity={.4} /> },
+              { value: 'fade', label: '可视化 · 淡出', icon: <systemIcons.audioWave /> },
+              { value: 'fullscreen', label: '可视化 · 全屏', icon: <systemIcons.fullscreen /> },
+            ]}
+            value={visualizationMode} change={onVisualizationModeChange} settings={onVisualizationSettings}
+            cycle={() => {
+              const next = visualizationMode === 'off' ? 'fade' : visualizationMode === 'fade' ? 'fullscreen' : 'off'
+              onVisualizationModeChange(next)
+              showPlaybackModeToast({ icon: systemIcons.audioWave, pressed: next !== 'off',
+                label: { off: '禁用可视化', fade: '可视化 · 淡出', fullscreen: '可视化 · 全屏' }[next] })
+            }} />}
         </div>
         <div className="control-primary" data-playback-state={visualIsPlaying ? 'playing' : 'paused'}>
-          <IconButton className="control-optional" icon={shufflePresentation.icon} label={shufflePresentation.label} selected={shufflePresentation.pressed} disabled={disabled} onClick={handleShuffleCycle} />
+          {buttons.modes && <IconButton className="control-optional" icon={shufflePresentation.icon} label={shufflePresentation.label} selected={shufflePresentation.pressed} disabled={disabled} onClick={handleShuffleCycle} />}
           <div className="control-transport">
             <IconButton
+              {...previousHold}
               className="previous-button"
               icon={jump ? RotateCcw : systemIcons.previous}
               label={jump ? '快退 10 秒' : appCopy.controls.previous}
@@ -628,7 +644,7 @@ export function ControlDock({
               onPointerDown={() => playback.onPrimeTrackArtwork?.(-1)}
               onClick={jump ? () => timeline.onCommit(Math.max(0,timeline.positionSeconds-10)) : playback.onPrevious}
             />
-            <Button className="play-button" aria-busy={playback.isTransportBusy || playback.isSelectionPending || playbackTransitionPending} aria-label={visualIsPlaying ? appCopy.controls.pause : appCopy.controls.play} aria-pressed={visualIsPlaying} disabled={playToggleBusy || disabled} size="icon-lg" onClick={onPlayToggle}>
+            <Button {...playHold} className="play-button" aria-busy={playback.isTransportBusy || playback.isSelectionPending || playbackTransitionPending} aria-label={visualIsPlaying ? appCopy.controls.pause : appCopy.controls.play} aria-pressed={visualIsPlaying} disabled={playToggleBusy || disabled} size="icon-lg" onClick={onPlayToggle}>
               <span className="player-control-icon-swap">
                 <AnimatePresence initial={false}>
                   <motion.span
@@ -646,6 +662,7 @@ export function ControlDock({
               </span>
             </Button>
             <IconButton
+              {...nextHold}
               className="next-button"
               icon={jump ? RotateCw : systemIcons.next}
               label={jump ? '快进 10 秒' : appCopy.controls.next}
@@ -658,24 +675,24 @@ export function ControlDock({
               onClick={jump ? () => timeline.onCommit(Math.min(timeline.durationSeconds,timeline.positionSeconds+10)) : playback.onNext}
             />
           </div>
-          <IconButton className="control-optional" icon={repeatPresentation.icon} label={repeatPresentation.label} selected={repeatPresentation.pressed} disabled={disabled} onClick={handleRepeatCycle} />
+          {buttons.modes && <IconButton className="control-optional" icon={repeatPresentation.icon} label={repeatPresentation.label} selected={repeatPresentation.pressed} disabled={disabled} onClick={handleRepeatCycle} />}
         </div>
         <div className="control-auxiliary control-auxiliary-end">
-          <IconButton
+          {buttons.lyrics && <IconButton
             className="control-optional"
             icon={desktopLyrics.enabled ? systemIcons.captionsSelected : systemIcons.captions}
             label={appCopy.controls.desktopLyrics}
             selected={desktopLyrics.enabled}
             disabled={desktopLyrics.busy}
             onClick={desktopLyrics.toggle}
-          />
-          <VolumeControl
+          />}
+          {buttons.volume && <VolumeControl
             volume={volume.valuePercent}
             step={volumeStep}
             busy={volume.isBusy}
             disabled={volumeControlDisabled}
             onVolumeChange={volume.onChange}
-          />
+          />}
           {settingsMenu}
         </div>
       </div>

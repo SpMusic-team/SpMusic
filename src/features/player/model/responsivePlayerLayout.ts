@@ -275,6 +275,7 @@ export function resolveResponsivePlayerLayout(
   width: number,
   height: number,
   config: ResponsivePlayerLayoutConfig = RESPONSIVE_PLAYER_LAYOUT_CONFIG,
+  preferCompact = false,
 ): ResponsivePlayerLayoutResult {
   const rawViewport = {
     width: finiteViewportDimension(width, config.layouts.full.minWidth),
@@ -295,7 +296,7 @@ export function resolveResponsivePlayerLayout(
   )
   const eligibleCandidates = promotionCandidates.length > 0 ? promotionCandidates : candidates
   const fallback = eligibleCandidates.length === 0
-  const compact = fallback
+  const compact = (fallback || preferCompact)
     && decisionViewport.width >= COMPACT_MIN_WIDTH
     && decisionViewport.height >= COMPACT_MIN_HEIGHT
   const compactFallback = fallback
@@ -317,7 +318,9 @@ export function resolveResponsivePlayerLayout(
       short: false,
       decisionWidth: decisionViewport.width,
       decisionHeight: decisionViewport.height,
-      compactProfile: resolveCompactProfile(decisionViewport),
+      compactProfile: preferCompact && decisionViewport.width >= 900 && decisionViewport.width > decisionViewport.height
+        ? 'compact-row-lyric'
+        : resolveCompactProfile(decisionViewport),
     }
   }
   const layout = fallback

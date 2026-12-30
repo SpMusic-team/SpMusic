@@ -16,7 +16,12 @@ function read(name: string) {
 }
 function select(values: PreviewValues) {
   return Object.fromEntries(Object.entries(values).filter(([name, value]) =>
-    name !== '专辑封面/高分辨率' && /^(媒体库|列表|搜索|队列|播放列表|随机播放|扫描器|专辑封面|背景|系统媒体控制|通知|耳机与设备)\//.test(name) &&
+    name !== '专辑封面/高分辨率' && (/^(手势操作|可视化|媒体库|列表|搜索|队列|播放列表|随机播放|扫描器|专辑封面|背景|系统媒体控制|通知|耳机与设备)\//.test(name)
+      || /^(外观\/(窗口布局|曲目副标题)|皮肤\/(封面边缘|加粗曲目标题|文本背景|进度条样式)|播放器界面\/(专辑封面动画|长文本动画显示|自定义播放按钮)|歌词\/(桌面歌词按钮|显示歌词译文))$/.test(name)
+      || name === '行为/防止显示器休眠'
+      || (name === '行为/托盘图标' && ['默认', '浅色', '深色'].includes(String(value)))
+      || (typeof value === 'boolean' && /^启动与恢复\/(启动时恢复播放|从托盘恢复时继续播放|等待存储就绪)$/.test(name))
+      || /^(系统默认|有线耳机|扬声器|蓝牙|USB DAC|其他输出设备)\/(输出驱动|[^/]+\/可视化、歌词时延)$/.test(name)) &&
     ['boolean','string','number'].includes(typeof value)))
 }
 let current = select(read(key))

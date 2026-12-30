@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core'
 import { toast } from 'sonner'
+import { useLibraryPreferences } from '../hooks/useLibraryPreferences'
 import { defaultLyricsSearch, useNetworkValues } from '../services/networkSettings'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react'
 import { SettingsIcon } from 'lucide-react'
@@ -100,7 +101,7 @@ function visualLinesEqual(left: LyricVisualLinesById, right: LyricVisualLinesByI
 
 export function LyricsPanel({
   onSettings,
-  track,
+  track: sourceTrack,
   detailsPending = false,
   positionSeconds,
   interaction,
@@ -111,6 +112,10 @@ export function LyricsPanel({
   background,
   onLineSelect,
 }: LyricsPanelProps) {
+  const showTranslation = useLibraryPreferences()['歌词/显示歌词译文'] !== false
+  const lyrics = useMemo(() => showTranslation ? sourceTrack.lyrics
+    : sourceTrack.lyrics.map(line => ({ ...line, translation: '' })), [sourceTrack.lyrics, showTranslation])
+  const track = { ...sourceTrack, lyrics }
   const settings = useNetworkValues()
   const mode = settings['歌词/未找到歌词时'] ?? '不处理'
   const canSearch = mode !== '不处理' && !track.stream && !!track.title

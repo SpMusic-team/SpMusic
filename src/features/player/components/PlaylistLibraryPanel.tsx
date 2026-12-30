@@ -16,6 +16,7 @@ import { STREAMS_SCOPE, STREAMS_LAYOUT_STORAGE_KEY, defaultStreamsLevel } from '
 import { normalizeAudioSourcePath, playlistCardContentShape } from '../model/playlistTrackSummary'
 import { useLibrarySearch } from '../hooks/useLibrarySearch'
 import { CollectionQuickIndex } from './CollectionQuickIndex'
+import { useCollectionReturnTransition } from '../hooks/useCollectionHeroMotion'
 import { useCollectionEntryProjection } from '../hooks/useCollectionEntryProjection'
 import { CollectionManagementHeader } from '@/features/player/components/CollectionManagementHeader'
 import { LibraryRootMenu } from '@/features/player/components/LibraryRootMenu'
@@ -178,7 +179,7 @@ const PlaylistManagementCard = memo(function PlaylistManagementCard({
       <motion.span key={`cover:${projectionKey}`} className="playlist-management-cover" aria-hidden="true"
         layoutDependency={item.scope}
         layoutId={sharedProjection ? `playlist-library-cover:${item.scope}` : undefined}
-        layoutCrossfade={false}
+        layoutCrossfade
         transition={{ layout: returnTransition }} data-library-cover-source={item.coverSourcePath}><ChosenArt artKey={'playlist:' + item.scope}><LibraryCover coverTrack={item.coverTrack} /></ChosenArt>{selectMode ? <span className="playlist-management-check">{selected ? '✓' : ''}</span> : null}</motion.span>
       <span className="playlist-management-copy">
         <motion.span key={`name:${projectionKey}`} className="playlist-management-name" title={item.name}
@@ -200,8 +201,7 @@ export function PlaylistLibraryPanel({ ratingMode = 'thumbs', ratingsByTrackId, 
   const chromeTransition = useContext(LibraryChromeTransitionContext)
   const atomicOverview = chromeTransition.overviewBoundary
   const { offscreenEntry, sharedProjection, projectionKey, entryControls } = useCollectionEntryProjection(isPresent, chromeTransition.offscreenReturn)
-  // Use a 250ms default, preserving theme scaling and the presence cleanup budget.
-  const returnTransition = { ...appearanceMotion.layoutTransition, duration: Math.min((appearanceMotion.layoutTransition.duration ?? 0) * (5 / 6), 0.55) }
+  const returnTransition = useCollectionReturnTransition(appearanceMotion.layoutTransition)
   const library = playlist.library!
   const categoryId = library.route?.view === 'category' ? library.route.categoryId : 'playlists'
   const category = mediaLibraryCategories.find((item) => item.id === categoryId)!

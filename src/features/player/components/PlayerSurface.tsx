@@ -14,7 +14,7 @@ import { SearchPanel } from './SearchPanel'
 import { PlayerDragDiagnosticsPanel } from './PlayerDragDiagnosticsPanel'
 import { isPlayerDragDiagnosticsRecording, playerDragDiagnosticId, playerDragDiagnosticInteractionFacts, recordPlayerDragDiagnostic, registerPlayerDragDiagnosticSnapshot } from '@/features/player/diagnostics/playerDragDiagnostics'
 import { LibrarySearchContext } from '../hooks/useLibrarySearch'
-import { LONG_PRESS_MS } from '../hooks/usePlaylistCardLongPress'
+import { gesture as gestureAction, holdDelay, verticalGesture } from '../model/playerGestures'
 import { AlbumLibraryPanel } from '@/features/player/components/AlbumLibraryPanel'
 import { FolderHierarchyPanel } from '@/features/player/components/FolderHierarchyPanel'
 import { FolderSelectionDialog } from '@/features/player/components/FolderSelectionDialog'
@@ -29,7 +29,10 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/u
 import { useAppearance, useAppearanceMotion, useSystemIcons } from '@/features/appearance/hooks/useAppearance'
 import { CoverPanel } from '@/features/player/components/CoverPanel'
 import { ControlDock, ExternalPlaybackModeControls, type VisualizationMode } from '@/features/player/components/ControlDock'
-import { AudioVisualization } from '@/features/player/components/AudioVisualization'
+import { EqualizerSpectrum, VisualizationLayer } from './VisualizationLayer'
+import { useLibraryPreferences } from '../hooks/useLibraryPreferences'
+import { useScreenWakeLock, useVisualizationOptions } from './visualizationOptions'
+import { readVisualization } from './spectrum'
 import { EmptyPlayerState } from '@/features/player/components/EmptyPlayerState'
 import { useDesktopLyrics } from '@/features/player/hooks/useDesktopLyrics'
 import { LyricsPanel } from '@/features/player/components/LyricsPanel'
@@ -746,7 +749,7 @@ const TrackCardMotionLayer = memo(function TrackCardMotionLayer({
         />
         <TrackMeta layer={layer} ownsPlayerViewTransition={ownsPlayerViewTransition}
           interactive={metadataInteractive} onMore={onMoreOpenChange ? () => onMoreOpenChange(true) : undefined}
-          onArtistSongs={moreActions?.onArtistSongs} onConsumedPointer={onConsumedPointer} />
+          actions={moreActions} onConsumedPointer={onConsumedPointer} />
       </motion.div>
     </motion.div>
   )
@@ -954,6 +957,7 @@ type CoverPressGesture = CoverPointerSample & {
   coverBounds: DOMRect
   originTrackId: string
   tapEligible: boolean
+  vertical?: boolean
 }
 
 const TRACK_CARD_CANCEL_SECONDS = 0.51
@@ -1024,7 +1028,13 @@ export function PlayerSurface({
   const [allSongsCoverStore] = useState(createAllSongsCoverStore)
   useEffect(() => () => disposeAllSongsCoverStore(allSongsCoverStore), [allSongsCoverStore])
   const { playback, timeline, volume, queue, playlist, feedback } = viewModel
-  const desktopLyrics = useDesktopLyrics(playback.track, timeline, settingsPreferences.lyricsOffsetMs)
+  const visualSettings = useVisualizationOptions(playback.audioOutputInfo?.deviceName)
+  // Native clocks already include the active driver's delay. Only older
+  // transports need the local fallback for lyrics. Spectrum frames are raw.
+  const visualization = useMemo(() => timeline.outputDelayMs == null ? visualSettings
+    : { ...visualSettings, delay: timeline.outputDelayMs }, [visualSettings, timeline.outputDelayMs])
+  const lyricsOffset = settingsPreferences.lyricsOffsetMs - (timeline.outputDelayMs == null ? visualSettings.delay : 0)
+  const desktopLyrics = useDesktopLyrics(playback.track, timeline, lyricsOffset)
   // The hero hold survives the panel's remount key on purpose: a track click can
   // change `deleteScope` on the queue/all-songs paths, and an owner handover is
   // exactly when the incoming owner has no hero image yet. See `useHeroDisplayHold`.
@@ -1051,6 +1061,7 @@ export function PlayerSurface({
   const preloadPanelRef = useRef<HTMLElement | null>(null)
   const preloadListRef = useRef<HTMLDivElement | null>(null)
   const warmSongs = useMemo(() => {
+    if (!preloadAllSongs || playlist.isOpen) return []
     // Search playback stores a filtered queue, but returning through the cover
     // opens the full Songs source. Use that source's title order, not queue order.
     const ordered = [...(playlist.library?.allSongs ?? [])]
@@ -1072,8 +1083,8 @@ export function PlayerSurface({
       seen.add(item.key)
       return true
     }).slice(0, 16)
-  }, [playlist.library?.allSongs, playlist.currentTrackId])
-  useAllSongsWindow(warmSongs, preloadPanelRef, preloadListRef, preloadAllSongs && !(playlist.isOpen && !playlist.library?.isOpen), true, allSongsCoverStore, 16)
+  }, [preloadAllSongs, playlist.isOpen, playlist.library?.allSongs, playlist.currentTrackId])
+  useAllSongsWindow(warmSongs, preloadPanelRef, preloadListRef, preloadAllSongs && !playlist.isOpen, true, allSongsCoverStore, 16)
   const { appearance } = useAppearance()
   // The default heavily blurred decoration can use a small backing store.
   // A weaker blur or user CSS can expose detail from that store.
@@ -1245,6 +1256,7 @@ export function PlayerSurface({
     const timer = window.setTimeout(() => setDeferredLyricsTrackId(null), 160)
     return () => window.clearTimeout(timer)
   }, [coverDragActive, deferredLyricsTrackId])
+  const [lyricsOpen, setLyricsOpen] = useState(false)
   const [moreMenuOpen, setMoreMenuOpen] = useState(false)
   const playerStageRef = useRef<HTMLElement>(null)
   const [stageMounted, setStageMounted] = useState(!playlist.isOpen)
@@ -1621,10 +1633,14 @@ export function PlayerSurface({
     }
     if (!playlistCloseRequestedRef.current || !currentArtworkReady) return
     playlistCloseRequestedRef.current = false
-    onPlaylistOpenChange(false)
-  }, [currentArtworkReady, onPlaylistOpenChange, playlistOpen])
+    requestPlaylistOpenChange(false)
+  }, [currentArtworkReady, requestPlaylistOpenChange, playlistOpen])
   const reduceMotion = useReducedMotion()
-  const trackCardReducedMotion = Boolean(reduceMotion || appearanceMotion.disabled)
+  const displaySettings = useLibraryPreferences()
+  const swipeEnabled = gestureAction(displaySettings, '封面上滑') !== '禁用' || gestureAction(displaySettings, '封面下滑') !== '禁用'
+  const horizontalEnabled = gestureAction(displaySettings, '封面左右滑动') !== '禁用'
+  const motionDisabled = Boolean(reduceMotion || appearanceMotion.disabled)
+  const trackCardReducedMotion = motionDisabled || displaySettings['播放器界面/专辑封面动画'] === false
   const [nativeWindowState, setNativeWindowState] = useState<WindowLayoutState>({ maximized: false, fullscreen: false })
   const [settingsHistory, setSettingsHistory] = useState<string[]>([])
   const {shortcuts,limit,record} = useRecentSettings()
@@ -1667,7 +1683,7 @@ export function PlayerSurface({
   }, [])
   const realPlaybackState: PlaybackVisualState = playback.isPlaying ? 'playing' : 'paused'
   const [visualizationMode, setVisualizationModeState] = useState<VisualizationMode>(() =>
-    settingsPreferences.showVisualizationOnHome ? 'fade' : 'off',
+    settingsPreferences.showVisualizationOnHome ? readVisualization().fullscreen ? 'fullscreen' : 'fade' : 'off',
   )
   const setVisualizationMode = useCallback((mode: VisualizationMode) => {
     setVisualizationModeState(mode)
@@ -1684,7 +1700,7 @@ export function PlayerSurface({
     persistPlayerSettingsPreferences(next)
     setVisualizationModeState(current => {
       if (next.showVisualizationOnHome && current === 'off') return 'fade'
-      if (!next.showVisualizationOnHome && current === 'fade') return 'off'
+      if (!next.showVisualizationOnHome) return 'off'
       return current
     })
   }, [])
@@ -1701,68 +1717,16 @@ export function PlayerSurface({
     onPrevious: () => undefined,
     onNext: () => undefined,
   } : { ...playback, onPrevious: handlePreviousTrack }, [coverDragActive, handlePreviousTrack, playback])
-  const fullscreenExitRef = useRef<HTMLButtonElement>(null)
-  const fadeLayerRef = useRef<HTMLDivElement>(null)
+  const closeVisualization = useCallback(() => setVisualizationMode('off'), [setVisualizationMode])
+  const openVisualizationSettings = useCallback(() => setSettingsEntry({ label: '可视化', direct: true }), [])
   const [pendingVisualPlaybackState, setPendingVisualPlaybackState] = useState<PlaybackVisualState | null>(null)
   const visualPlaybackState = pendingVisualPlaybackState ?? realPlaybackState
+  const visualizationScreen = settingsPage || searchOpen ? null : eqOpen ? 'equalizer'
+    : playlist.isOpen ? visualization.library ? 'library' : null : 'player'
+  useScreenWakeLock(playback.isPlaying && (visualization.wake === '播放时'
+    || (visualization.wake === '全屏可视化时' && visualizationScreen === 'player' && visualizationMode === 'fullscreen')
+    || (visualization.wake === '显示歌词时' && visualizationScreen === 'player' && !!playback.track?.lyrics.length)))
   const [playbackTransitionPending, setPlaybackTransitionPending] = useState(false)
-  useLayoutEffect(() => {
-    if (visualizationMode !== 'fade' || playlist.isOpen) return
-    let frameId = 0
-    let lastMeasuredAt = -Infinity
-    let lastRight = Number.NaN
-    let lastCenterY = Number.NaN
-    let lastHeight = Number.NaN
-    const measure = (now: number) => {
-      // The cover can move during the playlist return transition without
-      // resizing, and may not exist on the first frame after remount.
-      if (now - lastMeasuredAt >= 30) {
-        lastMeasuredAt = now
-        const cover = playerStageRef.current?.querySelector<HTMLElement>('.cover-frame')
-        const layer = fadeLayerRef.current
-        if (cover && layer) {
-          const rect = cover.getBoundingClientRect()
-          const centerY = rect.top + rect.height / 2
-          if (Math.abs(rect.right - lastRight) >= .5 || !Number.isFinite(lastRight)) {
-            layer.style.setProperty('--audio-visualization-cover-right', `${rect.right}px`)
-            lastRight = rect.right
-          }
-          if (Math.abs(centerY - lastCenterY) >= .5 || !Number.isFinite(lastCenterY)) {
-            layer.style.setProperty('--audio-visualization-cover-center-y', `${centerY}px`)
-            lastCenterY = centerY
-          }
-          if (Math.abs(rect.height - lastHeight) >= .5 || !Number.isFinite(lastHeight)) {
-            layer.style.setProperty('--audio-visualization-cover-height', `${rect.height}px`)
-            lastHeight = rect.height
-          }
-        }
-      }
-      frameId = requestAnimationFrame(measure)
-    }
-    frameId = requestAnimationFrame(measure)
-    return () => {
-      cancelAnimationFrame(frameId)
-    }
-  }, [visualizationMode, playlist.isOpen, setVisualizationMode])
-
-  useEffect(() => {
-    if (visualizationMode !== 'fullscreen' || playlist.isOpen) return
-    const layout = document.querySelector<HTMLElement>('.responsive-player-layout')
-    const wasInert = layout?.inert ?? false
-    if (layout) layout.inert = true
-    const focusFrame = requestAnimationFrame(() => fullscreenExitRef.current?.focus())
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return
-      event.preventDefault()
-      setVisualizationMode('off')
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => {
-      cancelAnimationFrame(focusFrame)
-      window.removeEventListener('keydown', onKeyDown)
-      if (layout) layout.inert = wasInert
-    }
-  }, [visualizationMode, playlist.isOpen, setVisualizationMode])
   const playbackTransitionRequestRef = useRef<PlaybackTransitionRequest | null>(null)
   const playbackTransitionDuration = appearanceMotion.disabled || reduceMotion
     ? 0
@@ -2021,6 +1985,14 @@ export function PlayerSurface({
     if (open) prepareMoreNavigationRef.current?.()
     setMoreMenuOpen(open)
   }, [hardResetTrackCardInteraction])
+  const runCoverAction = useCallback((action: string) => {
+    if (action === '收起播放页') collapsePlayer()
+    else if (action === '更多操作') handleMoreOpenChange(true)
+    else if (action === '打开歌词') {
+      hardResetTrackCardInteraction()
+      setLyricsOpen(true)
+    }
+  }, [collapsePlayer, handleMoreOpenChange, hardResetTrackCardInteraction])
   const consumeMetadataPointer = useCallback((pointer: { pointerId: number; pointerType: string }) => {
     consumedCoverPointerRef.current = pointer
   }, [])
@@ -2412,17 +2384,19 @@ export function PlayerSurface({
     }
     const press = coverPressRef.current
     if (isPlayerDragDiagnosticsRecording()) recordPlayerDragDiagnostic('press.accepted', { pointerId: press.pointerId, pointerType: press.pointerType, logicalId: playerDragDiagnosticId(track.id), x: press.clientX, y: press.clientY, frameConnected: coverFrame.isConnected, ...playerDragDiagnosticInteractionFacts(event.target) })
-    if (!playlist.isOpen && !searchOpen && !moreMenuOpen && !playback.moreActions?.disabled && !playback.isAudioBusy && !playback.isSelectionPending
+    const hold = gestureAction(displaySettings, '封面长按')
+    if (hold !== '禁用' && !playlist.isOpen && !searchOpen && !moreMenuOpen && !playback.moreActions?.disabled && !playback.isAudioBusy && !playback.isSelectionPending
       && !playback.isTransportBusy && timeline.interaction !== 'seeking' && !trackCardSessionRef.current) press.timer = setTimeout(() => {
       if (coverPressRef.current !== press || !press.tapEligible
         || trackCardSessionRef.current
         || press.originTrackId !== latestTrackContextRef.current.trackId
         || !press.currentTarget.isConnected || document.hidden) return
       consumedCoverPointerRef.current = { pointerId: press.pointerId, pointerType: press.pointerType }
-      handleMoreOpenChange(true)
-    }, LONG_PRESS_MS)
+      clearCoverPress()
+      runCoverAction(hold)
+    }, holdDelay(displaySettings))
     event.currentTarget.setPointerCapture(event.pointerId)
-  }, [handleMoreOpenChange, track, playlist.isOpen, searchOpen, moreMenuOpen, playback.moreActions?.disabled, playback.isAudioBusy, playback.isSelectionPending, playback.isTransportBusy, timeline.interaction])
+  }, [displaySettings, clearCoverPress, runCoverAction, track, playlist.isOpen, searchOpen, moreMenuOpen, playback.moreActions?.disabled, playback.isAudioBusy, playback.isSelectionPending, playback.isTransportBusy, timeline.interaction])
 
   const attachDragPreview = useCallback((
     token: TrackCardPreviewToken,
@@ -2583,7 +2557,8 @@ export function PlayerSurface({
       const dy = Math.abs(event.clientY - press.clientY)
       const intentDistance = press.pointerType === 'touch' ? COVER_TOUCH_DRAG_INTENT_PX : TRACK_CARD_DRAG_LOCK_PX
       if (Math.hypot(dx, dy) >= intentDistance) { press.tapEligible = false; clearTimeout(press.timer) }
-      if (dx < intentDistance || dx <= dy) return
+      if (swipeEnabled && dy >= intentDistance && dy >= dx * 1.4) press.vertical = true
+      if (press.vertical || !horizontalEnabled || dx < intentDistance || dx <= dy) return
       if (coverDragRef.current?.pendingFlick) return
       coverPressRef.current = null
       clearTimeout(press.timer)
@@ -2833,7 +2808,7 @@ export function PlayerSurface({
         }
       }
     }
-  }, [appearanceMotion.trackCardCommitDurationSeconds, appearanceMotion.trackCardCommitEase, appearanceMotion.trackDragDurationScale, beginDragPreview, boundaryPillRawProgress, canResumeInterruptedSettle, commitCoverDrag, discardTrackPreview, finishRetiringTrackCard, publishTrackCardSession, retiringTrackCardProgress, startCoverDrag, stopTrackCardAnimation, trackCardCoverGeometry, trackCardGeometryReady, trackCardOvershootX, trackCardProgress, trackCardReducedMotion])
+  }, [swipeEnabled, horizontalEnabled, appearanceMotion.trackCardCommitDurationSeconds, appearanceMotion.trackCardCommitEase, appearanceMotion.trackDragDurationScale, beginDragPreview, boundaryPillRawProgress, canResumeInterruptedSettle, commitCoverDrag, discardTrackPreview, finishRetiringTrackCard, publishTrackCardSession, retiringTrackCardProgress, startCoverDrag, stopTrackCardAnimation, trackCardCoverGeometry, trackCardGeometryReady, trackCardOvershootX, trackCardProgress, trackCardReducedMotion])
 
   const handleCoverPointerUp = useCallback((event: CoverPointerSample) => {
     if (isPlayerDragDiagnosticsRecording()) recordPlayerDragDiagnostic('pointer.up', { pointerId: event.pointerId, phase: coverInteractionPhaseRef.current, gestureId: coverDragRef.current?.gestureId ?? null, targetReady: coverDragRef.current?.targetReady ?? false, tokenId: coverDragRef.current?.token?.id ?? null, progress: coverDragRef.current?.progress ?? 0 })
@@ -2851,9 +2826,11 @@ export function PlayerSurface({
         // compatibility click. A persistent document listener consumes that
         // click even if navigation retargets it to the playlist underneath.
         consumedCoverPointerRef.current = { pointerId: press.pointerId, pointerType: press.pointerType }
-        if (press.tapEligible && press.originTrackId === latestTrackContextRef.current.trackId
-          && event.clientX >= rect.left && event.clientX <= rect.right
-          && event.clientY >= rect.top && event.clientY <= rect.bottom) collapsePlayer()
+        if (press.originTrackId !== latestTrackContextRef.current.trackId) return
+        if (press.vertical && !trackCardSessionRef.current) {
+          runCoverAction(verticalGesture(displaySettings, event.clientX - press.clientX, event.clientY - press.clientY))
+        } else if (press.tapEligible && event.clientX >= rect.left && event.clientX <= rect.right
+          && event.clientY >= rect.top && event.clientY <= rect.bottom) runCoverAction(gestureAction(displaySettings, '封面单击'))
         return
       }
     }
@@ -2935,7 +2912,7 @@ export function PlayerSurface({
     // A ready preview must still own the pair at release.
     if (previewLayerReady) commitCoverDrag(gesture, releaseVelocityX)
     else discardCoverDrag(true)
-  }, [artworkSlots, clearCoverPress, collapsePlayer, commitCoverDrag, discardCoverDrag, handleCoverPointerMove, trackCardGeometryReady])
+  }, [artworkSlots, clearCoverPress, displaySettings, runCoverAction, commitCoverDrag, discardCoverDrag, handleCoverPointerMove, trackCardGeometryReady])
 
   const handleCoverPointerCancel = useCallback(() => {
     if (isPlayerDragDiagnosticsRecording()) recordPlayerDragDiagnostic('pointer.cancel', { phase: coverInteractionPhaseRef.current, gestureId: coverDragRef.current?.gestureId ?? null })
@@ -3714,12 +3691,32 @@ export function PlayerSurface({
     </main>
   )
 
+  const lyricPanel = track ? (
+    <LyricsPanel
+      onSettings={trigger => { setLyricsOpen(false); setSettingsEntry({label:'歌词',target:'未找到歌词时',trigger,direct:true}) }}
+      background={background.lyrics && <PanelBackground resource={panelResource} lyrics />}
+      track={track}
+      detailsPending={playback.detailsPending || deferredLyricsTrackId === track.id}
+      positionSeconds={timeline.positionSeconds}
+      interaction={timeline.interaction}
+      visualClock={timeline.visualClock}
+      lyricLayoutKey={lyricsOpen ? 'expanded-' + lyricLayoutKey : lyricLayoutKey}
+      tightThresholdSeconds={appearance.player.lyricsTightThresholdSeconds}
+      timeOffsetSeconds={lyricsOffset / 1000}
+      onLineSelect={playbackTransitionPending ? () => undefined : timeline.onCommit}
+    />
+  ) : null
+
   return (
     <SongRatingContext.Provider value={songRatingContext}><TooltipProvider>
       <PlayerDragDiagnosticsPanel />
       {viewModel.folderSelection ? <FolderSelectionDialog folderSelection={viewModel.folderSelection} /> : null}
       <main
         className="player-shell"
+        data-cover-fade={displaySettings['皮肤/封面边缘'] === '边缘淡出' || undefined}
+        data-bold-title={displaySettings['皮肤/加粗曲目标题'] === true || undefined}
+        data-plain-titles={displaySettings['皮肤/文本背景'] === false || undefined}
+        data-progress-style={displaySettings['皮肤/进度条样式'] || undefined}
         data-startup-ready={firstSurfaceReady}
         data-list-background={background.lists || undefined}
         data-panel-mode={panelMode}
@@ -3814,6 +3811,7 @@ export function PlayerSurface({
                 <div
                   ref={trackCardDeckRef}
                   className="track-card-deck"
+                  data-vertical-swipe={swipeEnabled || undefined}
                   {...coverDragProps}
                   style={trackCardGeometryReady && trackCardCoverGeometry ? {
                     perspectiveOrigin: `${trackCardCoverGeometry.centerX}px ${trackCardCoverGeometry.centerY}px`,
@@ -3834,7 +3832,7 @@ export function PlayerSurface({
                       height: trackCardCoverGeometry.height,
                       borderRadius: 'var(--player-cover-radius)',
                       pointerEvents: 'auto',
-                      touchAction: 'pan-y',
+                      touchAction: swipeEnabled ? 'none' : 'pan-y',
                       zIndex: -1,
                     }}
                   /> : null}
@@ -3913,19 +3911,14 @@ export function PlayerSurface({
 
                 <div className="track-meta-layout-spacer" aria-hidden="true" />
                 <div className="track-lyrics-region">
-                  <LyricsPanel
-                    onSettings={trigger => setSettingsEntry({label:'歌词',target:'未找到歌词时',trigger,direct:true})}
-                    background={background.lyrics && <PanelBackground resource={panelResource} lyrics />}
-                    track={track}
-                    detailsPending={playback.detailsPending || deferredLyricsTrackId === track.id}
-                    positionSeconds={timeline.positionSeconds}
-                    interaction={timeline.interaction}
-                    visualClock={timeline.visualClock}
-                    lyricLayoutKey={lyricLayoutKey}
-                    tightThresholdSeconds={appearance.player.lyricsTightThresholdSeconds}
-                    timeOffsetSeconds={settingsPreferences.lyricsOffsetMs / 1000}
-                    onLineSelect={playbackTransitionPending ? () => undefined : timeline.onCommit}
-                  />
+                  {lyricsOpen ? (
+                    <Dialog open onOpenChange={open => { if (!open) setLyricsOpen(false) }}>
+                      <DialogContent className="gesture-lyrics" aria-describedby={undefined}>
+                        <DialogTitle>{track.title}</DialogTitle>
+                        {lyricPanel}
+                      </DialogContent>
+                    </Dialog>
+                  ) : lyricPanel}
                 </div>
 
                 <AnimatePresence initial={false}>
@@ -3970,8 +3963,10 @@ export function PlayerSurface({
                 playbackTransitionPending={playbackTransitionPending}
                 playbackVisualReady={currentArtworkReady}
                 onPlayToggle={handlePlayToggle}
+                onHoldAction={runCoverAction}
                 visualizationMode={visualizationMode}
                 onVisualizationModeChange={setVisualizationMode}
+                onVisualizationSettings={openVisualizationSettings}
                 volumeStep={volumeStepToPercent(settingsPreferences.volumeStep)}
               />
             </div>
@@ -3983,6 +3978,7 @@ export function PlayerSurface({
           <div className="search-return-page" aria-hidden={!!settingsPage || undefined} inert={!!settingsPage || undefined}>
           <AnimatePresence initial={false}>
             {playlist.isOpen || searchOpen || eqOpen ? <PlaylistPlaybackDock key="library-session-dock"
+              overlayOnly={!playlist.isOpen}
               settingsMenu={settingsMenu}
               controllerRef={libraryDockRef}
               controllerOffsetY={eqOpen ? undefined : dockBinding?.controllerOffsetY}
@@ -4011,9 +4007,7 @@ export function PlayerSurface({
           </AnimatePresence>
           <div className="search-return-page" hidden={searchOpen || eqOpen} aria-hidden={!!settingsPage || eqOpen || undefined} inert={!!settingsPage || searchOpen || eqOpen || undefined}>
           <AnimatePresence initial={false}>
-            {/* AnimatePresence retains this backdrop until every exiting library page
-                has unmounted. Give the backdrop its own exit so it cannot cover
-                the entering player throughout those page transitions. */}
+            {/* Fade the backdrop and outgoing content in the same commit. */}
             {playlist.isOpen ? <motion.div key="library-navigation-background" className="library-navigation-background" aria-hidden="true"
               data-overview={playlist.library?.route?.view === 'overview' || undefined}
               variants={appearanceMotion.variants.backdrop} transition={appearanceMotion.playerViewTransition}
@@ -4102,7 +4096,9 @@ export function PlayerSurface({
           {viewModel.search ? <MemoSearchPanel viewModel={viewModel} store={allSongsCoverStore} controllerMode={controllerMode} /> : null}
           </div>
           </div>
-          <Equalizer visible={eqOpen} close={closeEq} paused={!!settingsPage} track={playback.track} volume={volume} />
+          <Equalizer visible={eqOpen} close={closeEq} paused={!!settingsPage} track={playback.track} volume={volume}
+            spectrum={visualizationScreen === 'equalizer' && playback.isPlaying && playback.track &&
+              <EqualizerSpectrum options={visualization} trackId={playback.track.id} still={motionDisabled} />} />
           <ArtworkPicker settingsOpen={!!settingsPage} onSettings={() => setSettingsEntry({ label: '专辑封面', direct: true })} />
           {settingsPage && <PlayerSettings searchRef={settingsSearch} desktop={{
             record, recentLimit:limit,
@@ -4137,43 +4133,11 @@ export function PlayerSurface({
         </LibraryDockContext.Provider>
         </LibraryChromeTransitionContext.Provider>
         <AnimatePresence initial={false}>
-          {visualizationMode === 'fade' && !playlist.isOpen ? (
-            <motion.div
-              key="audio-visualization-fade-layer"
-              ref={fadeLayerRef}
-              className="audio-visualization-fade-layer"
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: trackCardReducedMotion ? 0 : .28 }}
-              aria-hidden="true"
-            >
-              <div className="audio-visualization-fade-wash" />
-              <AudioVisualization variant="ambient" trackId={playback.track?.id ?? null} isPlaying={visualPlaybackState === 'playing'} />
-            </motion.div>
-          ) : null}
-          {visualizationMode === 'fullscreen' && !playlist.isOpen ? (
-            <motion.div
-              key="audio-visualization-fullscreen-layer"
-              className="audio-visualization-fullscreen-layer"
-              role="dialog"
-              aria-modal="true"
-              aria-label="全屏音频可视化"
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: trackCardReducedMotion ? 0 : .28 }}
-            >
-              <AudioVisualization variant="fullscreen" trackId={playback.track?.id ?? null} isPlaying={visualPlaybackState === 'playing'} />
-              <button
-                ref={fullscreenExitRef}
-                className="audio-visualization-fullscreen-exit"
-                type="button"
-                aria-label="退出全屏音频可视化"
-                onClick={() => setVisualizationMode('off')}
-              />
-            </motion.div>
-          ) : null}
+          {visualizationScreen && visualizationScreen !== 'equalizer' && visualizationMode !== 'off' && (
+            <VisualizationLayer key={visualizationScreen} screen={visualizationScreen} options={visualization} stage={playerStageRef} fullscreen={visualizationMode === 'fullscreen'}
+              trackId={visualPlaybackState === 'playing' ? playback.track?.id ?? null : null}
+              still={motionDisabled} close={closeVisualization} settings={openVisualizationSettings} />
+          )}
         </AnimatePresence>
       </main>
     </TooltipProvider></SongRatingContext.Provider>

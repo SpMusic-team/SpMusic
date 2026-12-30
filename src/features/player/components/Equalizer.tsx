@@ -3,7 +3,7 @@ import { layout } from '../model/audioPresets'
 import { cachedAudio } from '../services/audioPreferences'
 import { useEqualizer } from '../hooks/useEqualizer'
 import type { Track } from '../model/playerTypes'
-import { useEffect, useRef, useState, type CSSProperties } from 'react'
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { ArrowBack, Check, ExpandMore, Tune, MoreVert, Lock, LockOpen, Palette, Edit, Add, Restore, Save, GraphicEq, SurroundSound, Delete, Close } from '@/icons/material/EqualizerIcons'
 import { AnimatePresence, motion } from 'motion/react'
 import { toast } from 'sonner'
@@ -21,7 +21,7 @@ function FilterIcon({index}:{index:number}) {
   return <svg width="26" height="22" viewBox="0 0 24 22" aria-hidden="true"><path d={paths[index]} fill="none" stroke="currentColor" strokeWidth="2"/></svg>
 }
 
-type EditorProps = { close: () => void; paused: boolean; track?: Track | null; volume: PlayerVolumeViewModel }
+type EditorProps = { spectrum?: ReactNode; close: () => void; paused: boolean; track?: Track | null; volume: PlayerVolumeViewModel }
 
 // Keep the processing session alive while the editor is closed.
 export function Equalizer({ visible, ...props }: EditorProps & { visible: boolean }) {
@@ -31,7 +31,7 @@ export function Equalizer({ visible, ...props }: EditorProps & { visible: boolea
   </AnimatePresence>
 }
 
-function Editor({close,paused,track,volume,s,set,failed,retry}: EditorProps & ReturnType<typeof useEqualizer>) {
+function Editor({spectrum,close,paused,track,volume,s,set,failed,retry}: EditorProps & ReturnType<typeof useEqualizer>) {
   const {disabled:still}=useAppearanceMotion()
   const {curve,mix,locked}=s
   const [tab,setTab]=useState(0)
@@ -200,6 +200,7 @@ function Editor({close,paused,track,volume,s,set,failed,retry}: EditorProps & Re
       {([['eq','均衡器'],['tone','音调'],['limiter','压限器']] as const).map(([k,title])=><button key={k} role="switch" aria-checked={s[k]} disabled={locked} onClick={()=>set({...s,[k]:!s[k]})}>{title}</button>)}
     </div>
     <div className="eq-main">
+      {spectrum}
       <Fader label="增益" value={curve.gain} disabled={locked||!s.eq} set={gain=>edit({gain})}/>
       <div className="eq-strip" ref={strip} data-graphic={curve.graphic} onWheel={e=>{
         const el=e.currentTarget

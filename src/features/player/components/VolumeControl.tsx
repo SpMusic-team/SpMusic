@@ -1,3 +1,4 @@
+import { usePlayerHold } from '../hooks/usePlayerHold'
 import {
   useEffect,
   useId,
@@ -54,6 +55,13 @@ export function VolumeControl({
     const hide=window.setTimeout(()=>{ if (activeSliderPointerRef.current===null) setOpen(false) },1500)
     return ()=>{window.clearTimeout(show); window.clearTimeout(hide)}
   },[volume,disabled])
+  const beforeMute = useRef(50)
+  const muteHold = usePlayerHold('长按音量按钮', 'volume', disabled || busy, () => {
+    if (latestVolumeRef.current > 0) {
+      beforeMute.current = latestVolumeRef.current
+      onVolumeChangeRef.current(0)
+    } else onVolumeChangeRef.current(beforeMute.current)
+  })
   const muted = volume === 0
   const volumeIcon = volume >= 50
     ? systemIcons.volume
@@ -212,6 +220,7 @@ export function VolumeControl({
   return (
     <div className="volume-control" data-muted={muted} data-open={panelOpen} ref={controlRef}>
       <IconButton
+        {...muteHold}
         icon={volumeIcon}
         label={buttonLabel}
         selected={panelOpen}

@@ -76,7 +76,7 @@ export const FolderHierarchyCard = memo(function FolderHierarchyCard({ flat = fa
     aria-label={selectMode ? `选择文件夹 ${directory.name}` : `打开文件夹 ${directory.name}`}
     aria-pressed={selectMode ? selected : undefined} onClick={event => { if (!longPress.consumeClick(event)) onActivate(directory) }}
     onPointerDown={longPress.onPointerDown} onContextMenu={longPress.onContextMenu} style={layout.style}>
-    {layout.coverWidth ? <motion.span key={`cover:${projectionKey}`} className="folder-cover" layoutDependency={navigationKey} layoutId={sharedProjection ? `folder-cover:${navigationKey}` : undefined} layoutCrossfade={false} transition={{ layout: transition }}>
+    {layout.coverWidth ? <motion.span key={`cover:${projectionKey}`} className="folder-cover" layoutDependency={navigationKey} layoutId={sharedProjection ? `folder-cover:${navigationKey}` : undefined} layoutCrossfade transition={{ layout: transition }}>
       {cover ? <img className="folder-cover-image" src={cover.src} alt="" decoding="async"
         onLoad={event => reportCoverPresentation(cover.token, event.currentTarget, 'loaded')}
         onError={event => reportCoverPresentation(cover.token, event.currentTarget, 'failed')} /> : <img className="folder-cover-placeholder" src={folder48} alt="" />}

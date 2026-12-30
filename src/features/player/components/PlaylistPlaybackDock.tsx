@@ -48,6 +48,7 @@ type PlaylistPlaybackDockProps = {
   controllerRef?: RefObject<HTMLElement | null>
   controllerOffsetY?: MotionValue<number>
   controllerHidden?: boolean
+  overlayOnly?: boolean
   playback: PlayerPlaybackViewModel
   timeline: PlayerTimelineViewModel
   visualIsPlaying: boolean
@@ -318,6 +319,7 @@ export function PlaylistPlaybackDock({
   controllerRef,
   controllerOffsetY,
   controllerHidden = false,
+  overlayOnly = false,
   playback,
   timeline,
   visualIsPlaying,
@@ -342,7 +344,6 @@ export function PlaylistPlaybackDock({
   selection,
 }: PlaylistPlaybackDockProps) {
   const selectionActive = Boolean(selection?.active)
-  const contentRef = useRef<HTMLDivElement>(null)
   const isPresent = useIsPresent()
   const dockRef = useRef<HTMLElement>(null)
   const readHandoff = useCallback(() => {
@@ -370,7 +371,9 @@ export function PlaylistPlaybackDock({
   // only the visible owner rejoins it for the real return to the player.
   // Projection keys below change with this membership: Motion registers
   // layoutId on mount, so changing the prop alone cannot rejoin the stack.
-  const sharedPlayerLayout = !chromeTransition.playerVisible || ownsDock
+  // Search and EQ hide the underlying player immediately. Projecting from its
+  // hidden controls would start the overlay with an empty or oversized dock.
+  const sharedPlayerLayout = !overlayOnly && (!chromeTransition.playerVisible || ownsDock)
   const keepStationaryContent = !chromeTransition.playerVisible
   const systemIcons = useSystemIcons()
   const appearance = useAppearance().appearance
@@ -583,14 +586,6 @@ export function PlaylistPlaybackDock({
     publishDockOwner(shell, owners)
   }, [isPresent])
 
-  useLayoutEffect(() => {
-    // AnimatePresence initial=false can begin directly at opacity 1 without an
-    // update callback. Read Motion's inline value, not the opaque surface CSS.
-    if (contentRef.current && dockRef.current) {
-      contentRef.current.style.opacity = keepStationaryContent || readHandoff() ? '1' : dockRef.current.style.opacity || '1'
-    }
-  }, [appearanceMotion.disabled, keepStationaryContent, readHandoff, stationaryHandoff])
-
   const prefs = useLibraryPreferences()
   const progress = prefs['列表/播放控制器进度条'] === false ? null : (
     <ProgressControl
@@ -637,15 +632,10 @@ export function PlaylistPlaybackDock({
       data-playback-track-present={track ? '' : undefined}
       data-playback-stream={track?.stream ? '' : undefined}
       variants={appearanceMotion.variants.backdrop}
-      initial="initial"
+      initial={overlayOnly ? false : 'initial'}
       animate="animate"
-      exit="exit"
-      transition={layoutTransition}
-      onUpdate={(latest) => {
-        if (contentRef.current && typeof latest.opacity === 'number') {
-          contentRef.current.style.opacity = keepStationaryContent || readHandoff() ? '1' : String(latest.opacity)
-        }
-      }}
+      exit={overlayOnly ? undefined : 'exit'}
+      transition={overlayOnly ? { duration: 0 } : layoutTransition}
       aria-label={selectionActive ? '歌曲选择' : '当前播放'}
     >
       <DockProjectionPresence><motion.div
@@ -660,11 +650,7 @@ export function PlaylistPlaybackDock({
       <motion.div className="playlist-selection-playback-layer"
         style={{ opacity: playbackOpacity }}
         inert={selectionActive || undefined} aria-hidden={selectionActive || undefined}>
-      <div
-        ref={contentRef}
-        className="playlist-playback-content"
-        style={{ opacity: appearanceMotion.disabled ? 1 : 0 }}
-      >
+      <div className="playlist-playback-content">
       <div ref={swipeViewportRef} className="playlist-controller-swipe-viewport" data-swipe-active={swipeActive ? 'true' : undefined} onClickCapture={onSwipeClickCapture} onDragStart={(event) => event.preventDefault()}>
         {renderTrackRow(displayedTrack, displayedArtwork, displayedPlaylistTrack)}
         {swipePreview ? renderTrackRow(swipePreview.track, swipePreview.artwork, playlistTracks?.find((item) => item.id === swipePreview?.targetTrackId), 'neighbor') : null}

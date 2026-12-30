@@ -50,7 +50,7 @@ export const DEFAULT_DESKTOP_LYRICS_PREFERENCES: DesktopLyricsPreferences = {
   colorPreset: 'pure-white',
   customPrimaryColor: '#ffffff',
   customSecondaryColor: '#38bdf8',
-  fontSize: 34,
+  fontSize: 38,
   outlineStyle: 'soft-shadow',
   karaokeSweep: true,
   opacity: 100,

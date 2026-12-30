@@ -51,7 +51,9 @@ export function DesktopLyrics() {
   const [offsetToast, setOffsetToast] = useState<string>('')
   const offsetTimerRef = useRef<number | undefined>(undefined)
   const shown = useRef(false)
+  const stageRef = useRef<HTMLDivElement>(null)
   const textRef = useRef<HTMLDivElement>(null)
+  const groupRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     let active = true
@@ -92,17 +94,32 @@ export function DesktopLyrics() {
 
   useLayoutEffect(() => {
     const block = textRef.current
+    const stage = stageRef.current
     if (!block || !line) return
-    let size = baseFontSize
-    block.style.fontSize = `${size}px`
-    while (block.scrollHeight > block.clientHeight + 1 && size > 15) {
-      size -= 1
+
+    const fit = () => {
+      let size = baseFontSize
       block.style.fontSize = `${size}px`
+      const group = groupRef.current
+      const availHeight = stage ? stage.clientHeight - 16 : 0
+      if (group && availHeight >= 40) {
+        while (group.offsetHeight > availHeight && size > 18) {
+          size -= 1
+          block.style.fontSize = `${size}px`
+        }
+      }
     }
+
+    fit()
     if (!shown.current) {
       shown.current = true
       void getCurrentWindow().show()
     }
+
+    if (!stage || typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(fit)
+    observer.observe(stage)
+    return () => observer.disconnect()
   }, [line, baseFontSize, prefs.layout, prefs.showTranslation])
 
   function patchPrefs(patch: Partial<DesktopLyricsPreferences>) {
@@ -303,13 +320,13 @@ export function DesktopLyrics() {
         <div className="dl-toast" role="status">{offsetToast}</div>
       )}
 
-      <div className="dl-stage">
+      <div ref={stageRef} className="dl-stage">
         <div
           ref={textRef}
           className="dl-lines"
           onDoubleClick={() => { if (!locked) controlPlayback('togglePlayback') }}
         >
-          <div key={line?.lineKey ?? 'empty'} className="dl-line-group">
+          <div ref={groupRef} key={line?.lineKey ?? 'empty'} className="dl-line-group">
             <strong className="dl-primary" data-sweep={showSweep || undefined}>
               {showSweep ? (
                 <span className="dl-sweep-stack">

@@ -18,7 +18,7 @@ use tauri::{
 const LABEL: &str = "desktop-lyrics";
 const STATE_FILE: &str = "desktop-lyrics-state.json";
 const DEFAULT_WIDTH: f64 = 860.0;
-const DEFAULT_HEIGHT: f64 = 168.0;
+const DEFAULT_HEIGHT: f64 = 184.0;
 const MIN_WIDTH: f64 = 480.0;
 const MAX_WIDTH: f64 = 1360.0;
 const MIN_HEIGHT: f64 = 124.0;

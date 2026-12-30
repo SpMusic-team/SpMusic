@@ -192,14 +192,16 @@ export const appearancePages: Record<string, Preference[]> = {
     choice('歌词大小', ['小字体', '默认', '大字体'], 1),
     choice('当前歌词强调方式', ['加粗', '放大', '强调色', '组合'], 3),
     themeRange('歌词行间距', 48, 0, 120, 2, ''),
-    heading('桌面歌词'),
-    { kind: 'desktop', title: '桌面歌词设置' },
+    link('桌面歌词', '开启悬浮歌词窗口、布局、防融合配色、字号、置顶与鼠标穿透'),
     heading('同步与搜索'),
     { kind: 'range', title: '歌词时间偏移', description: '除了偏移标签外，还应用于同步歌词', initial: 0, range: [-5000, 5000, 50, '-5000', '5000', 'ms'], extra: '正值使歌词文字更早出现\n\n负值使歌词文字更迟出现\n\n也应用于每个输出的可视化/歌词延迟' },
     hint('优先读取曲目标签或本地 LRC 文件'),
     choice('未找到歌词时', ['不处理', '用默认浏览器搜索', '自定义搜索网址']),
     { ...dialog('自定义网址', '使用 HTTPS，%TITLE% 代表歌名，%ARTIST% 代表艺人'), initial: defaultLyricsSearch },
     reset,
+  ],
+  桌面歌词: [
+    { kind: 'desktop', title: '桌面歌词设置' },
   ],
   皮肤: [
     heading('播放页'),

@@ -21,6 +21,7 @@ import { syncCustomFontFaces } from '@/features/appearance/services/customFonts'
 import type { DesktopLine, DesktopLyricsCommand } from '../hooks/useDesktopLyrics'
 import { computeWordProgress } from '../model/lyricTimeline'
 import {
+  computeAdaptiveDesktopAccent,
   DEFAULT_DESKTOP_LYRICS_PREFERENCES,
   nextDesktopLyricsBackgroundMode,
   nextDesktopLyricsColorPreset,
@@ -172,6 +173,7 @@ export function DesktopLyrics() {
   }
 
   const presetLabelMap: Record<DesktopLyricsPreferences['colorPreset'], string> = {
+    'auto-contrast': '自适应防融合',
     'pure-white': '纯净柔白',
     'theme-accent': '跟随主题色',
     'warm-gold': '暖金微光',
@@ -179,6 +181,7 @@ export function DesktopLyrics() {
     'ink-dark': '深墨浅底',
     custom: '自定义',
   }
+  const adaptiveAccent = computeAdaptiveDesktopAccent(line?.primary ?? '#38bdf8')
 
   const bgLabelMap: Record<DesktopLyricsPreferences['backgroundMode'], string> = {
     hover: '悬停微底',
@@ -198,6 +201,7 @@ export function DesktopLyrics() {
       data-still={line?.still || undefined}
       style={{
         '--primary': line?.primary ?? '#38bdf8',
+        '--dl-adaptive-accent': adaptiveAccent,
         '--desktop-lyrics-font-family': line?.fontFamily,
         '--desktop-lyrics-font-weight': line?.fontWeight,
         '--desktop-lyrics-translation-weight': line?.fontWeight ? Math.max(400, line.fontWeight - 100) : undefined,

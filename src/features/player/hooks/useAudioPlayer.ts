@@ -1586,7 +1586,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
       Math.round(timelinePositionRef.current * 1000)))
     const wasPlaying = state.phase === 'playing'
     const wasPaused = state.phase === 'paused'
-    persistPlaybackSession({
+    const saved = persistPlaybackSession({
       version: 1,
       sourcePath: current.sourcePath,
       playlist: playlist.sourceKind === 'custom'
@@ -1601,6 +1601,10 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
       queueOpen,
       volume,
     })
+    if (!saved) {
+      persistedSessionIdentityRef.current = null
+      return
+    }
     persistedSessionIdentityRef.current = {
       sourcePath: current.sourcePath,
       playlist,
@@ -1649,8 +1653,10 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
   }, [persistCurrentSession, playbackTrackIndex, queueOpen, volume])
 
   useEffect(() => {
-    persistCurrentSession()
-  }, [audioState, folderPlaylist, queueOpen, volume, persistCurrentSession])
+    // Audio updates may only move the playhead. Reuse the checkpoint's
+    // identity check before serializing the entire custom queue again.
+    persistCurrentPositionCheckpoint()
+  }, [audioState, folderPlaylist, queueOpen, volume, persistCurrentPositionCheckpoint])
 
   useEffect(() => {
     let checkpoint: number | null = null

@@ -1,6 +1,6 @@
 import { usePlayerHold, useSeekHold } from '../hooks/usePlayerHold'
 import { playbackControls } from '../model/desktopAppearance'
-import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type FocusEvent, type KeyboardEvent, type PointerEvent, type ReactNode, type SVGProps } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent, type PointerEvent, type ReactNode, type SVGProps } from 'react'
 import { AnimatePresence, animate, motion, type Easing } from 'motion/react'
 import { Button } from '@/components/ui/button'
 import { VisualizationMenu } from './VisualizationMenu'
@@ -75,30 +75,31 @@ type ProgressControlProps = {
 
 function usePlaybackModeControls(playback: PlayerUiViewModel['playback']) {
   const systemIcons = useSystemIcons()
-  const repeatModePresentations: Record<RepeatMode, PlaybackModePresentation> = {
+  const repeatModePresentations = useMemo<Record<RepeatMode, PlaybackModePresentation>>(() => ({
     'list-loop': { icon: systemIcons.repeat, label: appCopy.controls.repeat, pressed: false },
     'repeat-all-categories': { icon: systemIcons.repeatAllCategories, label: appCopy.controls.repeatAllCategories, pressed: true },
     'repeat-one': { icon: systemIcons.repeatOne, label: appCopy.controls.repeatOne, pressed: true },
     'single-song': { icon: systemIcons.singleSong, label: appCopy.controls.singleSong, pressed: true },
     sequential: { icon: systemIcons.sequential, label: appCopy.controls.sequential, pressed: true },
     'all-categories-until-stop': { icon: systemIcons.playAllCategories, label: appCopy.controls.playAllCategories, pressed: true },
-  }
-  const shufflePresentation = getShuffleModePresentation(playback.shuffleMode, systemIcons)
-  const repeatPresentation = repeatModePresentations[playback.repeatMode]
+  }), [systemIcons])
+  const { shuffleMode, repeatMode, onShuffleCycle, onRepeatCycle } = playback
+  const shufflePresentation = getShuffleModePresentation(shuffleMode, systemIcons)
+  const repeatPresentation = repeatModePresentations[repeatMode]
 
   return {
     shufflePresentation,
     repeatPresentation,
-    handleShuffleCycle: () => {
-      const nextMode = nextShuffleMode[playback.shuffleMode]
-      playback.onShuffleCycle()
+    handleShuffleCycle: useCallback(() => {
+      const nextMode = nextShuffleMode[shuffleMode]
+      onShuffleCycle()
       showPlaybackModeToast(getShuffleModePresentation(nextMode, systemIcons))
-    },
-    handleRepeatCycle: () => {
-      const nextMode = nextRepeatMode[playback.repeatMode]
-      playback.onRepeatCycle()
+    }, [shuffleMode, onShuffleCycle, systemIcons]),
+    handleRepeatCycle: useCallback(() => {
+      const nextMode = nextRepeatMode[repeatMode]
+      onRepeatCycle()
       showPlaybackModeToast(repeatModePresentations[nextMode])
-    },
+    }, [repeatMode, onRepeatCycle, repeatModePresentations]),
   }
 }
 

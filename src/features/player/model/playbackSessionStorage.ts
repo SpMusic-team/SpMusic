@@ -98,12 +98,14 @@ export function persistPlaybackPosition(position: Omit<SavedPlaybackPosition, 'v
   }
 }
 
-export function persistPlaybackSession(session: SavedPlaybackSession): void {
+export function persistPlaybackSession(session: SavedPlaybackSession): boolean {
   try {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(session))
     window.localStorage.removeItem(POSITION_STORAGE_KEY)
+    return true
   } catch {
-    // Playback must remain usable when local storage is unavailable or full.
+    // Let the next checkpoint retry the full snapshot.
+    return false
   }
 }
 

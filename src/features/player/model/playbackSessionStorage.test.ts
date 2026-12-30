@@ -37,7 +37,7 @@ function withStore(run: (values: Map<string, string>) => void) {
 }
 
 test('last song, position and playback state survive a new read', () => withStore((values) => {
-  persistPlaybackSession(session)
+  assert.equal(persistPlaybackSession(session), true)
   assert.deepEqual(readPlaybackSession(), session)
   persistPlaybackSession({ ...session, playlist: { ...session.playlist, folderMode: 'library' } })
   assert.equal(readPlaybackSession()?.playlist.folderMode, 'library')
@@ -131,7 +131,7 @@ test('unavailable storage leaves playback operations usable', () => {
   } })
   try {
     assert.equal(readPlaybackSession(), null)
-    assert.doesNotThrow(() => persistPlaybackSession(session))
+    assert.equal(persistPlaybackSession(session), false)
     assert.doesNotThrow(clearPlaybackSession)
   } finally {
     if (original) Object.defineProperty(globalThis, 'window', original)

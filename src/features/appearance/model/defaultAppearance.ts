@@ -138,6 +138,12 @@ export const defaultAppearance: AppearancePreset = {
   typography: {
     fontFamily: 'geist',
     fontScale: 1,
+    latinFont: '',
+    cjkFont: '',
+    lyricsFont: '',
+    uiWeight: 400,
+    lyricsWeight: 400,
+    tabularNums: true,
   },
   components: {
     surface: 'glass',

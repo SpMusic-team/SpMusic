@@ -97,6 +97,7 @@ async function harness(count = 100, prepareItems = (items) => items) {
     cancelAnimationFrame: id => frames.delete(id),
     beginAudioPlaylistCoverWindow: async () => { if (beginFailure) throw new Error('window unavailable'); return 1 },
     coverOwnerAdmissionWidth: () => admissionWidth,
+    VIEWPORT_PATH_BATCH: 12,
     openingPathLimit: (width, phase) => phase === 'viewport' && width >= 4 ? Math.max(12, width) : width,
     subscribeCoverOwnerWidth: listener => {
       widthListeners.add(listener)
@@ -203,18 +204,18 @@ test('an ordinary song card reads the published cover from the same identity as 
 })
 
 test('dense song and composer grids use viewport paths only for visible tracks after a permit report', async () => {
-  for (const collection of [false, true]) {
+  for (const [collection, visible] of [[false, 16], [true, 16], [false, 64], [true, 64]]) {
     const h = await harness(100, items => collection
       ? items.map(item => ({ key: item.key, kind: 'track-candidates', available: true, candidates: [item] }))
       : items)
     try {
-      h.panel.getBoundingClientRect = () => ({ top: 0, bottom: 2560, height: 2560 })
+      h.panel.getBoundingClientRect = () => ({ top: 0, bottom: visible * 40, height: visible * 40 })
       await h.reportWidth(4)
       await h.demand(h.items.map((_, i) => i))
       assert.equal(h.pathCalls.length, 12)
       assert(h.pathCalls.every(({ options }) => options.openingTile === 'viewport'))
       await h.drain()
-      assert.equal(h.pathCalls.filter(({ options }) => options.openingTile).length, 64)
+      assert.equal(h.pathCalls.filter(({ options }) => options.openingTile).length, visible)
       assert(h.pixelCalls.every(({ options }) => !options.openingTile))
     } finally { h.dispose() }
   }

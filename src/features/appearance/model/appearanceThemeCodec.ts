@@ -319,11 +319,49 @@ function parseRadii(input: JsonObject, fallback: AppearanceRadii, warnings: stri
   return result
 }
 
+const uiFontWeights = [400, 500, 600] as const
+const lyricsFontWeights = [400, 500, 600, 700] as const
+
+function parseFontName(input: JsonObject, key: string, fallback: string, warnings: string[]) {
+  if (!(key in input) || input[key] === undefined || input[key] === null) return fallback
+  const value = input[key]
+  if (typeof value !== 'string') {
+    warnings.push(`Invalid theme.typography.${key}, using default.`)
+    return fallback
+  }
+  return value.replace(/[\r\n\t"'\\;{}]/g, '').trim().slice(0, 80)
+}
+
+function parseWeight<T extends number>(
+  input: JsonObject,
+  key: string,
+  allowed: readonly T[],
+  fallback: T,
+  warnings: string[],
+): T {
+  if (!(key in input) || input[key] === undefined) return fallback
+  const value = input[key]
+  if (typeof value === 'number' && allowed.includes(value as T)) return value as T
+  warnings.push(`Invalid theme.typography.${key}, using default.`)
+  return fallback
+}
+
 function parseTypography(input: JsonObject, fallback: AppearanceTypography, warnings: string[]): AppearanceTypography {
-  reportUnknownKeys(input, ['fontFamily', 'fontScale'], 'theme.typography', warnings)
+  reportUnknownKeys(
+    input,
+    ['fontFamily', 'fontScale', 'latinFont', 'cjkFont', 'lyricsFont', 'uiWeight', 'lyricsWeight', 'tabularNums'],
+    'theme.typography',
+    warnings,
+  )
   return {
     fontFamily: enumValue(input.fontFamily, fontFamilies, fallback.fontFamily, 'theme.typography.fontFamily', warnings),
     fontScale: boundedNumber(input.fontScale, fallback.fontScale, 0.75, 1.5, 'theme.typography.fontScale', warnings),
+    latinFont: parseFontName(input, 'latinFont', fallback.latinFont, warnings),
+    cjkFont: parseFontName(input, 'cjkFont', fallback.cjkFont, warnings),
+    lyricsFont: parseFontName(input, 'lyricsFont', fallback.lyricsFont, warnings),
+    uiWeight: parseWeight(input, 'uiWeight', uiFontWeights, fallback.uiWeight, warnings),
+    lyricsWeight: parseWeight(input, 'lyricsWeight', lyricsFontWeights, fallback.lyricsWeight, warnings),
+    tabularNums: booleanValue(input.tabularNums, fallback.tabularNums, 'theme.typography.tabularNums', warnings),
   }
 }
 

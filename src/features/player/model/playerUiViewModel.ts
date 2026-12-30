@@ -85,6 +85,7 @@ export type PlayerMoreActions = PlaylistAddCallbacks & {
   onPrepareNavigation?: () => void
   onArtist?: () => void
   onArtistSongs?: () => void
+  onTrackDestination?: (target: 'album' | 'folder') => void
   onAlbum?: () => void
   onFolder?: () => void
   navigationUnavailableReason?: string
@@ -109,6 +110,7 @@ export type PlayerTimelineViewModel = {
   durationSeconds: number
   interaction: PlayerTimelineInteraction
   visualClock?: PlayerVisualTimelineClock
+  outputDelayMs?: number
   bookmarkProgressMotion?: { key: string; startRatio: number; targetPositionMs: number; ready: boolean } | null
   onPreviewStart: () => void
   onPreview: (positionSeconds: number) => void

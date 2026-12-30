@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from
 import { emitTo, listen } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { X } from 'lucide-react'
+import { syncCustomFontFaces } from '@/features/appearance/services/customFonts'
 import type { DesktopLine } from '../hooks/useDesktopLyrics'
 import { SYSTEM_TRAY_ACTION_EVENT, type SystemTrayAction } from '../model/systemTray'
 import '../styles/player/desktop-lyrics.css'
@@ -34,6 +35,10 @@ export function DesktopLyrics() {
     }
   }, [])
 
+  useEffect(() => {
+    void syncCustomFontFaces()
+  }, [line?.fontFamily])
+
   useLayoutEffect(() => {
     const block = text.current
     if (!block || !line) return
@@ -50,7 +55,12 @@ export function DesktopLyrics() {
   }, [line])
 
   return <main className="desktop-lyrics"
-    style={{ '--primary': line?.primary } as CSSProperties}
+    style={{
+      '--primary': line?.primary,
+      '--desktop-lyrics-font-family': line?.fontFamily,
+      '--desktop-lyrics-font-weight': line?.fontWeight,
+      '--desktop-lyrics-translation-weight': line?.fontWeight ? Math.max(400, line.fontWeight - 100) : undefined,
+    } as CSSProperties}
     onPointerDown={event => {
       const target = event.target as Element
       if (event.button !== 0 || target.closest('button')) return

@@ -137,6 +137,7 @@ async function harness(options = {}) {
       stateSetters[index] ??= (value) => { states[index] = typeof value === 'function' ? value(states[index]) : value }
       return [states[index], stateSetters[index]]
     },
+    useEffectEvent: callback => callback,
     useEffect: (effect, deps) => {
       const index = effectIndex++
       const previous = previousDeps[index]
@@ -437,6 +438,7 @@ async function harness(options = {}) {
     // silently disables the resident-budget guard rather than failing loudly.
     DEFAULT_MAX_CONCURRENT: 4,
     maxConcurrentWidth: () => 4,
+    VIEWPORT_PATH_BATCH: 12,
     openingPathLimit: (width, phase) => !phase || width < 4 ? width : Math.max(width, phase === 'navigation' ? 24 : 12),
     setMaxConcurrent: () => false,
     thumbnailPathMaxBytesForEdge: (edge) => Math.min(16 * 1024 * 1024, Math.max(1024 * 1024, edge * edge / 2)),
@@ -1172,7 +1174,7 @@ test('an optional active hero waits for the outstanding visible row reads', asyn
   }
 })
 
-test('dense playlist landing raises urgent visible 256px concurrency to openingPathLimit viewport and tags openingTile', async () => {
+for (const visible of [16, 64]) test(`playlist landing overlaps visible 256px paths with ${visible} tracks`, async () => {
   let releaseHold
   const gate = new Promise((resolve) => { releaseHold = resolve })
   const h = await harness({
@@ -1182,7 +1184,7 @@ test('dense playlist landing raises urgent visible 256px concurrency to openingP
   })
   try {
     await h.flush()
-    const visibleIds = sources0(h).slice(1, 65).map((track) => track.id)
+    const visibleIds = sources0(h).slice(1, visible + 1).map((track) => track.id)
     h.api().setVisiblePlaylistTrackIds(visibleIds, true, false, {
       visibleIds,
       prefetchIds: [],

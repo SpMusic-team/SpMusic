@@ -31,6 +31,7 @@ window.summaryGate=new URLSearchParams(location.search).has('cold');
 window.summaryError=new URLSearchParams(location.search).has('summaryError');
 const nativeInvoke=window.backendInvoke;
 window.backendInvoke=async(command,args)=>{
+ if(command==='audio_set_volume'){state={...state,volume:args.input.volume};return {...state}}
  if(command==='library_get_playlists')return window.persistedPlaylists;
  if(command==='library_get_folders')return {revision:0,roots:[{path:'/audio/a',selected:true,directoryRules:[]}]};
  if(command==='audio_probe_playlist_track_summaries'&&window.summaryError)throw {code:'UNREADABLE_FILE',message:'fixture metadata rejected',recoverable:true};
@@ -47,9 +48,11 @@ const html=(await(await fetch(origin)).text()).replace(/src="\/src\/[^\"]+"/,'sr
 const browser=await chromium.launch({headless:true,channel:process.env.SPMUSIC_BROWSER_CHANNEL||'msedge'})
 const active='.track-card-plane[data-track-card-phase="active"]'
 let passed=0
-async function open({cold=false,long=false,summaryError=false}={}){
+async function open({preferences,cold=false,long=false,summaryError=false}={}){
   const page=await browser.newPage({viewport:{width:1600,height:1100},reducedMotion:'reduce',hasTouch:true})
   page.setDefaultTimeout(12000)
+  await page.addInitScript(()=>localStorage.setItem('spmusic.player.startup-page.v1','player'))
+  if(preferences)await page.addInitScript(values=>localStorage.setItem('spmusic.library.preferences.v1',JSON.stringify(values)),preferences)
   const errors=[]
   page.on('pageerror',error=>errors.push(error.message))
   await page.route('**/src/features/player/services/audioCommands.ts*',route=>route.fulfill({contentType:'text/javascript',body:service}))
@@ -62,7 +65,10 @@ async function open({cold=false,long=false,summaryError=false}={}){
   await page.waitForFunction(()=>window.vm?.playlist.library.items.some(item=>item.scope.includes('/lists/a.m3u8'))&&!window.vm.playlist.library.isPlaylistRestorePending)
   await page.evaluate(()=>window.vm.playlist.library.onPlay(window.vm.playlist.library.items.find(item=>item.scope.includes('/lists/a.m3u8')).scope))
   await page.waitForFunction(()=>window.vm.playback.track?.id==='a-0'&&!window.vm.playback.isSelectionPending&&!window.vm.playback.detailsPending)
-  await page.locator(active+' .title-pill').filter({hasText:long?'很长歌曲名称':'A Song'}).waitFor()
+  await page.locator(active+' .title-pill').filter({hasText:long?'很长歌曲名称':'A Song'}).waitFor().catch(async e=>{
+    console.error(errors,await page.evaluate(()=>({text:document.body.innerText.slice(0,200),open:window.vm.playlist.isOpen,title:window.vm.playback.track?.title})))
+    throw e
+  })
   await page.evaluate(()=>document.fonts.ready)
   return {page,errors}
 }
@@ -86,6 +92,100 @@ async function check(name,run,options){
   finally{await context.page.close()}
 }
 try{
+  await check('gesture touch and pen swipe up opens lyrics without changing track',async page=>{
+    const client=await page.context().newCDPSession(page)
+    const box=await page.locator(active+' .cover-frame').boundingBox()
+    const x=box.x+box.width/2,y=box.y+box.height/2
+    for(const device of ['touch','pen','mouse']){
+      if(device==='touch'){
+        for(const [type,dy] of [['touchStart',0],['touchMove',-96],['touchEnd',-96]]){
+          await client.send('Input.dispatchTouchEvent',{type,touchPoints:type==='touchEnd'?[]:[{x,y:y+dy}]})
+        }
+      }else{
+        for(const [type,dy] of [['mousePressed',0],['mouseMoved',-96],['mouseReleased',-96]]){
+          await client.send('Input.dispatchMouseEvent',{type,pointerType:device,x,y:y+dy,button:'left',buttons:type==='mouseReleased'?0:1,clickCount:1})
+        }
+      }
+      await page.locator('.gesture-lyrics').waitFor()
+      await page.keyboard.press('Escape')
+      await page.locator('.gesture-lyrics').waitFor({state:'detached'})
+      await assertPlayer(page)
+      assert.equal(await page.evaluate(()=>window.vm.playback.track.id),'a-0')
+    }
+    await page.mouse.move(x,y)
+    await page.mouse.down()
+    await page.mouse.move(x,y+100)
+    await page.mouse.up()
+    await page.waitForFunction(()=>window.vm.playlist.isOpen)
+  })
+  await check('gesture seek hold commits once and cancel restores position',async page=>{
+    const next=page.locator('.control-dock .next-button')
+    const holdNext=async()=>{
+      await next.hover()
+      await page.mouse.down()
+      await page.waitForFunction(()=>window.vm.timeline.interaction==='previewing')
+    }
+    const seeks=()=>page.evaluate(()=>window.calls.filter(c=>c.command==='audio_seek').length)
+    const before=await seeks()
+    await holdNext()
+    await page.keyboard.press('Escape')
+    await page.waitForFunction(()=>window.vm.timeline.interaction==='following')
+    await page.mouse.up()
+    assert.equal(await seeks(),before,JSON.stringify(await page.evaluate(()=>window.calls.filter(c=>c.command==='audio_seek'))))
+    await holdNext()
+    await page.waitForTimeout(350)
+    await page.mouse.up()
+    await page.waitForFunction(()=>window.vm.timeline.interaction==='following')
+    assert.equal(await seeks(),before+1)
+    assert.equal(await page.evaluate(()=>window.vm.playback.track.id),'a-0')
+    await page.locator('.control-dock .control-progress-time-start').hover()
+    await page.mouse.down()
+    await hold(page)
+    await page.mouse.up()
+    assert.equal(await seeks(),before+2)
+    assert.equal(await page.evaluate(()=>window.calls.filter(c=>c.command==='audio_seek').at(-1).input.positionMs),0)
+  })
+  await check('gesture play hold opens menu without toggling playback',async page=>{
+    const playing=await page.evaluate(()=>window.vm.playback.isPlaying)
+    await page.locator('.control-dock .play-button').hover()
+    await page.mouse.down()
+    await hold(page)
+    await page.mouse.up()
+    await page.locator('.more-actions-menu').waitFor()
+    assert.equal(await page.evaluate(()=>window.vm.playback.isPlaying),playing)
+  })
+  for(const [label,selector,field] of [['专辑','.title-pill','albumLocation'],['文件夹','.artist-pill','flatFolderLocation']]){
+    await check('gesture preference opens '+label,async page=>{
+      await pointer(page,'.cover-frame')
+      await hold(page)
+      await page.mouse.up()
+      await assertPlayer(page)
+      await page.locator(active+' '+selector).click()
+      await page.waitForFunction(field=>window.vm.playlist.isOpen&&window.vm.playlist.library[field],field)
+      assert.equal(await page.evaluate(()=>window.vm.playback.track.id),'a-0')
+    },{preferences:{'手势操作/封面单击':'禁用','手势操作/封面长按':'禁用',
+      ['手势操作/'+(label==='专辑'?'标题点击':'第二行点击')]:label}})
+  }
+  await check('gesture controls mute, restore and open track information without a click',async page=>{
+    const volume=page.locator('.control-dock .volume-control')
+    const press=async target=>{
+      await target.hover()
+      await page.mouse.down()
+      await hold(page)
+      await page.mouse.up()
+    }
+    const initial=await page.evaluate(()=>window.vm.volume.valuePercent)
+    assert(initial>0)
+    await press(volume.locator('button').first())
+    await page.waitForFunction(()=>window.vm.volume.valuePercent===0&&!window.vm.volume.isBusy)
+    assert.equal(await volume.getAttribute('data-open'),'false')
+    await press(volume.locator('button').first())
+    await page.waitForFunction(value=>window.vm.volume.valuePercent===value,initial)
+    assert.equal(await volume.getAttribute('data-open'),'false')
+    await press(page.locator(active+' .more-button'))
+    await page.locator('.track-info').waitFor()
+    assert.equal(await page.locator('.more-actions-menu').count(),0)
+  })
   await check('long labels remain inside their pills and viewport after button composition',async page=>{
     for(const [width,height] of [[2560,1440],[1600,1100],[900,720]]){
       await page.setViewportSize({width,height})

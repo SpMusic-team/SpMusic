@@ -106,9 +106,18 @@ export type AppearanceMotion = {
   reorder: AppearanceReorderMotion
 }
 
+export type UiFontWeight = 400 | 500 | 600
+export type LyricsFontWeight = 400 | 500 | 600 | 700
+
 export type AppearanceTypography = {
   fontFamily: 'geist' | 'system' | 'serif' | 'monospace'
   fontScale: number
+  latinFont: string
+  cjkFont: string
+  lyricsFont: string
+  uiWeight: UiFontWeight
+  lyricsWeight: LyricsFontWeight
+  tabularNums: boolean
 }
 
 export type AppearanceComponents = {
@@ -280,6 +289,10 @@ export type AppearanceCssVars = CSSProperties & {
   '--app-motion-easing': string
   '--app-font-family': string
   '--app-font-scale': number
+  '--app-font-weight': number
+  '--player-lyrics-font-family': string
+  '--player-lyrics-font-weight': number
+  '--player-lyrics-active-font-weight': number
   '--player-blue': string
   '--player-blue-soft': string
   '--player-blue-ink': string

@@ -1,5 +1,6 @@
-import { useEffect, useEffectEvent } from 'react'
-import { isTauri } from '@tauri-apps/api/core'
+import { useEffect, useEffectEvent, useRef } from 'react'
+import { toast } from 'sonner'
+import { invoke, isTauri } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import {
   dispatchSystemTrayAction,
@@ -7,7 +8,22 @@ import {
   type SystemTrayPlayer,
 } from '../model/systemTray'
 
-export function useSystemTrayActions(player: SystemTrayPlayer) {
+export function useSystemTrayActions(player: SystemTrayPlayer, icon: unknown) {
+  const updates = useRef(Promise.resolve())
+  const initial = useRef(true)
+  const style = icon === '浅色' ? 'light' : icon === '深色' ? 'dark' : 'default'
+  useEffect(() => {
+    if (!isTauri() || (initial.current && style === 'default')) return
+    initial.current = false
+    let active = true
+    updates.current = updates.current.then(async () => {
+      if (active) await invoke('tray_icon_set', { style })
+    }).catch(error => {
+      if (active) toast.error('托盘图标设置失败：' + String(error))
+    })
+    return () => { active = false }
+  }, [style])
+
   const handleAction = useEffectEvent((action: unknown) => {
     dispatchSystemTrayAction(action, player)
   })

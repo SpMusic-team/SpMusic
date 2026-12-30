@@ -147,6 +147,10 @@ try {
   await deleteSwitch.click()
   assert.equal(await deleteSwitch.getAttribute('aria-checked'), 'true')
 
+  await pane.getByRole('button', { name: 'CLI / Dot / Agent' }).click()
+  const dot = await pane.locator('.ai-control-snippet').textContent()
+  assert.ok(dot.includes("D:\\SpMusic\\spm.exe") && dot.includes('--no-launch --json status'))
+  assert.ok(!dot.includes('Bearer') && !dot.includes('codex mcp add'))
   await pane.getByRole('button', { name: 'MCP (HTTP)' }).click()
   const snippetText = await pane.locator('.ai-control-snippet').textContent()
   assert.ok(snippetText?.includes('http://127.0.0.1:19500/mcp'))

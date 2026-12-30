@@ -41,14 +41,14 @@ function toSection([title, summary, icon]: string[]) {
 }
 
 const mainSections = [
-  ['外观', '皮肤、播放界面、语言、通知', 'RectangleLandscapeHintCopy'],
+  ['外观', '主题配色、亮暗模式、字体图标、播放器与歌词', 'RectangleLandscapeHintCopy'],
   ['音频', '交叉淡入淡出、播放增益、音量、输出', 'Speaker'],
   ['可视化', '预设、透明度、帧率限制', 'SoundWaveCircle'],
   ['背景', '模糊、细节、强度、饱和度', 'ColorBackgroundAccent'],
   ['专辑封面', '下载、图片质量、清除缓存', 'Image'],
   ['媒体库', '重新扫描、音乐文件夹、列表、队列选项', 'FolderMultiple'],
   ['耳机与设备','连接时暂停或恢复、蓝牙、媒体键','Headphones'],
-  ['行为', '启动与恢复、系统媒体控制、全局快捷键', 'DesktopKeyboard'],
+  ['行为', '启动与恢复、通知、系统媒体控制、全局快捷键', 'DesktopKeyboard'],
   ['网络与串流','串流缓冲、图片下载、播放记录同步','MoreHorizontal'],
   ['插件','已安装、安装插件、权限与扩展范围','Plugins'],
   ['关于','版本、更新日志、开源许可','ErrorCircle'],
@@ -67,12 +67,30 @@ const aliases:Record<string,string> = {
   '接入 AI 操作':'AI MCP CLI GPT ChatGPT Claude Cursor Codex Agent 命令行 远程控制 自动化',
   '启用 AI 操作':'AI MCP CLI 开关',
   '启用本地 HTTP MCP 服务':'Streamable HTTP MCP 端口',
+  手势操作:'触摸 触控 鼠标 Surface Pen',封面上滑:'歌词向上划动',第二行长按:'副标题长按',
+  界面字号:'界面缩放 字号倍率',曲目副标题:'艺术家 专辑 第二行',
   评价类型:'评分模式 五星评分 赞 踩',固定播放控制器:'播放控制器 可移动 固定 静态导航栏',
-  主题模式:'暗色 亮色 夜间 跟随系统 内置皮肤 设置主题',
-  主题管理:'主题工作室 自定义主题 导入主题 导出主题 Nord Rosé Pine Catppuccin',
-  主题预设:'内置主题 配色方案 Nord 北境 Rosé Pine 松雾 Catppuccin 摩卡',
+  主题模式:'暗色 亮色 夜间 跟随系统 皮肤 设置主题',
+  主题管理:'皮肤 主题工作室 自定义主题 导入主题 导出主题 复制主题 删除主题 Nord Rosé Pine Catppuccin',
+  主题颜色:'色板 配色 强调色 背景色 表面色 媒体库颜色 浅色 深色',
+  '高级自定义 CSS':'customCss 自定义样式 布局覆盖 实验模式',
+  主题预设:'皮肤 内置主题 配色方案 Nord 北境 Rosé Pine 松雾 Catppuccin 摩卡',
+  字体与排版:'字体 全局字体 系统字体 中文字体 歌词字体 混排 导入字体 ttf otf woff2 字重 等宽数字 霞鹜文楷 思源',
+  基础字族预设:'全局字体 字体 衬线 等宽 Geist',
+  界面西文与主字体:'西文字体 英文 主字体 系统字体',
+  '中文字体（混排回退）':'中文字体 混排 思源黑体 霞鹜文楷 微软雅黑',
+  歌词独立字体:'歌词字体 桌面歌词字体 思源宋体',
+  导入本地字体:'自定义字体 ttf otf woff2 本地字体',
+  设置页字重:'设置字体 粗体 字重',
+  界面字重:'全局字重 粗细',
+  歌词字重:'歌词粗细',
+  时间与时长等宽数字:'tabular-nums 等宽数字 跳秒',
+  圆角风格:'圆角 圆滑度',
+  播放器界面:'播放界面 封面圆角 控制器圆角 进度条 阴影',
+  歌词:'歌词大小 歌词间距 歌词强调 歌词时间偏移 未找到歌词时',
+  通知:'系统通知 切歌通知 桌面通知',
   音乐文件夹:'歌曲文件夹 清空歌曲选择',关闭窗口时:'托盘 退出应用',启动页面:'所有歌曲 播放列表 媒体库 播放界面',
-  系统媒体控制:'锁屏 媒体键 SMTC MPRIS',播放器界面:'播放界面',技术支持:'帮助',
+  系统媒体控制:'锁屏 媒体键 SMTC MPRIS',技术支持:'帮助',
   防止显示器休眠:'保持屏幕常亮',从文件导入播放列表:'M3U M3U8',主菜单中显示设置:'最近更改 快捷方式',
   '可视化、歌词时延':'可视化延迟',音频输出:'输出设备 Hi-Res','长音轨前后跳转 10 秒':'快退',
 }
@@ -576,7 +594,7 @@ export function PlayerSettings({ searchRef, desktop, direct, initial, sidebar, i
               ? <div className="settings-appearance" data-page={name}>
                 <PluginSettings page={name} packId={label.split(' › ')[1]} navigate={navigate} still={still}/>
               </div>
-              : targets.has(label) ? <SettingsPreview desktop={desktop} active={active} back={back} close={close} theme={theme} page={name} values={values} update={update} navigate={navigate} still={still} />
+              : targets.has(label) ? <SettingsPreview desktop={desktop} active={active} close={close} theme={theme} page={name} values={values} update={update} navigate={navigate} still={still} />
               : <>
                 <h3>设置</h3>
                 {mainSections.map(item => row(item))}
@@ -586,7 +604,7 @@ export function PlayerSettings({ searchRef, desktop, direct, initial, sidebar, i
           </div>
         </div>
       })}
-      <div inert={!showingSearch} data-open={showingSearch} data-behind={path.at(-2)===searchPage || undefined} className="settings-search">
+      <div inert={!showingSearch} data-open={showingSearch} data-returning={reverse && showingSearch || undefined} data-behind={path.at(-2)===searchPage || undefined} className="settings-search">
         <form onSubmit={event => { event.preventDefault(); remember(); if (matches.length && term) select(matches[0].destination) }}>
           <button type="button" aria-label="返回设置" onClick={back}><Glyph name="ArrowLeft" /></button>
           <input ref={input} aria-label="搜索设置" placeholder="搜索" value={query} autoComplete="off" onChange={event => setQuery(event.target.value)} />

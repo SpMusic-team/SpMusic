@@ -94,6 +94,8 @@ npm run preview
 npm run tauri build
 ```
 
+需要同时交付播放器和本地 CLI 时，运行 `npm run build:desktop`，从 `src-tauri/target/release/` 一起取出 `app.exe` 和 `spm.exe`。见 [Dot 本地操作和隔离验收](docs/architecture/ai-control-cli-and-mcp.md#dot-本地操作)。
+
 后端（Rust）检查与测试：
 
 ```powershell

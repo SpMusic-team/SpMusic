@@ -346,12 +346,19 @@ if(process.env.SPMUSIC_WHITE_FLASH_ONLY==='1'){
  async function captureHandoff(page,label,action){
   const trace=await page.evaluate(async action=>{
    const frames=[],start=performance.now()
+   const bar=document.querySelector('.window-bar')
+   const actions=bar.querySelector('.window-actions')
+   const initialRight=actions.getBoundingClientRect().right
    const opacity=e=>{let value=1;for(let p=e;p;p=p.parentElement){const s=getComputedStyle(p);if(s.display==='none'||s.visibility==='hidden')return 0;value*=Number(s.opacity)}return value}
    const capture=()=>{
     const background=document.querySelector('.library-navigation-background'),stage=document.querySelector('.player-stage')
     const backgroundOpacity=background?opacity(background):0,playerOpacity=stage?opacity(stage):0
+    const strip=background && getComputedStyle(background,'::after')
+    const titleBarStable=bar.isConnected && getComputedStyle(bar).backgroundColor==='rgba(0, 0, 0, 0)'
+      && Math.abs(actions.getBoundingClientRect().right-initialRight)<1 && opacity(actions)===1
+      && (!strip || (strip.height===getComputedStyle(bar).height && strip.backgroundColor!=='rgba(0, 0, 0, 0)'))
     const libraryOpacity=Math.max(0,...[...document.querySelectorAll('.media-library-heading,.media-library-category,.playlist-management-content,.playlist-panel')].map(opacity))
-    frames.push({time:performance.now()-start,backgroundOpacity,playerOpacity,libraryOpacity,contribution:Math.max(libraryOpacity,playerOpacity*(1-backgroundOpacity)),backgrounds:document.querySelectorAll('.library-navigation-background').length,stages:document.querySelectorAll('.player-stage').length})
+    frames.push({time:performance.now()-start,titleBarStable,backgroundOpacity,playerOpacity,libraryOpacity,contribution:Math.max(libraryOpacity,playerOpacity*(1-backgroundOpacity)),backgrounds:document.querySelectorAll('.library-navigation-background').length,stages:document.querySelectorAll('.player-stage').length})
    }
    capture()
    if(action==='close')document.querySelector('.playlist-playback-track-button').click()
@@ -365,6 +372,7 @@ if(process.env.SPMUSIC_WHITE_FLASH_ONLY==='1'){
   },action)
   writeFileSync(join(screenshotDirectory,label+'-trace.json'),JSON.stringify(trace,null,2))
   assert(trace.every(frame=>frame.backgrounds<=1&&frame.stages<=1),'handoff never duplicates navigation background or player')
+  assert(trace.every(frame=>frame.titleBarStable),label+': title strip follows library opacity while window controls remain stationary')
   const blank=trace.filter(f=>f.contribution<.05)
   const summary={label,frames:trace.length,minContribution:Math.min(...trace.map(f=>f.contribution)),blankFrames:blank.length,firstBlank:blank[0],lastBlank:blank.at(-1),fadingBackdropFrames:trace.filter(f=>f.backgroundOpacity>.01&&f.backgroundOpacity<.99).length,occludedPlayerFrames:trace.filter(f=>f.playerOpacity>.9&&f.backgroundOpacity>.99&&f.libraryOpacity<.05).length}
   summaries.push(summary)

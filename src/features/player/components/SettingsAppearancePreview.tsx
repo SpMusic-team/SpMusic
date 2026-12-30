@@ -1,3 +1,4 @@
+import { clearPresetRatings, refreshPresets, usePresetCatalog } from './visualizationOptions'
 import { ScrobbleAccount } from './ScrobbleAccount'
 import { onlineEvents } from '../hooks/useOnlinePlayback'
 import { clearAutomaticArt } from '../hooks/useDisplayedArt'
@@ -10,11 +11,21 @@ import { DesktopPreference, type DesktopSettings } from './DesktopPreference'
 import { behaviorPages } from './behaviorPages'
 import { appCopy } from '../model/playerCopy'
 import { AboutNote, AdditionalPanel } from './AdditionalSettingsControls'
+import { summarizeTypography } from '@/features/appearance/model/appearanceCss'
 import { additionalPages, dependentSetting } from './additionalSettingsPages'
 import { useAppearance } from '@/features/appearance/hooks/useAppearance'
+import { findBuiltinAppearance } from '@/features/appearance/model/builtinAppearances'
 import { cloneAppearance } from '@/features/appearance/model/appearanceThemeCodec'
 import { defaultAppearance } from '@/features/appearance/model/defaultAppearance'
-import type { AppearancePreset } from '@/features/appearance/model/appearanceTypes'
+import type {
+  AppearanceColors,
+  AppearanceComponents,
+  AppearancePlayer,
+  AppearancePreset,
+  AppearanceThemeMetadata,
+  AppearanceTypography,
+} from '@/features/appearance/model/appearanceTypes'
+import type { IconProviderId } from '@/icons/iconProviderIds'
 import {
   animationChoiceFromMotion,
   applyAnimationChoice,
@@ -31,16 +42,17 @@ import {
   type SettingsFontChoice,
   type VolumeStepChoice,
 } from '../model/playerSettingsPreferences'
-import { lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react'
+import { useRef, useState, useSyncExternalStore, type CSSProperties } from 'react'
 import { mediaCommands, subscribeMediaCommands } from '../model/mediaCommandHistory'
 import { PressFeedbackButton } from './PressFeedbackButton'
 import { Dialog } from '@base-ui/react/dialog'
-import { AudioLines, TriangleAlert, Disc, Folder, Guitar, Info, Mic, type LucideIcon } from 'lucide-react'
+import { AudioLines, TriangleAlert, Info } from 'lucide-react'
 import { activeBackgroundMode, savedModeKey } from '../model/backgroundPreferences'
 import { backgroundPages, coverPages, libraryPages } from './mediaSettingsPages'
 import { MediaEditor, MediaSummary } from './MediaSettingsControls'
 import { visualizationPages } from './visualizationPages'
-import { appearancePages, languages, layouts } from './appearancePages'
+import { buttonOptions, defaultButtons } from '../model/desktopAppearance'
+import { appearancePages } from './appearancePages'
 import { audioPages, deviceRows, devices, driverFor, gain, outputValues } from './audioPages'
 import { parsePresets, presetAction } from '../model/audioPresets'
 import { useOutputInfo } from '../services/audioPreferences'
@@ -49,12 +61,9 @@ import type { Preference, PreviewValues, Value } from './settingsPreferences'
 import { useSettingsPalette } from './useSettingsPalette'
 import '../styles/player/settings-appearance.css'
 
-const ThemeStudioPanel = lazy(() => import('@/features/appearance/components/ThemeManager').then(m => ({ default: m.ThemeStudioPanel })))
-
 type Props = {
   desktop: DesktopSettings
   active: boolean
-  back: () => void
   close: () => void
   theme: string
   page: string
@@ -64,19 +73,33 @@ type Props = {
   still: boolean
 }
 
-const actionIcons: Record<string, LucideIcon> = { 艺术家: Mic, 专辑: Disc, 文件夹: Folder, 流派: Guitar }
-const buttonOptions = ['上一曲', '播放/暂停', '下一曲', '随机播放', '重复播放', '歌词', '收藏', '菜单']
-const defaultButtons = buttonOptions.slice(0, 3).join('、')
+const iconPackLabels: Record<IconProviderId, string> = { default: 'SpMusic', fluent: 'Fluent', ios: 'iOS', windows: 'Fluent', fallback: 'SpMusic' }
+const fontFamilyLabels: Record<AppearanceTypography['fontFamily'], string> = { geist: 'Geist', system: '系统字体', serif: '衬线字体', monospace: '等宽字体' }
+const uiWeightLabels: Record<AppearanceTypography['uiWeight'], string> = { 400: '常规', 500: '中等', 600: '半粗' }
+const lyricsWeightLabels: Record<AppearanceTypography['lyricsWeight'], string> = { 400: '常规', 500: '中等', 600: '半粗', 700: '粗体' }
+const uiWeightValues: Record<string, AppearanceTypography['uiWeight']> = { 常规: 400, 中等: 500, 半粗: 600 }
+const lyricsWeightValues: Record<string, AppearanceTypography['lyricsWeight']> = { 常规: 400, 中等: 500, 半粗: 600, 粗体: 700 }
+const surfaceLabels: Record<AppearanceComponents['surface'], string> = { glass: '玻璃', solid: '实色', flat: '扁平' }
+const buttonStyleLabels: Record<AppearanceComponents['buttons'], string> = { soft: '柔和', outline: '描边', minimal: '极简' }
+const windowControlLabels: Record<AppearanceComponents['windowControls'], string> = { standard: '标准', compact: '紧凑', 'traffic-lights': '交通灯' }
+const bgEffectLabels: Record<AppearancePlayer['backgroundEffect'], string> = { 'cover-ambient': '封面氛围', 'theme-gradient': '主题渐变', solid: '纯色', off: '关闭' }
+const primaryStyleLabels: Record<AppearancePlayer['controls']['primaryButton']['style'], string> = { filled: '填充', soft: '柔和', outline: '描边' }
+const auxStyleLabels: Record<AppearancePlayer['controls']['auxiliaryButtons']['style'], string> = { tiered: '分级', minimal: '极简', soft: '柔和', outline: '描边' }
+const lyricEmphasisLabels: Record<AppearancePlayer['activeLyricEmphasis'], string> = { bold: '加粗', scale: '放大', accent: '强调色', combined: '组合' }
+const tierLabels: Record<AppearanceThemeMetadata['tier'], string> = { standard: '标准模式', advanced: '自定义 CSS', experimental: '实验模式' }
+
+function keyForLabel<T extends string>(map: Record<T, string>, label: string, fallback: T): T {
+  const entry = (Object.entries(map) as Array<[T, string]>).find(([, value]) => value === label)
+  return entry ? entry[0] : fallback
+}
 
 function Selection({ item, value, change }: { item: Preference, value: Value, change: (value: string) => void }) {
-  const layout = item.title === '布局'
   return <div role="radiogroup" aria-label={item.title}>
-    {layout ? <div className="appearance-title">布局</div> : <h3>{item.title}</h3>}
-    {item.options?.map((option, index) => <button key={option} role="radio" aria-checked={value === option} onClick={() => change(option)}>
+    <h3>{item.title}</h3>
+    {item.options?.map(option => <button key={option} role="radio" aria-checked={value === option} onClick={() => change(option)}>
       <span className="appearance-option">
         <span>{option}</span>
       </span>
-      {layout && <small><span className="appearance-diagram" data-layout={index} />{layouts[index]}</small>}
     </button>)}
   </div>
 }
@@ -87,7 +110,7 @@ function Slider({ item, value, change }: { item: Preference, value: number, chan
   const display = item.title === '网络串流超时' && value === 0 ? '不限'
     : (item.title === '网络流缓冲区' ? value.toFixed(2) : String(value)) + unit
   return <div className="appearance-slider" style={{ '--filled': (value - min) * 100 / (max - min) + '%' } as CSSProperties}>
-    {item.title !== '可视化、歌词时延' && item.title !== '随机播放取样' && <output>{item.title === '重新配置延迟' && !value ? '默认延迟' : (item.valuePrefix ?? '') + display}</output>}
+    {item.title !== '随机播放取样' && <output>{item.title === '重新配置延迟' && !value ? '默认延迟' : (item.valuePrefix ?? '') + display}</output>}
     {left && <div><span>{left}</span>{min < 0 && <span>0</span>}{left === '无' && item.title !== '渐变背景' && <span>正常</span>}<span>{right}</span></div>}
     <label data-continuous={count > 20 || undefined}>
       {count <= 20 && Array.from({length: count + 1}, (_, i) => <i key={i} data-filled={min + i * step <= value} />)}
@@ -127,12 +150,12 @@ export function Sheet({ item, value, change, dismiss, still, theme, values, navi
     change(value)
     setOpen(false)
   }
-  const choices = item.options ?? (title === '语言' ? languages : null)
+  const choices = item.options
   const buttons = title === '自定义播放按钮'
   const selected = draft.split('、').filter(Boolean)
   const message = item.message ?? (title === '恢复默认值' ? '本页的所有设置都将会恢复成默认值'
     : title === '恢复按钮布局' ? '播放器屏幕按钮将恢复为默认布局'
-    : '此处仅预览歌词扫描选项，不会修改媒体库。')
+    : item.description ?? '确定要执行此操作吗？')
   return <Dialog.Root open={open} onOpenChange={setOpen} onOpenChangeComplete={shown => { if (!shown) { dismiss(); if (destination.current) navigate(destination.current) } }}>
     <Dialog.Portal>
       <Dialog.Backdrop data-slot="dialog-overlay" className="appearance-scrim folder-root-menu-overlay" style={colors} data-still={still || undefined} />
@@ -170,32 +193,46 @@ export function Sheet({ item, value, change, dismiss, still, theme, values, navi
   </Dialog.Root>
 }
 
-// Preview only. Never enumerate folders or change the user's preset ratings.
 function PresetScan({ item, theme, values, navigate, still }: Pick<Props,'theme'|'values'|'navigate'|'still'> & {item: Preference}) {
   const [confirming,setConfirming] = useState(false)
   const [busy,setBusy] = useState(false)
+  const [status,setStatus] = useState('')
   const Button = still ? 'button' : PressFeedbackButton
-  useEffect(() => {
-    if (!busy) return
-    const timer = window.setTimeout(() => setBusy(false), item.message ? 1250 : 550)
-    return () => window.clearTimeout(timer)
-  }, [busy,item.message])
+  const run = async () => {
+    setBusy(true)
+    try { setStatus(await refreshPresets(item.message ? 'full' : 'scan')) }
+    finally { setBusy(false) }
+  }
   return <>
     <Button className="appearance-line" aria-label={item.title} aria-busy={busy} disabled={busy}
-      onClick={() => item.message ? setConfirming(true) : setBusy(true)}>
+      onClick={() => item.message ? setConfirming(true) : void run()}>
       <span className="appearance-label">
         <span className="appearance-title">{item.title}</span>
-        <small aria-live="polite">{busy ? '正在扫描预设…' : item.description}</small>
+        <small aria-live="polite">{busy ? '正在扫描预设…' : status || item.description}</small>
       </span>
     </Button>
     {confirming && <Sheet theme={theme} item={item} values={values} navigate={navigate} value="" still={still}
-      dismiss={() => setConfirming(false)} change={() => setBusy(true)}/>}
+      dismiss={() => setConfirming(false)} change={() => void run()}/>}
   </>
 }
 
-export function SettingsPreview({ desktop, active, back, close, theme, page, values, update, navigate, still }: Props) {
-  const { appearance, colorSchemePreference, setColorSchemePreference, saveAndApplyAppearance } = useAppearance()
+export function SettingsPreview({ desktop, active, close, theme, page, values, update, navigate, still }: Props) {
+  const {
+    appearance,
+    activeThemeId,
+    colorSchemePreference,
+    resolvedColorScheme,
+    setColorSchemePreference,
+    saveAndApplyAppearance,
+    deleteAppearance,
+    resetDefault,
+  } = useAppearance()
   const sheetTheme = theme
+  const editedColorScheme = values['主题颜色/编辑颜色模式'] === '浅色颜色'
+    ? 'light'
+    : values['主题颜色/编辑颜色模式'] === '深色颜色'
+      ? 'dark'
+      : resolvedColorScheme
   const [scanNotice,setScanNotice] = useState('')
   const counts = desktop.librarySettings?.counts
   const scanning = Boolean(desktop.librarySettings?.scanning)
@@ -208,6 +245,7 @@ export function SettingsPreview({ desktop, active, back, close, theme, page, val
   }
   const [sheet, setSheet] = useState<Preference>()
   const RowButton = still ? 'button' : PressFeedbackButton
+  const catalog = usePresetCatalog(page === '可视化')
   const info = useOutputInfo(devices.includes(page) || page==='音频输出检测日志')
   const commands = useSyncExternalStore(subscribeMediaCommands, mediaCommands)
   const rows = page==='最近处理的命令' && commands.length
@@ -226,15 +264,50 @@ export function SettingsPreview({ desktop, active, back, close, theme, page, val
     desktop.onPreferencesChange({ ...prefs, ...patch })
   }
   const valueOf = (item: Preference): Value => {
+    if (item.id?.startsWith('theme-color/')) {
+      const colorKey = item.id.slice('theme-color/'.length) as keyof AppearanceColors
+      return appearance.colorSchemes[editedColorScheme][colorKey]
+    }
     switch (item.title) {
       case '主题模式': return colorSchemePreference === 'dark' ? '暗色' : colorSchemePreference === 'light' ? '亮色' : '跟随系统'
-      case '设置字体': return prefs.settingsFont
+      case '设置页字重': return prefs.settingsFont
       case '动画': return animationChoiceFromMotion(appearance.motion)
       case '界面缩放': return Math.round(appearance.typography.fontScale * 100)
       case '全屏时隐藏标题栏': return prefs.hideTitleBarFullscreen
       case '主菜单中显示设置': return desktop.recentLimit
-      case '圆角': return cornerStyleFromAppearance(appearance)
+      case '图标包': return iconPackLabels[appearance.icons.provider]
+      case '基础字族预设': return fontFamilyLabels[appearance.typography.fontFamily]
+      case '界面字重': return uiWeightLabels[appearance.typography.uiWeight]
+      case '歌词字重': return lyricsWeightLabels[appearance.typography.lyricsWeight]
+      case '时间与时长等宽数字': return appearance.typography.tabularNums
+      case '表面风格': return surfaceLabels[appearance.components.surface]
+      case '按钮风格': return buttonStyleLabels[appearance.components.buttons]
+      case '窗口按钮': return windowControlLabels[appearance.components.windowControls]
+      case '圆角风格': return cornerStyleFromAppearance(appearance)
       case '播放控制器背景': return controllerBackgroundFromMaterial(appearance.player.controls.material)
+      case '主题名称': return appearance.name
+      case '主题作者': return appearance.metadata.author
+      case '主题说明': return appearance.metadata.description
+      case '播放器背景效果': return bgEffectLabels[appearance.player.backgroundEffect]
+      case '封面圆角': return appearance.player.coverRadius
+      case '封面阴影': return appearance.player.coverShadow
+      case '背景遮罩强度': return appearance.player.backgroundMaskOpacity
+      case '暗角强度': return appearance.player.backgroundVignette
+      case '控制器圆角': return appearance.player.controls.radius
+      case '控制器阴影': return appearance.player.controls.shadow
+      case '播放按钮样式': return primaryStyleLabels[appearance.player.controls.primaryButton.style]
+      case '播放按钮尺寸': return appearance.player.controls.primaryButton.sizeScale
+      case '辅助按钮样式': return auxStyleLabels[appearance.player.controls.auxiliaryButtons.style]
+      case '进度轨道厚度': return appearance.player.controls.progress.trackThickness
+      case '进度滑块尺寸': return appearance.player.controls.progress.thumbSize
+      case '显示进度时间': return appearance.player.controls.visibility.timeLabels
+      case '显示音量百分比': return appearance.player.controls.visibility.volumePercent
+      case '当前歌词强调方式': return lyricEmphasisLabels[appearance.player.activeLyricEmphasis]
+      case '紧密判定阈值': return appearance.player.lyricsTightThresholdSeconds
+      case '紧密歌词间距': return appearance.player.lyricsTightSpacing
+      case '普通歌词间距': return appearance.player.lyricsNormalSpacing
+      case '主题权限等级': return tierLabels[appearance.metadata.tier]
+      case '我了解风险并启用自定义样式': return appearance.metadata.riskAcknowledged
       case '紧凑间距': return appearance.player.controls.density === 'compact'
       case '<< 按钮重放当前音轨': return prefs.replayCurrentOnPrevious
       case '歌词大小': return lyricsSizeFromScale(appearance.player.lyricsFontScale)
@@ -277,7 +350,7 @@ export function SettingsPreview({ desktop, active, back, close, theme, page, val
     }
     const reset = title==='恢复默认值' || title==='恢复按钮布局'
     const editable = (row:Preference) => row.kind!=='dialog' || row.options || (row.editor && row.editor!=='export') ||
-      row.panel==='text' || ['语言','自定义网址','自定义播放按钮'].includes(row.title)
+      row.panel==='text' || ['自定义网址','自定义播放按钮'].includes(row.title)
     if (editable(item) && value!==valueOf(item)) {
       desktop.record(page,title,title==='主菜单中显示设置'?Number(value):undefined)
     }
@@ -299,11 +372,30 @@ export function SettingsPreview({ desktop, active, back, close, theme, page, val
       update(next)
       return
     }
+    if (item.id?.startsWith('theme-color/')) {
+      const colorKey = item.id.slice('theme-color/'.length) as keyof AppearanceColors
+      updateAppearance(draft => { draft.colorSchemes[editedColorScheme][colorKey] = String(value) })
+      return
+    }
+    if (item.title === '删除当前主题') {
+      const name = appearance.name
+      if (deleteAppearance(activeThemeId)) {
+        desktop.record('主题管理', '删除当前主题')
+        toast.success(`已删除主题“${name}”`)
+      }
+      return
+    }
+    if (item.title === '恢复默认主题') {
+      resetDefault()
+      desktop.record('主题管理', '恢复默认主题')
+      toast.success('已恢复内置默认主题')
+      return
+    }
     switch (item.title) {
       case '主题模式':
         setColorSchemePreference(value === '暗色' ? 'dark' : value === '亮色' ? 'light' : 'system')
         return
-      case '设置字体':
+      case '设置页字重':
         updatePrefs({ settingsFont: value as SettingsFontChoice })
         return
       case '动画':
@@ -315,11 +407,120 @@ export function SettingsPreview({ desktop, active, back, close, theme, page, val
       case '全屏时隐藏标题栏':
         updatePrefs({ hideTitleBarFullscreen: Boolean(value) })
         return
-      case '圆角':
+      case '图标包':
+        updateAppearance(draft => { draft.icons.provider = keyForLabel(iconPackLabels, String(value), 'default') })
+        return
+      case '基础字族预设':
+        updateAppearance(draft => { draft.typography.fontFamily = keyForLabel(fontFamilyLabels, String(value), 'geist') })
+        return
+      case '界面字重':
+        updateAppearance(draft => { draft.typography.uiWeight = uiWeightValues[String(value)] ?? 400 })
+        return
+      case '歌词字重':
+        updateAppearance(draft => { draft.typography.lyricsWeight = lyricsWeightValues[String(value)] ?? 400 })
+        return
+      case '时间与时长等宽数字':
+        updateAppearance(draft => { draft.typography.tabularNums = Boolean(value) })
+        return
+      case '表面风格':
+        updateAppearance(draft => { draft.components.surface = keyForLabel(surfaceLabels, String(value), 'glass') })
+        return
+      case '按钮风格':
+        updateAppearance(draft => { draft.components.buttons = keyForLabel(buttonStyleLabels, String(value), 'soft') })
+        return
+      case '窗口按钮':
+        updateAppearance(draft => { draft.components.windowControls = keyForLabel(windowControlLabels, String(value), 'standard') })
+        return
+      case '圆角风格':
         updateAppearance(draft => { applyCornerStyle(draft, String(value)) })
         return
       case '播放控制器背景':
         updateAppearance(draft => { draft.player.controls.material = controllerMaterialFromBackground(String(value)) })
+        return
+      case '主题名称': {
+        const trimmed = String(value).trim().slice(0, 80)
+        if (trimmed) updateAppearance(draft => { draft.name = trimmed })
+        return
+      }
+      case '主题作者':
+        updateAppearance(draft => { draft.metadata.author = String(value).trim().slice(0, 80) })
+        return
+      case '主题说明':
+        updateAppearance(draft => { draft.metadata.description = String(value).trim().slice(0, 500) })
+        return
+      case '播放器背景效果': {
+        const effect = keyForLabel<AppearancePlayer['backgroundEffect']>(bgEffectLabels, String(value), 'cover-ambient')
+        if (effect !== 'off') update({ ...values, [savedModeKey]: effect })
+        updateAppearance(draft => { draft.player.backgroundEffect = effect })
+        return
+      }
+      case '封面圆角':
+        updateAppearance(draft => { draft.player.coverRadius = Math.min(100, Math.max(0, Number(value))) })
+        return
+      case '封面阴影':
+        updateAppearance(draft => { draft.player.coverShadow = Math.min(100, Math.max(0, Number(value))) })
+        return
+      case '背景遮罩强度':
+        updateAppearance(draft => { draft.player.backgroundMaskOpacity = Math.min(100, Math.max(0, Number(value))) })
+        return
+      case '暗角强度':
+        updateAppearance(draft => { draft.player.backgroundVignette = Math.min(100, Math.max(0, Number(value))) })
+        return
+      case '控制器圆角':
+        updateAppearance(draft => { draft.player.controls.radius = Math.min(100, Math.max(0, Number(value))) })
+        return
+      case '控制器阴影':
+        updateAppearance(draft => { draft.player.controls.shadow = Math.min(100, Math.max(0, Number(value))) })
+        return
+      case '播放按钮样式':
+        updateAppearance(draft => { draft.player.controls.primaryButton.style = keyForLabel(primaryStyleLabels, String(value), 'filled') })
+        return
+      case '播放按钮尺寸':
+        updateAppearance(draft => { draft.player.controls.primaryButton.sizeScale = Math.min(130, Math.max(75, Number(value))) })
+        return
+      case '辅助按钮样式':
+        updateAppearance(draft => { draft.player.controls.auxiliaryButtons.style = keyForLabel(auxStyleLabels, String(value), 'tiered') })
+        return
+      case '进度轨道厚度':
+        updateAppearance(draft => { draft.player.controls.progress.trackThickness = Math.min(12, Math.max(2, Number(value))) })
+        return
+      case '进度滑块尺寸':
+        updateAppearance(draft => { draft.player.controls.progress.thumbSize = Math.min(36, Math.max(12, Number(value))) })
+        return
+      case '显示进度时间':
+        updateAppearance(draft => { draft.player.controls.visibility.timeLabels = Boolean(value) })
+        return
+      case '显示音量百分比':
+        updateAppearance(draft => { draft.player.controls.visibility.volumePercent = Boolean(value) })
+        return
+      case '当前歌词强调方式':
+        updateAppearance(draft => { draft.player.activeLyricEmphasis = keyForLabel(lyricEmphasisLabels, String(value), 'combined') })
+        return
+      case '紧密判定阈值':
+        updateAppearance(draft => { draft.player.lyricsTightThresholdSeconds = Math.min(30, Math.max(0, Number(value))) })
+        return
+      case '紧密歌词间距':
+        updateAppearance(draft => {
+          const next = Math.min(48, Math.max(0, Number(value)))
+          draft.player.lyricsTightSpacing = Math.min(next, draft.player.lyricsNormalSpacing)
+        })
+        return
+      case '普通歌词间距':
+        updateAppearance(draft => {
+          const next = Math.min(120, Math.max(0, Number(value)))
+          draft.player.lyricsNormalSpacing = Math.max(next, draft.player.lyricsTightSpacing)
+        })
+        return
+      case '主题权限等级': {
+        const nextTier = keyForLabel(tierLabels, String(value), 'standard')
+        updateAppearance(draft => {
+          draft.metadata.tier = nextTier
+          if (nextTier === 'standard') draft.metadata.riskAcknowledged = false
+        })
+        return
+      }
+      case '我了解风险并启用自定义样式':
+        updateAppearance(draft => { draft.metadata.riskAcknowledged = Boolean(value) })
         return
       case '紧凑间距':
         updateAppearance(draft => { draft.player.controls.density = value ? 'compact' : 'standard' })
@@ -356,6 +557,9 @@ export function SettingsPreview({ desktop, active, back, close, theme, page, val
         return
       default: break
     }
+    if (page === '可视化' && !value && (title === '柱状频谱/内建预设' || title === '内建预设值')) {
+      clearPresetRatings(title === '内建预设值')
+    }
     if (item.title === '完整扫描') return scan(true)
     if (title === '重置统计数据') return desktop.librarySettings?.resetStatistics?.()
     if (item.editor === 'export') {
@@ -391,29 +595,50 @@ export function SettingsPreview({ desktop, active, back, close, theme, page, val
       for (const row of rows) delete next[keyOf(row)]
       if (page === '列表') desktop.onControllerModeChange('movable')
       if (page === '外观') {
+        const base = findBuiltinAppearance(appearance.id) ?? defaultAppearance
         setColorSchemePreference('system')
         updatePrefs({
-          settingsFont: defaultPlayerSettingsPreferences.settingsFont,
           hideTitleBarFullscreen: defaultPlayerSettingsPreferences.hideTitleBarFullscreen,
         })
         updateAppearance(draft => {
+          draft.icons.provider = base.icons.provider
+          draft.components = { ...base.components }
+          draft.radii = { ...base.radii }
+          draft.player.coverRadius = base.player.coverRadius
+          draft.player.controls.radius = base.player.controls.radius
+          draft.player.controls.material = base.player.controls.material
           draft.motion.level = defaultAppearance.motion.level
           draft.motion.durationScale = defaultAppearance.motion.durationScale
-          draft.typography.fontScale = defaultAppearance.typography.fontScale
         })
-      } else if (page === '皮肤') {
+      } else if (page === '字体与排版') {
+        const base = findBuiltinAppearance(appearance.id) ?? defaultAppearance
+        updatePrefs({
+          settingsFont: defaultPlayerSettingsPreferences.settingsFont,
+        })
         updateAppearance(draft => {
-          applyCornerStyle(draft, '圆滑度更高')
-          draft.player.controls.material = defaultAppearance.player.controls.material
+          draft.typography = { ...base.typography }
+        })
+      } else if (page === '主题颜色') {
+        const base = findBuiltinAppearance(appearance.id) ?? defaultAppearance
+        updateAppearance(draft => {
+          draft.colorSchemes[editedColorScheme] = { ...base.colorSchemes[editedColorScheme] }
         })
       } else if (page === '播放器界面') {
+        const base = findBuiltinAppearance(appearance.id) ?? defaultAppearance
+        desktop.onRatingModeChange('thumbs')
         updateAppearance(draft => {
-          draft.player.controls.density = defaultAppearance.player.controls.density
+          draft.player.coverRadius = base.player.coverRadius
+          draft.player.coverShadow = base.player.coverShadow
+          draft.player.controls = cloneAppearance(base).player.controls
         })
-        updatePrefs({ replayCurrentOnPrevious: defaultPlayerSettingsPreferences.replayCurrentOnPrevious })
       } else if (page === '歌词') {
+        const base = findBuiltinAppearance(appearance.id) ?? defaultAppearance
         updateAppearance(draft => {
           draft.player.lyricsFontScale = defaultAppearance.player.lyricsFontScale
+          draft.player.activeLyricEmphasis = base.player.activeLyricEmphasis
+          draft.player.lyricsTightThresholdSeconds = base.player.lyricsTightThresholdSeconds
+          draft.player.lyricsTightSpacing = base.player.lyricsTightSpacing
+          draft.player.lyricsNormalSpacing = base.player.lyricsNormalSpacing
         })
         updatePrefs({ lyricsOffsetMs: defaultPlayerSettingsPreferences.lyricsOffsetMs })
       } else if (page === '背景') {
@@ -423,8 +648,11 @@ export function SettingsPreview({ desktop, active, back, close, theme, page, val
           draft.player.backgroundBlur = defaultAppearance.player.backgroundBlur
           draft.player.backgroundBrightness = defaultAppearance.player.backgroundBrightness
           draft.player.backgroundSaturation = defaultAppearance.player.backgroundSaturation
+          draft.player.backgroundMaskOpacity = defaultAppearance.player.backgroundMaskOpacity
+          draft.player.backgroundVignette = defaultAppearance.player.backgroundVignette
         })
       } else if (page === '可视化') {
+        if (catalog.folder) void refreshPresets('clear')
         updatePrefs({ showVisualizationOnHome: defaultPlayerSettingsPreferences.showVisualizationOnHome })
       } else if (page === '高级选项') {
         updatePrefs({ volumeStep: defaultPlayerSettingsPreferences.volumeStep })
@@ -436,7 +664,7 @@ export function SettingsPreview({ desktop, active, back, close, theme, page, val
       }
     } else if (item.title === '恢复按钮布局') {
       delete next['播放器界面/自定义播放按钮']
-    } else if (item.title !== '重新扫描歌词标签') {
+    } else {
       next[keyOf(item)] = value
     }
     update(next)
@@ -445,7 +673,13 @@ export function SettingsPreview({ desktop, active, back, close, theme, page, val
   function render(item: Preference) {
     const { title, description, kind, extra } = item
     const value = valueOf(item)
-    if (kind === 'desktop') return <DesktopPreference title={title} desktop={desktop} close={close}/>
+    if (kind === 'desktop') return <DesktopPreference title={title} desktop={desktop} close={close} theme={sheetTheme} still={still} onRequestDeleteTheme={() => setSheet({
+      title: '删除当前主题',
+      kind: 'dialog',
+      caption: `删除“${appearance.name}”？`,
+      message: '该自定义主题将从本地主题库永久移除，内置主题不受影响。',
+      action: '删除',
+    })}/>
     if (kind === 'heading') return <h3>{title}</h3>
     if (kind === 'scan' && page === '媒体库') return <RowButton className="appearance-line" aria-busy={scanning} disabled={scanning} onClick={() => scan(false)}>
       <span className="appearance-label">
@@ -455,6 +689,14 @@ export function SettingsPreview({ desktop, active, back, close, theme, page, val
       </span>
       {scanning && <i className="library-spinner"/>}
     </RowButton>
+    if (title === '预设文件夹') return <>
+      <RowButton className="appearance-line" aria-label={title} onClick={() => void refreshPresets('folder')}>
+        <span className="appearance-label"><span className="appearance-title">{title}</span>
+          <small style={{overflowWrap:'anywhere'}}>{catalog.folder ? catalog.folder + ' · ' + catalog.items.length + ' 个预设' : description}</small>
+        </span>
+      </RowButton>
+      {catalog.folder && <RowButton className="appearance-line" onClick={() => void refreshPresets('clear')}>移除文件夹（保留原文件）</RowButton>}
+    </>
     if (kind === 'scan') return <PresetScan item={item} theme={sheetTheme} values={values} navigate={navigate} still={still}/>
     if (kind === 'warning') return <><TriangleAlert aria-hidden/>{title}</>
     if (kind === 'audio') return <AudioDetail item={item} values={values} navigate={navigate}/>
@@ -468,16 +710,14 @@ export function SettingsPreview({ desktop, active, back, close, theme, page, val
     }
     if (kind === 'note') {
       if (item.target) return <button onClick={() => navigate(item.target!)}>{title}</button>
-      if (title.startsWith('点击此处来列出')) return <button onClick={() => navigate(page === '外观' ? '列表' : '皮肤')}>{title}</button>
-      if (title.startsWith('使用播放器界面')) return <>使用<button onClick={() => navigate('播放器界面')}>播放器界面</button>和<button onClick={() => navigate('歌词')}>歌词</button>选项来隐藏或显示菜单、歌词和星级</>
+      if (title.startsWith('点击此处来列出')) return <button onClick={() => navigate(page === '外观' ? '列表' : '外观')}>{title}</button>
       return <AboutNote title={title}/>
     }
     if (kind === 'radio') return <Selection item={item} value={value} change={v => change(item, v)} />
-    const forced = title === '显示曲目和分类切换按钮' && String(values['皮肤/进度条样式']).startsWith('简化版')
-    const disabled = item.disabled || (title==='自定义播放按钮' && !!values['播放器界面/锁定按钮布局']) || dependentSetting(page,title,values) || (page === gain && title === '来源' && (!values[gain+'/播放增益'] || values[gain+'/播放增益'] === '不应用'))
+    const disabled = item.disabled || dependentSetting(page,title,values) || (page === gain && title === '来源' && (!values[gain+'/播放增益'] || values[gain+'/播放增益'] === '不应用'))
       || (page === '图形均衡器频段' && (kind === 'range' ? !values[page+'/自定义频段'] : kind === 'choice' && !!values[page+'/自定义频段']))
       || (title === '顶部可视化面板透明度' && values['可视化/显示顶部可视化面板'] === false)
-      || forced
+      || (title === '我了解风险并启用自定义样式' && appearance.metadata.tier === 'standard')
     const library = title==='音乐文件夹' ? desktop.librarySettings : undefined
     const folders = appCopy.settings.librarySelection
     const label = <span className="appearance-label">
@@ -485,6 +725,7 @@ export function SettingsPreview({ desktop, active, back, close, theme, page, val
       {(item.experimental || title === '根据音量暂停/恢复') && <small className="audio-experiment">实验</small>}
       {item.device && <small><strong>{driverFor(title,values)} 输出</strong></small>}
       {item.panel==='text' && value!=='' && <small style={{overflowWrap:'anywhere'}}>{value}</small>}
+      {page==='外观' && title==='字体与排版' && <small>{summarizeTypography(appearance.typography)}</small>}
       {page==='网络与串流' && kind==='link' && <small>{title==='封面自动下载'
         ? values['专辑封面/封面自动下载'] ?? '仅非计量网络'
         : values['歌词/未找到歌词时'] ?? '不处理'}</small>}
@@ -494,10 +735,10 @@ export function SettingsPreview({ desktop, active, back, close, theme, page, val
       {title === '标签编码' && <small>{value}</small>}
       {library && <small role="status">{library.status==='loading'?folders.loading:folders.count(library.selectedFolderCount)}</small>}
       {item.supplemental && <small className="audio-supplemental">{item.supplemental}</small>}
-      {(title === '语言' || title === '自定义网址') && <small>{value}</small>}
+      {title === '自定义网址' && <small>{value}</small>}
     </span>
     return <>
-      {kind === 'toggle' ? <RowButton className="appearance-line" role="switch" aria-checked={forced || !!value} disabled={disabled}
+      {kind === 'toggle' ? <RowButton className="appearance-line" role="switch" aria-checked={!!value} disabled={disabled}
         onClick={() => change(item, !value)}>{label}<i /></RowButton>
         : kind === 'link' || kind === 'dialog' ? <RowButton className="appearance-line" aria-label={title} disabled={disabled || (title==='音乐文件夹' && !desktop.onSelectFolders)}
           onClick={() => title==='音乐文件夹' ? desktop.onSelectFolders?.() : kind === 'link' ? navigate(item.target ?? title) : setSheet(item)}>{item.device && <DeviceIcon name={title}/>}{label}</RowButton>
@@ -511,7 +752,6 @@ export function SettingsPreview({ desktop, active, back, close, theme, page, val
       </div>}
       {kind === 'choice' && <div role="group" aria-label={title} aria-disabled={disabled}>
         {item.options?.map(option => {
-          const Icon = title.startsWith('第二行') && actionIcons[option]
           const multiple = title === '允许的采样率'
           const selected = String(value).split('|')
           const checked = multiple ? selected.includes(option) : value === option
@@ -519,7 +759,7 @@ export function SettingsPreview({ desktop, active, back, close, theme, page, val
             if (!multiple) change(item,option)
             else if (!checked || selected.length > 1) change(item,(checked ? selected.filter(v => v !== option) : [...selected,option]).join('|'))
           }}>
-            {Icon && <Icon size="1.3em" />}<span>{option}</span>
+            <span>{option}</span>
           </RowButton>
         })}
       </div>}
@@ -528,7 +768,6 @@ export function SettingsPreview({ desktop, active, back, close, theme, page, val
       {title==='播放记录同步' && (value==='Last.fm' || value==='Libre.fm') && <ScrobbleAccount key={value} service={value}/>}
       {kind === 'range' && <Slider item={{...item, disabled}} value={Number(value)} change={v => change(item, v)} />}
       {extra && <div className="appearance-extra">
-        {title.startsWith('融合') && <span className="appearance-diagram" data-layout="blend" />}
         <span>{extra.split('背景选项').map((part, index) => <span key={index}>{index > 0 && <button onClick={() => navigate('背景')}>背景选项</button>}{part}</span>)}</span>
       </div>}
     </>
@@ -537,7 +776,6 @@ export function SettingsPreview({ desktop, active, back, close, theme, page, val
   return <div className="settings-appearance" data-audio={!!audioPages[page] || undefined} data-media={!!(libraryPages[page] || backgroundPages[page] || coverPages[page] || additionalPages[page] || behaviorPages[page]) || undefined} data-page={page}>
     {page==='全局快捷键' ? <GlobalShortcutSettings active={active} onSaved={title=>desktop.record(page,title)}/>
       : page==='接入 AI 操作' ? <AiControlSettings active={active} still={still} onSaved={title=>desktop.record(page,title)}/>
-      : page==='主题管理' ? <Suspense fallback={null}><ThemeStudioPanel onApplied={()=>desktop.record('皮肤','主题管理')} onCancel={back}/></Suspense>
       : rows.map((item,index) => <div className={'appearance-' + item.kind} key={item.id ?? (item.kind === 'note' ? index : item.title)} data-setting={item.title}>{render(item)}</div>)}
     {sheet && <Sheet theme={sheetTheme} item={sheet} values={values} navigate={navigate} value={valueOf(sheet)} still={still}
       dismiss={() => setSheet(undefined)} change={value => change(sheet, value)} />}

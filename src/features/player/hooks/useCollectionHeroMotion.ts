@@ -30,11 +30,16 @@ type MotionOptions = {
   rowSelector?: string
 }
 
+// The list and detail must finish together. Allow time for the first grid
+// layout and for removing the outgoing page after the 200ms default morph.
+export function useCollectionReturnTransition(layout: ReturnType<typeof useAppearanceMotion>['layoutTransition']) {
+  return useMemo(() => ({ ...layout, duration: Math.min((layout.duration ?? 0) * (2 / 3), 0.5) }), [layout])
+}
+
 export function useCollectionHeroMotion({ panelRef, dockRef, extraMovingRef, mode, seeking, layoutKey,
   controllerEnabled, actionsPassed, rowSelector }: MotionOptions) {
   const appearance = useAppearanceMotion()
-  const returnTransition = useMemo(() => ({ ...appearance.layoutTransition,
-    duration: Math.min((appearance.layoutTransition.duration ?? 0) * (5 / 6), 0.55) }), [appearance.layoutTransition])
+  const returnTransition = useCollectionReturnTransition(appearance.layoutTransition)
   usePlaylistOverscroll(panelRef, appearance.disabled, layoutKey, { rowSelector })
   const controllerMotion = usePlaylistControllerMotion(panelRef, dockRef, mode, seeking, layoutKey,
     actionsPassed, appearance.layoutTransition, controllerEnabled, extraMovingRef)

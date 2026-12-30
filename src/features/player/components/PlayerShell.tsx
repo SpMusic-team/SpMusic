@@ -34,7 +34,6 @@ import { DevAudioToolsAvailability, DevAudioToolsSlot } from '@/features/player/
 import { PlayerSurface } from '@/features/player/components/PlayerSurface'
 import { playlistScope, useAudioPlayer } from '@/features/player/hooks/useAudioPlayer'
 import { usePlaylistLibraryDurations } from '@/features/player/hooks/usePlaylistDuration'
-import { usePlaylistMemoryTarget } from '@/features/player/hooks/usePlaylistMemoryTarget'
 import { readLayoutLevel } from '@/features/player/hooks/useCollectionLayout'
 import {
   PLAYLIST_LAYOUT_STORAGE_KEY, PLAYLIST_SONG_LAYOUTS,
@@ -125,7 +124,7 @@ export function PlayerShell() {
   const [queryRequest, setQueryRequest] = useState<{ text: string }>()
   const [isSearchOpen, setIsSearchOpen] = useState(false)
   const [moreNavigationTrackId, setMoreNavigationTrackId] = useState<string | null>(null)
-  const [pendingArtistSongs, setPendingArtistSongs] = useState<{ trackId: string; sourcePath: string } | null>(null)
+  const [pendingTrackNavigation, setPendingTrackNavigation] = useState<{ trackId: string; sourcePath: string; target?: 'album' | 'folder' } | null>(null)
   const [mostPlayedOptions, setMostPlayedOptions] = useState(readMostPlayedOptions)
   const changeMostPlayedOptions = useCallback((value: MostPlayedOptions) => { if (isMostPlayedOptions(value)) setMostPlayedOptions(value) }, [])
   useEffect(() => { writeMostPlayedOptions(mostPlayedOptions) }, [mostPlayedOptions])
@@ -169,21 +168,8 @@ export function PlayerShell() {
   const player = useAudioPlayer(isPlaylistOpen && libraryRoute.view === 'tracks', playlistArtworkSettled, !isPlaylistOpen)
   useFolderMonitor(player.activeFolderPaths,player.libraryRestorePending || player.libraryImportPending || player.playlistRescanPending,
     player.rescanSelectedLibraryFolders,player.rescanPlaylists)
-  const memoryTargetRouteKey = isSearchOpen
-    ? 'search'
-    : !isPlaylistOpen
-      ? 'player'
-      : libraryRoute.view === 'tracks'
-        ? 'tracks'
-        : libraryRoute.view === 'category'
-          ? `category:${libraryRoute.categoryId}`
-          : 'overview'
-  // Keep WebView2's low memory target for the full-size cover carousel.
-  // The key stays stable across songs, so swipes never toggle the policy.
   const memoryTargetVisible = player.startupRestoreReady
-    && memoryTargetRouteKey !== 'overview'
-    && (memoryTargetRouteKey !== 'player' || Boolean(player.track))
-  usePlaylistMemoryTarget(memoryTargetVisible, memoryTargetRouteKey)
+    && (isSearchOpen || (isPlaylistOpen && (libraryRoute.view === 'tracks' || libraryRoute.view === 'category')))
   const committedFolderSettings = player.folderSelection.committed
   const [locationSettings, setLocationSettings] = useState(committedFolderSettings)
   if (locationSettings !== committedFolderSettings) {
@@ -208,7 +194,7 @@ export function PlayerShell() {
     })
   }
   useGlobalShortcuts(player)
-  useSystemTrayActions(player)
+  useSystemTrayActions(player, libraryPrefs['行为/托盘图标'])
   useAiControlBridge({
     track: player.track,
     playing: player.playing,
@@ -363,9 +349,9 @@ export function PlayerShell() {
     if (!isBrowsingActive && browsedScope) ensurePlaylistSummaries(browsedScope)
   }, [browsedScope, ensurePlaylistSummaries, isBrowsingActive])
   useEffect(() => {
-    if (!pendingArtistSongs && !isSearchOpen && (libraryRoute.view !== 'category' || !['queue', 'streams', 'songs', 'recent-played', 'recent-added', 'lowest-rated', 'highest-rated', 'most-played', 'long-tracks', 'bookmarks', 'folders', 'folder', 'album', 'artist', 'album-artist', 'composer', 'year', 'genre'].includes(libraryRoute.categoryId))) return
+    if (!pendingTrackNavigation && !isSearchOpen && (libraryRoute.view !== 'category' || !['queue', 'streams', 'songs', 'recent-played', 'recent-added', 'lowest-rated', 'highest-rated', 'most-played', 'long-tracks', 'bookmarks', 'folders', 'folder', 'album', 'artist', 'album-artist', 'composer', 'year', 'genre'].includes(libraryRoute.categoryId))) return
     for (const source of librarySources) ensurePlaylistSummaries(playlistScope(source))
-  }, [pendingArtistSongs, isSearchOpen, libraryRoute, librarySources, ensurePlaylistSummaries])
+  }, [pendingTrackNavigation, isSearchOpen, libraryRoute, librarySources, ensurePlaylistSummaries])
   const currentTrackId = player.track?.id ?? null
   const needsListRows = isPlaylistOpen || isSearchOpen || player.queueOpen
   const queueIndex = useMemo(() => {
@@ -906,16 +892,31 @@ export function PlayerShell() {
     selectLibraryCategory(category)
   }
   useEffect(() => {
-    if (!pendingArtistSongs) return
-    const stillCurrent = pendingArtistSongs.trackId === currentTrackId && pendingArtistSongs.sourcePath === currentPath
+    if (!pendingTrackNavigation) return
+    const stillCurrent = pendingTrackNavigation.trackId === currentTrackId && pendingTrackNavigation.sourcePath === currentPath
       && !isPlaylistOpen && !isSearchOpen
     if (stillCurrent && !artistNavigationError && (player.libraryRestorePending || !navigationReady)) return
     let cancelled = false
     queueMicrotask(() => {
       if (cancelled) return
-      setPendingArtistSongs(null)
+      setPendingTrackNavigation(null)
       toast.dismiss('player-artist-songs')
       if (!stillCurrent) return
+      if (pendingTrackNavigation.target) {
+        const target = pendingTrackNavigation.target
+        if (artistNavigationError || !librarySong || (target === 'album' ? !currentAlbum : !currentRoot)) {
+          toast.error(artistNavigationError || '当前曲目没有对应的媒体库页面')
+          return
+        }
+        if (target === 'album' && currentAlbum) setAlbumLocation(currentAlbum.key)
+        if (target === 'folder' && currentRoot) {
+          setFlatFolderLocation({rootPath:currentRoot, directoryPath:parentFolder(pendingTrackNavigation.sourcePath)})
+        }
+        setPlaylistArtworkSettled(false)
+        setLibraryRoute({ view:'category', categoryId:target })
+        setIsPlaylistOpen(true)
+        return
+      }
       if (artistNavigationError) { toast.error(`无法读取艺术家信息：${artistNavigationError}，请稍后重试。`); return }
       if (!currentArtist) {
         toast.error(librarySong ? '无法读取此歌曲的艺术家信息，请稍后重试。' : '此歌曲不在所选音乐文件夹中，暂无对应艺术家页面。')
@@ -927,7 +928,7 @@ export function PlayerShell() {
       setIsPlaylistOpen(true)
     })
     return () => { cancelled = true }
-  }, [pendingArtistSongs, currentTrackId, currentPath, isPlaylistOpen, isSearchOpen, player.libraryRestorePending, navigationReady, currentArtist, librarySong, artistNavigationError])
+  }, [pendingTrackNavigation, currentTrackId, currentPath, isPlaylistOpen, isSearchOpen, player.libraryRestorePending, navigationReady, currentArtist, currentAlbum, currentRoot, librarySong, artistNavigationError])
   useEffect(() => () => { toast.dismiss('player-artist-songs') }, [])
 
   const queueSongs = useMemo(() => {
@@ -1017,6 +1018,12 @@ export function PlayerShell() {
         onCreateAddPlaylist: createAddPlaylist,
         onPrepareNavigation: () => { setMoreNavigationTrackId(player.track!.id); for (const source of player.libraryFolderPlaylists) ensurePlaylistSummaries(playlistScope(source)) },
         onArtist: currentArtist ? () => { openCurrentCategory('artist'); setArtistLocation({ artistKey: currentArtist.key, view: 'albums' }) } : undefined,
+        onTrackDestination: target => {
+          if (!currentTrackId || !currentPath) { toast.info('当前曲目没有对应的媒体库页面'); return }
+          setMoreNavigationTrackId(currentTrackId)
+          setPendingTrackNavigation({trackId:currentTrackId, sourcePath:currentPath, target})
+          if (!navigationReady) toast.loading('正在读取媒体库信息…', { id: 'player-artist-songs' })
+        },
         onArtistSongs: () => {
           if (!currentTrackId || (player.audioBusy || player.bookmarkRestoring) || player.transportBusy || player.selectionPending || player.deletePending || player.timelineInteraction === 'seeking') return
           if (!currentPath) { toast.error('此歌曲暂无可用的媒体库艺术家页面。'); return }
@@ -1030,7 +1037,7 @@ export function PlayerShell() {
               && summariesByScope[scope]?.[descriptor.id]?.libraryArtistName === undefined)
             ensurePlaylistSummaries(scope, source, retry)
           }
-          setPendingArtistSongs({ trackId: currentTrackId, sourcePath: currentPath })
+          setPendingTrackNavigation({ trackId: currentTrackId, sourcePath: currentPath })
           if (!navigationReady) toast.loading('正在读取艺术家信息…', { id: 'player-artist-songs' })
         },
         onAlbum: currentAlbum ? () => { openCurrentCategory('album'); setAlbumLocation(currentAlbum.key) } : undefined,
@@ -1076,6 +1083,7 @@ export function PlayerShell() {
       durationSeconds: player.duration,
       interaction: player.timelineInteraction,
       visualClock: player.visualTimelineClock,
+      outputDelayMs: player.audioState?.outputDelayMs,
       bookmarkProgressMotion: player.bookmarkProgressMotion,
       onPreviewStart: player.startProgressPreview,
       onPreview: player.setProgress,
@@ -1333,6 +1341,7 @@ export function PlayerShell() {
       {(isAvailable) => (
         <PlayerSurface
           viewModel={viewModel}
+          memoryTargetVisible={memoryTargetVisible}
           preloadAllSongs={Boolean(!isPlaylistOpen && player.startupRestoreReady && (player.playbackQueueKind === 'queue' || player.playbackQueueKind === 'streams' || player.playbackQueueKind === 'lowest-rated' || player.playbackQueueKind === 'highest-rated' || player.playbackQueueKind === 'most-played' || player.playbackQueueKind === 'all-songs' || player.playbackQueueKind === 'recent-played' || player.playbackQueueKind === 'recent-added' || player.playbackQueueKind === 'long-tracks'))}
           onPlaylistNavigationSettled={() => setPlaylistArtworkSettled(true)}
           startupReady={player.startupRestoreReady && (startupRowsReady || startupRowsTimedOut)}

@@ -9,7 +9,7 @@
   inset: 0;
   display: flex;
   flex-direction: column;
-  overflow: hidden;
+  overflow: clip;
   background: var(--player-dock);
   color: var(--app-text-strong);
 }
@@ -192,26 +192,6 @@
   background: radial-gradient(currentColor 48%, transparent 52%);
 }
 [data-page="皮肤"] .appearance-extra { font-size: var(--settings-label); line-height: 29px; color: var(--muted); }
-[data-setting="布局"] .appearance-title { padding: 30px var(--gutter) 0; }
-[data-setting="布局"] button[role=radio] { padding: 28px var(--gutter); border-bottom: 1px solid var(--line); }
-[data-setting="布局"] button:last-child { border: none; }
-[data-setting="布局"] button > small { display: flex; gap: 18px; margin-top: 20px; color: var(--muted); font-size: var(--settings-label); line-height: 29px; }
-.appearance-diagram {
-  flex: none;
-  width: 40px;
-  height: 40px;
-  margin: 3px 0 30px 4px;
-  border: 2px solid;
-  border-radius: 6px;
-  background: linear-gradient(currentColor 0 0) 4px 17px / 28px 5px no-repeat;
-  position: relative;
-}
-.appearance-diagram::after { content: '◦●◦'; position: absolute; left: 0; top: 30px; width: 100%; text-align: center; font-size: 14px; line-height: 1; white-space: nowrap; }
-.appearance-diagram[data-layout="1"] { background-position-y: 28px; }
-.appearance-diagram[data-layout="2"] { background: none; }
-.appearance-diagram[data-layout="2"]::after { top: 42px; border-top: 5px solid; }
-.appearance-diagram[data-layout="blend"] { background: repeating-conic-gradient(currentColor 0 25%, transparent 25% 50%) 0 / 10px 10px; border: none; mask-image: linear-gradient(black,transparent); }
-
 .appearance-scrim, .appearance-sheet { position: fixed; z-index: 1100; }
 .appearance-scrim { inset: 0; transition: opacity var(--app-motion-prototype-smart) var(--app-motion-easing); }
 .appearance-sheet {

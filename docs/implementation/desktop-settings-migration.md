@@ -6,16 +6,28 @@ status: "active"
 owner_agent: "lead"
 version_scope: "v0.1"
 created: "2026-12-27"
-updated: "2026-12-28"
+updated: "2026-12-29"
 source_documents:
   - "user request"
   - "src/features/player/components/PlayerSettings.tsx"
   - "src/features/player/components/audioPages.ts"
+  - "src/features/player/components/appearancePages.ts"
+  - "src/features/player/model/desktopAppearance.ts"
 ---
 
 # 桌面设置迁移与 Android 对照
 
 本页记录 2026-12-27 调整前的前端原型和本次 Windows / Linux 迁移。原型中的默认值、硬件状态、数量和权限提示仅用于追溯，不能据此推断 Android 或桌面端已支持的功能。未来适配时先查第一张表，再按原页名查下方差异。付费功能不随 Android 移植恢复。
+
+## 桌面外观与行为现状
+
+以下迁移表和原型差异明细保留早期方案，桌面端当前入口以本节和[架构索引](../architecture/index.md)为准。
+
+- 外观保留主题管理和亮暗模式。界面字号调整使用主题字号的文字，歌词另设字号。窗口布局提供自动和紧凑两档，紧凑模式在宽窗口并排显示封面和歌词。曲目副标题可单独显示艺术家或调整艺术家与专辑的顺序。
+- 皮肤控制封面边缘淡出、标题加粗、文本背景、圆角、进度条粗细和控制器背景。自定义播放按钮按组控制随机与重复、可视化、音量。小窗口继续按可用空间安排控件。评价模式只提供顶踩与五星，切换模式保留已存评分。
+- 播放器界面下的手势操作支持鼠标、触屏和笔，可配置封面滑动、标题与第二行点按、长按动作和触发阈值。长按上下一曲只预览进度，松手提交，取消时恢复。
+- 播放器界面与歌词共用桌面歌词按钮设置。译文开关只改变播放页的显示，保留原始歌词和时间戳。沿用加载曲目时读取内嵌歌词及同名 LRC 的流程。移除未接入的语言切换、按钮锁定、歌词标签重扫和编码开关。
+- 行为已接入托盘图标与启动恢复策略。启动续播、托盘续播和等待存储默认关闭。系统媒体控制与切歌通知仅在 Windows 上启用。
 
 ## 迁移索引
 

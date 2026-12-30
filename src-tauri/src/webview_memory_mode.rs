@@ -56,31 +56,8 @@ mod windows {
         }
     }
 
-    const SIZE_SWITCH: &str = r#"--js-flags="--optimize-for-size --heap-growing-percent=10 --max-semi-space-size=1""#;
-    const TILE_SWITCHES: &str =
-        "--disable-gpu-rasterization --enable-zero-copy --num-raster-threads=2";
-
-    // Rasterize tiles separately from compositing. Disabling compositing itself
-    // causes persistent stalls when the full player and ambient artwork return.
-    fn tile_switches(args: &str) -> Option<&'static str> {
-        let host_configured = args.split_ascii_whitespace().any(|token| {
-            matches!(
-                token.trim_matches('"').split('=').next(),
-                Some(
-                    "--disable-gpu"
-                        | "--disable-gpu-compositing"
-                        | "--disable-software-rasterizer"
-                        | "--enable-gpu-rasterization"
-                        | "--disable-gpu-rasterization"
-                        | "--force-gpu-rasterization"
-                        | "--num-raster-threads"
-                        | "--enable-zero-copy"
-                        | "--disable-zero-copy"
-                )
-            )
-        });
-        (!host_configured).then_some(TILE_SWITCHES)
-    }
+    const SIZE_SWITCH: &str =
+        r#"--js-flags="--optimize-for-size --heap-growing-percent=10 --max-semi-space-size=1""#;
 
     const SKIP_DX12_PROBE: &str = "--disable-gpu-process-for-dx12-info-collection";
     const COMPACT_ALLOCATOR: &str =
@@ -124,11 +101,23 @@ mod windows {
         (!supplied).then_some(SIZE_SWITCH)
     }
 
-    fn startup_switch(args: &str, low_memory: bool) -> (Option<&'static str>, bool) {
+    fn startup_switches(args: &str, low_memory: bool) -> ([Option<&'static str>; 3], bool) {
         let forced = args
             .split_ascii_whitespace()
             .any(|arg| arg.trim_matches('"') == LOW_MEMORY_SWITCH);
-        ((low_memory && !forced).then_some(LOW_MEMORY_SWITCH), forced)
+        // Forcing low-end device mode drops visible tiles during high-DPI
+        // transitions. Limit heap growth and allocator caches independently.
+        let compact = low_memory || forced;
+        let switches = [
+            if compact { size_switch(args) } else { None },
+            gpu_probe_switch(args),
+            if compact {
+                allocator_switch(args)
+            } else {
+                None
+            },
+        ];
+        (switches, forced)
     }
 
     pub(crate) fn configure_startup() {
@@ -144,14 +133,7 @@ mod windows {
                 });
             let mut args = std::env::var_os(BROWSER_ARGUMENTS).unwrap_or_default();
             let host = args.to_string_lossy();
-            let (extra, forced_by_host) = startup_switch(&host, low_memory);
-            let switches = [
-                extra,
-                size_switch(&host),
-                tile_switches(&host),
-                gpu_probe_switch(&host),
-                allocator_switch(&host),
-            ];
+            let (switches, forced_by_host) = startup_switches(&host, low_memory);
             for extra in switches.into_iter().flatten() {
                 if !args.is_empty() {
                     args.push(" ");
@@ -190,32 +172,8 @@ mod windows {
         use super::*;
 
         #[test]
-        fn tile_policy_preserves_compositing_and_host_settings() {
-            for args in ["", LOW_MEMORY_SWITCH, SIZE_SWITCH] {
-                let tiles = tile_switches(args).unwrap();
-                assert!(!tiles.contains("--disable-gpu-compositing"));
-                assert_eq!(tile_switches(tiles), None);
-            }
-            for arg in [
-                "--disable-zero-copy",
-                "--num-raster-threads=4",
-                "--enable-gpu-rasterization",
-                "--disable-gpu",
-                "--disable-gpu-compositing",
-                "--force-gpu-rasterization",
-            ] {
-                assert_eq!(tile_switches(&format!("--other \"{arg}\"")), None);
-            }
-        }
-
-        #[test]
         fn allocator_policy_keeps_existing_feature_lists_intact() {
-            for args in [
-                "",
-                TILE_SWITCHES,
-                LOW_MEMORY_SWITCH,
-                "--remote-debugging-port=9891",
-            ] {
+            for args in ["", LOW_MEMORY_SWITCH, "--remote-debugging-port=9891"] {
                 assert_eq!(allocator_switch(args), Some(COMPACT_ALLOCATOR));
             }
             for args in [
@@ -231,7 +189,7 @@ mod windows {
 
         #[test]
         fn skip_only_the_optional_gpu_probe_unless_host_configured_it() {
-            for args in ["", TILE_SWITCHES, SIZE_SWITCH, LOW_MEMORY_SWITCH] {
+            for args in ["", SIZE_SWITCH, LOW_MEMORY_SWITCH] {
                 assert_eq!(gpu_probe_switch(args), Some(SKIP_DX12_PROBE));
             }
             for arg in [
@@ -244,16 +202,27 @@ mod windows {
         }
 
         #[test]
-        fn startup_preserves_device_mode_and_host_flags() {
-            assert_eq!(startup_switch("", true), (Some(LOW_MEMORY_SWITCH), false));
-            assert_eq!(startup_switch("--other", false), (None, false));
-            assert_eq!(startup_switch(LOW_MEMORY_SWITCH, false), (None, true));
-            assert_eq!(startup_switch(LOW_MEMORY_SWITCH, true), (None, true));
-            assert_eq!(startup_switch("--js-flags=existing", false), (None, false));
+        fn compact_memory_never_forces_low_end_rendering() {
+            let compact = [
+                Some(SIZE_SWITCH),
+                Some(SKIP_DX12_PROBE),
+                Some(COMPACT_ALLOCATOR),
+            ];
+            assert_eq!(startup_switches("", true), (compact, false));
             assert_eq!(
-                startup_switch(SIZE_SWITCH, true),
-                (Some(LOW_MEMORY_SWITCH), false)
+                startup_switches("", false),
+                ([None, Some(SKIP_DX12_PROBE), None], false)
             );
+            assert_eq!(startup_switches(LOW_MEMORY_SWITCH, false), (compact, true));
+            assert_eq!(startup_switches(LOW_MEMORY_SWITCH, true), (compact, true));
+            assert_eq!(
+                startup_switches("--js-flags=custom --enable-features=Other", true),
+                ([None, Some(SKIP_DX12_PROBE), None], false)
+            );
+        }
+
+        #[test]
+        fn startup_preserves_host_v8_flags() {
             assert_eq!(size_switch(LOW_MEMORY_SWITCH), Some(SIZE_SWITCH));
             assert_eq!(size_switch(""), Some(SIZE_SWITCH));
             for host in [

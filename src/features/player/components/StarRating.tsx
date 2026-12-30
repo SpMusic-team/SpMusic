@@ -1,3 +1,5 @@
+import { holdDelay } from '../model/playerGestures'
+import { useLibraryPreferences } from '../hooks/useLibraryPreferences'
 import { type CSSProperties, useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 'react'
 import { Star48Filled } from '@fluentui/react-icons'
 import starOutline from '@/assets/rating-star.svg?no-inline'
@@ -14,6 +16,7 @@ export function StarRating({ value, onChange, disabled = false }: { value: Track
   const [focused, setFocused] = useState(false)
   const rootRef = useRef<HTMLDivElement>(null)
   const gestureRef = useRef<RatingGesture | null>(null)
+  const delay = holdDelay(useLibraryPreferences())
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const latest = useRef({ value, onChange, disabled })
   useLayoutEffect(() => { latest.current = { value, onChange, disabled } }, [value, onChange, disabled])
@@ -84,7 +87,7 @@ export function StarRating({ value, onChange, disabled = false }: { value: Track
         gesture.longPressed = true
         latest.current.onChange(gesture.original === 5 ? 0 : 5)
         timerRef.current = null
-      }, 400)
+      }, delay)
     }}
     onPointerMove={event => { event.stopPropagation(); updateAt(event) }}
     onPointerUp={event => {

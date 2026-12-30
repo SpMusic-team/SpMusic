@@ -37,6 +37,30 @@ audio_output_info 追加 asioDrivers。播放状态追加 gapless 标记。audio
 - 无内嵌密钥的新版 QQ 音乐（`STag`/`musicex`）及需外部客户端数据库的酷狗 v5 返回明确中文错误。
 - 所有加密音频严格只读：`audio_save_tags` 与 `audio_embed_lyrics` 在入口直接拦截并返回只读错误，绝不拷贝或修改原文件。
 
+## 播放页手势
+
+外观 → 播放器界面 → 手势操作的偏好保存在 spmusic.library.preferences.v1 的手势操作命名空间。主指针左键、触摸和笔尖使用同一套事件，保留右键、修饰键和键盘操作。封面先判方向，横向沿用切歌与跨分类逻辑，纵向在松手时执行，长按和滑动互斥。默认单击收起、长按更多、上滑显示歌词、下滑收起。播放页长按时长默认 400 毫秒，纵向滑动距离默认 64 像素。进度长按沿用播放预览和提交接口，取消时撤回预览。歌词视图沿用当前曲目的歌词、偏移和定位逻辑，关闭按钮与 Esc 退出。
+
+## 桌面外观设置
+
+主窗口沿用 spmusic.library.preferences.v1，按页面保存外观的窗口布局和曲目信息、皮肤的封面边缘、标题字重、文本背景和进度条样式、播放器界面的切歌动画、长文本滚动和可选播放按钮，以及歌词的译文和桌面歌词按钮策略。自动布局继续按视口选择，紧凑布局复用现有 compact 档位和最小安全尺寸。播放、暂停、上下曲与设置入口始终保留。桌面歌词按钮在播放器与歌词两页共用同一键，隐藏按钮不会关闭正在显示的歌词。主题工作室、评分模式、歌词大小与时间偏移、联网搜索和系统通知继续使用原有存储及接口。
+
+## 行为与播放恢复
+
+主窗口在 spmusic.library.preferences.v1 保存「启动与恢复」三个布尔选项（默认关闭）和「行为/托盘图标」（默认、浅色、深色）。启动仍先恢复队列、进度和音量，只有启用启动恢复且上次正在播放才自动续播。启用等待时，在原有 15 秒启动保护内最多用 10 秒轮询 audio_storage_ready(path)，由 Rust 工作线程检查本地音轨对应的实际文件，串流跳过。存储离线时保留会话供下次重试。
+
+桌面端通过 tray_icon_set(style) 切换内置图标（default、light、dark）。只有托盘操作将隐藏或最小化的主窗口重新显示时，Rust 才向主窗口发送 spmusic://tray-action 的 restored 动作。启用托盘续播时仅继续已暂停的当前曲目，单实例唤起、通知点击和普通聚焦不会触发。
+
+## 播放页频谱可视化
+
+播放页沿用 audio_visualization_frame 的 48 个低到高频段，按曲目和播放代次隔离数据。Canvas 在前端插值、平滑和绘制内建频谱，不另开音频通道。流体、星流、光轨使用 WebGL 2 绘制，无法创建图形上下文时回退到 Canvas 柱状频谱。主屏开关沿用 showVisualizationOnHome，播放页将上次启用的模式、预设名、轮换方式和喜欢的预设名列表保存在本地 spmusic.player.visualization.v1。缺失或无效字段回退到淡出、居中频谱、锁定和空列表。暂停或离开播放页时停止频谱订阅和轮换。
+
+## 可视化设置与外部预设
+
+沿用 spmusic.library.preferences.v1 保存可视化页面、行为/防止显示器休眠及输出设备的驱动与时延。主屏开关仍由 showVisualizationOnHome 管理。播放、媒体库和均衡器按需订阅 audio_visualization_frame。前端通过 audio_visualization_pcm(enabled) 在外部预设渲染期间请求可选 pcm 字段，每帧最多 512 个单声道 i16 采样，供本地 projectM WebAssembly 使用。延迟队列按曲目、播放代次重置。休眠策略使用 WebView 的屏幕唤醒锁，页面隐藏或暂停时释放。
+
+Tauri 的 visualization_folder 打开目录选择框，visualization_scan 在后台扫描选定目录内的 .milk 和 ZIP，visualization_presets 加载上次索引。仅处理受限大小的预设文本，不解压到磁盘。应用数据目录保存目录路径与预设缓存，普通扫描复用未变化的文件，完整扫描重新读取。预设 ID 和喜欢、不喜欢记录沿用播放页可视化存储，停用分组时清除对应评价。外部预设由本地 projectM 解析，不执行 JavaScript，不联网获取素材。
+
 ## 启动扫描
 
 `library_scan_folder` 的筛选参数增加可选的 `startup` 标志。Rust 在应用缓存目录按根目录保存短音频筛选用的秒数，键由路径、大小和修改时间计算。只在启动扫描复用，手动扫描重新探测。每次仍遍历目录、检查视频和处理 CUE。未能确定的时长不写入缓存，缓存缺失或损坏时重新探测。播放时长与列表统计仍使用原来的独立数据源。
@@ -93,7 +117,15 @@ scrobble_account 支持 status、register、begin、finish、disconnect。Last.f
 
 悬停浮窗时显示应用徽标和切歌按钮。左右按钮与歌词双击通过 emitTo 定向向主窗口发送已有的 spmusic://tray-action 事件，action 分别为 previous、next 和 togglePlayback。主窗口统一处理队列与暂停、继续播放。按住歌词或背景移动超过拖动阈值后才启动原生窗口拖动。
 
-desktop-lyrics-line 的可选 primary 字段携带当前配色方案的强调色，随主题或明暗模式更新，供浮窗的切歌三角使用。
+desktop-lyrics-line 的可选 primary、fontFamily 与 fontWeight 字段携带当前配色强调色及歌词字体排版，随主题、明暗模式与字体设置实时更新，供浮窗同步使用。
+
+## 字体与排版系统
+
+`AppearanceTypography` 在保留 `fontFamily`（基础预设）与 `fontScale`（0.75–1.5）向后兼容的前提下，扩展 `latinFont`（西文/主字体）、`cjkFont`（中文字体混排回退）、`lyricsFont`（歌词独立字体，空值跟随界面）、`uiWeight`（400/500/600）、`lyricsWeight`（400/500/600/700）与 `tabularNums`（默认开启，对播放进度与时长应用 `tabular-nums`）。旧版外观存储与导出主题缺省这些字段时自动回退默认值。
+
+桌面端在 `src-tauri/src/fonts.rs` 注册以下只读/受控命令：
+- `fonts_list_system`：Linux 通过 `fc-list`、Windows 通过系统字体注册表枚举本机已安装字体，返回去重排序后的 `family`、`displayName`、`category`（`sans`/`serif`/`mono`/`other`）与 `supportsCjk`。
+- `fonts_list_custom` / `fonts_import_custom` / `fonts_read_custom_bytes` / `fonts_delete_custom`：通过原生文件选择器导入 `.ttf`/`.otf`/`.woff2`（单文件上限 32 MiB，校验二进制魔数并解析 OpenType `name` 表族名），以受控 ID 存于 `<data_dir>/fonts/` 及 `manifest.json`。前端主窗口与桌面歌词浮窗均通过 `fonts_read_custom_bytes` 读取二进制并以 Web `FontFace` 动态注册，不扩大资产协议作用域。
 
 ## 选择操作与队列
 

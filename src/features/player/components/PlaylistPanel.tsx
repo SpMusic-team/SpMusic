@@ -508,13 +508,28 @@ export function PlaylistPanel({
   useLayoutEffect(() => { onEntrySettledRef.current = onEntrySettled }, [onEntrySettled])
   const entryMotionSettledRef = useRef(false)
   const entrySettledReportedRef = useRef(false)
+  const backgroundFrame = useRef<number | null>(null)
+  useLayoutEffect(() => () => {
+    if (backgroundFrame.current !== null) {
+      cancelAnimationFrame(backgroundFrame.current)
+      backgroundFrame.current = null
+    }
+  }, [isPresent])
   const metadataStatusRef = useRef(metadataStatus)
   useLayoutEffect(() => { metadataStatusRef.current = metadataStatus }, [metadataStatus])
   const reportEntrySettled = useCallback(() => {
-    if (!entryMotionSettledRef.current || entrySettledReportedRef.current || metadataStatusRef.current === 'loading') return
-    entrySettledReportedRef.current = true
-    onEntrySettledRef.current?.()
-  }, [])
+    if (!isPresent || !entryMotionSettledRef.current || entrySettledReportedRef.current || metadataStatusRef.current === 'loading') return
+    if (backgroundFrame.current !== null) return
+    // Let the outgoing grid unmount before enabling optional prefetch. Visible
+    // thumbnails resume independently, including on an interrupted expansion.
+    backgroundFrame.current = requestAnimationFrame(() => {
+      backgroundFrame.current = requestAnimationFrame(() => {
+        backgroundFrame.current = null
+        entrySettledReportedRef.current = true
+        onEntrySettledRef.current?.()
+      })
+    })
+  }, [isPresent])
   useEffect(() => {
     if (isPresent && metadataStatus !== 'loading') reportEntrySettled()
   }, [isPresent, metadataStatus, reportEntrySettled])

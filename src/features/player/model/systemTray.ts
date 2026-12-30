@@ -6,7 +6,7 @@ export type WindowCloseBehaviorSettings = {
   trayAvailable: boolean
 }
 
-export const systemTrayActions = ['togglePlayback', 'previous', 'next'] as const
+export const systemTrayActions = ['togglePlayback', 'previous', 'next', 'restored'] as const
 export type SystemTrayAction = (typeof systemTrayActions)[number]
 
 export const SYSTEM_TRAY_ACTION_EVENT = 'spmusic://tray-action'
@@ -16,6 +16,7 @@ export type SystemTrayPlayer = {
   previous: () => void
   next: () => void
   togglePlayback: () => void
+  resumeFromTray?: () => void
 }
 
 export function isWindowCloseBehavior(value: unknown): value is WindowCloseBehavior {
@@ -23,7 +24,7 @@ export function isWindowCloseBehavior(value: unknown): value is WindowCloseBehav
 }
 
 export function isSystemTrayAction(value: unknown): value is SystemTrayAction {
-  return value === 'togglePlayback' || value === 'previous' || value === 'next'
+  return value === 'togglePlayback' || value === 'previous' || value === 'next' || value === 'restored'
 }
 
 export function parseWindowCloseBehaviorSettings(value: unknown): WindowCloseBehaviorSettings | null {
@@ -40,6 +41,11 @@ export function parseWindowCloseBehaviorSettings(value: unknown): WindowCloseBeh
 
 export function dispatchSystemTrayAction(action: unknown, player: SystemTrayPlayer): boolean {
   if (!isSystemTrayAction(action)) return false
+  if (action === 'restored') {
+    if (!player.track || !player.resumeFromTray) return false
+    player.resumeFromTray()
+    return true
+  }
   if (action === 'previous') {
     player.previous()
     return true

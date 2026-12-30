@@ -17,6 +17,15 @@ test('library preferences persist independently, respect thresholds and forget c
   assert.equal(prefs.resumeTime('a'),undefined)
   const next = await import(moduleUrl+'#reload')
   assert.deepEqual(next.libraryPreferences(),{'媒体库/音轨进度保存与恢复':false,'队列/添加时总是清空':true})
+  const behavior = {
+    '行为/托盘图标': '深色', '行为/防止显示器休眠': '播放时',
+    '启动与恢复/启动时恢复播放': true, '启动与恢复/等待存储就绪': true,
+    '启动与恢复/从托盘恢复时继续播放': false,
+  }
+  next.saveLibraryPreferences({...behavior, '行为/启动与恢复': true, '启动与恢复/无效': true})
+  assert.deepEqual((await import(moduleUrl+'#behavior')).libraryPreferences(), behavior)
+  next.saveLibraryPreferences({'行为/托盘图标': '未知', '启动与恢复/启动时恢复播放': 'false'})
+  assert.deepEqual(next.libraryPreferences(), {})
   next.saveLibraryPreferences({})
   assert.equal(next.resumeTime('a'),15000)
   next.rememberTime('a',duration,duration,true)

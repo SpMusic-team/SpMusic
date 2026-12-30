@@ -102,8 +102,23 @@ const browser = await chromium.launch({ headless:true, channel:'msedge' })
 const screenshotDirectory = process.env.SPMUSIC_SCREENSHOT_DIR || join(tmpdir(), 'spmusic-playlist-motion')
 mkdirSync(screenshotDirectory, {recursive:true})
 const report = []
-async function open(width=2560,height=1440,kind='shell',reducedMotion='reduce') {
-  const page = await browser.newPage({viewport:{width,height},reducedMotion,colorScheme:'light'})
+async function open(width=2560,height=1440,kind='shell',reducedMotion='reduce',deviceScaleFactor=1) {
+  const page = await browser.newPage({viewport:{width,height},reducedMotion,colorScheme:'light',deviceScaleFactor})
+  if (deviceScaleFactor === 2) {
+    const hook = await (await fetch(origin+'/src/features/player/hooks/usePlaylistMemoryTarget.ts')).text()
+    await page.route('**/hooks/usePlaylistMemoryTarget.ts*', route => route.fulfill({
+      contentType:'text/javascript',
+      body:hook.replace(/import \{ invoke, isTauri \} from [^;]+;/, `
+        const isTauri = () => true
+        window.memoryRequests = []
+        const invoke = async (command, args) => {
+          if (command === 'set_playlist_list_visible') window.memoryRequests.push({
+            low: args.visible, stage: !!document.querySelector('.player-stage')
+          })
+        }
+      `),
+    }))
+  }
   await page.addInitScript(()=>localStorage.setItem('spmusic.player.startup-page.v1','media-library'))
   page.setDefaultTimeout(10000)
   const errors = []
@@ -155,19 +170,18 @@ async function settled(page, target) {
 
 async function transition(page, selector, direction, evidenceName, scale=1) {
   const dockClip=await page.locator('.playlist-playback-dock').boundingBox()
-  async function dockInkPixels() {
-    const png=await page.screenshot({clip:dockClip})
-    return page.evaluate(async bytes=>{
+  async function dockInkPixels(png) {
+    return page.evaluate(async ({bytes,clip})=>{
       const bitmap=await createImageBitmap(new Blob([new Uint8Array(bytes)],{type:'image/png'}))
       const canvas=document.createElement('canvas');canvas.width=bitmap.width;canvas.height=bitmap.height
       const context=canvas.getContext('2d');context.drawImage(bitmap,0,0);bitmap.close()
-      const pixels=context.getImageData(0,0,canvas.width,100).data
+      const pixels=context.getImageData(clip.x,clip.y,clip.width,100).data
       let ink=0
       for(let index=0;index<pixels.length;index+=4)if(pixels[index]*.2126+pixels[index+1]*.7152+pixels[index+2]*.0722<170)ink++
       return ink
-    },Array.from(png))
+    },{bytes:Array.from(png),clip:dockClip})
   }
-  const baselineInk=await dockInkPixels()
+  const baselineInk=await dockInkPixels(await page.screenshot())
   const tracePromise = page.evaluate(async ({selector,direction}) => {
     const scope=window.viewModel.playlist.library.currentScope
     function geometry(element) {
@@ -193,12 +207,14 @@ async function transition(page, selector, direction, evidenceName, scale=1) {
     const opacity = Number(getComputedStyle(element).opacity)
     return opacity > .15 && opacity < .85
   }))
-  await page.screenshot({path:join(screenshotDirectory,evidenceName+'-middle.png')})
-  const middleInk=await dockInkPixels()
+  const middle=await page.screenshot({path:join(screenshotDirectory,evidenceName+'-middle.png')})
   await page.waitForFunction(()=>window.motionSampleElapsed>400)
-  await page.screenshot({path:join(screenshotDirectory,evidenceName+'-late.png')})
-  const lateInk=await dockInkPixels()
+  const late=await page.screenshot({path:join(screenshotDirectory,evidenceName+'-late.png')})
   const samples = await tracePromise
+  // Measure the exact captured frames, without a second screenshot or PNG
+  // deserialization blocking the renderer during the transition.
+  const middleInk=await dockInkPixels(middle)
+  const lateInk=await dockInkPixels(late)
   writeFileSync(join(screenshotDirectory,evidenceName+'-trace.json'),JSON.stringify(samples,null,2))
   assert(middleInk>=baselineInk*.8&&lateInk>=baselineInk*.8,'dock artwork/text remain painted; baseline '+baselineInk+', middle '+middleInk+', late '+lateInk)
   const start = samples[0].covers[0]
@@ -252,18 +268,43 @@ async function dockScrollProjection(page) {
 async function ordinaryPlayerReturn(page) {
   const samples=await page.evaluate(async()=>{
     const samples=[],start=performance.now()
-    const capture=()=>samples.push({time:performance.now()-start,
+    let ambient = document.querySelector('.ambient-cover-image')
+    const opacity = selector => {
+      let node = document.querySelector(selector)
+      if (!node) return 0
+      let alpha = 1
+      for (; node; node = node.parentElement) {
+        const style = getComputedStyle(node)
+        if (style.display === 'none' || style.visibility === 'hidden') return 0
+        alpha *= Number(style.opacity)
+      }
+      return alpha
+    }
+    const capture=()=>{
+      ambient ??= document.querySelector('.ambient-cover-image')
+      samples.push({time:performance.now()-start,
+      stage: Boolean(document.querySelector('.player-stage')),
+      ambientVisible: ambient?.isConnected && getComputedStyle(ambient).visibility === 'visible',
+      backdrop: opacity('.library-navigation-background'),
+      ambientRetained: ambient ? ambient.isConnected : !document.querySelector('.player-stage'),
+      controls: Math.max(opacity('.playlist-playback-content'), opacity('.control-dock .control-row')),
       owner:document.querySelector('.player-shell').hasAttribute('data-controller-background-present'),
       docks:[...document.querySelectorAll('.playlist-playback-dock')].map(element=>{
         const rect=element.querySelector('.controller-shared-background').getBoundingClientRect()
         const cover=element.querySelector('.playlist-playback-cover').getBoundingClientRect()
         return {visible:getComputedStyle(element).visibility!=='hidden',superseded:element.hasAttribute('data-dock-superseded'),x:rect.x,y:rect.y,width:rect.width,height:rect.height,coverWidth:cover.width,coverHeight:cover.height}
       })})
+    }
     capture()
     document.querySelector('.playlist-playback-track[data-swipe-plane="current"] .playlist-playback-track-button').click()
     while(performance.now()-start<800){await new Promise(requestAnimationFrame);capture()}
     return samples
   })
+  assert(samples[1]?.stage && samples[1].ambientVisible,
+    'ready artwork and player mount together on the first frame after clicking the dock')
+  assert.equal(samples.at(-1).backdrop, 0, 'the backdrop releases after the player paints')
+  assert(samples.every(sample=>sample.ambientRetained), 'the ambient artwork canvas survives the return to the player')
+  assert(samples.every(sample=>sample.controls >= .45), 'the control bar never fades to an empty background')
   const initial=samples[0].docks[0]
   const exiting=samples.filter(sample=>sample.time>20&&sample.docks.length)
   assert(exiting.length>2,'ordinary player return retains its original projected dock')
@@ -272,6 +313,25 @@ async function ordinaryPlayerReturn(page) {
   assert(exiting.some(sample=>sample.docks.some(dock=>Math.abs(dock.coverWidth-initial.coverWidth)>2||Math.abs(dock.coverHeight-initial.coverHeight)>2)),'ordinary dock-to-player shared cover still interpolates')
   assert.equal(samples.at(-1).owner,false,'ordinary return releases owner on actual cleanup')
   assert.equal(samples.at(-1).docks.length,0,'ordinary return removes the original dock')
+  const overlay = await page.evaluate(async () => {
+    window.viewModel.search.onOpenChange(true)
+    const frames = []
+    for (let i = 0; i < 8; i++) {
+      await new Promise(requestAnimationFrame)
+      const dock = document.querySelector('.playlist-playback-dock')
+      if (!dock || !document.querySelector('.search-page:not([hidden])')) continue
+      const cover = dock.querySelector('.playlist-playback-cover')
+      frames.push({ opacity: Number(getComputedStyle(dock).opacity), width: cover.getBoundingClientRect().width })
+    }
+    return frames
+  })
+  assert(overlay.length && overlay.every(frame=>frame.opacity===1 && Math.abs(frame.width-overlay[0].width)<1),
+    'search immediately paints a stationary dock when it hides the player')
+  await page.locator('.playlist-playback-nav-button[aria-label="均衡器"]').click()
+  await page.locator('.eq-page').waitFor()
+  await page.locator('.playlist-playback-track-button').first().click()
+  await page.locator('.eq-page').waitFor({state:'hidden'})
+  await page.locator('.playlist-playback-dock').waitFor({state:'detached'})
   await page.locator('.window-bar').getByRole('button',{name:'播放列表',exact:true}).click()
   await settled(page,'.playlist-panel')
   return {ordinaryPlayerReturn:{retainedFrames:exiting.length,sharedGeometry:true,released:true}}
@@ -470,6 +530,22 @@ if (process.env.SPMUSIC_PROGRESS_FOCUSED === '1') {
 }
 
 try {
+  {
+    const {page, errors} = await open(1439,959,'shell','no-preference',2)
+    await importSource(page,'handoff')
+    await page.locator('.media-library-category[data-category-id="playlists"]').click()
+    await settled(page,'.playlist-management')
+    await page.waitForFunction(()=>window.memoryRequests.at(-1)?.low)
+    await page.evaluate(()=>{window.memoryRequests.length=0})
+    await page.locator('.playlist-playback-track[data-swipe-plane="current"] .playlist-playback-track-button').click()
+    await page.locator('.playlist-playback-dock').waitFor({state:'detached'})
+    assert.deepEqual(await page.evaluate(()=>window.memoryRequests[0]), {low:false,stage:true})
+    await page.locator('.window-bar').getByRole('button',{name:'播放列表',exact:true}).click()
+    await page.waitForFunction(()=>window.memoryRequests.at(-1)?.low)
+    assert.deepEqual(await page.evaluate(()=>window.memoryRequests.filter(r=>r.low)), [{low:true,stage:false}])
+    assert.deepEqual(errors,[])
+    await page.close()
+  }
   for(const [width,height] of (process.env.SPMUSIC_MOTION_FOCUSED==='1'?[[1280,900]]:[[1280,900],[480,800]])) {
   const prefix=width===1280?'':'narrow-'
   const {page,errors}=await open(width,height,'shell','no-preference')

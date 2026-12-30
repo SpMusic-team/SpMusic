@@ -4,18 +4,22 @@ function slider(title: string, initial: number, max: number, left = '', right = 
   return {kind:'range', title, initial, range:[0,max,step,left,right,unit]}
 }
 const blur = ['减少模糊','加深模糊'] as const
-const readability = note('有些皮肤可能调整该选项以提升文本的可读性')
+const readability = note('有些主题可能调整该选项以提升文本的可读性')
 export const backgroundPages: Record<string,Preference[]> = {
   背景: [
-    toggle('主屏幕背景效果',undefined,true), toggle('列表背景','使用播放封面或主题渐变作为列表背景',false), toggle('歌词背景',undefined,true),
-    hint('皮肤可能覆盖、变更或完全禁用背景\n\n将歌词和列表背景变暗以提升文本的可读性'),
+    toggle('主屏幕背景效果',undefined,true),
+    choice('播放器背景效果',['封面氛围','主题渐变','纯色','关闭'],0,'选择主屏播放器的背景呈现方式'),
+    toggle('列表背景','使用播放封面或主题渐变作为列表背景',false), toggle('歌词背景',undefined,true),
+    hint('主题可能覆盖、变更或完全禁用背景\n\n将歌词和列表背景变暗以提升文本的可读性'),
     slider('渐变背景',4,10,'无','最大'),
     {...dialog('背景渐变色'), editor:'color', initial:'#000000'},
-    {...toggle('渐变背景列表','同时为列表背景应用渐变效果',true),extra:'皮肤可能会覆盖和禁用此选项'},
+    {...toggle('渐变背景列表','同时为列表背景应用渐变效果',true),extra:'主题可能会覆盖和禁用此选项'},
     slider('背景虚化',15,15,...blur),
     slider('背景细节设定',5,10,'纯色，更少细节','更多细节'),
     slider('背景亮度',100,200,'','','%'), readability,
     slider('背景饱和度',100,200,'','','%'), readability,
+    slider('背景遮罩强度',14,100,'','','%'),
+    slider('暗角强度',0,100,'','','%'),
     heading('列表'),hint('相对于皮肤定义的列表背景，100% - 不变'),
     slider('列表背景虚化',100,200,...blur,'%',50),
     slider('列表背景细节',100,200,'纯色，更少细节','更多细节','%',50),
@@ -57,7 +61,7 @@ export const libraryPages: Record<string,Preference[]> = {
     toggle('忽略视频曲目','扫描时跳过检测到视频轨的 MP4、MKV 和 WebM 文件',true),
     heading('高级设置'),
     toggle('音轨进度保存与恢复','推荐播客（Podcasts）和长专辑使用',true),
-    toggle('长音轨前后跳转 10 秒','将分类切换按钮改为快退和快进',true),link('显示曲目和分类切换按钮'),
+    toggle('长音轨前后跳转 10 秒','将上下曲按钮改为快退和快进',true),link('播放器界面'),
     {...slider('音轨进度与 -10/+10秒按钮的触发时长',45,60,'','',' 分钟。'),valuePrefix:'至少：'},
     {...slider('计入播放次数',50,100,'','','% 后再计入播放次数'),valuePrefix:'音轨播放至少 '},
     hint('长音轨进度按本地文件保存，从书签播放时优先使用书签位置。'),

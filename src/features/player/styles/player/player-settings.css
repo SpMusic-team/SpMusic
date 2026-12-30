@@ -74,7 +74,7 @@
 .settings-popup-body p { margin: 10px 0 22px; color: var(--app-text); font: var(--dialog-detail); text-align: center; }
 .settings-popup button, .player-settings .settings-content button { cursor: pointer; }
 .settings-popup button:disabled { cursor: default; }
-.settings-popup button:enabled:hover, .settings-content button:not(.theme-studio-page *, .theme-preset-card):hover { background-color: color-mix(in srgb, var(--player-blue) 9%, transparent); }
+.settings-popup button:enabled:hover, .settings-content button:not(.theme-preset-card):hover { background-color: color-mix(in srgb, var(--player-blue) 9%, transparent); }
 .settings-popup-body > button { display: flex; align-items: center; gap: 32px; padding-inline: 36px; height: 64px; width: 100%; font-size: var(--settings-label); font-weight: 500; }
 .settings-tags { display: flex; gap: 10px; padding: 16px 33px; overflow-x: auto; scrollbar-width: thin; }
 .settings-tags button { flex: none; max-width: 100%; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; padding: 7px 18px; line-height: 32px; background: var(--player-blue); color: var(--app-surface); border-radius: 30px; font-size: var(--settings-body); font-weight: 500; }
@@ -164,7 +164,8 @@
   visibility: visible;
   transition: opacity 200ms linear(0, .14 7%, .44 26%, .71 44%, .84 57%, .96 76%, 1);
 }
-.player-settings:not([data-still]) .settings-search[data-open=true] .settings-scroll { animation: settings-reveal 170ms step-end; }
+/* A result page unmounts immediately on Back. Restore its search results in the same paint. */
+.settings-search[data-open=true][data-returning] { transition: none; }
 
 .settings-row:active, .settings-popup button:enabled:active { background-color: color-mix(in srgb, var(--app-text-strong) 18%, transparent); }
 @keyframes settings-press { from { clip-path: inset(0 48% round 32px); } to { clip-path: inset(0 round 32px); } }

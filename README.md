@@ -6,184 +6,192 @@ status: "active"
 owner_agent: "lead"
 version_scope: "project"
 created: "2026-07-08"
-updated: "2026-11-27"
+updated: "2026-12-31"
 source_documents:
-  - "docs/requirements.md"
-  - "docs/roadmap.md"
-  - "docs/sprint-plan.md"
-  - "docs/release-plan.md"
-  - "docs/tasks/sp-010-readme-current-capabilities-and-limits.md"
-  - "docs/decisions/2026-07-24-v0-1-real-audio-scope.md"
-  - "docs/decisions/2026-07-27-v0-1-implemented-capabilities-boundary.md"
-  - "docs/decisions/2026-07-27-v0-1-local-m3u8-temporary-queue.md"
-  - "docs/audio-compatibility/format-capability-matrix.md"
-  - "docs/implementation/real-audio-backend.md"
   - "package.json"
   - "src-tauri/Cargo.toml"
   - "src-tauri/tauri.conf.json"
-  - "tools/docs-manager/server.mjs"
-  - "src/features/player/components/PlayerShell.tsx"
-  - "src/features/player/hooks/useAudioPlayer.ts"
-  - "src/features/player/hooks/useLibraryArtwork.ts"
-  - "src-tauri/src/library_folders.rs"
-  - "src-tauri/src/library_playlists.rs"
-  - "user request: 区分音乐文件夹曲库与播放列表，持久化 M3U8 并独立加载封面"
+  - "RELEASE_WORKFLOW.md"
+  - "docs/architecture/index.md"
 ---
+
+<div align="center">
+
+<img src="src-tauri/icons/128x128@2x.png" alt="SpMusic Logo" width="108" height="108" />
+
 # SpMusic
 
-SpMusic 是一个本地优先的桌面音乐播放器项目，目标是构建轻量、稳定、可维护、体验良好的本地音乐播放与管理工具。项目使用 Tauri + Rust + React + TypeScript + Vite，播放器界面基于 shadcn/ui 与 Tailwind CSS 构建。
+**A local-first, high-fidelity desktop music player built with Tauri, Rust, and React.**
 
-项目不提供在线音乐平台、在线曲库搜索、内容推荐或版权音乐服务；核心价值是播放和管理用户自有的本地音频内容。
+<p>
+  <strong>English</strong> · <a href="./README.zh-CN.md">简体中文</a>
+</p>
 
-## 模块架构
+<p>
+  <a href="https://github.com/SpMusic-team/SpMusic/releases">
+    <img src="https://img.shields.io/github/v/release/SpMusic-team/SpMusic?include_prereleases&style=flat-square&label=preview&color=2563eb" alt="Latest Preview Release" />
+  </a>
+  <a href="https://github.com/SpMusic-team/SpMusic/actions/workflows/ci.yml">
+    <img src="https://img.shields.io/github/actions/workflow/status/SpMusic-team/SpMusic/ci.yml?branch=develop&style=flat-square&label=CI" alt="CI Status" />
+  </a>
+  <a href="https://github.com/SpMusic-team/SpMusic/releases">
+    <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux-0ea5e9?style=flat-square" alt="Platforms" />
+  </a>
+  <img src="https://img.shields.io/badge/stack-Tauri%202%20%2B%20Rust%20%2B%20React%2019-1e293b?style=flat-square" alt="Tech Stack" />
+  <a href="./LICENSE">
+    <img src="https://img.shields.io/github/license/SpMusic-team/SpMusic?style=flat-square&color=16a34a" alt="License" />
+  </a>
+</p>
 
-![SpMusic 模块架构](docs/architecture/spmusic-architecture.png)
+<p>
+  <a href="#-preview">Preview</a> •
+  <a href="#-key-features">Features</a> •
+  <a href="#-screenshots">Screenshots</a> •
+  <a href="#-download--installation">Download</a> •
+  <a href="#-architecture">Architecture</a> •
+  <a href="#-development">Development</a>
+</p>
 
-- 交互式架构图（深 / 浅主题切换、缩放、搜索、关系追踪、PNG/SVG 导出）：[spmusic-architecture.html](docs/architecture/spmusic-architecture.html)
-- 图规范文件（Archify JSON）：[spmusic-architecture.json](docs/architecture/spmusic-architecture.json)
+</div>
 
-## 当前能力
+---
 
-SpMusic 支持本地音频播放与输出设备切换，提供音乐文件夹扫描、曲库分类、播放列表、队列、歌曲评级、封面、歌词及外观定制。系统能力通过 Tauri 后端提供。各功能的行为和验证证据见 [实现索引](docs/implementation/index.md)、[测试记录](docs/test/index.md) 和 [格式能力矩阵](docs/audio-compatibility/format-capability-matrix.md)。
+> **Local-first by design:** SpMusic is dedicated to playing, organizing, and enjoying your own local music collection with native audio precision and expressive motion. It does not bundle online streaming catalogs or copyright music services.
 
-开发测试、真实设备验证和正式发布分别记录。2026 年早期 Sprint 和发布计划是历史快照，详见 [文档总索引](docs/README.md)。
+## 🎬 Preview
 
-## 本地开发
+<p align="center">
+  <img src="docs/assets/showcase/demo.gif" alt="SpMusic Interactive Demo" width="90%" />
+</p>
 
-本地命令示例使用 Windows PowerShell（pwsh）。
+## ✨ Key Features
 
-安装依赖：
+- **🎵 High-Fidelity Rust Audio Engine**
+  Native decoding via Symphonia & rodio (`FLAC`, `WAV`, `ALAC`, `MP3`, `AAC`, `OGG`, `Opus`, `CUE` split tracks), Windows WASAPI exclusive strict mode, 64-bit float DSP pipeline, gapless transitions, ReplayGain, and zero-copy read-only streaming decryption for common encrypted local formats.
+- **🎨 Expressive UI & Theme Studio**
+  Adaptive artwork-blurred backdrop, fluid shared-element transitions, customizable rounded skins, built-in & custom theme editor, custom typography (`ttf`/`otf`/`woff2` font loading), and flexible icon packs.
+- **💬 Synced & Floating Desktop Lyrics**
+  Supports `LRC`, `ELRC`, `YRC`, and `QRC` word-by-word karaoke sweep, translations, double-line preview, click-through lock (`Ctrl+Alt+L`), and floating controls. On Linux Wayland sessions, the main window runs natively on Wayland while desktop lyrics runs on demand in an isolated X11 helper to keep native always-on-top pinning without NVIDIA XWayland glitches.
+- **🎛️ Parametric Equalizer & Visualizations**
+  Up to 32-band graphic/parametric EQ, tone controls, reverb, limiter, independent tempo/speed controls, built-in spectrum visualizers, and projectM `.milk` external preset support.
+- **📚 Fast Library, Backups & Poweramp Import**
+  Multi-folder indexing with smart categories, playlists, queue snapshots, ratings, bookmarks, full `.spmusic-backup` export/restore, and Poweramp backup migration.
+- **🤖 AI Control (CLI & MCP) & Signed Auto-Updates**
+  Optional local-only (`127.0.0.1`) JSON-RPC & Streamable HTTP MCP server with standalone `spm` CLI, plus Ed25519-signed in-app update checks and one-click upgrades.
 
-```powershell
+## 🖼️ Screenshots
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/assets/showcase/player-main.png" alt="Player View" />
+      <br /><sub><strong>Now Playing</strong> — Adaptive backdrop, synced lyrics & audio output badge</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/assets/showcase/library-view.png" alt="Library View" />
+      <br /><sub><strong>Music Library</strong> — Fast folder/category browsing with mini playback bar</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/assets/showcase/equalizer-view.png" alt="Equalizer View" />
+      <br /><sub><strong>Equalizer & DSP</strong> — Parametric / graphic EQ, tone, reverb & limiter</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/assets/showcase/settings-view.png" alt="Settings View" />
+      <br /><sub><strong>Customization</strong> — Appearance, audio output, visualizations & updater</sub>
+    </td>
+  </tr>
+</table>
+
+## 📦 Download & Installation
+
+> [!NOTE]
+> SpMusic is currently in active **desktop preview** (`0.x.y-preview.N`). Pre-1.0.0 releases ship for **Windows (x64)** and **Linux (x64)** only; Android is not included prior to `1.0.0`.
+
+Download the latest preview build from [GitHub Releases](https://github.com/SpMusic-team/SpMusic/releases):
+
+| Platform | Package | Auto-Update Behavior |
+| --- | --- | --- |
+| **Windows (x64)** | `spmusic_<version>_x64-setup.exe` | Signed in-app download, verify & relaunch |
+| **Linux AppImage (x64)** | `spmusic_<version>_amd64.AppImage` | Signed in-app download, verify & relaunch |
+| **Linux Debian / Ubuntu (x64)** | `spmusic_<version>_amd64.deb` | In-app update detection + direct release link |
+| **Checksums** | `SHA256SUMS.txt` | Verify binary integrity via `sha256sum -c` |
+
+### Quick Install on Linux
+
+```bash
+# AppImage (portable, supports one-click in-app updates)
+chmod +x spmusic_*_amd64.AppImage && ./spmusic_*_amd64.AppImage
+
+# Debian / Ubuntu (.deb package)
+sudo dpkg -i spmusic_*_amd64.deb
+```
+
+## 🏗️ Architecture
+
+<details>
+<summary>View SpMusic module architecture diagram & interactive explorer</summary>
+
+<br />
+
+![SpMusic Architecture](docs/architecture/spmusic-architecture.png)
+
+- Interactive diagram (Light/Dark, zoom, search, SVG/PNG export): [spmusic-architecture.html](docs/architecture/spmusic-architecture.html)
+- Architecture index & cross-layer contracts: [docs/architecture/index.md](docs/architecture/index.md)
+- Audio format capability matrix: [docs/audio-compatibility/format-capability-matrix.md](docs/audio-compatibility/format-capability-matrix.md)
+
+</details>
+
+## 🛠️ Development
+
+### Prerequisites
+
+- **Node.js** `24+` (`vite 8` requires `^20.19.0 || >=22.12.0`)
+- **Rust** `1.89+`
+- Platform build dependencies for [Tauri v2](https://v2.tauri.app/start/prerequisites/)
+
+### Common Commands
+
+```bash
+# Install frontend dependencies
 npm install
-```
 
-启动前端开发服务器：
-
-```powershell
-npm run dev
-```
-
-启动 Tauri 桌面应用：
-
-```powershell
+# Run desktop app in dev mode
 npm run tauri dev
-```
 
-执行代码检查：
-
-```powershell
+# Quality checks
 npm run lint
-```
-
-构建前端产物：
-
-```powershell
+npm test
 npm run build
+npm run test:rust
+
+# Build desktop release packages
+npm run tauri -- build
 ```
 
-预览前端构建结果：
+<details>
+<summary>More development tools (CLI bundle, docs workbench, audio fixtures, release scripts)</summary>
 
-```powershell
-npm run preview
-```
-
-构建 Tauri 桌面制品：
-
-```powershell
-npm run tauri build
-```
-
-需要同时交付播放器和本地 CLI 时，运行 `npm run build:desktop`，从 `src-tauri/target/release/` 一起取出 `app.exe` 和 `spm.exe`。见 [Dot 本地操作和隔离验收](docs/architecture/ai-control-cli-and-mcp.md#dot-本地操作)。
-
-后端（Rust）检查与测试：
-
-```powershell
-cd src-tauri
-cargo fmt -- --check
-cargo check
-cargo test
-```
-
-音频语料生成与验证（FFmpeg 仅用于生成 CC0 测试语料，不进入应用运行时）：
-
-```powershell
-node tools/audio-compatibility/generate-fixtures.mjs generate
-node tools/audio-compatibility/generate-fixtures.mjs verify
-node tools/audio-compatibility/generate-fixtures.mjs self-check
-```
-
-## 本地文档工作台
-
-开发模式启动：
-
-```powershell
-npm run docs
-```
-
-浏览器访问 `http://127.0.0.1:4175`。可通过环境变量 `DOCS_MANAGER_PORT` 修改端口。
-
-构建并运行独立产物：
-
-```powershell
-npm run docs:build
-npm run docs:start
-```
-
-执行文档服务的边界测试：
-
-```powershell
-npm run docs:test
-```
-
-工作台索引 `docs/`、根说明文件和项目技能。实验归档请直接打开归档中的 README。列表和数量由工作台动态计算。保存使用内容版本检查，避免覆盖外部编辑器的修改。
-
-常用验证命令：
-
-| 改动 | 命令 |
+| Task | Command |
 | --- | --- |
-| 前端单元测试 | `npm test`，也可用 `npm test -- src/...test.mjs` |
-| 浏览器测试 | 启动 `npm run dev`，设置 `SPMUSIC_PLAYWRIGHT` 指向已安装的 Playwright 模块，运行 `npm run test:browser -- src/...browser.test.mjs` |
-| Rust 单元测试 | `npm run test:rust` |
-| 文档 | `npm run docs:check -- docs/文件.md`，省略文件会检查全部正式文档 |
+| Build desktop app + `spm` CLI together | `npm run build:desktop` |
+| Start local docs workbench (`http://127.0.0.1:4175`) | `npm run docs` |
+| Check documentation metadata & links | `npm run docs:check` |
+| Run docs workbench tests | `npm run docs:test` |
+| Generate / verify CC0 audio test fixtures | `node tools/audio-compatibility/generate-fixtures.mjs verify` |
+| Prepare next preview release & changelog draft | `npm run release:prepare -- 0.1.0-preview.2` |
+| Verify version files & `CHANGELOG.md` consistency | `npm run release:verify -- v0.1.0-preview.2` |
 
-浏览器截图默认保存在 `.local-handoff/test-output/`。可用 `SPMUSIC_TEST_ORIGIN` 指定测试用 Vite 地址。
+</details>
 
-## 文档入口
+## 📚 Documentation & Workflows
 
-全量索引见 [docs/README.md](docs/README.md)，那里按目录列出全部文档与「想做什么该读哪篇」。
+- **Changelog**: [CHANGELOG.md](./CHANGELOG.md)
+- **Release Workflow**: [RELEASE_WORKFLOW.md](./RELEASE_WORKFLOW.md)
+- **Git Workflow**: [GIT_WORKFLOW.md](./GIT_WORKFLOW.md)
+- **Full Docs Index**: [docs/README.md](docs/README.md) · [Architecture](docs/architecture/index.md) · [Implementation](docs/implementation/index.md) · [AI Control (CLI & MCP)](docs/architecture/ai-control-cli-and-mcp.md)
 
-- [总体架构](docs/architecture/overall-architecture.md)
-- [真实音频播放架构](docs/architecture/real-audio-playback.md)
-- [播放列表曲目标签摘要契约](docs/architecture/playlist-track-summaries.md)
-- [播放列表时长缓存契约](docs/architecture/playlist-duration-cache.md)
-- [播放器界面 UI 规格](docs/ui/player-shell.md)
-- [前端架构实现说明](docs/implementation/frontend-architecture.md)
-- [真实音频后端实现说明](docs/implementation/real-audio-backend.md)
-- [音频格式能力矩阵](docs/audio-compatibility/format-capability-matrix.md)
-- [解码兼容性基线](docs/audio-compatibility/decoder-baseline.md)
-- [v0.1 历史需求](docs/requirements/v0-1-foundation.md)（部分内容已被 2026-07 范围决策覆盖）
-- [v0.2 播放列表 UI 候选需求](docs/requirements/v0-2-playlist-ui-prototype.md)
-- [变更记录](docs/changes/index.md)（bug 与优化记录）
-- [需求索引](docs/requirements.md) / [路线图](docs/roadmap.md) / [Sprint 计划](docs/sprint-plan.md) / [发布计划](docs/release-plan.md)（已归档的历史规划快照）
+## 📄 License
 
-## 项目结构
-
-```text
-.
-├── .agents/             # 可复用的项目 skill（shadcn、Radix→Base UI 迁移）
-├── docs/                # 需求、路线图、计划、任务、架构、UI、实现与变更记录
-├── public/              # 前端静态资源
-├── src/                 # React 前端源码（播放器、外观、UI 组件、文档工作台）
-├── src-tauri/           # Tauri / Rust 桌面应用与音频后端
-├── test-fixtures/       # 确定性合成音频语料
-├── tools/               # 文档工作台与音频语料工具
-├── GIT_WORKFLOW.md      # Git 工作流约定
-├── package.json         # npm 脚本和前端依赖
-└── README.md            # 项目说明
-```
-
-## 协作约定
-
-- 开发规范与行为约束见 [AGENTS.md](AGENTS.md)。
-- Git 工作流约定见 [GIT_WORKFLOW.md](GIT_WORKFLOW.md)。
+Released under the [MIT License](./LICENSE).

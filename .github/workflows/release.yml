@@ -196,23 +196,33 @@ jobs:
           }
 
           const baseUrl = `https://github.com/${repo}/releases/download/${encodeURIComponent(tag)}`
-          const headerNote = isPrerelease
-            ? `> **桌面端预览版（${tag}）**：供抢先体验与问题反馈，非 \`1.0.0\` 正式版；\`1.0.0\` 发布前暂不包含 Android 安装包。`
-            : `> **桌面端正式版（${tag}）**`
+          const showcaseImg = `https://raw.githubusercontent.com/${repo}/develop/docs/assets/showcase/player-main.png`
+          const headerBanner = isPrerelease
+            ? [
+                `> **SpMusic ${tag} Desktop Preview** · 桌面端公开预览版（非 \`1.0.0\` 正式版；\`1.0.0\` 发布前仅含 Windows / Linux 桌面端，暂不包含 Android）。`,
+                `> *Pre-release preview build for early testing and feedback. Windows (x64) & Linux (x64) desktop only prior to \`1.0.0\`.*`,
+              ].join('\n')
+            : `> **SpMusic ${tag} Stable Release** · 桌面端正式版`
+
+          const visualHeader = `<p align="center"><img src="${showcaseImg}" alt="SpMusic ${tag}" width="840" /></p>`
 
           const installTable = [
-            '### 📦 安装包选择指南',
+            '### 📦 下载与安装 / Downloads',
             '',
-            '| 平台 | 文件 | 说明与自动更新 |',
+            '| 平台 / Platform | 安装包 / Asset | 说明与更新方式 / Notes & Auto-Update |',
             '| --- | --- | --- |',
-            `| Windows (x64) | \`${winExe}\` | 标准安装程序，支持应用内自动检测并一键签名更新 |`,
-            `| Linux AppImage (x64) | \`${linuxAppImage}\` | 免安装便携包（\`chmod +x\` 后运行），支持应用内一键签名更新 |`,
-            ...(linuxDeb ? [`| Linux Debian / Ubuntu (x64) | \`${linuxDeb}\` | 系统包（\`sudo dpkg -i ${linuxDeb}\`），应用内支持检测新版并直达下载升级 |`] : []),
-            '| 完整性校验 | `SHA256SUMS.txt` | 所有安装包的 SHA-256 校验和 |',
+            `| **Windows (x64)** | [\`${winExe}\`](${baseUrl}/${encodeURIComponent(winExe)}) | 标准安装程序，支持应用内 Ed25519 签名校验与一键自动更新 *(In-app signed auto-update)* |`,
+            `| **Linux AppImage (x64)** | [\`${linuxAppImage}\`](${baseUrl}/${encodeURIComponent(linuxAppImage)}) | 免安装便携包（\`chmod +x\` 后运行），支持应用内一键签名更新 *(Portable, in-app signed auto-update)* |`,
+            ...(linuxDeb ? [`| **Linux Debian / Ubuntu (x64)** | [\`${linuxDeb}\`](${baseUrl}/${encodeURIComponent(linuxDeb)}) | 系统包（\`sudo dpkg -i ${linuxDeb}\`），应用内检测新版并一键直达下载升级 *(Detects updates & opens release page)* |`] : []),
+            `| **SHA-256 Checksums** | [\`SHA256SUMS.txt\`](${baseUrl}/SHA256SUMS.txt) | 校验安装包完整性：\`sha256sum -c SHA256SUMS.txt\` |`,
+            '',
+            `📖 完整文档 / Full Docs：[English README](https://github.com/${repo}/blob/develop/README.md) · [简体中文 README](https://github.com/${repo}/blob/develop/README.zh-CN.md) · [CHANGELOG](https://github.com/${repo}/blob/develop/CHANGELOG.md)`,
           ].join('\n')
 
           const releaseBody = [
-            headerNote,
+            headerBanner,
+            '',
+            visualHeader,
             '',
             changelogNotes || `SPMusic ${tag} 常规更新与体验优化。`,
             '',

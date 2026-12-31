@@ -39,9 +39,40 @@
   filter: brightness(.8);
 }
 .settings-changes { padding-inline: 38px; }
-.settings-changes section { margin-block:26px; }
+.settings-changes section { margin-block:20px; }
 .settings-changes button { display:block; margin-top:12px; color:var(--app-text); }
 .settings-changes u { color:var(--player-blue); }
+.settings-changelog-release + .settings-changelog-release {
+  margin-top: 28px;
+  padding-top: 22px;
+  border-top: 1px solid var(--player-outline-variant);
+}
+.settings-changelog-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+.settings-changelog-head small {
+  font-size: var(--settings-label);
+  opacity: .72;
+}
+.settings-changes ul {
+  margin: 10px 0 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: var(--settings-label);
+  line-height: 1.55;
+}
+.settings-changes code {
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--app-surface);
+  font-family: monospace;
+  font-size: .9em;
+}
 
 .scrobble-account {
   display: flex;

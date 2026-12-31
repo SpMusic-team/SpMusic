@@ -102,29 +102,11 @@ jobs:
       - name: 安装前端依赖
         run: npm ci
 
-      - name: 校验版本与 Tag 一致
+      - name: 校验版本与 Tag 及 CHANGELOG 一致
         shell: bash
         env:
           RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
-        run: |
-          node - <<'JS'
-          const fs = require('node:fs')
-          const version = process.env.RELEASE_VERSION
-          const tauriConf = JSON.parse(fs.readFileSync('src-tauri/tauri.conf.json', 'utf8'))
-          const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'))
-          const cargo = fs.readFileSync('src-tauri/Cargo.toml', 'utf8')
-          const cargoMatch = cargo.match(/^version\s*=\s*"([^"]+)"/m)
-          if (tauriConf.version !== version) {
-            throw new Error(`tauri.conf.json version (${tauriConf.version}) != tag version (${version})`)
-          }
-          if (pkg.version !== version) {
-            throw new Error(`package.json version (${pkg.version}) != tag version (${version})`)
-          }
-          if (!cargoMatch || cargoMatch[1] !== version) {
-            throw new Error(`Cargo.toml version (${cargoMatch?.[1]}) != tag version (${version})`)
-          }
-          console.log('Verified release version:', version)
-          JS
+        run: node tools/release.mjs verify "${RELEASE_VERSION}"
 
       - name: 构建桌面安装包与签名文件
         env:
@@ -168,7 +150,7 @@ jobs:
         with:
           path: downloaded-artifacts
 
-      - name: 生成 latest.json 更新清单与发布说明
+      - name: 生成 SHA256 校验和、latest.json 更新清单与发布说明
         shell: bash
         env:
           TAG: ${{ needs.prepare.outputs.tag }}
@@ -180,6 +162,14 @@ jobs:
           cp downloaded-artifacts/release-windows-x86_64/* publish-assets/
           cp downloaded-artifacts/release-linux-x86_64/* publish-assets/
 
+          (
+            cd publish-assets
+            sha256sum *.exe *.AppImage *.deb > SHA256SUMS.txt
+          )
+
+          CHANGELOG_NOTES=$(node tools/release.mjs notes "$TAG" 2>/dev/null || true)
+          export CHANGELOG_NOTES
+
           node - <<'JS'
           const fs = require('node:fs')
           const path = require('node:path')
@@ -188,6 +178,7 @@ jobs:
           const version = process.env.VERSION
           const repo = process.env.REPO
           const isPrerelease = process.env.IS_PRERELEASE === 'true'
+          const changelogNotes = (process.env.CHANGELOG_NOTES || '').trim()
           const dir = 'publish-assets'
           const files = fs.readdirSync(dir)
 
@@ -205,21 +196,34 @@ jobs:
           }
 
           const baseUrl = `https://github.com/${repo}/releases/download/${encodeURIComponent(tag)}`
-          const notesLines = [
-            isPrerelease
-              ? `SPMusic ${tag} 预览版发布（供抢先体验与测试反馈，非 1.0.0 正式版）。`
-              : `SPMusic ${tag} 正式版发布。`,
+          const headerNote = isPrerelease
+            ? `> **桌面端预览版（${tag}）**：供抢先体验与问题反馈，非 \`1.0.0\` 正式版；\`1.0.0\` 发布前暂不包含 Android 安装包。`
+            : `> **桌面端正式版（${tag}）**`
+
+          const installTable = [
+            '### 📦 安装包选择指南',
             '',
-            '### 安装说明',
-            `- **Windows (x64)**：下载 \`${winExe}\` 安装，支持应用内自动检测并一键签名更新。`,
-            `- **Linux AppImage (x64)**：下载 \`${linuxAppImage}\`，赋予可执行权限后直接运行，支持应用内自动检测并一键签名更新。`,
-            ...(linuxDeb ? [`- **Linux Debian / Ubuntu (x64)**：下载 \`${linuxDeb}\`，执行 \`sudo dpkg -i ${linuxDeb}\` 安装；应用内同样支持自动检测新版本并跳转下载覆盖升级。`] : []),
-          ]
-          const notes = notesLines.join('\n')
+            '| 平台 | 文件 | 说明与自动更新 |',
+            '| --- | --- | --- |',
+            `| Windows (x64) | \`${winExe}\` | 标准安装程序，支持应用内自动检测并一键签名更新 |`,
+            `| Linux AppImage (x64) | \`${linuxAppImage}\` | 免安装便携包（\`chmod +x\` 后运行），支持应用内一键签名更新 |`,
+            ...(linuxDeb ? [`| Linux Debian / Ubuntu (x64) | \`${linuxDeb}\` | 系统包（\`sudo dpkg -i ${linuxDeb}\`），应用内支持检测新版并直达下载升级 |`] : []),
+            '| 完整性校验 | `SHA256SUMS.txt` | 所有安装包的 SHA-256 校验和 |',
+          ].join('\n')
+
+          const releaseBody = [
+            headerNote,
+            '',
+            changelogNotes || `SPMusic ${tag} 常规更新与体验优化。`,
+            '',
+            installTable,
+          ].join('\n')
+
+          const updaterNotes = changelogNotes || `SPMusic ${tag} 预览版更新，详见 GitHub Releases。`
 
           const manifest = {
             version,
-            notes,
+            notes: updaterNotes,
             pub_date: new Date().toISOString(),
             platforms: {
               'windows-x86_64': {
@@ -234,8 +238,8 @@ jobs:
           }
 
           fs.writeFileSync(path.join(dir, 'latest.json'), JSON.stringify(manifest, null, 2) + '\n')
-          fs.writeFileSync('release-notes.md', notes + '\n')
-          console.log('Generated latest.json:\n', JSON.stringify(manifest, null, 2))
+          fs.writeFileSync('release-notes.md', releaseBody + '\n')
+          console.log('Generated latest.json and release-notes.md for', tag)
           JS
 
       - name: 创建或更新 GitHub Release

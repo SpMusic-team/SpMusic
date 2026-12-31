@@ -1,28 +1,37 @@
 import { validAgent } from '../services/networkSettings'
 import { APP_DISPLAY_VERSION } from '../services/appUpdater'
-import { useState } from 'react'
+import { parseChangelog } from '../services/changelogParser'
+import { useState, type ReactNode } from 'react'
 import { AppUpdatePanel } from './AppUpdatePanel'
 import { BackupPanel } from './BackupPanel'
 import type { BackupLibrary } from '../services/poweramp'
+import changelogRaw from '../../../../CHANGELOG.md?raw'
 import license from '../../../../LICENSE?raw'
 import type { Preference } from './settingsPreferences'
 import '../styles/player/settings-additional.css'
 
-// TODO: 正式发布时核对作者署名、版本号，并用实际发布内容替换下方示例更新日志。
 export function AboutNote({title}:{title:string}) {
   if (title==='MIT License') return <><h4>SPMusic</h4><pre>{license}</pre></>
-  if (title==='SPMusic') return <div className="spmusic-brand">SPMusic<small>SPMusic Team</small></div>
+  if (title==='SPMusic') return <div className="spmusic-brand">SPMusic<small>SPMusic Team · v{APP_DISPLAY_VERSION}</small></div>
   return title
 }
 
-const releaseGroups = [
-  ['设置与界面','外观','播放按钮背景','顶部可视化面板透明度','背景渐变色','专辑封面'],
-  ['媒体库','媒体库列表选项','播放列表插入位置','随机播放取样','音乐文件夹','扫描器'],
-  ['音频与设备','音频输出','系统媒体控制','忽略蓝牙命令','启动与恢复','网络流缓冲区'],
-]
+const changelogReleases = parseChangelog(changelogRaw)
+
+function renderInlineMarkdown(text: string): ReactNode[] {
+  return text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g).filter(Boolean).map((part, index) => {
+    if (part.startsWith('**') && part.endsWith('**')) {
+      return <strong key={index}>{part.slice(2, -2)}</strong>
+    }
+    if (part.startsWith('`') && part.endsWith('`')) {
+      return <code key={index}>{part.slice(1, -1)}</code>
+    }
+    return part
+  })
+}
 
 type Props = {backupTracks?:()=>BackupLibrary,item:Preference,value:string,confirm:(v:string)=>void,close:()=>void,visit:(name:string)=>void}
-export function AdditionalPanel({backupTracks,item,value,confirm,close,visit}:Props) {
+export function AdditionalPanel({backupTracks,item,value,confirm,close}:Props) {
   const [text,setText] = useState(value)
   const options = item.panel==='logs' ? ['应用版本','设备信息','错误日志'] : ['图形均衡器','参数均衡器']
   const [checked,setChecked]=useState(()=>value?value.split('|'):options.slice(0,7))
@@ -30,10 +39,24 @@ export function AdditionalPanel({backupTracks,item,value,confirm,close,visit}:Pr
     case 'update': return <AppUpdatePanel close={close} />
     case 'changes':return <>
       <div className="media-scroll settings-changes">
-        <strong>SPMusic {APP_DISPLAY_VERSION}</strong>
-        {releaseGroups.map(([heading,...links])=><section key={heading}><h4>{heading}</h4>
-          {links.map(name=><button key={name} onClick={()=>visit(name)}>新增 <u>{name}</u> 设置</button>)}
-        </section>)}
+        {changelogReleases.map(release => (
+          <article key={release.version} className="settings-changelog-release">
+            <header className="settings-changelog-head">
+              <strong>SPMusic v{release.version}</strong>
+              {release.date && <small>{release.date}</small>}
+            </header>
+            {release.sections.map(section => (
+              <section key={section.heading}>
+                <h4>{section.heading}</h4>
+                <ul>
+                  {section.items.map((entry, idx) => (
+                    <li key={idx}>{renderInlineMarkdown(entry)}</li>
+                  ))}
+                </ul>
+              </section>
+            ))}
+          </article>
+        ))}
       </div>
       <footer><button onClick={close}>确定</button></footer>
     </>

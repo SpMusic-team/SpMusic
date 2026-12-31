@@ -1,0 +1,24 @@
+.track-info-shade[data-slot] {
+  background: rgb(0 0 0 / 58%);
+  backdrop-filter: none;
+  z-index: 2100;
+}
+
+/* Start on mount even if the portal opens and clears its starting style in one frame. */
+:is(.track-info, .art-picker, .more-playlist-shell)[data-slot] {
+  transition: none;
+  animation: player-sheet-in 220ms cubic-bezier(.12,.72,.25,1);
+}
+:is(.track-info, .art-picker, .more-playlist-shell)[data-ending-style] {
+  animation: player-sheet-out 165ms ease-in forwards;
+}
+@keyframes player-sheet-in {
+  from { transform: translateY(100%); opacity: .5; }
+}
+@keyframes player-sheet-out {
+  to { transform: translateY(100%); opacity: .4; }
+}
+:is(.track-info, .art-picker, .more-playlist-shell)[data-still] { animation: none; }
+@media (prefers-reduced-motion: reduce) {
+  :is(.track-info, .art-picker, .more-playlist-shell)[data-slot] { animation: none; }
+}

@@ -38,6 +38,9 @@ import { Menu, RotateCcw, RotateCw, Search, Settings as SettingsIcon } from 'luc
 import type { SystemIcon, SystemIconProvider } from '@/icons/types'
 
 function createFigmaIcon(viewBox: string, innerHtml: string): SystemIcon {
+  // React compares the markup object by identity. Keep it stable so updating
+  // playback progress doesn't replace identical SVG subtrees every frame.
+  const markup = { __html: innerHtml }
   function FigmaIcon({ style, ...props }: SVGProps<SVGSVGElement>) {
     return createElement('svg', {
       width: 48,
@@ -49,7 +52,7 @@ function createFigmaIcon(viewBox: string, innerHtml: string): SystemIcon {
       xmlns: 'http://www.w3.org/2000/svg',
       ...props,
       style: { display: 'block', ...style },
-      dangerouslySetInnerHTML: { __html: innerHtml },
+      dangerouslySetInnerHTML: markup,
     })
   }
 

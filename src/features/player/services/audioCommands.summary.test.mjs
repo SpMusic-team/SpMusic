@@ -10,7 +10,7 @@ const source = compile(await readFile(new URL('./audioCommands.ts', import.meta.
   .replace(/import \{ convertFileSrc, invoke \} from [^;]+;/, 'const convertFileSrc = value => value; const invoke = (...args) => globalThis.summaryTestInvoke(...args);')
   .replace(/import \{ listen \} from [^;]+;/, 'const listen = async () => () => {};')
   .replace("'../model/playlistDuration'", JSON.stringify(duration))
-const { probeAudioPlaylistTrackSummaries } = await import(url(source))
+const { probeAudioPlaylistTrackSummaries, loadAudioCoverPixels } = await import(url(source))
 
 test('summary year accepts u32 positive integers and degrades missing or invalid values without losing other tags', async () => {
   const years = [undefined, null, 0, -1, 2023.5, NaN, Infinity, '2023', {}, 4294967296, Number.MAX_SAFE_INTEGER + 1, 1, 2023, 4294967295]
@@ -54,4 +54,69 @@ test('genre accepts real text and nullable or older responses while rejecting ma
     globalThis.summaryTestInvoke = async () => [{ sourcePath: paths[0], summary: { genre: ['Jazz'] }, error: null }]
     await assert.rejects(probeAudioPlaylistTrackSummaries([paths[0]]), /text field is invalid/)
   } finally { delete globalThis.summaryTestInvoke }
+})
+
+test('player cover delivery releases discarded mappings and retries missing or malformed frames', async t => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'window')
+  t.after(() => {
+    delete globalThis.summaryTestInvoke
+    if (original) Object.defineProperty(globalThis, 'window', original)
+    else Reflect.deleteProperty(globalThis, 'window')
+  })
+  const released = []
+  let listener
+  const webview = {
+    addEventListener(name, fn) { assert.equal(name, 'sharedbufferreceived'); listener = fn },
+    releaseBuffer(buffer) { released.push(buffer) },
+  }
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: { chrome: { webview }, setTimeout, clearTimeout } })
+  const frame = () => {
+    const bytes = new Uint8Array(44)
+    bytes.set([83, 80, 88, 82, 1, 0, 40, 0])
+    for (const [offset, value] of [[8,1],[12,1],[16,4],[20,1],[24,4],[32,1],[36,1]]) bytes[offset] = value
+    bytes.set([23, 45, 67, 255], 40)
+    return bytes.buffer
+  }
+  const input = { filePath: 'cover.jpg', maxEdge: 1024, requestId: 12 }
+  const emit = (buffer, id = 12) => listener({ additionalData: { spmusicCover: String(id) }, getBuffer: () => buffer })
+  const first = frame(), duplicate = frame(), stale = frame()
+  globalThis.summaryTestInvoke = async (command, args) => {
+    assert.equal(command, 'audio_load_cover_pixels')
+    assert.equal(args.sharedBuffer, true)
+    emit(stale, 11)
+    emit(first)
+    emit(duplicate)
+    return new ArrayBuffer(0)
+  }
+  const cover = await loadAudioCoverPixels(input, () => 13)
+  assert.equal(cover.pixels.buffer, first)
+  assert.deepEqual([...cover.pixels], [23, 45, 67, 255])
+  assert.equal(released[0], stale)
+  assert.equal(released[1], duplicate)
+  cover.release()
+  assert.equal(released[2], first)
+  globalThis.summaryTestInvoke = async () => {
+    setTimeout(() => emit(frame()), 0)
+    return new ArrayBuffer(0)
+  }
+  const late = await loadAudioCoverPixels(input, () => 13)
+  late.release()
+  assert.equal(released.length, 4)
+  const malformed = new ArrayBuffer(8)
+  for (const missing of [false, true]) {
+    globalThis.summaryTestInvoke = async (_, args) => {
+      if (args.sharedBuffer) {
+        if (!missing) emit(malformed)
+        return new ArrayBuffer(0)
+      }
+      assert.equal(args.input.requestId, 13)
+      return frame()
+    }
+    const fallback = await loadAudioCoverPixels(input, () => 13)
+    assert.equal(fallback.release, undefined)
+    assert.deepEqual([...fallback.pixels], [23, 45, 67, 255])
+  }
+  assert.equal(released[4], malformed)
+  emit(first)
+  assert.equal(released[5], first)
 })

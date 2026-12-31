@@ -267,8 +267,7 @@ fn export(dir: &Path, list: ExportList) -> io::Result<()> {
     Err(io::Error::new(io::ErrorKind::AlreadyExists, "同名文件过多"))
 }
 
-#[tauri::command]
-pub(crate) async fn save_settings_backup(contents: String) -> Result<bool, String> {
+async fn save_backup_bytes(bytes: &[u8]) -> Result<bool, String> {
     #[cfg(desktop)]
     {
         let Some(file) = rfd::AsyncFileDialog::new()
@@ -283,16 +282,27 @@ pub(crate) async fn save_settings_backup(contents: String) -> Result<bool, Strin
         if file.path().extension().and_then(|s| s.to_str()) != Some("spmusic-backup") {
             return Err("请使用 .spmusic-backup 扩展名".into());
         }
-        file.write(contents.as_bytes())
-            .await
-            .map_err(|e| e.to_string())?;
+        file.write(bytes).await.map_err(|e| e.to_string())?;
         Ok(true)
     }
     #[cfg(not(desktop))]
     {
-        let _ = contents;
+        let _ = bytes;
         Err("移动端暂不支持导出本地备份文件".into())
     }
+}
+
+#[tauri::command]
+pub(crate) async fn save_settings_backup(contents: String) -> Result<bool, String> {
+    save_backup_bytes(contents.as_bytes()).await
+}
+
+#[tauri::command]
+pub(crate) async fn save_settings_backup_bytes(bytes: Vec<u8>) -> Result<bool, String> {
+    if bytes.len() > 128 * 1024 * 1024 {
+        return Err("备份超过 128 MB，请分批导出".into());
+    }
+    save_backup_bytes(&bytes).await
 }
 
 #[tauri::command]

@@ -67,7 +67,7 @@ function compile(input, delay) {
   }
   const hardResetTrackCardInteraction = useCallback`)
   source = source.replace('trackCardSessionRef.current = session', `window.coverEvents.push({type:'session',session,time:performance.now()}); trackCardSessionRef.current = session`)
-  source = source.replace('const commitCoverDrag = useCallback((gesture: CoverDragGesture, releaseVelocityX: number) => {', `const commitCoverDrag = useCallback((gesture: CoverDragGesture, releaseVelocityX: number) => {window.coverLastGestureWidth=gesture.coverWidth;window.coverEvents.push({type:'fling-release',velocity:releaseVelocityX,progress:gesture.progress,direction:gesture.direction,width:gesture.coverWidth,time:performance.now()});`)
+  source = source.replace(/const commitCoverDrag = (?:useCallback|usePlayerEvent)\(\(gesture: CoverDragGesture, releaseVelocityX: number\) => \{/, `$&window.coverLastGestureWidth=gesture.coverWidth;window.coverEvents.push({type:'fling-release',velocity:releaseVelocityX,progress:gesture.progress,direction:gesture.direction,width:gesture.coverWidth,time:performance.now()});`)
   source = source.replace('const controls = animate(trackCardProgress, target, {', `window.coverEvents.push({type:'animation-start',from:trackCardProgress.get(),target,durationSeconds,overshootPx,time:performance.now()}); const controls = animate(trackCardProgress, target, {`)
   source = source.replace('retiringTrackCardAnimationRef.current = animate(retiringTrackCardProgress, 1, {', `window.coverEvents.push({type:'retiring-start',from:retiringTrackCardProgress.get(),time:performance.now()}); retiringTrackCardAnimationRef.current = animate(retiringTrackCardProgress, 1, {`)
   source = source.replace(/(const controls = animate\(trackCardProgress, target, \{[\s\S]*?onComplete: \(\) => \{)/, `$1\n        if (window.coverConfig.dropCompletion) {window.coverEvents.push({type:'dropped-completion',time:performance.now()});return}`)
@@ -188,8 +188,9 @@ async function open(source, dpr, refresh, reducedMotion = 'no-preference', hookS
   await page.evaluate(refresh => { window.coverConfig.refresh = refresh; window.coverEvents = [] }, refresh)
   return { page, errors }
 }
-async function drag(page, direction = 1, fraction = .95, release = true) {
+async function drag(page, direction = 1, fraction = .95, release = true, checkCanvas = false) {
   const cover = page.locator('.track-card-plane[data-track-card-phase="active"] .cover-frame').first()
+  const painted = checkCanvas ? await cover.locator('canvas.cover-image').elementHandle() : null
   const box = await cover.boundingBox()
   assert(box, 'active cover geometry')
   const x = box.x + box.width * (direction > 0 ? .96 : .04), y = box.y + box.height * .35
@@ -197,6 +198,11 @@ async function drag(page, direction = 1, fraction = .95, release = true) {
   await page.mouse.down()
   await page.mouse.move(x - direction * 18, y, { steps: 2 })
   await page.waitForSelector('.track-card-plane[data-track-card-phase="preview"]')
+  if (painted) {
+    assert(await painted.evaluate(canvas => canvas.isConnected && canvas.width > 0 && canvas.height > 0),
+      'the active card retains its painted canvas when drag takes over the shared frame')
+    await painted.dispose()
+  }
   await page.waitForTimeout(120)
   await page.mouse.move(x - direction * box.width * fraction, y, { steps: 8 })
   await page.waitForTimeout(90)
@@ -431,10 +437,25 @@ async function coverlessLocalDrag() {
 async function regress() {
   await coverlessLocalDrag()
   const {page,errors}=await open(compile(currentText,180),2,true)
+  await page.evaluate(()=>{
+    const hosts = new Set()
+    window.countCoverHosts = () => {
+      for (const canvas of document.querySelectorAll('.cover-frame canvas.cover-image')) {
+        hosts.add(canvas.parentElement)
+      }
+      return hosts.size
+    }
+    window.countCoverHosts()
+  })
   await drag(page);await assertRest(page,1)
+  await page.evaluate(()=>window.countCoverHosts())
   await drag(page,-1);await assertRest(page,0)
+  await page.evaluate(()=>window.countCoverHosts())
   await drag(page);await assertRest(page,1)
+  await page.evaluate(()=>window.countCoverHosts())
   await drag(page);await assertRest(page,2)
+  const hosts = await page.evaluate(()=>window.countCoverHosts())
+  assert(hosts > 0 && hosts <= 3, 'cover portals are bounded by the three artwork slots')
   assert.equal(await page.evaluate(()=>window.coverCommits.length),4)
   console.log('PASS forward, reverse and repeated committed drags')
   await page.evaluate(()=>{window.coverConfig.reject=true})
@@ -1243,7 +1264,7 @@ try {
   if (!process.env.SPMUSIC_COVER_NATIVE_ONLY) for (const label of process.env.SPMUSIC_COVER_BASELINE_ONLY ? ['before'] : process.env.SPMUSIC_COVER_AFTER_ONLY ? ['after'] : ['before', 'after']) {
     for (const dpr of [1, 2]) for (const {delay, refresh} of [{delay:180,refresh:false},{delay:180,refresh:true},{delay:1000,refresh:false}]) {
       const { page, errors } = await open(compile(label === 'before' ? baselineText : currentText, delay), dpr, refresh)
-      await drag(page)
+      await drag(page, 1, .95, true, label === 'after')
       await page.waitForTimeout(delay + 800)
       const events = await page.evaluate(() => window.coverEvents)
       const result = analyze(events)

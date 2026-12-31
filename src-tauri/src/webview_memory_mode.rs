@@ -58,6 +58,7 @@ mod windows {
 
     const SIZE_SWITCH: &str =
         r#"--js-flags="--optimize-for-size --heap-growing-percent=10 --max-semi-space-size=1""#;
+    const BALANCED_SWITCH: &str = r#"--js-flags="--memory-balancer --max-semi-space-size=8""#;
 
     const SKIP_DX12_PROBE: &str = "--disable-gpu-process-for-dx12-info-collection";
     const COMPACT_ALLOCATOR: &str =
@@ -92,13 +93,17 @@ mod windows {
         (!configured).then_some(SKIP_DX12_PROBE)
     }
 
-    // Limit heap growth between collections during bursts of tile replacement.
-    // This sets a growth factor, not a hard cap. Keep host V8 flags intact.
-    fn size_switch(args: &str) -> Option<&'static str> {
+    // Adapt to allocation bursts without setting a hard heap limit. Keep the
+    // more aggressive growth and young generation limits opt-in by mode.
+    fn heap_switch(args: &str, compact: bool) -> Option<&'static str> {
         let supplied = args
             .split_ascii_whitespace()
             .any(|arg| arg.trim_matches('"').split('=').next() == Some("--js-flags"));
-        (!supplied).then_some(SIZE_SWITCH)
+        (!supplied).then_some(if compact {
+            SIZE_SWITCH
+        } else {
+            BALANCED_SWITCH
+        })
     }
 
     fn startup_switches(args: &str, low_memory: bool) -> ([Option<&'static str>; 3], bool) {
@@ -109,7 +114,7 @@ mod windows {
         // transitions. Limit heap growth and allocator caches independently.
         let compact = low_memory || forced;
         let switches = [
-            if compact { size_switch(args) } else { None },
+            heap_switch(args, compact),
             gpu_probe_switch(args),
             if compact {
                 allocator_switch(args)
@@ -211,7 +216,7 @@ mod windows {
             assert_eq!(startup_switches("", true), (compact, false));
             assert_eq!(
                 startup_switches("", false),
-                ([None, Some(SKIP_DX12_PROBE), None], false)
+                ([Some(BALANCED_SWITCH), Some(SKIP_DX12_PROBE), None], false)
             );
             assert_eq!(startup_switches(LOW_MEMORY_SWITCH, false), (compact, true));
             assert_eq!(startup_switches(LOW_MEMORY_SWITCH, true), (compact, true));
@@ -223,15 +228,17 @@ mod windows {
 
         #[test]
         fn startup_preserves_host_v8_flags() {
-            assert_eq!(size_switch(LOW_MEMORY_SWITCH), Some(SIZE_SWITCH));
-            assert_eq!(size_switch(""), Some(SIZE_SWITCH));
+            assert_eq!(heap_switch("", false), Some(BALANCED_SWITCH));
+            assert_eq!(heap_switch("", true), Some(SIZE_SWITCH));
             for host in [
                 SIZE_SWITCH,
+                BALANCED_SWITCH,
                 "--js-flags=existing",
                 "--js-flags value",
                 "--other \"--js-flags=existing\"",
             ] {
-                assert_eq!(size_switch(host), None);
+                assert_eq!(heap_switch(host, false), None);
+                assert_eq!(heap_switch(host, true), None);
             }
         }
 

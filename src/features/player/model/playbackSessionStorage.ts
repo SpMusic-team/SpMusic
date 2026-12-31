@@ -13,6 +13,7 @@ export type SavedPlaybackPosition = {
 
 export type SavedPlaybackSession = {
   version: 1
+  snapshotId?: string
   sourcePath: string
   playlist: Pick<AudioFolderPlaylist, 'sourceKind' | 'sourcePath'> & {
     customPlaylist?: AudioFolderPlaylist | PlaybackQueuePlaylist
@@ -58,28 +59,51 @@ export function readPlaybackSession(): SavedPlaybackSession | null {
     if (playlist.folderMode !== undefined && (playlist.sourceKind !== 'folder'
       || !['library', 'file'].includes(playlist.folderMode))) return null
     const saved = session as SavedPlaybackSession
-    const checkpoint = readPlaybackPosition(saved.sourcePath, saved.playlist.sourcePath)
-    return checkpoint === null ? saved : { ...saved, positionMs: checkpoint }
+    return applyCheckpoint(saved)
   } catch {
     return null
   }
 }
 
-function readPlaybackPosition(sourcePath: string, playlistSourcePath: string): number | null {
+type QueueCheckpoint = Omit<SavedPlaybackSession, 'playlist' | 'version'> & {
+  snapshotId: string
+  playlistSourcePath: string
+  selectedIndex: number
+}
+
+export function persistQueueCheckpoint(checkpoint: QueueCheckpoint): boolean {
+  try {
+    window.localStorage.setItem(POSITION_STORAGE_KEY, JSON.stringify({ version: 1, ...checkpoint }))
+    return true
+  } catch {
+    return false
+  }
+}
+
+function applyCheckpoint(saved: SavedPlaybackSession): SavedPlaybackSession {
   try {
     const raw = window.localStorage.getItem(POSITION_STORAGE_KEY)
-    if (!raw) return null
+    if (!raw) return saved
     const value: unknown = JSON.parse(raw)
-    if (!value || typeof value !== 'object') return null
-    const checkpoint = value as Partial<SavedPlaybackPosition>
+    if (!value || typeof value !== 'object') return saved
+    const checkpoint = value as Partial<SavedPlaybackPosition & QueueCheckpoint>
     if (checkpoint.version !== 1
-      || checkpoint.sourcePath !== sourcePath
-      || checkpoint.playlistSourcePath !== playlistSourcePath
-      || !Number.isFinite(checkpoint.positionMs)
-      || (checkpoint.positionMs ?? -1) < 0) return null
-    return checkpoint.positionMs!
+      || checkpoint.playlistSourcePath !== saved.playlist.sourcePath
+      || typeof checkpoint.positionMs !== 'number' || !Number.isFinite(checkpoint.positionMs)
+      || checkpoint.positionMs < 0) return saved
+    const { positionMs, sourcePath, snapshotId, selectedIndex, wasPlaying, wasPaused, queueOpen, volume } = checkpoint
+    if (snapshotId === undefined) return sourcePath === saved.sourcePath ? { ...saved, positionMs } : saved
+    const custom = saved.playlist.customPlaylist
+    if (!custom || saved.playlist.sourceKind !== 'custom' || !snapshotId || snapshotId !== saved.snapshotId
+      || typeof selectedIndex !== 'number' || !Number.isInteger(selectedIndex)
+      || !sourcePath || custom.tracks[selectedIndex]?.sourcePath !== sourcePath
+      || typeof wasPlaying !== 'boolean' || typeof wasPaused !== 'boolean' || (wasPlaying && wasPaused)
+      || typeof queueOpen !== 'boolean' || typeof volume !== 'number' || !Number.isFinite(volume)
+      || volume < 0 || volume > 100) return saved
+    return { ...saved, sourcePath, positionMs, wasPlaying, wasPaused, queueOpen, volume,
+      playlist: { ...saved.playlist, customPlaylist: { ...custom, selectedIndex } } }
   } catch {
-    return null
+    return saved
   }
 }
 
@@ -98,12 +122,14 @@ export function persistPlaybackPosition(position: Omit<SavedPlaybackPosition, 'v
   }
 }
 
-export function persistPlaybackSession(session: SavedPlaybackSession): void {
+export function persistPlaybackSession(session: SavedPlaybackSession): boolean {
   try {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(session))
     window.localStorage.removeItem(POSITION_STORAGE_KEY)
+    return true
   } catch {
-    // Playback must remain usable when local storage is unavailable or full.
+    // Let the next checkpoint retry the full snapshot.
+    return false
   }
 }
 

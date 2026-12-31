@@ -102,9 +102,11 @@ const browser = await chromium.launch({ headless:true, channel:'msedge' })
 const screenshotDirectory = process.env.SPMUSIC_SCREENSHOT_DIR || join(tmpdir(), 'spmusic-playlist-motion')
 mkdirSync(screenshotDirectory, {recursive:true})
 const report = []
-async function open(width=2560,height=1440,kind='shell',reducedMotion='reduce',deviceScaleFactor=1) {
+async function open(width=2560,height=1440,kind='shell',reducedMotion='reduce',deviceScaleFactor=1,quality,activeLowMemory=false) {
   const page = await browser.newPage({viewport:{width,height},reducedMotion,colorScheme:'light',deviceScaleFactor})
   if (deviceScaleFactor === 2) {
+    if (quality) await page.addInitScript(value=>localStorage.setItem('spmusic.library.preferences.v1',
+      JSON.stringify({'专辑封面/封面显示质量':value})),quality)
     const hook = await (await fetch(origin+'/src/features/player/hooks/usePlaylistMemoryTarget.ts')).text()
     await page.route('**/hooks/usePlaylistMemoryTarget.ts*', route => route.fulfill({
       contentType:'text/javascript',
@@ -112,6 +114,7 @@ async function open(width=2560,height=1440,kind='shell',reducedMotion='reduce',d
         const isTauri = () => true
         window.memoryRequests = []
         const invoke = async (command, args) => {
+          if (command === 'get_webview_memory_mode') return {activeLowMemory:${activeLowMemory}}
           if (command === 'set_playlist_list_visible') window.memoryRequests.push({
             low: args.visible, stage: !!document.querySelector('.player-stage')
           })
@@ -530,8 +533,8 @@ if (process.env.SPMUSIC_PROGRESS_FOCUSED === '1') {
 }
 
 try {
-  {
-    const {page, errors} = await open(1439,959,'shell','no-preference',2)
+  for (const [quality,compact] of [[undefined,false],['高分辨率',false],['高分辨率',true]]) {
+    const {page, errors} = await open(1439,959,'shell','no-preference',2,quality,compact)
     await importSource(page,'handoff')
     await page.locator('.media-library-category[data-category-id="playlists"]').click()
     await settled(page,'.playlist-management')
@@ -543,6 +546,26 @@ try {
     await page.locator('.window-bar').getByRole('button',{name:'播放列表',exact:true}).click()
     await page.waitForFunction(()=>window.memoryRequests.at(-1)?.low)
     assert.deepEqual(await page.evaluate(()=>window.memoryRequests.filter(r=>r.low)), [{low:true,stage:false}])
+    await page.locator('.playlist-playback-track[data-swipe-plane="current"] .playlist-playback-track-button').click()
+    await page.locator('.playlist-playback-dock').waitFor({state:'detached'})
+    await page.evaluate(()=>{window.memoryRequests.length=0})
+    const box = await page.locator('.cover-input-region').boundingBox()
+    assert(box)
+    for (const direction of [1,-1]) {
+      const x = box.x + box.width * (direction > 0 ? .85 : .15)
+      const y = box.y + box.height * .35
+      await page.mouse.move(x,y)
+      await page.mouse.down()
+      await page.mouse.move(x - 40 * direction,y,{steps:4})
+      await page.mouse.move(x - box.width * .65 * direction,y,{steps:10})
+      await page.mouse.up()
+      await page.waitForTimeout(500)
+    }
+    const dragRequests = compact ? [] : [{low:true,stage:true}]
+    assert.deepEqual(await page.evaluate(()=>window.memoryRequests), dragRequests)
+    await page.locator('.window-bar').getByRole('button',{name:'播放列表',exact:true}).click()
+    await page.waitForFunction(()=>window.memoryRequests.at(-1)?.stage===false)
+    assert.deepEqual(await page.evaluate(()=>window.memoryRequests), [...dragRequests,{low:false,stage:true},{low:true,stage:false}])
     assert.deepEqual(errors,[])
     await page.close()
   }

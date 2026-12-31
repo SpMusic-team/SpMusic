@@ -279,6 +279,14 @@ function scheduleArtworkLoad(
   return promise
 }
 
+function resetArtworkCanvas(entry: ArtworkCanvasPoolEntry) {
+  if (entry.idleResetTimer !== null) window.clearTimeout(entry.idleResetTimer)
+  entry.idleResetTimer = null
+  entry.canvas.width = 0
+  entry.canvas.height = 0
+  entry.backingEdge = 0
+}
+
 function createArtworkCanvasPool(): ArtworkCanvasPool {
   const entries = Array.from({ length: ARTWORK_CANVAS_POOL_SIZE }, (): ArtworkCanvasPoolEntry => ({
     canvas: document.createElement('canvas'),
@@ -347,18 +355,21 @@ function createArtworkCanvasPool(): ArtworkCanvasPool {
           }
           pending.resolve(null)
         }
+        // Acquisitions pop the most recently released slot. Keep that one
+        // warm, but don't retain a burst of unused 4–9 MiB backing stores.
+        if (entry.backingEdge >= LARGE_COVER_BUCKET && entry.backingEdge <= backingCap) {
+          for (const idle of available) {
+            if (idle.backingEdge >= LARGE_COVER_BUCKET) resetArtworkCanvas(idle)
+          }
+        }
         available.push(entry)
         if (entry.backingEdge > backingCap) {
-          entry.canvas.width = 0
-          entry.canvas.height = 0
-          entry.backingEdge = 0
+          resetArtworkCanvas(entry)
         } else {
           entry.idleResetTimer = window.setTimeout(() => {
             entry.idleResetTimer = null
             if (disposed || !available.includes(entry) || entry.backingEdge === 0) return
-            entry.canvas.width = 0
-            entry.canvas.height = 0
-            entry.backingEdge = 0
+            resetArtworkCanvas(entry)
           }, ARTWORK_CANVAS_IDLE_RESET_MS)
         }
         publishAvailability(true)
@@ -405,14 +416,7 @@ function createArtworkCanvasPool(): ArtworkCanvasPool {
       if (disposed) return
       backingCap = maxEdge
       for (const entry of available) {
-        if (entry.backingEdge <= maxEdge) continue
-        if (entry.idleResetTimer !== null) {
-          window.clearTimeout(entry.idleResetTimer)
-          entry.idleResetTimer = null
-        }
-        entry.canvas.width = 0
-        entry.canvas.height = 0
-        entry.backingEdge = 0
+        if (entry.backingEdge > maxEdge) resetArtworkCanvas(entry)
       }
     },
     hasAvailable: () => !disposed && available.length > 0,
@@ -431,13 +435,7 @@ function createArtworkCanvasPool(): ArtworkCanvasPool {
         pending.resolve(null)
       }
       publishAvailability(false)
-      for (const entry of entries) {
-        if (entry.idleResetTimer !== null) window.clearTimeout(entry.idleResetTimer)
-        entry.idleResetTimer = null
-        entry.canvas.width = 0
-        entry.canvas.height = 0
-        entry.backingEdge = 0
-      }
+      entries.forEach(resetArtworkCanvas)
     },
   }
 }
@@ -618,7 +616,14 @@ function selectCoverMaxEdge(): AudioLoadCoverPixelsInput['maxEdge'] {
     (largest, frame) => Math.max(largest, frame.clientWidth, frame.clientHeight),
     0,
   )
-  const estimatedCssEdge = measuredCssEdge || Math.min(window.innerWidth, window.innerHeight) * 0.8
+  // Before the shared cover mounts, use the full layout's CSS upper bound
+  // (responsive.css). A generic 80% estimate promotes a 1062px cover to
+  // 1536px and leaves those oversized neighbour canvases pinned after entry.
+  const estimatedCssEdge = measuredCssEdge || (
+    document.querySelector('.responsive-player-layout[data-player-layout="full"]')
+      ? window.innerHeight * (1062 / 1440)
+      : Math.min(window.innerWidth, window.innerHeight) * 0.8
+  )
   const physicalEdge = Math.ceil(estimatedCssEdge * Math.max(1, window.devicePixelRatio || 1))
   // The smaller tiers must cover the full physical edge.
   const smallBucket = SMALL_COVER_EDGE_BUCKETS.find((bucket) => bucket >= physicalEdge)
@@ -662,6 +667,34 @@ function writePixelsToCanvas(
   if (!context) throw new Error('Canvas 2D context is unavailable')
   context.putImageData(new ImageData(pixels.pixels, pixels.width, pixels.height), 0, 0)
   return { contentX: 0, contentY: 0, contentWidth: pixels.width, contentHeight: pixels.height }
+}
+
+// The player owns the binary command response. putImageData copies it
+// synchronously, so subsequent decodes need not wait for GC to free it.
+function discardPixelBuffer({ pixels, release }: AudioCoverPixels) {
+  if (release) return release()
+  const buffer = pixels.buffer
+  if ('transfer' in buffer && typeof buffer.transfer === 'function') {
+    buffer.transfer(0)
+  }
+}
+
+// A WebView idle callback may have less than a millisecond left. Avoid
+// starting a multi-megabyte upload plus a standby render in that interval.
+// Recheck priority each turn so a gesture can promote the pending preview.
+function waitForStandbyUpload(stillSpeculative: () => boolean) {
+  const end = performance.now() + 24
+  return new Promise<void>(resolve => {
+    const check = (deadline: IdleDeadline) => {
+      const remaining = end - performance.now()
+      if (deadline.didTimeout || remaining <= 0 || !stillSpeculative() || deadline.timeRemaining() >= 6) {
+        resolve()
+        return
+      }
+      window.requestIdleCallback(check, { timeout: Math.ceil(remaining) })
+    }
+    window.requestIdleCallback(check, { timeout: 24 })
+  })
 }
 
 async function writeImageToCanvas(
@@ -708,7 +741,7 @@ export function useArtworkVisualResource(
   requestedArtwork: TrackArtwork | null,
   track: Track | null,
   detailsPending: boolean,
-  prefetchCandidates: readonly TrackArtworkPrefetchCandidate[],
+  allCandidates: readonly TrackArtworkPrefetchCandidate[],
   selectionActivitySequence: number,
   selectionVisualIntent: TrackSelectionVisualIntent | null,
   previewToken: TrackCardPreviewToken | null = null,
@@ -718,9 +751,17 @@ export function useArtworkVisualResource(
 ): UseArtworkVisualResourceResult {
   const [layers, setLayers] = useState<ArtworkVisualLayer[]>([])
   const [coverMaxEdge, setCoverMaxEdge] = useState(selectCoverMaxEdge)
+  // Even with the standard tier's 5% slack, 1152 covers every physical
+  // pixel of the smaller frames and leaves headroom for high quality.
   const effectiveCoverMaxEdge = maxEdgeCap !== undefined
     ? Math.min(coverMaxEdge, maxEdgeCap) as AudioLoadCoverPixelsInput['maxEdge']
-    : highResolution ? MAX_ARTWORK_BACKING_EDGE : coverMaxEdge
+    : highResolution && coverMaxEdge <= LARGE_COVER_BUCKET ? 1152 : coverMaxEdge
+  // A 1024–1536px RGBA frame takes 4–9 MiB before IPC and compositing copies.
+  // Keep metadata lookahead, but decode only immediately reachable neighbours
+  // at this tier. The current track can still be in the previous window.
+  const prefetchCandidates = useMemo(() => effectiveCoverMaxEdge >= LARGE_COVER_BUCKET
+    ? allCandidates.filter(candidate => candidate.track.id === track?.id || (candidate.distance ?? 1) === 1)
+    : allCandidates, [allCandidates, effectiveCoverMaxEdge, track?.id])
   const [prefetchRetryRevision, setPrefetchRetryRevision] = useState(0)
   const [paintedPreviewTokenId, setPaintedPreviewTokenId] = useState<number | null>(null)
   const paintedLayerIdsRef = useRef(new Set<number>())
@@ -748,9 +789,10 @@ export function useArtworkVisualResource(
   const standbyWaitingForSlotRef = useRef(false)
   const layerIdRef = useRef(0)
   const exitCompletionsRef = useRef(new Map<number, Set<ArtworkLayerConsumer>>())
-  const reclaimIdleRegistryResource = useCallback(() => {
+  const reclaimRegistrySlot = useCallback(() => {
     const preparedResource = preparedArtworkRef.current?.resource
     const promotedResource = promotedArtworkRef.current?.resource
+    const departing: string[] = []
     for (const [identity, entry] of resourceRegistryRef.current) {
       // These refs carry their own promotion lifecycle. Let their explicit
       // eviction path clear both the ref and cache ownership together.
@@ -758,11 +800,20 @@ export function useArtworkVisualResource(
       if (pinnedIdentitiesRef.current.has(identity)) continue
       if (layersRef.current.some((layer) => layer.identity === identity)) continue
       if (queuedLayerRef.current?.identity === identity) continue
-      if (!entry.resource.releaseCacheIfIdle()) continue
+      if (!entry.resource.releaseCacheIfIdle()) {
+        departing.push(identity)
+        continue
+      }
       resourceRegistryRef.current.delete(identity)
-      return true
+      return
     }
-    return false
+    // The pool is full and every evictable entry still has a consumer.
+    // Drop only cache ownership. The first departing consumer to unmount
+    // can now release its lease and wake the waiting decode.
+    for (const identity of departing) {
+      resourceRegistryRef.current.get(identity)?.resource.releaseCache()
+      resourceRegistryRef.current.delete(identity)
+    }
   }, [])
   // `artwork` is optional in the public playback view model. Derive the same
   // stable artwork contract from Track so a cover-less/demo track still owns a
@@ -873,7 +924,7 @@ export function useArtworkVisualResource(
 
     const canvasPool = getCanvasPool()
     const acquireLease = async () => {
-      if (!canvasPool.hasAvailable()) reclaimIdleRegistryResource()
+      if (!canvasPool.hasAvailable()) reclaimRegistrySlot()
       while (!canvasPool.hasAvailable()) {
         if (!await canvasPool.waitForAvailable()) return null
       }
@@ -931,15 +982,23 @@ export function useArtworkVisualResource(
         filePath: requestFilePath,
         maxEdge: effectiveCoverMaxEdge,
         requestId: nextCoverRequestId(),
-      })
+      }, nextCoverRequestId)
       if (isPlayerDragDiagnosticsRecording()) recordPlayerDragDiagnostic('artwork.decode.ready', { fileId: playerDragDiagnosticId(requestFilePath), active: lease.isActive() })
-      // 这条检查发生在像素已经过 IPC 之后：丢弃它省不下这次传输，
-      // 但能避免继续写 canvas、提交资源、进而让落点无人消费的上层状态。
-      if (!lease.isActive() || !isWanted()) {
-        lease.release()
-        return null
+      let contentRect: ArtworkContentRect
+      try {
+        // Let input run before uploading a speculative frame. Never defer a
+        // foreground frame. One decode slot bounds outstanding shared buffers.
+        if (pixels.release && getPurpose() === 'prefetch' && isWanted() && typeof window.requestIdleCallback === 'function') {
+          await waitForStandbyUpload(() => getPurpose() === 'prefetch' && isWanted())
+        }
+        if (!lease.isActive() || !isWanted()) {
+          lease.release()
+          return null
+        }
+        contentRect = writePixelsToCanvas(lease, pixels)
+      } finally {
+        discardPixelBuffer(pixels)
       }
-      const contentRect = writePixelsToCanvas(lease, pixels)
       if (!lease.isActive()) {
         lease.release()
         return null
@@ -957,7 +1016,7 @@ export function useArtworkVisualResource(
       if (!lease.isActive()) return null
       return loadImageFallback()
     }
-  }, [commitCanvasLease, effectiveCoverMaxEdge, getCanvasPool, reclaimIdleRegistryResource])
+  }, [commitCanvasLease, effectiveCoverMaxEdge, getCanvasPool, reclaimRegistrySlot])
 
   const loadArtworkResource = useCallback((
     artwork: TrackArtwork,
@@ -1040,13 +1099,14 @@ export function useArtworkVisualResource(
     const observer = new ResizeObserver(scheduleUpdate)
     for (const frame of document.querySelectorAll('.cover-frame')) observer.observe(frame)
     window.addEventListener('resize', scheduleUpdate)
+    // Returning from the list can mount a new frame without changing track.
     scheduleUpdate()
     return () => {
       observer.disconnect()
       window.removeEventListener('resize', scheduleUpdate)
       if (frameId !== null) cancelAnimationFrame(frameId)
     }
-  }, [track?.id])
+  }, [maxEdgeCap, track?.id])
 
   const replaceLayers = useCallback((nextLayers: ArtworkVisualLayer[]) => {
     layersRef.current = nextLayers
@@ -1095,7 +1155,9 @@ export function useArtworkVisualResource(
     if (previous && previous.resource !== entry.resource) previous.resource.releaseCache()
     registry.delete(identity)
     registry.set(identity, entry)
-    while (registry.size > ARTWORK_REGISTRY_LIMIT) {
+    // Keep one reusable staging slot in addition to the visible trio.
+    const limit = effectiveCoverMaxEdge >= LARGE_COVER_BUCKET ? 3 : ARTWORK_REGISTRY_LIMIT
+    while (registry.size > limit) {
       const preparedResource = preparedArtworkRef.current?.resource
       const promotedResource = promotedArtworkRef.current?.resource
       const evictable = [...registry].find(([candidateIdentity, candidateEntry]) => (
@@ -1111,7 +1173,7 @@ export function useArtworkVisualResource(
       if (!evictable) break
       registry.delete(evictable[0])
     }
-  }, [])
+  }, [effectiveCoverMaxEdge])
 
   const releaseIfNotRegistered = useCallback((
     identity: string,

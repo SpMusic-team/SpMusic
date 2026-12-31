@@ -1,5 +1,5 @@
 import { invoke, isTauri } from '@tauri-apps/api/core'
-import { useEffect, useRef, type RefObject } from 'react'
+import { useEffect, useRef, useState, type RefObject } from 'react'
 
 // Route intent can change again before the native UI thread applies the hint.
 let latest = 0
@@ -10,6 +10,21 @@ function reportVisible(visible: boolean) {
   pending = pending.then(async () => {
     if (revision === latest) await invoke('set_playlist_list_visible', { visible })
   }).catch(error => console.warn('播放列表内存模式切换失败', error))
+}
+
+export function useHighResolutionDragTarget(highResolution: boolean) {
+  const [normal, setNormal] = useState(false)
+  useEffect(() => {
+    if (!highResolution || !isTauri()) return
+    let cancelled = false
+    // The running WebView keeps its startup policy until the next launch.
+    // Avoid stacking a drag hint on the compact high-resolution renderer.
+    void invoke<{ activeLowMemory: boolean } | null>('get_webview_memory_mode').then(mode => {
+      if (!cancelled) setNormal(mode?.activeLowMemory === false)
+    }).catch(error => console.warn('读取播放页内存模式失败', error))
+    return () => { cancelled = true }
+  }, [highResolution])
+  return highResolution && normal
 }
 
 export function usePlaylistMemoryTarget(visible: boolean, routeKey?: string) {
@@ -50,6 +65,9 @@ export function usePlaylistMemoryTarget(visible: boolean, routeKey?: string) {
       timer = window.setTimeout(() => {
         timer = undefined
         reportVisible(true)
+        // The player may still be animating the shared cover. Leave collection
+        // to WebView2 instead of forcing a playlist GC during that transition.
+        if (routeKey === 'player') return
         // Schedule one idle GC after the route transition settles so detached
         // V8/Blink objects from the unmounted view are reclaimed before dragging.
         window.addEventListener('pointerdown', cancelCollection, true)

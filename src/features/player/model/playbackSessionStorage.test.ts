@@ -4,6 +4,7 @@ import {
   clearPlaybackSession,
   persistPlaybackPosition,
   persistPlaybackSession,
+  persistQueueCheckpoint,
   readPlaybackSession,
   type SavedPlaybackSession,
 } from './playbackSessionStorage.ts'
@@ -37,7 +38,7 @@ function withStore(run: (values: Map<string, string>) => void) {
 }
 
 test('last song, position and playback state survive a new read', () => withStore((values) => {
-  persistPlaybackSession(session)
+  assert.equal(persistPlaybackSession(session), true)
   assert.deepEqual(readPlaybackSession(), session)
   persistPlaybackSession({ ...session, playlist: { ...session.playlist, folderMode: 'library' } })
   assert.equal(readPlaybackSession()?.playlist.folderMode, 'library')
@@ -93,6 +94,33 @@ test('restored All Songs queues keep the sort that started playback', () => with
   assert.equal(readPlaybackSession(), null)
 }))
 
+test('queue checkpoints preserve repeated rows and never cross queue snapshots', () => withStore(values => {
+  const track = { id: 'a', sourcePath: session.sourcePath, fileName: 'song.flac', available: true }
+  const other = { ...track, id: 'b', sourcePath: 'C:/Music/b.flac' }
+  const customPlaylist = { sourceKind: 'custom' as const, sourcePath: 'custom:test', sourceName: 'test',
+    directoryName: '', directoryPath: '', selectedIndex: 0, tracks: [track, other, other] }
+  const base = { ...session, snapshotId: 'first', playlist: { sourceKind: 'custom' as const,
+    sourcePath: customPlaylist.sourcePath, customPlaylist } }
+  persistPlaybackSession(base)
+  const raw = values.get(key)
+  const cursor = { snapshotId: 'first', playlistSourcePath: customPlaylist.sourcePath,
+    sourcePath: other.sourcePath, selectedIndex: 2, wasPlaying: false, wasPaused: true,
+    queueOpen: true, volume: 29, positionMs: 960 }
+  assert.equal(persistQueueCheckpoint(cursor), true)
+  assert.equal(values.get(key), raw)
+  assert.deepEqual(readPlaybackSession(), { ...base, sourcePath: other.sourcePath, positionMs: 960,
+    wasPlaying: false, wasPaused: true, queueOpen: true, volume: 29,
+    playlist: { ...base.playlist, customPlaylist: { ...customPlaylist, selectedIndex: 2 } } })
+  for (const invalid of [{ snapshotId: 'second' }, { selectedIndex: 0 }, { selectedIndex: 3 },
+    { playlistSourcePath: 'custom:other' }, { volume: 101 }, { wasPlaying: true }, { positionMs: -1 }]) {
+    persistQueueCheckpoint({ ...cursor, ...invalid })
+    assert.deepEqual(readPlaybackSession(), base)
+  }
+  persistQueueCheckpoint(cursor)
+  clearPlaybackSession()
+  assert.equal(values.size, 0)
+}))
+
 test('position checkpoints refine the active session without duplicating stale checkpoints', () => withStore((values) => {
   persistPlaybackSession(session)
   persistPlaybackPosition({
@@ -131,7 +159,7 @@ test('unavailable storage leaves playback operations usable', () => {
   } })
   try {
     assert.equal(readPlaybackSession(), null)
-    assert.doesNotThrow(() => persistPlaybackSession(session))
+    assert.equal(persistPlaybackSession(session), false)
     assert.doesNotThrow(clearPlaybackSession)
   } finally {
     if (original) Object.defineProperty(globalThis, 'window', original)

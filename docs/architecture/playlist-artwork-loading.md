@@ -6,7 +6,7 @@ status: "active"
 owner_agent: "lead"
 version_scope: "project"
 created: "2026-09-28"
-updated: "2026-12-30"
+updated: "2026-12-31"
 source_documents:
   - "user request: 当前播放列表歌曲封面加载不完整，先思考方案，不更改代码"
   - "user request: 将完整方案写入文档"
@@ -82,8 +82,8 @@ flowchart LR
 ```
 
 1. [PlaylistPanel.tsx](../../src/features/player/components/PlaylistPanel.tsx) 挂载全部筛选后的卡片，滚动、`ResizeObserver`、窗口尺寸与 DPR 变化时，在动画帧里计算真实可见、附近一屏和转场保留集合；播放栏遮挡会缩小真实可见范围。当前几何计算仍遍历全量挂载卡片。
-2. [useAudioPlayer.ts](../../src/features/player/hooks/useAudioPlayer.ts) 优先处理真实可见、首曲、播放栏和转场保留需求，余量才供预取；根据封面 CSS 尺寸和 DPR 选择 128/256/512px；**首曲 hero 例外**：按 hero 的实测布局宽 `ceil(clientWidth × DPR)` 选 1024/1536 档（`services/heroCoverEdge.ts`），且只有 path 通道接受这类档位。64 MiB 是应用侧受管预算而非硬性进程上限（hero 提档后由 48 提升，推导见 `hero-cover-sharpness-plan.md` §7.2），且与"当前曲目前后各 3 首"的解码封面预热窗口无关。元数据补水与封面补水各有有限任务数，过期结果不会写入新列表。列表行文本另有独立的只读标签摘要通道（见下方第 6 条），它只以 scope 键缓存、不写补水状态。
-3. [audioCommands.ts](../../src/features/player/services/audioCommands.ts) 的列表输入为 `clientId`、原图 `filePath`、`maxEdge` 和 `windowGeneration`。Rust 的**路径通道**允许列表档位 128/256/512/1024/1536px（`ALLOWED_PATH_MAX_EDGES`），用于 hero 大图；**像素通道**仍只允许 128/256/512px，因为该通道把 RGBA 解码进受管预算。2048 暂缓，播放器大图命令有独立请求身份和档位。列表会话代次在列表资源会话失效时更新，不随每次普通滚动递增。
+2. [useAudioPlayer.ts](../../src/features/player/hooks/useAudioPlayer.ts) 优先处理真实可见、首曲、播放栏和转场保留需求，余量才供预取；根据封面 CSS 尺寸和 DPR 选择 128/256/512px；**首曲 hero 例外**：按 hero 的实测布局宽 `ceil(clientWidth × DPR)` 选 1024/1536 档（`services/heroCoverEdge.ts`），且只有 path 通道接受这类档位。64 MiB 是应用侧受管预算而非硬性进程上限（hero 提档后由 48 提升，推导见 `hero-cover-sharpness-plan.md` §7.2），与播放页封面预热窗口独立。元数据补水与封面补水各有有限任务数，过期结果不会写入新列表。列表行文本另有独立的只读标签摘要通道（见下方第 6 条），它只以 scope 键缓存、不写补水状态。
+3. [audioCommands.ts](../../src/features/player/services/audioCommands.ts) 的列表输入为 `clientId`、原图 `filePath`、`maxEdge` 和 `windowGeneration`。Rust 的**路径通道**允许列表档位 128/256/512/1024/1536px（`ALLOWED_PATH_MAX_EDGES`），用于 hero 大图；**像素通道**仍只允许 128/256/512px，因为该通道把 RGBA 解码进受管预算。2048 暂缓，播放页通过独立的 `audio_load_cover_pixels` 命令请求大图。高分辨率模式在标准档位不超过 1024px 时使用 1152px，较大画框仍使用 1536px。1152px 仅用于播放器，列表两条通道的白名单保持不变。超过 1024px 时，仅预解码前后直接相邻曲目，远处曲目保留元数据预取。列表会话代次在列表资源会话失效时更新，不随每次普通滚动递增。
 4. [cover_pixels.rs](../../src-tauri/src/audio/cover_pixels.rs) 校验原图在应用缓存 `audio/covers` 内、不是符号链接且是普通文件；限制原图字节、尺寸和解码量。当前每次未被前端驻留资源满足的请求都读取原图、完整解码、按 Lanczos3 缩放，并返回 SPXR v1 RGBA 像素。列表请求共享串行解码门，和播放器大图解码门隔离。
 5. 前端将 RGBA 转成未压缩 BMP Blob URL 给 `<img>`。升级换图时保留旧 URL 及更早回退链，等使用者真正加载新图后才撤销；失败恢复不能把仍在使用的旧图登记为自身的待撤销 URL。Object URL 释放和 WebView 原生图片内存需分别观察。
 6. 列表行文本走**独立的只读标签摘要通道** `audio_probe_playlist_track_summaries`（[playlist_summary.rs](../../src-tauri/src/audio/playlist_summary.rs)），契约见 [playlist-track-summaries.md](./playlist-track-summaries.md)。它每批 ≤256 条、按 scope 分块、只读标签（`read_cover_art(false)`），不打开解码器、不写 `audio/covers`、不读 sidecar `.lrc`、不写 `playlistTrackMetadata`，也不改变上面任何封面通道、预算或代次语义。
@@ -159,6 +159,8 @@ Test Agent 独立提供阶段 0 及获批方案的同条件复测；PM Agent 决
 
 播放页与曲库切换时，前端按播放页实际挂载状态协调 WebView2 内存目标。进入列表时等播放页退出并卸载后再请求降低内存占用。封面就绪后，返回操作在同一次更新中挂载播放页、显示背景并请求恢复普通目标，不再单独等待两帧预绘。共享封面、控制栏和背景默认用 200 毫秒完成过渡。搜索页直接隐藏播放页，仍按搜索页可见状态处理。窗口失焦策略保持不变。
 
+播放页首次锁定封面拖动方向后，标准画质请求 WebView2 降低内存目标。高分辨率画质只在 `get_webview_memory_mode` 确认当前进程处于普通模式时发送同一提示，避免与低内存模式的启动策略叠加。同一次停留期间，反向拖动、松手和切换歌曲沿用同一目标，不主动触发垃圾回收。返回曲库时先恢复普通目标，等播放页卸载后再按列表状态切换。节省内存画质沿用原有切页策略。这个运行时提示不改变启动时的低内存模式偏好。
+
 两种模式下，[Windows 主程序构建脚本](../../src-tauri/build.rs) 都在应用清单中保留 Common Controls 6 并请求 `SegmentHeap`。支持该设置的 Windows 版本可通过分段堆管理主程序的短期分配，减少冷加载后留下的私有提交。该设置属于 SpMusic 可执行文件，不改变 WebView2 子进程的分配器和用户的模式偏好。分进程测量见[第 51 轮报告](../test/opt-0018-round51-gpu-residency-2026-12-20.md)。
 
 Windows 默认启用 WebView2 低内存模式。启动时，后端读取应用配置目录里的 `webview-normal-memory` 标记文件。有文件时采用普通模式，无文件时采用低内存模式。设置关闭低内存时创建标记，打开时删除标记。标记读写失败会报告错误，启动时读取失败会记录警告并按低内存模式启动。
@@ -167,7 +169,7 @@ Windows 默认启用 WebView2 低内存模式。启动时，后端读取应用�
 
 在 2880 × 1920、200% 缩放的桌面上，强制低端设备模式会在播放页和歌单来回切换时出现矩形缺块。应用不再追加 `--enable-low-end-device-mode`。宿主显式设置该参数时仍保留并报告强制状态。验证时需完整退出后重启，检查实际窗口中的歌词、控制栏和封面网格。页面透明度无法反映局部缺块。
 
-普通模式沿用运行时默认的堆和分配器设置。仅低内存模式在宿主未指定 `--js-flags` 时请求 `--js-flags="--optimize-for-size --heap-growing-percent=10 --max-semi-space-size=1"`。该设置调整 V8 的堆增长策略和新生代半空间大小，影响整个 WebView，可能增加回收频率和帧间隔。宿主已指定 V8 参数时保留原值。该策略不设置内存硬上限，运行时升级后需复测两种模式和播放页。见[第 62 轮长测](../test/opt-0018-round62-young-2026-12-21.md)。
+普通模式在宿主未指定 `--js-flags` 时请求 `--js-flags="--memory-balancer --max-semi-space-size=8"`，将新生代单个半空间上限设为 8 MiB，让 V8 在连续切换封面的分配高峰中动态调整堆增长空间，保留默认分配器设置。仅低内存模式在宿主未指定 `--js-flags` 时请求 `--js-flags="--optimize-for-size --heap-growing-percent=10 --max-semi-space-size=1"`。该设置调整 V8 的堆增长策略和新生代半空间大小，影响整个 WebView，可能增加回收频率和帧间隔。宿主已指定 V8 参数时保留原值。该策略不设置内存硬上限，运行时升级后需复测两种模式和播放页。见[第 62 轮长测](../test/opt-0018-round62-young-2026-12-21.md)。
 
 Windows 两种模式均沿用宿主的图形合成设置。第 34 轮强制全窗口软件合成会导致播放页持续卡顿，第 35 轮已撤回。性能回归应同时覆盖歌单滚动及进入播放页后的持续渲染。
 
@@ -247,7 +249,9 @@ Windows 的 128/256 px 列表图片使用 t4 变换版本，路径与像素缓�
 
 变换版本 t3 保留 SPXR/JPEG 格式和路径命令契约。对满足尺寸限制的顺序编码 RGB JPEG，列表小图可用 jpeg-decoder 的缩放 IDCT，避免先展开数千万个像素。解码目标长边至少为成图长边四倍，再按 EXIF 方向处理并做最终 Lanczos3 缩放。非适用图片继续使用原解码器。播放器大图不走该分支。旧版 t2 衍生图按原预算回收，首次访问时按需重建，不清空原始封面。
 
-2026-12-13 补充。对于超过 64 Mi 像素的源图，仅 128/256 px 列表 JPEG 路径允许尝试受限的缩放 IDCT。原始边长、原始 RGB 字节预算仍受 16384 和 256 MiB 限制。解码前核对两个解码器读到的尺寸，要求顺序编码 RGB、缩放后长边不超过 2048、RGB 输出不超过 6 MiB。任一条件失败均拒绝，禁止回退到整图解码。原图完整解码、SPXR、播放器和大图路径仍执行原像素上限，既有有效缩略图的变换不变。
+2026-12-13 补充。对于超过 64 Mi 像素的源图，仅 128/256 px 列表 JPEG 路径允许尝试受限的缩放 IDCT。原始边长、原始 RGB 字节预算仍受 16384 和 256 MiB 限制。解码前核对两个解码器读到的尺寸，要求顺序编码 RGB、缩放后长边不超过 2048、RGB 输出不超过 6 MiB。任一条件失败均拒绝，禁止回退到整图解码。原图完整解码仍执行原像素上限，既有有效缩略图的变换不变。
+
+2026-12-31 补充。Windows 播放页请求边长至少 768 px 时，超出 64 Mi 像素但仍满足原始边长和 256 MiB 解码字节预算的无 EXIF 顺序 RGB JPEG，可通过 WIC 分行读取并以 Lanczos3 缩至请求尺寸。文件标记、解码器和 WIC 必须确认相同尺寸，读取失败则沿用原生超限错误，禁止回退到原生整帧分配。列表、输出像素协议和前端错误回退保持不变。
 
 对于原尺寸已通过校验、无需旋转、非交错的静态 RGBA8 PNG，列表预缩放能按整数块平均时，直接按扫描行累加颜色和透明度，只分配中间图和行缓冲。直接使用 image 已依赖的 png 读取扫描行。取整规则沿用 thumbnail_exact，最终缩放、透明度处理和缓存键不变。其他输入保留原有处理。
 

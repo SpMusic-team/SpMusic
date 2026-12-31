@@ -128,7 +128,7 @@ export type AudioPlaylistCoverSource = {
  * 包含 512 / 768 是为了小窗口：播放页封面在 1120x720 窗口下只有 362 px，
  * 若最小档位是 1024，会为它分配 4 MB backing（约 8 倍像素浪费）。
  */
-export type AudioCoverPixelsMaxEdge = 256 | 512 | 768 | 1024 | 1536 | 2048 | 3072
+export type AudioCoverPixelsMaxEdge = 256 | 512 | 768 | 1024 | 1152 | 1536 | 2048 | 3072
 
 export type AudioLoadCoverPixelsInput = {
   filePath: string
@@ -212,6 +212,7 @@ export type AudioLoadPlaylistCoverThumbnailPathInput = {
 }
 
 export type AudioCoverPixels = {
+  release?: () => void
   width: number
   height: number
   stride: number
@@ -602,7 +603,90 @@ function parseCoverPixels(
   }
 }
 
-export async function loadAudioCoverPixels(input: AudioLoadCoverPixelsInput): Promise<AudioCoverPixels> {
+type CoverEvent = { additionalData?: { spmusicCover?: string }; getBuffer(): ArrayBuffer }
+type WebView = {
+  addEventListener(name: 'sharedbufferreceived', listener: (event: CoverEvent) => void): void
+  releaseBuffer(buffer: ArrayBuffer): void
+}
+
+type Lease = { buffer: ArrayBuffer; release(): void }
+
+// WebView2 can deliver the shared mapping before or after the invoke result.
+// Keep a listener for late deliveries even after the requesting layer left.
+const pendingCovers = new Map<string, (lease: Lease) => void>()
+let listeningForCovers = false
+let sharedCoversDisabled = false
+
+function expectSharedCover(requestId: number) {
+  if (sharedCoversDisabled || typeof window === 'undefined') return
+  const webview = (window as Window & { chrome?: { webview?: WebView } }).chrome?.webview
+  if (!webview?.releaseBuffer || !webview.addEventListener) return
+  if (!listeningForCovers) {
+    webview.addEventListener('sharedbufferreceived', event => {
+      const key = event.additionalData?.spmusicCover
+      if (typeof key !== 'string') return
+      const buffer = event.getBuffer()
+      const receive = pendingCovers.get(key)
+      if (!receive) {
+        webview.releaseBuffer(buffer)
+        return
+      }
+      pendingCovers.delete(key)
+      receive({ buffer, release: () => webview.releaseBuffer(buffer) })
+    })
+    listeningForCovers = true
+  }
+  const key = String(requestId)
+  let lease: Lease | undefined
+  let wake: (() => void) | undefined
+  pendingCovers.set(key, received => {
+    lease = received
+    wake?.()
+  })
+  return {
+    async take() {
+      if (!lease) {
+        await new Promise<void>(resolve => {
+          const timer = window.setTimeout(resolve, 250)
+          wake = () => { window.clearTimeout(timer); resolve() }
+        })
+      }
+      const result = lease
+      lease = undefined
+      if (!result) sharedCoversDisabled = true
+      return result
+    },
+    dispose() {
+      pendingCovers.delete(key)
+      lease?.release()
+      lease = undefined
+    },
+  }
+}
+
+export async function loadAudioCoverPixels(
+  input: AudioLoadCoverPixelsInput,
+  retryId?: () => number,
+): Promise<AudioCoverPixels> {
+  const delivery = retryId && input.maxEdge >= 512 ? expectSharedCover(input.requestId) : undefined
+  if (delivery && retryId) {
+    try {
+      const response = await invoke<ArrayBuffer | Uint8Array>('audio_load_cover_pixels', { input, sharedBuffer: true })
+      if (response.byteLength) return parseCoverPixels(response, input.maxEdge)
+      const lease = await delivery.take()
+      if (lease) {
+        try {
+          return { ...parseCoverPixels(lease.buffer, input.maxEdge), release: lease.release }
+        } catch {
+          lease.release()
+        }
+      }
+    } finally {
+      delivery.dispose()
+    }
+    // The coordinator rejects reused IDs, including an already posted frame.
+    return loadAudioCoverPixels({ ...input, requestId: retryId() })
+  }
   const response = await invoke<ArrayBuffer | Uint8Array>('audio_load_cover_pixels', { input })
   return parseCoverPixels(response, input.maxEdge)
 }

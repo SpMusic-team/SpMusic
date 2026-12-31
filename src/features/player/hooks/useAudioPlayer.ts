@@ -45,6 +45,7 @@ import { createCategoryShuffleOrder, createFlatCategoryShuffleOrder, createPageS
 import {
   clearPlaybackSession,
   persistPlaybackPosition,
+  persistQueueCheckpoint,
   persistPlaybackSession,
   readPlaybackSession,
   type SavedPlaybackSession,
@@ -1555,6 +1556,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
   )
 
   const persistedSessionIdentityRef = useRef<{
+    snapshotId?: string
     sourcePath: string
     playlist: AudioFolderPlaylist
     selectedIndex: number
@@ -1586,22 +1588,36 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
       Math.round(timelinePositionRef.current * 1000)))
     const wasPlaying = state.phase === 'playing'
     const wasPaused = state.phase === 'paused'
-    persistPlaybackSession({
+    // The playlist object is replaced on queue edits. Reuse only the exact
+    // snapshot we wrote, even when another queue has the same source path.
+    const previous = persistedSessionIdentityRef.current
+    const stateFields = { sourcePath: current.sourcePath, positionMs, wasPlaying, wasPaused, queueOpen, volume }
+    if (previous?.playlist === playlist && previous.snapshotId
+      && playlist.tracks[selectedIndex]?.sourcePath === current.sourcePath
+      && persistQueueCheckpoint({ ...stateFields, selectedIndex, snapshotId: previous.snapshotId,
+        playlistSourcePath: playlist.sourcePath })) {
+      persistedSessionIdentityRef.current = { ...stateFields, selectedIndex, playlist, snapshotId: previous.snapshotId }
+      lastPersistedPositionMsRef.current = positionMs
+      return
+    }
+    const snapshotId = playlist.sourceKind === 'custom' ? globalThis.crypto?.randomUUID?.() : undefined
+    const saved = persistPlaybackSession({
       version: 1,
-      sourcePath: current.sourcePath,
+      snapshotId,
+      ...stateFields,
       playlist: playlist.sourceKind === 'custom'
         ? { sourceKind: 'custom', sourcePath: playlist.sourcePath, customPlaylist: { ...playlist, selectedIndex } }
         : playlist.sourceKind === 'folder'
           ? { sourceKind: 'folder', sourcePath: playlist.sourcePath,
             folderMode: libraryPlaylistObjectsRef.current.has(playlist) ? 'library' : 'file' }
           : { sourceKind: playlist.sourceKind, sourcePath: playlist.sourcePath },
-      positionMs,
-      wasPlaying,
-      wasPaused,
-      queueOpen,
-      volume,
     })
+    if (!saved) {
+      persistedSessionIdentityRef.current = null
+      return
+    }
     persistedSessionIdentityRef.current = {
+      snapshotId,
       sourcePath: current.sourcePath,
       playlist,
       selectedIndex,
@@ -1640,6 +1656,10 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
       return
     }
     if (lastPersistedPositionMsRef.current === positionMs) return
+    if (lastIdentity.snapshotId) {
+      persistCurrentSession()
+      return
+    }
     persistPlaybackPosition({
       sourcePath: current.sourcePath,
       playlistSourcePath: playlist.sourcePath,
@@ -1649,8 +1669,10 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
   }, [persistCurrentSession, playbackTrackIndex, queueOpen, volume])
 
   useEffect(() => {
-    persistCurrentSession()
-  }, [audioState, folderPlaylist, queueOpen, volume, persistCurrentSession])
+    // Audio updates may only move the playhead. Reuse the checkpoint's
+    // identity check before serializing the entire custom queue again.
+    persistCurrentPositionCheckpoint()
+  }, [audioState, folderPlaylist, queueOpen, volume, persistCurrentPositionCheckpoint])
 
   useEffect(() => {
     let checkpoint: number | null = null

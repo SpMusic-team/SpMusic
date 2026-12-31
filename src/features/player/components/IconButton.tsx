@@ -1,3 +1,4 @@
+import { memo } from 'react'
 import type { ButtonHTMLAttributes, ComponentProps } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { Button, buttonVariants } from '@/components/ui/button'
@@ -16,7 +17,7 @@ type IconButtonProps = {
   pressFeedbackTone?: 'surface-variant' | 'secondary-container'
 } & ComponentProps<typeof Button>
 
-export function IconButton({
+export const IconButton = memo(function IconButton({
   label,
   icon: Icon,
   selected = false,
@@ -76,4 +77,4 @@ export function IconButton({
       <TooltipContent>{label}</TooltipContent>
     </Tooltip>
   )
-}
+})

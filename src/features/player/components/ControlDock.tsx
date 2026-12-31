@@ -1,6 +1,7 @@
 import { usePlayerHold, useSeekHold } from '../hooks/usePlayerHold'
+import { usePlayerEvent } from '../hooks/usePlayerEvent'
 import { playbackControls } from '../model/desktopAppearance'
-import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type FocusEvent, type KeyboardEvent, type PointerEvent, type ReactNode, type SVGProps } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent, type PointerEvent, type ReactNode, type SVGProps } from 'react'
 import { AnimatePresence, animate, motion, type Easing } from 'motion/react'
 import { Button } from '@/components/ui/button'
 import { VisualizationMenu } from './VisualizationMenu'
@@ -75,30 +76,31 @@ type ProgressControlProps = {
 
 function usePlaybackModeControls(playback: PlayerUiViewModel['playback']) {
   const systemIcons = useSystemIcons()
-  const repeatModePresentations: Record<RepeatMode, PlaybackModePresentation> = {
+  const repeatModePresentations = useMemo<Record<RepeatMode, PlaybackModePresentation>>(() => ({
     'list-loop': { icon: systemIcons.repeat, label: appCopy.controls.repeat, pressed: false },
     'repeat-all-categories': { icon: systemIcons.repeatAllCategories, label: appCopy.controls.repeatAllCategories, pressed: true },
     'repeat-one': { icon: systemIcons.repeatOne, label: appCopy.controls.repeatOne, pressed: true },
     'single-song': { icon: systemIcons.singleSong, label: appCopy.controls.singleSong, pressed: true },
     sequential: { icon: systemIcons.sequential, label: appCopy.controls.sequential, pressed: true },
     'all-categories-until-stop': { icon: systemIcons.playAllCategories, label: appCopy.controls.playAllCategories, pressed: true },
-  }
-  const shufflePresentation = getShuffleModePresentation(playback.shuffleMode, systemIcons)
-  const repeatPresentation = repeatModePresentations[playback.repeatMode]
+  }), [systemIcons])
+  const { shuffleMode, repeatMode, onShuffleCycle, onRepeatCycle } = playback
+  const shufflePresentation = getShuffleModePresentation(shuffleMode, systemIcons)
+  const repeatPresentation = repeatModePresentations[repeatMode]
 
   return {
     shufflePresentation,
     repeatPresentation,
-    handleShuffleCycle: () => {
-      const nextMode = nextShuffleMode[playback.shuffleMode]
-      playback.onShuffleCycle()
+    handleShuffleCycle: useCallback(() => {
+      const nextMode = nextShuffleMode[shuffleMode]
+      onShuffleCycle()
       showPlaybackModeToast(getShuffleModePresentation(nextMode, systemIcons))
-    },
-    handleRepeatCycle: () => {
-      const nextMode = nextRepeatMode[playback.repeatMode]
-      playback.onRepeatCycle()
+    }, [shuffleMode, onShuffleCycle, systemIcons]),
+    handleRepeatCycle: useCallback(() => {
+      const nextMode = nextRepeatMode[repeatMode]
+      onRepeatCycle()
       showPlaybackModeToast(repeatModePresentations[nextMode])
-    },
+    }, [repeatMode, onRepeatCycle, repeatModePresentations]),
   }
 }
 
@@ -541,6 +543,28 @@ export const ProgressControl = memo(function ProgressControl({
 import { useLibraryPreferences } from '../hooks/useLibraryPreferences'
 import { longEnough } from '../model/libraryPreferences'
 
+// Keep the two tooltip/button trees mounted without re-rendering them for
+// every timeline update. The hold recognizer still sees each track change.
+function useNavigationButton(playback: ControlDockProps['playback'], timeline: PlayerTimelineViewModel,
+  direction: -1 | 1, disabled: boolean, jump: boolean) {
+  const hold = useSeekHold(timeline, playback.track?.id ?? '', direction, disabled || !!playback.track?.stream)
+  const prime = usePlayerEvent(() => playback.onPrimeTrackArtwork?.(direction))
+  return {
+    onPointerDownCapture: usePlayerEvent(hold.onPointerDownCapture),
+    onClickCapture: usePlayerEvent(hold.onClickCapture),
+    onContextMenu: usePlayerEvent(hold.onContextMenu),
+    onPointerEnter: prime,
+    onFocus: prime,
+    onPointerDown: prime,
+    onClick: usePlayerEvent(() => {
+      if (jump) timeline.onCommit(direction < 0 ? Math.max(0, timeline.positionSeconds - 10)
+        : Math.min(timeline.durationSeconds, timeline.positionSeconds + 10))
+      else if (direction < 0) playback.onPrevious()
+      else playback.onNext()
+    }),
+  }
+}
+
 export function ControlDock({
   playback,
   timeline,
@@ -599,8 +623,8 @@ export function ControlDock({
     || timeline.interaction === 'seeking'
     || (playback.isTransportBusy && !playbackTransitionPending)
   const trackId = playback.track?.id ?? ''
-  const previousHold = useSeekHold(timeline, trackId, -1, disabled || navigationBusy || !!playback.track?.stream)
-  const nextHold = useSeekHold(timeline, trackId, 1, disabled || navigationBusy || !!playback.track?.stream)
+  const previousButton = useNavigationButton(playback, timeline, -1, disabled || navigationBusy, jump)
+  const nextButton = useNavigationButton(playback, timeline, 1, disabled || navigationBusy, jump)
   const playHold = usePlayerHold('长按播放按钮', trackId, disabled || playToggleBusy || !onHoldAction, action => onHoldAction?.(action))
   const volumeControlDisabled = commandBusy
     || disabled
@@ -672,17 +696,13 @@ export function ControlDock({
           {buttons.modes && <IconButton className="control-optional" icon={shufflePresentation.icon} label={shufflePresentation.label} selected={shufflePresentation.pressed} disabled={disabled} onClick={handleShuffleCycle} />}
           <div className="control-transport">
             <IconButton
-              {...previousHold}
+              {...previousButton}
               className="previous-button"
               icon={jump ? systemIcons.seekBackward : systemIcons.previous}
               label={jump ? '快退 10 秒' : appCopy.controls.previous}
               disabled={disabled || navigationBusy}
               pressFeedback
               pressFeedbackTone="surface-variant"
-              onPointerEnter={() => playback.onPrimeTrackArtwork?.(-1)}
-              onFocus={() => playback.onPrimeTrackArtwork?.(-1)}
-              onPointerDown={() => playback.onPrimeTrackArtwork?.(-1)}
-              onClick={jump ? () => timeline.onCommit(Math.max(0,timeline.positionSeconds-10)) : playback.onPrevious}
             />
             <Button {...playHold} className="play-button" aria-busy={playback.isTransportBusy || playback.isSelectionPending || playbackTransitionPending} aria-label={visualIsPlaying ? appCopy.controls.pause : appCopy.controls.play} aria-pressed={visualIsPlaying} disabled={playToggleBusy || disabled} size="icon-lg" onClick={onPlayToggle}>
               <span className="player-control-icon-swap">
@@ -702,17 +722,13 @@ export function ControlDock({
               </span>
             </Button>
             <IconButton
-              {...nextHold}
+              {...nextButton}
               className="next-button"
               icon={jump ? systemIcons.seekForward : systemIcons.next}
               label={jump ? '快进 10 秒' : appCopy.controls.next}
               disabled={disabled || navigationBusy}
               pressFeedback
               pressFeedbackTone="surface-variant"
-              onPointerEnter={() => playback.onPrimeTrackArtwork?.(1)}
-              onFocus={() => playback.onPrimeTrackArtwork?.(1)}
-              onPointerDown={() => playback.onPrimeTrackArtwork?.(1)}
-              onClick={jump ? () => timeline.onCommit(Math.min(timeline.durationSeconds,timeline.positionSeconds+10)) : playback.onNext}
             />
           </div>
           {buttons.modes && <IconButton className="control-optional" icon={repeatPresentation.icon} label={repeatPresentation.label} selected={repeatPresentation.pressed} disabled={disabled} onClick={handleRepeatCycle} />}

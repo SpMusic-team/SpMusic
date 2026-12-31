@@ -33,6 +33,16 @@ pub struct CustomFontEntry {
     pub size_bytes: u64,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RestoreCustomFontInput {
+    pub id: String,
+    pub family: String,
+    pub file_name: String,
+    pub format: String,
+    pub bytes: Vec<u8>,
+}
+
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct CustomFontManifest {
     version: u32,
@@ -609,6 +619,115 @@ pub(crate) fn read_custom_font_bytes_in_dir(dir: &Path, id: &str) -> Result<Vec<
     fs::read(path).map_err(|error| format!("读取已导入字体失败：{error}"))
 }
 
+fn is_safe_single_file_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 160
+        && !name.contains('/')
+        && !name.contains('\\')
+        && !name.contains("..")
+        && !name.contains('\0')
+        && Path::new(name).file_name().and_then(|v| v.to_str()) == Some(name)
+}
+
+pub(crate) fn restore_custom_fonts_in_dir(
+    dir: &Path,
+    inputs: Vec<RestoreCustomFontInput>,
+) -> Result<Vec<CustomFontEntry>, String> {
+    if inputs.len() > 64 {
+        return Err("自定义字体数量超过限制".to_string());
+    }
+    let mut validated: Vec<(CustomFontEntry, Vec<u8>)> = Vec::with_capacity(inputs.len());
+    let mut seen_ids = HashSet::new();
+    let mut total_bytes: u64 = 0;
+
+    for input in inputs {
+        if !is_valid_font_id(&input.id) {
+            return Err("备份中包含无效的字体标识".to_string());
+        }
+        if !seen_ids.insert(input.id.clone()) {
+            return Err("备份中包含重复的字体标识".to_string());
+        }
+        if !is_safe_single_file_name(&input.file_name) {
+            return Err("备份中包含非法的字体文件名".to_string());
+        }
+        if input.bytes.is_empty() || input.bytes.len() as u64 > MAX_CUSTOM_FONT_BYTES {
+            return Err("字体文件为空或超过 32 MB 限制".to_string());
+        }
+        total_bytes = total_bytes
+            .checked_add(input.bytes.len() as u64)
+            .ok_or_else(|| "自定义字体总大小超过限制".to_string())?;
+        if total_bytes > 128 * 1024 * 1024 {
+            return Err("自定义字体总大小超过 128 MB 限制".to_string());
+        }
+        let ext = Path::new(&input.file_name)
+            .extension()
+            .and_then(|value| value.to_str())
+            .unwrap_or("");
+        let (canonical_ext, detected_format) = detect_font_format(ext, &input.bytes)?;
+        if !input.format.is_empty() && input.format != detected_format {
+            return Err("字体格式与文件内容不匹配".to_string());
+        }
+        let family = sanitize_family_name(&input.family);
+        if family.is_empty() {
+            return Err("备份中包含无效的字体名称".to_string());
+        }
+        let file_name = format!("{}.{}", input.id, canonical_ext);
+        let size_bytes = input.bytes.len() as u64;
+        validated.push((
+            CustomFontEntry {
+                id: input.id,
+                family,
+                file_name,
+                format: detected_format.to_string(),
+                size_bytes,
+            },
+            input.bytes,
+        ));
+    }
+
+    fs::create_dir_all(dir).map_err(|error| format!("无法创建字体目录：{error}"))?;
+    let mut manifest = read_manifest(dir);
+    let mut restored = Vec::with_capacity(validated.len());
+
+    for (entry, bytes) in validated {
+        let target = dir.join(&entry.file_name);
+        let temp = dir.join(format!("{}.tmp", entry.file_name));
+        fs::write(&temp, &bytes).map_err(|error| format!("写入字体文件失败：{error}"))?;
+        if let Err(error) = fs::rename(&temp, &target) {
+            let _ = fs::remove_file(&temp);
+            return Err(format!("保存字体文件失败：{error}"));
+        }
+        if let Some(existing) = manifest.fonts.iter_mut().find(|item| item.id == entry.id) {
+            if existing.file_name != entry.file_name {
+                let old_path = dir.join(&existing.file_name);
+                if old_path.is_file() {
+                    let _ = fs::remove_file(old_path);
+                }
+            }
+            *existing = entry.clone();
+        } else {
+            manifest.fonts.push(entry.clone());
+        }
+        restored.push(entry);
+    }
+
+    manifest.version = 1;
+    write_manifest(dir, &manifest)?;
+    Ok(restored)
+}
+
+#[tauri::command]
+pub async fn fonts_restore_custom(
+    fonts: Vec<RestoreCustomFontInput>,
+) -> Result<Vec<CustomFontEntry>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let dir = fonts_dir()?;
+        restore_custom_fonts_in_dir(&dir, fonts)
+    })
+    .await
+    .map_err(|error| format!("恢复字体任务中断：{error}"))?
+}
+
 #[tauri::command]
 pub async fn fonts_list_system() -> Result<Vec<SystemFontEntry>, String> {
     tauri::async_runtime::spawn_blocking(list_system_fonts)
@@ -756,6 +875,68 @@ HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Fonts
 
         assert!(delete_custom_font_in_dir(&dir, &imported.id).unwrap());
         assert!(read_manifest(&dir).fonts.is_empty());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn restores_custom_fonts_and_rejects_invalid_inputs_without_mutating_manifest() {
+        let dir = temp_dir("restore");
+        let original = minimal_ttf_with_name("Original Font");
+        let restored = restore_custom_fonts_in_dir(
+            &dir,
+            vec![RestoreCustomFontInput {
+                id: "font-123-abc".into(),
+                family: "Original Font".into(),
+                file_name: "font-123-abc.ttf".into(),
+                format: "truetype".into(),
+                bytes: original.clone(),
+            }],
+        )
+        .unwrap();
+        assert_eq!(restored.len(), 1);
+        assert_eq!(read_custom_font_bytes_in_dir(&dir, "font-123-abc").unwrap(), original);
+
+        // Overwrite same ID with updated family name.
+        let updated = minimal_ttf_with_name("Updated Font");
+        restore_custom_fonts_in_dir(
+            &dir,
+            vec![RestoreCustomFontInput {
+                id: "font-123-abc".into(),
+                family: "Updated Font".into(),
+                file_name: "font-123-abc.ttf".into(),
+                format: "truetype".into(),
+                bytes: updated,
+            }],
+        )
+        .unwrap();
+        let manifest = read_manifest(&dir);
+        assert_eq!(manifest.fonts.len(), 1);
+        assert_eq!(manifest.fonts[0].family, "Updated Font");
+
+        // Path traversal and invalid magic must fail before writing anything.
+        assert!(restore_custom_fonts_in_dir(
+            &dir,
+            vec![RestoreCustomFontInput {
+                id: "font-bad".into(),
+                family: "Bad".into(),
+                file_name: "../evil.ttf".into(),
+                format: "truetype".into(),
+                bytes: original.clone(),
+            }],
+        )
+        .is_err());
+        assert!(restore_custom_fonts_in_dir(
+            &dir,
+            vec![RestoreCustomFontInput {
+                id: "font-bad2".into(),
+                family: "Bad2".into(),
+                file_name: "font-bad2.ttf".into(),
+                format: "truetype".into(),
+                bytes: b"not a font file at all".to_vec(),
+            }],
+        )
+        .is_err());
+        assert_eq!(read_manifest(&dir).fonts.len(), 1);
         let _ = fs::remove_dir_all(dir);
     }
 }

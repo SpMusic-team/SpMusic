@@ -145,4 +145,17 @@ test('usePlaylistMemoryTarget transitions cleanly and refreshes on routeKey swit
   cleanup()
   assert.equal(timer, undefined)
   assert.equal(idle, undefined)
+
+  // Enter the full player with the same low target, without a forced GC.
+  calls.length = 0
+  render(true, 'player')
+  await flush()
+  assert.equal(timer.delay, 80)
+  const resume = timer.fn
+  timer = undefined
+  resume()
+  await flush()
+  assert.deepEqual(calls, [['set_playlist_list_visible', false], ['set_playlist_list_visible', true]])
+  assert.equal(timer, undefined)
+  assert.equal(idle, undefined)
 })

@@ -95,24 +95,24 @@
 .scrobble-account [role=alert] { color: var(--app-text); }
 
 .settings-updater {
-  padding-inline: 38px;
+  padding: 6px 38px 18px;
   display: flex;
   flex-direction: column;
   gap: 16px;
 }
 .settings-updater-meta {
   display: flex;
-  flex-direction: column;
-  gap: 6px;
+  align-items: baseline;
+  gap: 10px;
 }
 .settings-updater-meta strong {
   font-size: var(--settings-heading);
   color: var(--player-blue);
 }
-.settings-updater-meta small {
+.settings-updater-meta span {
   font-size: var(--settings-label);
   color: var(--app-text);
-  opacity: .84;
+  opacity: .72;
 }
 .settings-updater-toggle {
   display: inline-flex;
@@ -122,17 +122,21 @@
   cursor: pointer;
 }
 .settings-updater-toggle input {
+  margin: 0;
+  padding: 0;
+  border: 0;
   width: 18px;
   height: 18px;
+  flex: none;
   accent-color: var(--player-blue);
 }
 .settings-updater-status {
   margin: 0;
-  padding: 12px 14px;
-  border-radius: 14px;
+  padding: 10px 14px !important;
+  border-radius: 12px;
   background: var(--app-surface);
   font-size: var(--settings-label);
-  line-height: 1.5;
+  line-height: 1.4;
 }
 .settings-updater-progress {
   height: 8px;

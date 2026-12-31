@@ -5,11 +5,11 @@ export const APP_RELEASES_URL = 'https://github.com/SpMusic-team/SpMusic/release
 
 export function formatUpdateChannelLabel(version: string): string {
   const normalized = version.trim().toLowerCase()
-  if (normalized.includes('-preview')) return '预览版 (Preview)'
-  if (normalized.includes('-beta')) return '公测版 (Beta)'
-  if (normalized.includes('-alpha')) return '内测版 (Alpha)'
-  if (normalized.includes('-rc')) return '候选版 (RC)'
-  return '正式版 (Stable)'
+  if (normalized.includes('-preview')) return '预览版'
+  if (normalized.includes('-beta')) return '公测版'
+  if (normalized.includes('-alpha')) return '内测版'
+  if (normalized.includes('-rc')) return '候选版'
+  return '正式版'
 }
 
 export function formatUpdateError(error: unknown): string {

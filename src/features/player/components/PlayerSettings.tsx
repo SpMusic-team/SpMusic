@@ -43,7 +43,7 @@ function toSection([title, summary, icon]: string[]) {
 }
 
 const mainSections = [
-  ['通用', '启动与窗口、托盘、软件更新与数据备份', 'General'],
+  ['通用', '启动与窗口、托盘、软件更新', 'General'],
   ['外观', '主题配色、亮暗模式、字体图标、播放器与歌词', 'RectangleLandscapeHintCopy'],
   ['音频', '交叉淡入淡出、播放增益、音量、输出', 'Speaker'],
   ['可视化', '预设、透明度、帧率限制', 'SoundWaveCircle'],
@@ -54,7 +54,7 @@ const mainSections = [
   ['行为', '通知、系统媒体控制、全局快捷键、接入 AI 操作', 'DesktopKeyboard'],
   ['网络与串流','串流缓冲、图片下载、播放记录同步','MoreHorizontal'],
   ['插件','已安装、安装插件、权限与扩展范围','Plugins'],
-  ['关于','版本、检查更新、更新日志、开源许可','ErrorCircle'],
+  ['关于','版本、更新日志、开源许可','ErrorCircle'],
 ].map(toSection)
 
 const supportSections = rootActions.map((item,i)=>toSection([item.title,item.description ?? '', ['QuestionCircle','ArrowExit','ArrowEnter'][i]]))

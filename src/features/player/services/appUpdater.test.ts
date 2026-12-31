@@ -9,9 +9,9 @@ import {
 
 test('detects preview and stable channels from version string', () => {
   assert.match(APP_DISPLAY_VERSION, /^0\.1\.0-preview\./)
-  assert.equal(formatUpdateChannelLabel('0.1.0-preview.1'), '预览版 (Preview)')
-  assert.equal(formatUpdateChannelLabel('0.1.0-beta.2'), '公测版 (Beta)')
-  assert.equal(formatUpdateChannelLabel('1.0.0'), '正式版 (Stable)')
+  assert.equal(formatUpdateChannelLabel('0.1.0-preview.1'), '预览版')
+  assert.equal(formatUpdateChannelLabel('0.1.0-beta.2'), '公测版')
+  assert.equal(formatUpdateChannelLabel('1.0.0'), '正式版')
 })
 
 test('formats common updater errors into clear Chinese messages', () => {

@@ -31,14 +31,10 @@ export function AppUpdateNotifier() {
         if (cancelled || result.status !== 'available' || !result.latestVersion) return
         if (notifiedVersionRef.current === result.latestVersion) return
         notifiedVersionRef.current = result.latestVersion
-        const actionLabel = result.canAutoInstall ? '立即更新' : '前往下载'
         toast.info(`发现新版本 v${result.latestVersion}`, {
-          description: result.canAutoInstall
-            ? '已完成签名配置，可应用内下载并重启更新'
-            : '点击打开 GitHub Releases 下载新版安装包',
           duration: 10_000,
           action: {
-            label: actionLabel,
+            label: result.canAutoInstall ? '立即更新' : '前往下载',
             onClick: () => {
               void installAvailableAppUpdate()
             },
@@ -74,26 +70,26 @@ export function AppUpdatePanel({ close }: { close: () => void }) {
   const statusText = (() => {
     switch (state.status) {
       case 'checking':
-        return '正在检查远端更新清单…'
+        return '正在检查…'
       case 'up-to-date':
-        return `当前 v${state.currentVersion} 已是最新版本`
+        return '已是最新版本'
       case 'available':
         return `发现新版本 v${state.latestVersion}`
       case 'downloading': {
         const sizeInfo = state.totalBytes
           ? `${formatByteSize(state.downloadedBytes)} / ${formatByteSize(state.totalBytes)}`
           : formatByteSize(state.downloadedBytes)
-        const percent = state.progressPercent !== null ? `（${state.progressPercent}%）` : ''
-        return `正在下载更新包… ${sizeInfo}${percent}`
+        const percent = state.progressPercent !== null ? ` ${state.progressPercent}%` : ''
+        return `下载中${percent}（${sizeInfo}）`
       }
       case 'installing':
-        return '更新包下载完成，正在校验签名并安装…'
+        return '正在安装…'
       case 'ready-to-restart':
-        return '更新已就绪，请重启应用以完成升级'
+        return '更新已就绪，请重启'
       case 'error':
-        return state.errorMessage ?? '检查更新失败'
+        return state.errorMessage ?? '检查失败'
       default:
-        return '点击下方按钮检查是否有新的预览版发布'
+        return null
     }
   })()
 
@@ -101,16 +97,8 @@ export function AppUpdatePanel({ close }: { close: () => void }) {
     <>
       <div className="media-scroll settings-updater">
         <div className="settings-updater-meta">
-          <strong>SPMusic v{state.currentVersion}</strong>
-          <small>当前通道：{formatUpdateChannelLabel(state.currentVersion)}</small>
-          <small>
-            更新方式：
-            {state.canAutoInstall
-              ? '应用内签名校验并自动安装'
-              : state.platform === 'linux'
-                ? '检测到系统安装包（.deb），发现新版后引导前往 Releases 下载覆盖安装'
-                : '前往 GitHub Releases 下载安装包'}
-          </small>
+          <strong>v{state.currentVersion}</strong>
+          <span>{formatUpdateChannelLabel(state.currentVersion)}</span>
         </div>
 
         <label className="settings-updater-toggle">
@@ -119,12 +107,14 @@ export function AppUpdatePanel({ close }: { close: () => void }) {
             checked={state.autoCheckEnabled}
             onChange={event => saveAutoCheckUpdateEnabled(event.target.checked)}
           />
-          <span>启动时自动在后台检查更新</span>
+          <span>启动时自动检查更新</span>
         </label>
 
-        <p className="settings-updater-status" data-status={state.status} role="status">
-          {statusText}
-        </p>
+        {statusText && (
+          <p className="settings-updater-status" data-status={state.status} role="status">
+            {statusText}
+          </p>
+        )}
 
         {(state.status === 'downloading' || state.status === 'installing') && (
           <div className="settings-updater-progress" aria-label="下载进度">
@@ -137,7 +127,6 @@ export function AppUpdatePanel({ close }: { close: () => void }) {
 
         {state.status === 'available' && state.releaseNotes && (
           <div className="settings-updater-notes">
-            <h4>v{state.latestVersion} 更新说明</h4>
             <pre>{state.releaseNotes}</pre>
           </div>
         )}
@@ -155,7 +144,7 @@ export function AppUpdatePanel({ close }: { close: () => void }) {
             disabled={isBusy}
             onClick={() => void installAvailableAppUpdate()}
           >
-            {state.canAutoInstall ? '下载并更新' : '下载新版安装包'}
+            {state.canAutoInstall ? '立即更新' : '前往下载'}
           </button>
         )}
         {state.status === 'ready-to-restart' && (

@@ -1,5 +1,4 @@
 import { APP_DISPLAY_VERSION } from '../services/appUpdater'
-import { appUpdateDialog } from './generalPages'
 import { choice, dialog, heading, hint, link, note, reset, toggle, type Preference, type PreviewValues } from './settingsPreferences'
 
 export const rootActions: Preference[] = [
@@ -41,7 +40,7 @@ export const networkPages: Record<string,Preference[]> = {
 }
 export const changelog:Preference = {...dialog('版本 / 更新日志',`SPMusic 桌面版 · ${APP_DISPLAY_VERSION}`),caption:'更新日志',panel:'changes'}
 export const aboutPages:Record<string,Preference[]> = {
-  关于:[note('SPMusic'),appUpdateDialog,changelog,link('开源许可'),link('技术支持')],
+  关于:[note('SPMusic'),changelog,link('开源许可'),link('技术支持')],
   开源许可:[note('MIT License')],
 }
 export const supportPages:Record<string,Preference[]> = {

@@ -5,7 +5,7 @@ import { choice, dialog, heading, link, reset, toggle, type Preference } from '.
 const copy = appCopy.settings
 
 export const appUpdateDialog: Preference = {
-  ...dialog('检查更新', '自动检测预览版更新并校验签名'),
+  ...dialog('检查更新'),
   caption: '软件更新',
   panel: 'update',
 }
@@ -40,9 +40,6 @@ export const generalPages: Record<string, Preference[]> = {
     { ...choice('防止显示器休眠', ['从不', '显示歌词时', '全屏可视化时', '播放时']), id: '行为/防止显示器休眠' },
     heading('软件更新'),
     appUpdateDialog,
-    heading('数据与备份'),
-    { ...dialog('导出设置/数据', '打包导出外观、歌单、均衡器与自定义字体'), panel: 'backup' },
-    { ...dialog('导入设置/数据', '从 SpMusic 或 Poweramp 备份恢复数据'), panel: 'restore' },
     ...(performanceRows.length ? [heading('性能'), ...performanceRows] : []),
   ],
   启动与恢复: [

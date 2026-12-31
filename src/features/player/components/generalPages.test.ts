@@ -4,7 +4,7 @@ import path from 'node:path'
 import test from 'node:test'
 import { generalPages } from './generalPages.ts'
 
-test('general settings page hosts window, startup, update, and backup items while preserving legacy storage keys', () => {
+test('general settings page hosts unique window, startup, and update entries without duplicating root/about items', () => {
   const general = generalPages['通用']
   assert.ok(general, '通用 page should exist')
   const titles = general.map(item => item.title)
@@ -12,8 +12,8 @@ test('general settings page hosts window, startup, update, and backup items whil
   assert.ok(titles.includes('关闭窗口时'))
   assert.ok(titles.includes('启动与恢复'))
   assert.ok(titles.includes('检查更新'))
-  assert.ok(titles.includes('导出设置/数据'))
-  assert.ok(titles.includes('导入设置/数据'))
+  assert.ok(!titles.includes('导出设置/数据'))
+  assert.ok(!titles.includes('导入设置/数据'))
 
   const trayIcon = general.find(item => item.title === '托盘图标')
   const wakeLock = general.find(item => item.title === '防止显示器休眠')
@@ -31,4 +31,10 @@ test('general settings page hosts window, startup, update, and backup items whil
   assert.ok(behaviorSource.includes("link('接入 AI 操作'"))
   assert.ok(!behaviorSource.includes("choice('托盘图标'"))
   assert.ok(!behaviorSource.includes("choice('防止显示器休眠'"))
+
+  const additionalSource = fs.readFileSync(
+    path.resolve('src/features/player/components/additionalSettingsPages.ts'),
+    'utf8',
+  )
+  assert.ok(!additionalSource.includes('appUpdateDialog'))
 })

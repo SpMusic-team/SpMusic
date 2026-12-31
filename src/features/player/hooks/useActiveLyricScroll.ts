@@ -1084,6 +1084,24 @@ export function useActiveLyricScroll(
       }
     }
 
+    const handleMouseDown = (event: MouseEvent) => {
+      if (event.button !== 0) return
+      // WebKitGTK starts selection autoscroll on mousedown even before pointer
+      // drag crosses its activation threshold; combined with scroll-padding-block: 50%
+      // that fights manual drag and pulls scrollTop back to 0 while held.
+      // Preventing mousedown suppresses selection/autoscroll while preserving click.
+      if (event.target instanceof Element && event.target.closest('button, a, input, textarea, select')) return
+      event.preventDefault()
+    }
+
+    const handleSelectStart = (event: Event) => {
+      event.preventDefault()
+    }
+
+    const handleDragStart = (event: DragEvent) => {
+      event.preventDefault()
+    }
+
     const handlePointerDown = (event: PointerEvent) => {
       if (event.pointerType !== 'mouse' || event.button !== 0 || !event.isPrimary) return
       finishDrag()
@@ -1103,6 +1121,16 @@ export function useActiveLyricScroll(
         userDraggingRef.current = true
         suppressDragClickRef.current = true
         lyricList.dataset.dragging = 'true'
+        const selection = window.getSelection()
+        if (
+          selection
+          && selection.anchorNode
+          && selection.focusNode
+          && inputSurface.contains(selection.anchorNode)
+          && inputSurface.contains(selection.focusNode)
+        ) {
+          selection.removeAllRanges()
+        }
         lyricList.setPointerCapture(event.pointerId)
         beginManualScroll()
       }
@@ -1139,6 +1167,9 @@ export function useActiveLyricScroll(
     reducedMotionQuery.addEventListener('change', handleMotionChange)
 
     inputSurface.addEventListener('wheel', handleWheel, { passive: false })
+    inputSurface.addEventListener('mousedown', handleMouseDown)
+    inputSurface.addEventListener('selectstart', handleSelectStart)
+    inputSurface.addEventListener('dragstart', handleDragStart)
     inputSurface.addEventListener('pointerdown', handlePointerDown)
     inputSurface.addEventListener('pointermove', handlePointerMove)
     inputSurface.addEventListener('pointerleave', handlePointerLeave)
@@ -1153,6 +1184,9 @@ export function useActiveLyricScroll(
       resetOverscroll()
       if (resetOverscrollRef.current === resetOverscroll) resetOverscrollRef.current = () => {}
       inputSurface.removeEventListener('wheel', handleWheel)
+      inputSurface.removeEventListener('mousedown', handleMouseDown)
+      inputSurface.removeEventListener('selectstart', handleSelectStart)
+      inputSurface.removeEventListener('dragstart', handleDragStart)
       inputSurface.removeEventListener('pointerdown', handlePointerDown)
       inputSurface.removeEventListener('pointermove', handlePointerMove)
       inputSurface.removeEventListener('pointerleave', handlePointerLeave)

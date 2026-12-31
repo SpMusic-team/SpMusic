@@ -34,10 +34,9 @@ export const DOCUMENT_ROOTS = ["docs", "README.md", "GIT_WORKFLOW.md", "AGENTS.m
 
 const INTERNAL_PREFIXES = [".agents/", ".codex/"]
 
-// 元数据规范只约束项目文档：docs/ 下的文档与仓库根 README。
-// .agents/skills（外部 skill 原文，带哈希锁）、.rea-analysis（反汇编取证）、
-// tools/*/README.md（工具自带说明）、src-tauri 说明文件不属于项目文档体系，
-// 强行要求 front matter 只会制造噪声，因此不参与元数据校验。
+// 元数据规范只约束 docs/ 下的项目文档；
+// 仓库根 README.md 面向外部用户与 GitHub 首页展示，不强制要求 front matter，
+// .agents/skills、.rea-analysis、tools/*/README.md 等亦不参与元数据校验。
 export function isExcludedDocumentPath(relativePath) {
   return relativePath.split("/").some((segment) => EXCLUDED_DIRECTORIES.has(segment))
 }
@@ -49,7 +48,7 @@ export function isIndexedDocument(relativePath) {
 }
 
 export function isDocumentedPath(relativePath) {
-  return relativePath === "README.md" || relativePath.startsWith("docs/")
+  return relativePath.startsWith("docs/")
 }
 const ASSET_CONTENT_TYPES = new Map([
   [".apng", "image/apng"],

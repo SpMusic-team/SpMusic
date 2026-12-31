@@ -155,7 +155,22 @@ try {
   const views=[['full',2560,1440],['horizontal',1920,800],['vertical',1200,1400],['quarter',800,1280],['compact',900,720]]
   for(const [layout,width,height] of views)await check(layout+' initial content and scrolling',async page=>{
     const m=await metrics(page);assert.equal(m.layout,layout);results.push(m)
-    if(!baseline)assertInitialDisplay(m)
+    if(!baseline){
+      assertInitialDisplay(m)
+      const summary=await page.locator('.more-actions-menu').evaluate(menu=>{
+        const style=getComputedStyle(menu),unit=parseFloat(style.getPropertyValue('--more-unit'))
+        const track=part=>{
+          const text=getComputedStyle(menu.querySelector('.more-track-'+part))
+          return [text.color,Math.round(parseFloat(text.fontSize)/unit),text.fontWeight]
+        }
+        return [style.backgroundColor,getComputedStyle(menu.querySelector('[data-slot="separator"]')).backgroundColor,
+          track('title'),track('byline'),track('meta')]
+      })
+      assert.deepEqual(summary,[
+        'rgb(247, 249, 255)','rgb(193, 199, 206)',
+        ['rgb(39, 99, 137)',28,'500'],['rgb(39, 99, 137)',24,'500'],['rgb(150, 205, 248)',22,'400'],
+      ],layout+' default player palette and scaled song details')
+    }
     console.log('VIEW_SIZE',layout,m.menu.width,m.menu.height,'font',m.fontSize)
     await page.screenshot({path:join(screenshotDirectory,(baseline?'baseline-':'')+layout+'.png')})
     if(!baseline&&isRestricted(m))await assertWheelAccess(page,layout)

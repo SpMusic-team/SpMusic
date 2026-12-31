@@ -25,9 +25,16 @@ import {AddCircle48Regular,CheckmarkCircle48Regular} from '${dependency('@fluent
 function IconProbe(){return React.createElement(React.Fragment,null,React.createElement(PlayerShell),React.createElement('div',{hidden:true},React.createElement('span',{'data-expected-icon':'plus'},React.createElement(AddCircle48Regular)),React.createElement('span',{'data-expected-icon':'checked'},React.createElement(CheckmarkCircle48Regular))))}
 `
 fixture = fixture.replace("artist:'Artist '+row.id,album:'Album '+row.id", "artist:new URLSearchParams(location.search).has('unknown')?null:'Artist '+row.id,album:new URLSearchParams(location.search).has('unknown')?null:'Album '+row.id")
+fixture = fixture.replace('albumArtist:null,bitDepth:', "albumArtist:null,genre:'Rock',bitDepth:")
 const renderMarker = "ReactDOM.createRoot(document.getElementById('root')).render("
 fixture = fixture.replace(renderMarker, `
 window.persistedPlaylists=['a','b','c'].map(choice=>{window.choice=choice;window.playlistImport=true;return playlist()});
+if (window.withPickerArt) {
+  window.choice='many'
+  const list=playlist()
+  list.tracks[0].available=false
+  window.persistedPlaylists.push(list)
+}
 window.choice='a';window.playlistImport=false;window.deletedPaths=[];
 window.folderSettings={revision:0,roots:[{path:'/audio/a',selected:true,directoryRules:[]}]};
 const nativeInvoke=window.backendInvoke;
@@ -78,11 +85,12 @@ const html = (await (await fetch(origin)).text()).replace(/src="\/src\/[^\"]+"/,
 const browser = await chromium.launch({ headless: true, ignoreDefaultArgs:['--hide-scrollbars'], channel: process.env.SPMUSIC_BROWSER_CHANNEL || 'msedge' })
 let passed = 0
 
-async function open(width = 1440, unknown = false, touch = false) {
+async function open(width = 1440, unknown = false, touch = false, withPickerArt = false) {
   const page = await browser.newPage({ viewport: { width, height: 1000 }, hasTouch:touch, reducedMotion: touch?'no-preference':'reduce' })
   page.setDefaultTimeout(12000)
   const errors = []
   page.on('pageerror', error => errors.push(error.message))
+  if (withPickerArt) await page.addInitScript(() => { window.withPickerArt = true })
   await page.addInitScript(() => localStorage.setItem('spmusic.playlist.layout-level.v1', '4'))
   await page.route('**/src/features/player/services/audioCommands.ts*', route => route.fulfill({ contentType: 'text/javascript', body: service }))
   await page.route('**/src/features/player/components/PlayerSurface.tsx*', route => route.fulfill({ contentType: 'text/javascript', body: surface }))
@@ -115,9 +123,9 @@ async function assertEntryIcon(page,checked) {
   assert.equal(await entry.getAttribute('data-contains-track'),String(checked))
   assert.equal(await entry.locator('svg').getAttribute('viewBox'),'0 0 48 48')
 }
-async function check(name, run, width, unknown = false, touch = false) {
+async function check(name, run, width, unknown = false, touch = false, withPickerArt = false) {
   if (process.env.SPMUSIC_MORE_FILTER && !name.includes(process.env.SPMUSIC_MORE_FILTER)) return
-  const context = await open(width, unknown, touch)
+  const context = await open(width, unknown, touch, withPickerArt)
   try { await run(context.page); assert.deepEqual(context.errors, []); passed++; console.log('PASS', name) }
   finally { await context.page.close() }
 }
@@ -327,6 +335,129 @@ try {
     await page.locator('.search-page').waitFor({state:'hidden'})
     assert.equal(await page.evaluate(()=>window.viewModel.playlist.library.route.categoryId),'songs')
   })
+  await check('more shortcuts load playlist pictures with the library closed', async page => {
+    await begin(page, '播放列表')
+    assert.equal(await page.evaluate(() => window.viewModel.playlist.isOpen), false)
+    const cover = target(page, 'List many').locator('.playlist-add-cover')
+    assert.equal(await cover.getAttribute('data-library-cover-source'), '/audio/many/1.flac')
+    const picture = cover.locator('img')
+    await picture.waitFor()
+    await picture.evaluate(image => image.decode())
+    assert(await picture.evaluate(image => image.naturalWidth > 0 && image.getBoundingClientRect().width > 0))
+    await page.mouse.click(8, 8)
+    await page.locator('.playlist-add-dialog').waitFor({state:'detached'})
+  }, undefined, false, false, true)
+  await check('more shortcuts toggle desktop lyrics with the existing controller', async page => {
+    await page.evaluate(() => {
+      window.isTauri = true
+      window.__TAURI_INTERNALS__ = {
+        async invoke(command, args) {
+          if (command === 'desktop_lyrics_set_visible') window.calls.push({command, args})
+        },
+      }
+    })
+    for (const enabled of [false, true]) {
+      await page.locator('.more-button').click()
+      const button = page.locator('.more-actions-menu').getByRole('button', {name:'桌面歌词', exact:true})
+      assert.equal(await button.getAttribute('aria-pressed'), String(enabled))
+      await button.click()
+      await page.locator('.more-actions-menu').waitFor({state:'hidden'})
+    }
+    assert.deepEqual((await calls(page, 'desktop_lyrics_set_visible')).map(call => call.args.visible), [true, false])
+  })
+  await check('more shortcuts navigate to genre and listening history', async page => {
+    await begin(page, '流派')
+    await page.waitForFunction(() => window.viewModel.playlist.isOpen && window.viewModel.playlist.library.route.categoryId === 'genre')
+    assert.equal(await page.evaluate(() => window.viewModel.playlist.library.genreLocation.genreKey), JSON.stringify(['genre','Rock']))
+    await page.locator('.album-card').filter({hasText:'Album a-0'}).first().waitFor()
+    await page.evaluate(() => window.viewModel.playlist.onOpenChange(false))
+    await begin(page, '收听记录')
+    await page.waitForFunction(() => window.viewModel.playlist.isOpen && window.viewModel.playlist.library.route.categoryId === 'recent-played')
+    assert.equal(await page.evaluate(() => window.viewModel.playback.track.id), 'a-0')
+  })
+  await check('playlist picker opens from the bottom like the artwork picker', async page => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' })
+    // Observe the popup itself; the backdrop and child icons animate separately.
+    await page.evaluate(() => {
+      window.sheetMotion = []
+      document.addEventListener('animationstart', event => {
+        const node = event.target
+        if (!node.matches('.track-info, .art-picker, .more-playlist-shell')) return
+        const style = getComputedStyle(node)
+        window.sheetMotion.push({
+          name: event.animationName, duration: style.animationDuration, easing: style.animationTimingFunction,
+          offset: new DOMMatrix(style.transform).m42,
+        })
+      })
+    })
+    const measure = async sheet => {
+      await sheet.waitFor()
+      await page.locator('.more-actions-menu').waitFor({state:'detached'})
+      await sheet.evaluate(node => Promise.all(node.getAnimations().map(animation => animation.finished)))
+      return sheet.boundingBox()
+    }
+    await begin(page, '信息 / 标签')
+    const info = page.locator('.track-info')
+    await measure(info)
+    await page.mouse.click(8, 8)
+    await info.waitFor({state:'detached'})
+    await begin(page, '专辑封面')
+    const artwork = page.locator('.art-picker')
+    const expected = await measure(artwork)
+    await page.mouse.click(8, 8)
+    await artwork.waitFor({state:'detached'})
+    await begin(page, '播放列表')
+    const picker = page.locator('.playlist-add-dialog')
+    const after = await measure(picker)
+    const motion = await page.evaluate(() => window.sheetMotion)
+    const entries = motion.filter(item => item.name === motion[0]?.name)
+    assert.equal(entries.length, 3, JSON.stringify(motion))
+    for (const entry of entries) {
+      assert.equal(entry.duration, '0.22s')
+      assert.equal(entry.easing, entries[0].easing)
+      assert(entry.offset > 0, 'sheet starts below its resting position')
+    }
+    assert.deepEqual(after, expected)
+    assert.equal(page.viewportSize().height - after.y - after.height, 10)
+    const footer = await picker.locator('.playlist-add-footer').boundingBox()
+    assert(Math.abs(after.y + after.height - footer.y - footer.height - 16) < 1, 'footer stays at the bottom')
+    assert.equal(await page.locator('[data-slot="dialog-overlay"]').count(), 1)
+    const tool = name => picker.locator('[data-picker-tool="' + name + '"]')
+    const choose = name => picker.getByRole('button', {name, exact:true}).click()
+    await tool('sort').click()
+    await picker.locator('.playlist-add-option[aria-pressed=true]').waitFor()
+    await page.mouse.click(8, 8)
+    await tool('sort').waitFor()
+    assert(await tool('sort').evaluate(node => node === document.activeElement))
+    await tool('create').click()
+    await picker.getByRole('textbox').fill('Z created')
+    await choose('确定')
+    assert.equal(await target(page,'Z created').getAttribute('aria-pressed'), 'true')
+    await tool('sort').click()
+    await choose('根据添加到媒体库的日期')
+    assert.equal(await picker.locator('.playlist-add-name').first().textContent(), 'Z created')
+    await tool('position').click()
+    await choose('添加到末尾')
+    await tool('mode').click()
+    await choose('添加到多个播放列表')
+    await target(page, 'List b').click()
+    await picker.locator('[data-contains-all=true]').filter({hasText:'List b'}).waitFor()
+    assert.equal((await calls(page, 'library_add_playlist_tracks'))[0].input.position, 'end')
+    await page.mouse.click(8, 8)
+    await picker.waitFor({state:'detached'})
+    await begin(page, '播放列表')
+    await tool('mode').click()
+    await choose('添加到单个播放列表')
+    await target(page, 'List c').click()
+    await picker.waitFor({state:'detached'})
+    await page.locator('.more-button').click()
+    await assertEntryIcon(page, true)
+    await begin(page, '播放列表')
+    await picker.waitFor()
+    await page.keyboard.press('Escape')
+    await picker.waitFor({state:'detached'})
+    assert.equal(await page.locator('.more-actions-menu').count(), 0)
+  })
   await check('menu entry reflects any playlist membership after add remove and track changes',async page=>{
     await page.locator('.more-button').click()
     await assertEntryIcon(page,true)
@@ -341,6 +472,7 @@ try {
       },{name,before})
       await dialog.getByRole('button',{name:'完成',exact:true}).click()
       await dialog.waitFor({state:'hidden'})
+      await page.locator('.more-button').click()
       await assertEntryIcon(page,checkedAfter)
     }
     await toggle('List a',false)

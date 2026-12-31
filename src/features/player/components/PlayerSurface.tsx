@@ -3936,7 +3936,7 @@ export function PlayerSurface({
                         outgoingHandoff={role === 'outgoing' ? layerSession?.outgoingHandoff : undefined}
                         outgoingReturnToCenter={layerSession?.outgoingReturnToCenter}
                         onMoreOpenChange={layer.phase === 'active' ? handleMoreOpenChange : undefined}
-                        moreActions={layer.phase === 'active' && role === null ? playback.moreActions : undefined}
+                        moreActions={layer.phase === 'active' && role === null && playback.moreActions ? { ...playback.moreActions, desktopLyrics } : undefined}
                         metadataInteractive={layer.phase === 'active' && role === null && !moreMenuOpen && !playlist.isOpen && !searchOpen && !playback.moreActions?.disabled
                           && !playback.isAudioBusy && !playback.isSelectionPending && !playback.isTransportBusy && timeline.interaction !== 'seeking'}
                         onConsumedPointer={consumeMetadataPointer}

@@ -4,7 +4,7 @@ import { toast as gestureToast } from 'sonner'
 import { OpenArtwork } from '../hooks/artChoices'
 import { ShareTracks } from '../hooks/shareTracks'
 import { OpenTrackInfo } from '../hooks/openTrackInfo'
-import { useContext, useCallback, useLayoutEffect, useRef, useState } from 'react'
+import { useContext, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { PlaylistAddDialog, PlaylistDeleteDialog } from './PlaylistSongDialogs'
 import type { PlayerMoreActions, PlaylistAddRequest, PlaylistDeleteAction, PlaylistDeleteSnapshot } from '../model/playerUiViewModel'
 import {
@@ -65,32 +65,17 @@ type MoreActionsMenuProps = {
   open?: boolean
 }
 
-type UnavailableActionProps = {
+function MenuAction({ icon: Icon, label, wide = false, onClick, reason, containsTrack, pressed }: {
   icon: SystemIcon
   label: string
   wide?: boolean
-}
-
-function UnavailableAction({ icon: Icon, label, wide = false }: UnavailableActionProps) {
-  return (
-    <button
-      type="button"
-      className={cn('more-action', wide && 'more-action-wide')}
-      aria-label={`${label}，${appCopy.moreMenu.unavailable}`}
-      disabled
-    >
-      <Icon aria-hidden="true" className={cn(Icon === ErrorCircle48Regular && 'more-info-icon')} />
-      <span className="more-action-copy">
-        <strong>{label}</strong>
-        <small>{appCopy.moreMenu.unavailable}</small>
-      </span>
-    </button>
-  )
-}
-
-function MenuAction({ icon: Icon, label, wide = false, onClick, reason, containsTrack }: UnavailableActionProps & { onClick?: () => void; reason?: string; containsTrack?: boolean }) {
+  onClick?: () => void
+  reason?: string
+  containsTrack?: boolean
+  pressed?: boolean
+}) {
   return <button type="button" className={cn('more-action', wide && 'more-action-wide')} disabled={!onClick}
-    aria-label={label} data-contains-track={containsTrack} title={!onClick ? reason : undefined} onClick={onClick}>
+    aria-label={label} aria-pressed={pressed} data-contains-track={containsTrack} title={!onClick ? reason : undefined} onClick={onClick}>
     <Icon aria-hidden="true" /><span className="more-action-copy"><strong>{label}</strong></span>
   </button>
 }
@@ -133,7 +118,13 @@ export function MoreActionsMenu({
   const [busy, setBusy] = useState(false)
   const busyRef = useRef(false)
   const [error, setError] = useState<string | null>(null)
-  const [addition, setAddition] = useState<{ request: PlaylistAddRequest; actions: PlayerMoreActions } | null>(null)
+  const [addition, setAddition] = useState<{ request: PlaylistAddRequest; actions: PlayerMoreActions; closing?: boolean } | null>(null)
+  const notifyPicker = addition?.actions.onPlaylistPickerOpenChange
+  useEffect(() => {
+    if (!notifyPicker) return
+    notifyPicker(true)
+    return () => notifyPicker(false)
+  }, [notifyPicker])
   const [membership, setMembership] = useState<{ trackId: string; request: PlaylistAddRequest } | null>(null)
   const prepareAdd = actions?.onPreparePlaylistAdd
   const addScope = actions?.addSnapshot?.scope
@@ -176,14 +167,18 @@ export function MoreActionsMenu({
     } catch (failure) { setError(failure instanceof Error ? failure.message : '删除失败，请重试。') }
     finally { busyRef.current = false; setBusy(false) }
   }
+  const closePicker = () => setAddition(current => current && { ...current, closing: true })
+  const menuFocusRef = useRef<HTMLDivElement | null>(null)
   const beginAdd = () => {
     if (!actions?.addSnapshot || actions.disabled) return
     const request = actions.onPreparePlaylistAdd?.(actions.addSnapshot)
-    if (request) setAddition({ request, actions })
+    if (!request) { gestureToast.info('暂时无法读取播放列表，请稍后重试'); return }
+    onOpenChange?.(false)
+    setAddition({ request, actions })
   }
   const navigate = (action: (() => void) | undefined) => action ? () => { onOpenChange?.(false); action() } : undefined
+  const captions = actions?.desktopLyrics
   const systemIcons = useSystemIcons()
-  const menuFocusRef = useRef<HTMLDivElement | null>(null)
   const measureMenu = useCallback((menu: HTMLDivElement | null) => {
     menuFocusRef.current = menu
     if (!menu) return
@@ -205,7 +200,11 @@ export function MoreActionsMenu({
   }, [])
 
   return (
-    <Dialog open={open} onOpenChange={next => { if (next) { refreshMembership(); actions?.onPrepareNavigation?.() } onOpenChange?.(next) }}>
+    <>
+    <Dialog open={open} onOpenChange={next => {
+      if (next) { refreshMembership(); actions?.onPrepareNavigation?.() }
+      onOpenChange?.(next)
+    }}>
       {showMenuButton && <Tooltip>
         <TooltipTrigger
           render={
@@ -283,11 +282,12 @@ export function MoreActionsMenu({
 
             <section className="more-action-grid" aria-label={appCopy.moreMenu.title}>
               <MenuAction icon={Delete48Regular} label={appCopy.moreMenu.delete} wide onClick={actions?.deleteSnapshot && actions.onDeleteSongs && !actions.disabled ? beginDelete : undefined} />
-              <MenuAction icon={containsTrack ? CheckmarkCircle48Regular : AddCircle48Regular} label={appCopy.moreMenu.playlist} containsTrack={containsTrack} onClick={actions?.addSnapshot && actions.onPreparePlaylistAdd && !actions.disabled ? beginAdd : undefined} />
+              <MenuAction icon={containsTrack ? CheckmarkCircle48Regular : AddCircle48Regular} label={appCopy.moreMenu.playlist} containsTrack={containsTrack} onClick={actions?.addSnapshot && actions.onPreparePlaylistAdd && actions.onAddToPlaylist && !actions.disabled ? beginAdd : undefined} />
               <MenuAction icon={Bookmark24Regular} label={appCopy.moreMenu.bookmark} onClick={actions?.onBookmark && !actions.disabled ? () => { if (actions.onBookmark?.()) onOpenChange?.(false) } : undefined} />
               <MenuAction icon={Image48Regular} label={appCopy.moreMenu.cover} wide onClick={openArtwork && track.sourcePath ? navigate(() => openArtwork({ ...track, path: track.sourcePath })) : undefined} />
               <MenuAction icon={ErrorCircle48Regular} label={appCopy.moreMenu.info} onClick={openInfo && track.sourcePath ? () => { onOpenChange?.(false); openInfo({ ...track, path: track.sourcePath }) } : undefined} />
-              <UnavailableAction icon={ClosedCaption48Regular} label={appCopy.moreMenu.lyrics} />
+              <MenuAction icon={captions?.enabled ? systemIcons.captionsSelected : ClosedCaption48Regular} label={appCopy.controls.desktopLyrics}
+                pressed={captions?.enabled} onClick={captions?.busy ? undefined : navigate(captions?.toggle)} />
             </section>
 
             <Separator />
@@ -296,30 +296,25 @@ export function MoreActionsMenu({
           <section className="more-action-grid more-action-grid-secondary" aria-label={appCopy.moreMenu.title}>
             <MenuAction icon={Mic48Regular} label={appCopy.moreMenu.artist} onClick={navigate(actions?.onArtist)} reason={actions?.navigationUnavailableReason} />
             <MenuAction icon={Cd16Regular} label={appCopy.moreMenu.album} onClick={navigate(actions?.onAlbum)} reason={actions?.navigationUnavailableReason} />
-            <UnavailableAction icon={Guitar24Regular} label={appCopy.moreMenu.genre} />
+            <MenuAction icon={Guitar24Regular} label={appCopy.moreMenu.genre} onClick={navigate(actions?.onGenre)} reason={actions?.navigationUnavailableReason} />
             <MenuAction icon={Share48Regular} label={appCopy.moreMenu.share}
               onClick={share && track.sourcePath ? navigate(() => share([{ id: track.id, title: track.title, path: track.sourcePath }])) : undefined} />
             <MenuAction icon={Folder48Regular} label={appCopy.moreMenu.folder} onClick={navigate(actions?.onFolder)} reason={actions?.navigationUnavailableReason} />
-            <UnavailableAction icon={DataHistogram24Regular} label={appCopy.moreMenu.listeningHistory} />
+            <MenuAction icon={DataHistogram24Regular} label={appCopy.moreMenu.listeningHistory} onClick={navigate(actions?.onListeningHistory)} />
           </section>
         </div>
       </DialogContent>
       <PlaylistDeleteDialog open={Boolean(deletion)} mode={deleteMode} canRemoveFromList={deletion?.snapshot.canRemoveFromList ?? false} busy={busy} error={error}
         onCancel={() => { setDeletion(null); setError(null) }} onModeChange={mode => { setDeleteMode(mode); setError(null) }} onConfirm={() => { void confirmDelete() }} />
-      {addition ? <PlaylistAddDialog request={addition.request} active selection={{
+    </Dialog>
+    {addition ? <PlaylistAddDialog request={addition.request} active={!addition.closing} onClosed={() => setAddition(null)}
+      selection={{
         onAddToPlaylist: addition.actions.onAddToPlaylist,
         onRemoveFromPlaylist: addition.actions.onRemoveFromPlaylist,
-        onRefreshAddToPlaylist: snapshot => {
-          const request = addition.actions.onPreparePlaylistAdd?.(snapshot)
-          if (request) setMembership({ trackId: addition.actions.trackId, request })
-          return request
-        },
-        onCreateAddPlaylist: (name, snapshot) => {
-          const request = addition.actions.onCreateAddPlaylist?.(name, snapshot)
-          if (request) setMembership({ trackId: addition.actions.trackId, request })
-          return request
-        },
-      }} onCancel={() => { setAddition(null); refreshMembership() }} onDone={() => { setAddition(null); refreshMembership() }} /> : null}
-    </Dialog>
+        onRefreshAddToPlaylist: addition.actions.onPreparePlaylistAdd,
+        onCreateAddPlaylist: addition.actions.onCreateAddPlaylist,
+      }}
+      onCancel={closePicker} onDone={closePicker} /> : null}
+    </>
   )
 }

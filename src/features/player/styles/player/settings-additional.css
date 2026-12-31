@@ -62,3 +62,71 @@
 }
 .scrobble-account input:focus-visible { outline: 2px solid var(--player-blue); }
 .scrobble-account [role=alert] { color: var(--app-text); }
+
+.settings-updater {
+  padding-inline: 38px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.settings-updater-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.settings-updater-meta strong {
+  font-size: var(--settings-heading);
+  color: var(--player-blue);
+}
+.settings-updater-meta small {
+  font-size: var(--settings-label);
+  color: var(--app-text);
+  opacity: .84;
+}
+.settings-updater-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: var(--settings-label);
+  cursor: pointer;
+}
+.settings-updater-toggle input {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--player-blue);
+}
+.settings-updater-status {
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--app-surface);
+  font-size: var(--settings-label);
+  line-height: 1.5;
+}
+.settings-updater-progress {
+  height: 8px;
+  border-radius: 999px;
+  background: var(--app-surface);
+  overflow: hidden;
+}
+.settings-updater-progress-bar {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--player-blue);
+  transition: width 160ms ease-out;
+}
+.settings-updater-notes h4 {
+  margin: 0 0 8px;
+  font-size: var(--settings-label);
+}
+.settings-updater-notes pre {
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--app-surface);
+  white-space: pre-wrap;
+  word-break: break-word;
+  font: .86em/1.5 monospace;
+  max-height: 220px;
+  overflow: auto;
+}

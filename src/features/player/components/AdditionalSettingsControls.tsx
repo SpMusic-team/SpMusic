@@ -1,5 +1,7 @@
 import { validAgent } from '../services/networkSettings'
+import { APP_DISPLAY_VERSION } from '../services/appUpdater'
 import { useState } from 'react'
+import { AppUpdatePanel } from './AppUpdatePanel'
 import { BackupPanel } from './BackupPanel'
 import type { BackupLibrary } from '../services/poweramp'
 import license from '../../../../LICENSE?raw'
@@ -25,9 +27,10 @@ export function AdditionalPanel({backupTracks,item,value,confirm,close,visit}:Pr
   const options = item.panel==='logs' ? ['应用版本','设备信息','错误日志'] : ['图形均衡器','参数均衡器']
   const [checked,setChecked]=useState(()=>value?value.split('|'):options.slice(0,7))
   switch (item.panel) {
+    case 'update': return <AppUpdatePanel close={close} />
     case 'changes':return <>
       <div className="media-scroll settings-changes">
-        <strong>SPMusic 0.1.0</strong>
+        <strong>SPMusic {APP_DISPLAY_VERSION}</strong>
         {releaseGroups.map(([heading,...links])=><section key={heading}><h4>{heading}</h4>
           {links.map(name=><button key={name} onClick={()=>visit(name)}>新增 <u>{name}</u> 设置</button>)}
         </section>)}

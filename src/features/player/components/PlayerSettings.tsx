@@ -1,3 +1,4 @@
+import { APP_DISPLAY_VERSION } from '../services/appUpdater'
 import { PluginSettings } from './PluginSettings'
 import { pluginPages } from './pluginPages'
 import { readNetworkValues, saveNetworkValues } from '../services/networkSettings'
@@ -51,7 +52,7 @@ const mainSections = [
   ['行为', '启动与恢复、通知、系统媒体控制、全局快捷键', 'DesktopKeyboard'],
   ['网络与串流','串流缓冲、图片下载、播放记录同步','MoreHorizontal'],
   ['插件','已安装、安装插件、权限与扩展范围','Plugins'],
-  ['关于','版本、更新日志、开源许可','ErrorCircle'],
+  ['关于','版本、检查更新、更新日志、开源许可','ErrorCircle'],
 ].map(toSection)
 
 const supportSections = rootActions.map((item,i)=>toSection([item.title,item.description ?? '', ['QuestionCircle','ArrowExit','ArrowEnter'][i]]))
@@ -99,6 +100,7 @@ const aliases:Record<string,string> = {
   系统媒体控制:'锁屏 媒体键 SMTC MPRIS',技术支持:'帮助',
   防止显示器休眠:'保持屏幕常亮',从文件导入播放列表:'M3U M3U8',主菜单中显示设置:'最近更改 快捷方式',
   '可视化、歌词时延':'可视化延迟',音频输出:'输出设备 Hi-Res','长音轨前后跳转 10 秒':'快退',
+  检查更新:'软件更新 自动更新 升级 新版本 预览版 preview',
 }
 const targets = new Map(Object.keys(allPages).map(name=>[name,name]))
 const results = sections.flatMap(section => {
@@ -241,7 +243,7 @@ export function PlayerSettingsMenu({ onQueue, onEqualizer, equalizerOpen, shortc
         <div className="settings-popup-clip">
           <div ref={body} className="settings-popup-body">
             <h2>SPMusic</h2>
-            <p>v 0.1</p>
+            <p>v{APP_DISPLAY_VERSION}</p>
             {onQueue && <button onClick={() => { setPhase('closing'); onQueue() }}><ListMusic />播放队列</button>}
             <button onClick={() => choose('设置')}><Glyph name="menuSettings" />设置</button>
             {menuShortcuts.length>0 && <div className="settings-tags" role="group" aria-label="最近更改的设置">

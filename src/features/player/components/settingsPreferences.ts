@@ -13,7 +13,7 @@ export type Preference = {
   target?: string
   action?: string
   experimental?: boolean
-  panel?: 'backup' | 'restore' | 'text' | 'logs' | 'changes' | 'presetExport'
+  panel?: 'backup' | 'restore' | 'text' | 'logs' | 'changes' | 'presetExport' | 'update'
   editor?: 'categories' | 'export' | 'tokens' | 'color'
   message?: string
   caption?: string

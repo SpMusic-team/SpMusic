@@ -1,5 +1,6 @@
 pub mod ai_control;
 mod app_paths;
+mod app_update;
 mod online;
 mod scrobble;
 mod audio_share;
@@ -1136,6 +1137,8 @@ pub fn run() {
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             system_tray::show_main_window(app);
         }))
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(global_shortcuts::handle_event)
@@ -1174,6 +1177,8 @@ pub fn run() {
             scrobble::scrobble_account,
             scrobble::scrobble_submit,
             window_show_when_ready,
+            app_update::app_update_runtime_info,
+            app_update::app_update_open_releases,
             desktop_lyrics::desktop_lyrics_set_visible,
             desktop_lyrics::desktop_lyrics_set_locked,
             desktop_lyrics::desktop_lyrics_set_always_on_top,

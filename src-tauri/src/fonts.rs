@@ -145,6 +145,7 @@ fn looks_like_cjk_name(name: &str) -> bool {
     .any(|token| lower.contains(token))
 }
 
+#[cfg(any(not(target_os = "windows"), test))]
 fn is_cjk_lang_list(langs: &str) -> bool {
     langs.split('|').any(|tag| {
         let lower = tag.trim().to_ascii_lowercase();
@@ -152,6 +153,7 @@ fn is_cjk_lang_list(langs: &str) -> bool {
     })
 }
 
+#[cfg(any(not(target_os = "windows"), test))]
 pub(crate) fn parse_fc_list_output(output: &str) -> Vec<SystemFontEntry> {
     let mut entries: BTreeMap<String, SystemFontEntry> = BTreeMap::new();
     for raw_line in output.lines() {

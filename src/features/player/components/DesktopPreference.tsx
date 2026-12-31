@@ -7,7 +7,7 @@ import { IconPackGalleryControl, IconPackTransferControl, IconSlotGridControl } 
 import type { DesktopLyricsController } from '../hooks/useDesktopLyrics'
 import { WebviewMemorySettingsField } from './WebviewMemorySettingsField'
 import { WindowCloseBehaviorSettingsField } from './WindowCloseBehaviorSettingsField'
-import { startupPageItems } from './behaviorPages'
+import { startupPageItems } from './generalPages'
 import type { RatingMode } from '../model/trackRating'
 import type { PlaylistControllerMode } from '../model/playlistControllerMode'
 import type { StartupPage } from '../model/startupPageStorage'
@@ -71,12 +71,12 @@ export function DesktopPreference({
           <button key={value} aria-pressed={value===desktop.startupPage} onClick={()=>{
             if (value===desktop.startupPage) return
             desktop.onStartupPageChange(value)
-            desktop.record('行为',title)
+            desktop.record('通用',title)
           }}>{label}</button>
         )}</div>
       </div>
-    case '关闭窗口时': return <WindowCloseBehaviorSettingsField onSaved={()=>desktop.record('行为',title)}/>
-    case '低内存模式': return <WebviewMemorySettingsField onSaved={()=>desktop.record('行为',title)}/>
+    case '关闭窗口时': return <WindowCloseBehaviorSettingsField onSaved={()=>desktop.record('通用',title)}/>
+    case '低内存模式': return <WebviewMemorySettingsField onSaved={()=>desktop.record('通用',title)}/>
     case '主题预设': return <ThemePresetGallery onSelect={()=>desktop.record('外观',title)}/>
     case '字体预览': return <FontPreviewCard/>
     case '界面西文与主字体': return <FontSlotControl slot="latinFont" theme={theme} still={still} onChanged={()=>desktop.record('字体与排版',title)}/>

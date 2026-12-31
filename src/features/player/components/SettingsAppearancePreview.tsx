@@ -9,6 +9,7 @@ import { toast } from 'sonner'
 import { invoke } from '@tauri-apps/api/core'
 import { DesktopPreference, type DesktopSettings } from './DesktopPreference'
 import { behaviorPages } from './behaviorPages'
+import { generalPages } from './generalPages'
 import { appCopy } from '../model/playerCopy'
 import { AboutNote, AdditionalPanel } from './AdditionalSettingsControls'
 import { summarizeIcons, summarizeTypography } from '@/features/appearance/model/appearanceCss'
@@ -251,7 +252,7 @@ export function SettingsPreview({ desktop, active, close, theme, page, values, u
     ? commands.map(({id,time,action,result}):Preference=>({kind:'hint',id:String(id),title:time+' · '+action+' · '+result}))
     : page==='音频输出检测日志' && info?.history.length
     ? info.history.map((line,i):Preference=>({kind:'hint',title:(i+1)+' · '+line}))
-    : devices.includes(page) ? deviceRows(page,outputValues(page,values),info?.devices,info?.asioDrivers) : audioPages[page] ?? appearancePages[page] ?? visualizationPages[page] ?? backgroundPages[page] ?? coverPages[page] ?? libraryPages[page] ?? additionalPages[page] ?? behaviorPages[page]
+    : devices.includes(page) ? deviceRows(page,outputValues(page,values),info?.devices,info?.asioDrivers) : audioPages[page] ?? appearancePages[page] ?? visualizationPages[page] ?? backgroundPages[page] ?? coverPages[page] ?? libraryPages[page] ?? additionalPages[page] ?? generalPages[page] ?? behaviorPages[page]
   const keyOf = (item: Preference) => item.id ?? page + '/' + item.title
   const prefs = desktop.preferences
   function updateAppearance(mutate: (draft: AppearancePreset) => void) {
@@ -782,7 +783,7 @@ export function SettingsPreview({ desktop, active, close, theme, page, values, u
     </>
   }
 
-  return <div className="settings-appearance" data-audio={!!audioPages[page] || undefined} data-media={!!(libraryPages[page] || backgroundPages[page] || coverPages[page] || additionalPages[page] || behaviorPages[page]) || undefined} data-page={page}>
+  return <div className="settings-appearance" data-audio={!!audioPages[page] || undefined} data-media={!!(libraryPages[page] || backgroundPages[page] || coverPages[page] || additionalPages[page] || generalPages[page] || behaviorPages[page]) || undefined} data-page={page}>
     {page==='全局快捷键' ? <GlobalShortcutSettings active={active} onSaved={title=>desktop.record(page,title)}/>
       : page==='接入 AI 操作' ? <AiControlSettings active={active} still={still} onSaved={title=>desktop.record(page,title)}/>
       : rows.map((item,index) => <div className={'appearance-' + item.kind} key={item.id ?? (item.kind === 'note' ? index : item.title)} data-setting={item.title}>{render(item)}</div>)}

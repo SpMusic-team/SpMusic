@@ -548,7 +548,8 @@ try {
       const { additionalPages } = await import('/src/features/player/components/additionalSettingsPages.ts')
       const { appearancePages } = await import('/src/features/player/components/appearancePages.ts')
       const { behaviorPages } = await import('/src/features/player/components/behaviorPages.ts')
-      const pages = { ...audioPages, ...backgroundPages, ...coverPages, ...libraryPages, ...visualizationPages, ...additionalPages, ...appearancePages, ...behaviorPages }
+      const { generalPages } = await import('/src/features/player/components/generalPages.ts')
+      const pages = { ...audioPages, ...backgroundPages, ...coverPages, ...libraryPages, ...visualizationPages, ...additionalPages, ...appearancePages, ...generalPages, ...behaviorPages }
       for (const [key,values] of [['library.preferences',lib],['audio',cachedAudio()],['network',readNetworkValues()]]) {
         const stored = JSON.parse(localStorage['spmusic.' + key + '.v1'])
         for (const [name,v] of Object.entries(stored)) {

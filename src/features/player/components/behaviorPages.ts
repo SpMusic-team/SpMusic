@@ -1,39 +1,16 @@
-import { appCopy } from '../model/playerCopy'
 import { shortcutActions, shortcutLabels } from '@/features/shortcuts/model/globalShortcuts'
 import { heading, link, choice, toggle, reset, hint, type Preference } from './settingsPreferences'
 
-import type { StartupPage } from '../model/startupPageStorage'
+export { startupPageItems } from './generalPages'
 
-const copy = appCopy.settings
-export const startupPageItems = [
-  {value:'all-songs',label:copy.startupPage.allSongs},
-  {value:'playlists',label:copy.startupPage.playlists},
-  {value:'media-library',label:copy.startupPage.mediaLibrary},
-  {value:'player',label:copy.startupPage.player},
-] satisfies {value:StartupPage,label:string}[]
 export const behaviorPages:Record<string,Preference[]> = {
   行为: [
-    heading('启动与窗口'),
-    {kind:'desktop',title:copy.startupPage.title,description:copy.startupPage.description},
-    {kind:'desktop',title:copy.closeBehavior.title,description:copy.closeBehavior.description},
-    link('启动与恢复','启动、从托盘恢复、等待存储就绪'),
-    choice('托盘图标',['默认','浅色','深色']),
-    choice('防止显示器休眠',['从不','显示歌词时','全屏可视化时','播放时']),
     heading('播放与系统集成'),
     toggle('<< 按钮重放当前音轨', '单击时重放音轨，双击时切换上一曲。包括线控、蓝牙按键和系统媒体控制中的按钮'),
     link('通知','切歌系统通知、封面显示与点击行为'),
     link('系统媒体控制','媒体键、歌曲信息、锁定与通话'),
     link('全局快捷键','在后台切换歌曲、播放或暂停、调整音量'),
     link('接入 AI 操作','CLI、MCP 服务、权限细项与客户端配置'),
-    heading('性能'),
-    ...(/Windows/i.test(globalThis.navigator?.userAgent ?? '') ? [{kind:'desktop' as const,title:'低内存模式',description:'降低 WebView2 内存占用，重启播放器后生效'}] : []),
-    ...(import.meta.env.DEV ? [{kind:'desktop' as const,title:'开发音频控制台',description:'检查真实音频后端状态'}] : []),
-  ],
-  启动与恢复:[
-    toggle('启动时恢复播放','仅当上次退出时正在播放，才从保存的进度继续播放'),
-    toggle('从托盘恢复时继续播放','通过托盘重新打开主窗口时，继续播放已暂停的歌曲'),
-    toggle('等待存储就绪','启动续播前最多等待 10 秒，让可移动磁盘或网络目录就绪'),
-    link('启动页面'),reset,
   ],
   系统媒体控制:[
     hint(/Windows/i.test(globalThis.navigator?.userAgent ?? '')

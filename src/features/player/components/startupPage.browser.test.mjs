@@ -100,7 +100,7 @@ async function assertView(page, view) {
   }
 }
 async function settings(page) {
-  const pane = await openSettingsPage(page,'行为')
+  const pane = await openSettingsPage(page,'通用')
   return pane.locator('[data-setting="启动页面"] button[aria-pressed=true]')
 }
 function choices(page) {

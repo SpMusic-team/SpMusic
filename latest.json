@@ -1,0 +1,15 @@
+{
+  "version": "0.1.0-preview.1",
+  "notes": "SPMusic v0.1.0-preview.1 预览版发布（供抢先体验与测试反馈，非 1.0.0 正式版）。\n\n### 安装说明\n- **Windows (x64)**：下载 `spmusic_0.1.0-preview.1_x64-setup.exe` 安装，支持应用内自动检测并一键签名更新。\n- **Linux AppImage (x64)**：下载 `spmusic_0.1.0-preview.1_amd64.AppImage`，赋予可执行权限后直接运行，支持应用内自动检测并一键签名更新。\n- **Linux Debian / Ubuntu (x64)**：下载 `spmusic_0.1.0-preview.1_amd64.deb`，执行 `sudo dpkg -i spmusic_0.1.0-preview.1_amd64.deb` 安装；应用内同样支持自动检测新版本并跳转下载覆盖升级。",
+  "pub_date": "2026-12-31T07:05:47.609Z",
+  "platforms": {
+    "windows-x86_64": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTdkNyUm9xelEwUGlTK3c5cHZpOEFIV2ZBZE9MYWszVGloeTlrOVdwbGJCSkdiaG5maTV5Nk5zOUZqbmdaWDB2NEJIdDBLSmJWbUxKSmtMOWJmUkQxMmJmKzNxdEljcHdFPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NzAwNjQ3CWZpbGU6c3BtdXNpY18wLjEuMC1wcmV2aWV3LjFfeDY0LXNldHVwLmV4ZQp6bVB0bjh1OGlHNENqclBSWmdhQ2NzalVQVU9mQVpaLzR4Vnl0Z1IzdWhKRTFpQnlscXpraFZsUGE2UmI1WCttSmpLaHhybnhBd0VXSEFGOHMyaDlDQT09Cg==",
+      "url": "https://github.com/SpMusic-team/SpMusic/releases/download/v0.1.0-preview.1/spmusic_0.1.0-preview.1_x64-setup.exe"
+    },
+    "linux-x86_64": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTdkNyUm9xelEwUHFrMDZuQllMeHlCMnVpalV5Q1pJOU5xYXNpQ3VhTzg1SHNzT3drQmUxOGlZQ2hjQ1lCWVR0S3FQNjRuQktKQy8zeWlGZ0g2cXk2VWIxZ3pxMWpUQndnPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NzAwNzAyCWZpbGU6c3BtdXNpY18wLjEuMC1wcmV2aWV3LjFfYW1kNjQuQXBwSW1hZ2UKSkp5Rk9QNndzT3R3Y0lTc2VDK3Bqb1Z0REJMcGFYMUJhckhyWi9jR203enJvSCsvTDl5cS82S2RVcTdxc0lrMHIzSlpYbU9QbG1MRVpUUVUwRlFXQmc9PQo=",
+      "url": "https://github.com/SpMusic-team/SpMusic/releases/download/v0.1.0-preview.1/spmusic_0.1.0-preview.1_amd64.AppImage"
+    }
+  }
+}

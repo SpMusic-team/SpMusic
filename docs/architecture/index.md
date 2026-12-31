@@ -181,6 +181,8 @@ audio_set_equalizer 发送当前生效的 curve（graphic、gain、bass、treble
 - [架构说明：歌词缓存与显式内嵌歌词边界](./lyrics-cache-and-embed-boundary.md) · `ARCH-LYRICS-CACHE-EMBED-BOUNDARY` · active
 - [媒体库三页面（所有歌曲/文件夹/文件夹层次结构）数据关系与并包关系现状](./media-library-page-relationships.md) · `ARCH-MEDIA-LIBRARY-PAGE-RELATIONSHIPS` · active
 - [最常播放分类与累计播放次数契约](./most-played-library.md) · `ARCH-MOST-PLAYED-LIBRARY` · active
+- [听歌回顾设计方案](./listening-recap.md) · `ARCH-LISTENING-RECAP` · draft
+- [逐次播放历史与听歌回顾技术方案](./listening-history-technical-design.md) · `ARCH-LISTENING-HISTORY-TECHNICAL-DESIGN` · draft
 - [媒体库播放列表与播放模式契约](./library-playlist-playback.md) · `ARCH-LIBRARY-PLAYLIST-PLAYBACK` · active
 - [播放列表封面加载现状与性能优化边界](./playlist-artwork-loading.md) · `ARCH-PLAYLIST-ARTWORK-LOADING` · active
 - [播放列表曲目标签摘要批量读取契约](./playlist-track-summaries.md) · `ARCH-PLAYLIST-TRACK-SUMMARIES` · active

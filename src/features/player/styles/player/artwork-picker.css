@@ -1,5 +1,4 @@
-.art-picker[data-slot] {
-  --art-pill: color-mix(in srgb, var(--player-blue) 17%, var(--app-surface));
+:is(.art-picker, .playlist-add-dialog.more-playlist-shell)[data-slot] {
   position: fixed;
   top: auto;
   bottom: 10px;
@@ -10,21 +9,18 @@
   border-radius: 32px;
   background: var(--app-surface);
   color: var(--player-ink);
-  padding: 12px 10px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
   z-index: 2101;
-  animation: none;
-  transition: transform 220ms cubic-bezier(.12,.72,.25,1), opacity 150ms ease-out;
   overflow: hidden;
+  left: 50%;
+}
+.art-picker[data-slot] {
+  --art-pill: color-mix(in srgb, var(--player-blue) 17%, var(--app-surface));
+  padding: 12px 10px;
+  gap: 8px;
   font: 600 16px/1.35 var(--app-font-family);
 }
-.art-picker[data-starting-style], .art-picker[data-ending-style] {
-  transform: translateY(calc(100% + 16px));
-  opacity: .45;
-}
-.art-picker[data-ending-style] { transition: transform 165ms ease-in, opacity 165ms ease-in }
 .art-picker :is(header,footer,label,button) { display:flex; align-items:center; gap:8px }
 .art-picker header { justify-content: space-between; padding: 4px 12px }
 .art-picker header label { margin-right:auto }
@@ -54,8 +50,8 @@
 .chosen-art { width:100%; height:100%; object-fit:cover }
 .chosen-empty { width:60%; height:60%; margin:auto; opacity:.35 }
 @media (max-width:470px) { .art-options { grid-template-columns:repeat(3,minmax(0,1fr)) } }
-.art-picker[data-slot][data-still], .art-picker[data-still] img { transition:none; animation:none }
-@media (prefers-reduced-motion:reduce) { .art-picker[data-slot], .art-options img { transition:none; animation:none } }
+.art-picker[data-still] img { transition:none; animation:none }
+@media (prefers-reduced-motion:reduce) { .art-options img { transition:none; animation:none } }
 
 :root[data-art-aspect="保持纵横比"] { --artwork-fit: contain; }
 :root[data-art-aspect="正方形"] { --artwork-fit: fill; }

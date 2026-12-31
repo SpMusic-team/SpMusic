@@ -27,7 +27,6 @@
   -webkit-app-region: no-drag;
 }
 .window-bar { cursor: grab; }
-.player-shell:where(:has(.search-page:not([hidden]))) .window-bar { background: var(--app-bg); }
 .window-bar:active { cursor: grabbing; }
 .window-bar[data-fullscreen="true"] { cursor: default; -webkit-app-region: no-drag; }
 .window-bar[data-fullscreen="true"][data-hide-in-fullscreen="true"] { opacity: 0; pointer-events: none; }

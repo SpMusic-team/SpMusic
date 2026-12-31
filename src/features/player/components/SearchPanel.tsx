@@ -813,7 +813,8 @@ export function SearchPanel({ viewModel, store, controllerMode = 'movable' }: { 
         <Button variant="outline" aria-pressed={selectMode} disabled={!selectMode && !visibleKeys.length} onClick={toggleSelection}>{selectMode ? '完成' : '选择'}</Button>
       </div>{renderViewMenu()}</div>
     </header>
-    <div ref={gridRef} className="search-page-results" aria-busy={hasQuery && loading}>
+    <div ref={gridRef} className="search-page-results" aria-busy={hasQuery && loading}
+      data-view={expanded ? 'detail' : hasQuery ? 'results' : 'history'}>
       {!hasQuery ? (history.length > 0 ? <div className="search-history">
         <ul className="search-history-list" aria-label="搜索历史">
           {history.map(entry => <li key={entry} className="search-history-item">

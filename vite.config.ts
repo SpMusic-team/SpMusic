@@ -8,6 +8,8 @@ export default defineConfig({
   plugins: [react(), tailwindcss()],
   build: {
     rolldownOptions: {
+      // Keep plugin profiling available with vite build --debug.
+      checks: { pluginTimings: Boolean(process.env.DEBUG) },
       output: {
         codeSplitting: {
           // Higher-priority groups claim shared dependencies first. Keep the

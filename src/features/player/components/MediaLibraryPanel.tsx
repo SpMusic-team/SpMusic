@@ -44,6 +44,7 @@ function MediaLibraryCategory({ category, onSelect }: { category: typeof mediaLi
     return () => observer.disconnect()
   }, [category.id, chrome.geometry])
   const departure = () => {
+    if (!chrome.overviewBoundary) return { x: 0, y: 0, opacity: appearance.disabled ? 1 : 0 }
     if (appearance.disabled || selected) return { x: 0, y: 0, opacity: 1 }
     const geometry = chrome.geometry?.current
     const item = geometry?.items.get(category.id)
@@ -64,7 +65,7 @@ function MediaLibraryCategory({ category, onSelect }: { category: typeof mediaLi
   return <MotionButton ref={ref} variant="ghost" className="media-library-category"
     data-category-id={category.id} data-navigation-anchor={selected || undefined} onClick={onSelect}
     variants={{ initial: departure, animate: { x: 0, y: 0, opacity: 1 }, exit: departure }}
-    initial={chrome.overviewBoundary && !selected ? 'initial' : false} animate="animate" exit="exit"
+    initial={chrome.overviewBoundary && selected ? false : 'initial'} animate="animate" exit="exit"
     transition={appearance.libraryNavigation.transition}>
     <motion.span className="media-library-category-disc" aria-hidden="true"
       layoutId={appearance.disabled ? undefined : `library-category-icon:${category.id}`} layoutCrossfade={false}
@@ -136,7 +137,7 @@ export function MediaLibraryPanel({ playlist }: { playlist: PlayerPlaylistViewMo
     inert={!isPresent || undefined} aria-hidden={!isPresent || undefined}>
     <motion.header className="media-library-heading"
       variants={appearanceMotion.libraryNavigation.chrome}
-      initial={chromeTransition.overviewBoundary ? 'initial' : false} animate="animate" exit="exit"
+      initial="initial" animate="animate" exit="exit"
       transition={appearanceMotion.libraryNavigation.transition}>
       <div className="media-library-brand"><img src={logo} alt="" /><h2>SPMusic</h2></div>
       <MediaLibraryMenu library={library} />

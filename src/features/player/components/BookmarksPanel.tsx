@@ -177,7 +177,9 @@ export function BookmarksPanel({ playlist, allSongsCoverStore, librarySidebarOpe
         }} playlistName="书签" trackCount={rows.length} totalClock="" onCurrentPlaylist={() => onLibrarySidebarOpenChange?.(false)} />
       </DialogContent>
     </Dialog>
-    <motion.section ref={panelRef} className="playlist-management-content bookmarks-content" aria-label="书签" tabIndex={-1}>
+    <motion.section ref={panelRef} className="playlist-management-content bookmarks-content" aria-label="书签" tabIndex={-1}
+      variants={appearance.variants.backdrop} transition={chrome.navigationMotion.transition}
+      initial={chrome.atomicOverview ? false : 'initial'} animate="animate" exit={chrome.atomicOverview ? 'animate' : 'exit'}>
       <CollectionManagementHeader chrome={chrome} category={mediaLibraryCategories.find(category => category.id === 'bookmarks')!}
         sharedProjection={!appearance.disabled} onOverview={library.onOpenOverview} returnTransition={appearance.layoutTransition}
         more={<DropdownMenu onOpenChangeComplete={open => {
@@ -199,6 +201,8 @@ export function BookmarksPanel({ playlist, allSongsCoverStore, librarySidebarOpe
           extra: selecting ? <Button variant="outline" disabled={!selected.size || busy} onClick={remove}>删除书签</Button> : null }} />
       {search ? <div className="playlist-management-search"><Input autoFocus aria-label="搜索书签" placeholder="搜索歌曲、艺术家或专辑" value={query} onChange={event => setQuery(event.target.value)} /></div> : null}
       <span className="sr-only" role="status" aria-live="polite">{announcement}</span>
+      <motion.div variants={chrome.navigationMotion.chrome} transition={chrome.navigationMotion.transition}
+        initial={chrome.atomicOverview ? 'initial' : false} animate="animate" exit={chrome.atomicOverview ? 'exit' : 'animate'}>
       {loading ? <p role="status" className="playlist-management-empty">正在读取书签歌曲…</p> : visible.length ?
         <div ref={spaceRef} style={songWindow.spaceStyle}><div ref={gridRef} className="playlist-grid all-songs-list bookmarks-list" aria-label="书签歌曲列表"
           data-layout-flow={layout.flow} data-layout-level={layout.level} data-layout-columns={layout.columns} data-content-window={songWindow.enabled ? 'bounded' : 'full'} data-title-only={titleOnly || undefined}
@@ -219,6 +223,7 @@ export function BookmarksPanel({ playlist, allSongsCoverStore, librarySidebarOpe
             artworkVisible={layout.showArtwork} showExtendedMetadata={withAudioFormat && !formatOnly} showAudioFormatOnly={withAudioFormat && formatOnly}
             busy={Boolean(busy)} active={row.bookmark.id === activeId && row.item?.trackId === playlist.currentTrackId} onPlay={handlePlayBookmark} onSelect={toggle} />)}
         </div></div> : <Empty className="playlist-management-empty"><EmptyHeader><EmptyTitle>{rows.length ? '未找到书签' : '暂无书签'}</EmptyTitle><EmptyDescription>{rows.length ? '试试其他歌曲、艺术家或专辑名称。' : '在当前曲目的更多菜单中添加书签，保存此刻的播放位置。'}</EmptyDescription></EmptyHeader></Empty>}
+      </motion.div>
     </motion.section>
     {present && <LibraryListOptionsDialog categoryLabel="书签" open={optionsOpen} onOpenChange={setOptionsOpen} finalFocus={menuTrigger}
       onOpenSettings={() => { setOptionsOpen(false); onOpenLibrarySettings?.(menuTrigger.current) }}

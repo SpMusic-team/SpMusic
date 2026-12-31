@@ -1,8 +1,34 @@
 .search-return-page { display: contents; }
-.search-return-page[hidden] { display: contents !important; visibility: hidden; pointer-events: none; }
-.search-return-page[hidden] > * { visibility: hidden; pointer-events: none; }
+/* Keep the previous page painted under the entering overlay. The wrapper is
+   inert immediately. Removing hidden cancels the delay on a quick return. */
+.search-return-page[hidden] {
+  display: contents !important;
+  visibility: hidden;
+  pointer-events: none;
+  transition: visibility 0s var(--app-motion-prototype-smart);
+}
+.search-return-page[hidden] > * { pointer-events: none; }
+.library-navigation-background.search-background { z-index: 30; }
+.search-background:empty { bottom: auto; height: var(--window-bar-height); }
 .search-page { position: absolute; inset: 40px 0 0; z-index: 30; overflow: auto; overscroll-behavior: contain; padding: 0 20px 250px; color: var(--player-ink); background: var(--player-dock); --folder-shadow: 0 4px 4px rgb(0 0 0 / 25%); }
-.search-page[hidden] { display: none; }
+.search-page {
+  transition: opacity var(--app-motion-prototype-smart) ease-out,
+    display var(--app-motion-prototype-smart) allow-discrete;
+}
+.search-page[hidden] { display: none; opacity: 0; pointer-events: none; }
+@starting-style {
+  .search-page:not([hidden]) { opacity: 0; }
+}
+
+/* Keep the scroll container and keyboard focus stable while changing depth. */
+.search-page-results[data-view="detail"] {
+  animation: search-detail-in var(--app-motion-standard) var(--app-motion-easing);
+}
+.search-page-results[data-view="results"] {
+  animation: search-results-in var(--app-motion-standard) var(--app-motion-easing);
+}
+@keyframes search-detail-in { from { opacity: 0; translate: 12px 0; } }
+@keyframes search-results-in { from { opacity: 0; translate: -12px 0; } }
 .search-page-header { display: flex; flex-direction: column; gap: 12px; }
 .search-page-input { display: flex; align-items: center; gap: 16px; padding: 10px 20px; min-height: 68px; border-radius: var(--app-radius-pill); background: var(--player-surface-variant); }
 .search-page-input > svg { width: 48px; height: 48px; flex: 0 0 auto; color: var(--player-muted); }

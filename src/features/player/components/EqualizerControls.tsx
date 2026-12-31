@@ -6,7 +6,17 @@ type Props = {
   step?: number; reset?: number; suffix?: string; vertical?: boolean; disabled?: boolean; log?: boolean
 }
 export function Control({label,value,set,min=0,max=100,step=1,reset=0,suffix='%',vertical,disabled,log}: Props) {
-  const drag = useRef<{ x: number; y: number; fraction: number; height: number; pending: boolean } | null>(null)
+  const drag = useRef<{
+    id: number; x: number; y: number; fraction: number; height: number
+    axis: 'pending' | 'vertical' | 'horizontal' | 'rotate'; time: number
+    dial?: { cx: number; cy: number; deadZone: number; angle: number }
+  } | null>(null)
+  const lastTap = useRef<{ x: number; y: number; time: number } | null>(null)
+  function cancel(id: number) {
+    if (drag.current?.id !== id) return
+    drag.current = null
+    lastTap.current = null
+  }
   const fraction = log ? Math.log(value/min)/Math.log(max/min) : (value-min)/(max-min)
   const digits = step === 1 ? 0 : step === .1 ? 1 : 2
   const [draft,setDraft] = useState<string>()
@@ -21,6 +31,7 @@ export function Control({label,value,set,min=0,max=100,step=1,reset=0,suffix='%'
     if (!disabled) set(Number(Math.min(max,Math.max(min,v)).toFixed(digits)))
   }
   const element=useRef<HTMLDivElement>(null)
+  const input=useRef<HTMLInputElement>(null)
   const wheel=useEffectEvent((event:WheelEvent)=>{
     if(disabled || event.ctrlKey || !event.deltaY || document.activeElement!==element.current) return
     event.preventDefault()
@@ -42,35 +53,77 @@ export function Control({label,value,set,min=0,max=100,step=1,reset=0,suffix='%'
     <div ref={element} className="eq-control" tabIndex={disabled?-1:0} role="slider" aria-label={label} aria-disabled={!!disabled}
       aria-orientation="vertical" aria-valuemin={min} aria-valuemax={max} aria-valuenow={value} aria-valuetext={text}
       onDoubleClick={()=>change(reset)}
-      title="上下拖动调节，双击复位，聚焦后可使用滚轮或方向键"
+      title={(vertical?'上下拖动':'触屏沿圆弧滑动或上下拖动')+'调节，双击复位，聚焦后可使用滚轮或方向键'}
       onPointerDown={e=>{
-        if (disabled || e.button !== 0 || !e.isPrimary) return
+        if (disabled || e.button !== 0 || !e.isPrimary || drag.current) return
+        const touch=e.pointerType==='touch'
+        // Handle double taps ourselves, without a second compatibility dblclick.
+        if (touch) e.preventDefault()
+        else lastTap.current=null
         const el=e.currentTarget
         el.focus({preventScroll:true})
         el.setPointerCapture(e.pointerId)
         const r=el.getBoundingClientRect()
         const height=vertical ? r.height*.84 : Math.max(150,r.height*1.6)
         const pos=vertical && !(e.target as HTMLElement).closest('.eq-thumb') ? .5+(r.top+r.height/2-e.clientY)/height : fraction
-        const pending=e.pointerType==='touch' && Boolean(el.closest('.eq-strip'))
-        drag.current={x:e.clientX,y:e.clientY,fraction:pos,height,pending}
-        if (!pending && pos!==fraction) move(pos)
+        const cx=r.left+r.width/2, cy=r.top+r.height/2
+        const x=e.clientX-cx, y=cy-e.clientY
+        // Keep the centre available for relative vertical adjustment.
+        const dial=touch && !vertical && Math.hypot(x,y)>=r.width*.22
+          ? {cx,cy,deadZone:r.width*.15,angle:Math.atan2(x,y)*180/Math.PI} : undefined
+        drag.current={id:e.pointerId,x:e.clientX,y:e.clientY,fraction:pos,height,dial,
+          axis:touch?'pending':'vertical',time:e.timeStamp}
+        if (!touch && pos!==fraction) move(pos)
       }}
       onPointerMove={e=>{
         const d=drag.current
-        if (!d || !e.currentTarget.hasPointerCapture(e.pointerId)) return
-        if(d.pending){
-          if(Math.abs(e.clientY-d.y)<Math.max(5,Math.abs(e.clientX-d.x))) return
-          d.pending=false
+        if (!d || d.id!==e.pointerId) return
+        if(d.axis==='pending'){
+          const dx=Math.abs(e.clientX-d.x), dy=Math.abs(e.clientY-d.y)
+          if(Math.max(dx,dy)<(d.dial?4:8)) return
+          d.axis=d.dial?'rotate':dy>dx?'vertical':'horizontal'
+          lastTap.current=null
         }
-        move(d.fraction+(d.y-e.clientY)/d.height)
+        if(d.axis==='rotate' && d.dial){
+          const {cx,cy,deadZone,angle}=d.dial
+          const x=e.clientX-cx, y=cy-e.clientY
+          if(Math.hypot(x,y)<deadZone) return
+          const degrees=Math.atan2(x,y)*180/Math.PI
+          // Unwrap across six o'clock so crossing the gap holds the same end stop.
+          d.dial.angle=degrees+360*Math.round((angle-degrees)/360)
+          move(Math.max(0,Math.min(1,(d.dial.angle+150)/300)))
+        }else if(d.axis==='vertical') move(d.fraction+(d.y-e.clientY)/d.height)
       }}
       onPointerUp={e=>{
         const d=drag.current
-        if(d?.pending && Math.hypot(e.clientX-d.x,e.clientY-d.y)<8) move(d.fraction)
+        if(!d || d.id!==e.pointerId) return
+        drag.current=null
+        if(d.axis==='horizontal') return
+        if(d.axis==='vertical' || d.axis==='rotate'){
+          e.stopPropagation()
+          return
+        }
+        const previous=lastTap.current
+        lastTap.current=null
+        if(Math.hypot(e.clientX-d.x,e.clientY-d.y)>=8 || e.timeStamp-d.time>350) return
+        if(previous && e.timeStamp-previous.time<350 && Math.hypot(previous.x-d.x,previous.y-d.y)<28){
+          change(reset)
+        }else{
+          lastTap.current={x:d.x,y:d.y,time:e.timeStamp}
+          if(vertical && d.fraction!==fraction) move(d.fraction)
+        }
       }}
-      onLostPointerCapture={()=>{drag.current=null}}
+      onPointerCancel={e=>cancel(e.pointerId)}
+      onLostPointerCapture={e=>cancel(e.pointerId)}
       onKeyDown={e=>{
-        const keys:Record<string,number>={ArrowUp:value+step,ArrowRight:value+step,ArrowDown:value-step,ArrowLeft:value-step,
+        if(e.altKey || e.ctrlKey || e.metaKey || e.nativeEvent.isComposing) return
+        if(e.key==='F2' && !input.current?.hidden){
+          e.preventDefault()
+          input.current?.focus()
+          return
+        }
+        const delta=step*(e.shiftKey?10:1)
+        const keys:Record<string,number>={ArrowUp:value+delta,ArrowDown:value-delta,
           PageUp:value+step*10,PageDown:value-step*10,Home:min,End:max,Enter:reset}
         if (Object.hasOwn(keys,e.key)) { e.preventDefault(); e.stopPropagation(); change(keys[e.key]) }
       }}>
@@ -82,17 +135,19 @@ export function Control({label,value,set,min=0,max=100,step=1,reset=0,suffix='%'
         <span className="eq-pointer" /></>}
     </div>
     <label className="eq-readout"><span>{label}{mode!=='隐藏' && unit && <small> {unit}</small>}</span>
-      <input hidden={mode==='隐藏'} aria-label={label+'数值'} inputMode="decimal" disabled={disabled} value={draft ?? display}
+      <input ref={input} hidden={mode==='隐藏'} aria-label={label+'数值'} inputMode="decimal" disabled={disabled} value={draft ?? display}
         onFocus={e=>e.currentTarget.select()}
         onChange={e=>setDraft(e.target.value)}
         onKeyDown={e=>{
           e.stopPropagation()
-          if(e.key==='Enter') e.currentTarget.blur()
-          if(e.key==='Escape') { e.currentTarget.value=''; e.currentTarget.blur() }
+          if(e.nativeEvent.isComposing || (e.key!=='Enter' && e.key!=='Escape')) return
+          e.preventDefault()
+          if(e.key==='Escape') e.currentTarget.value=''
+          element.current?.focus({preventScroll:true})
         }}
         onBlur={e=>{
           const raw=e.currentTarget.value.trim().replace(',','.')
-          if(raw && Number.isFinite(Number(raw))) change(Number(raw)/scale)
+          if(draft!==undefined && raw && Number.isFinite(Number(raw))) change(Number(raw)/scale)
           setDraft(undefined)
         }} />
     </label>

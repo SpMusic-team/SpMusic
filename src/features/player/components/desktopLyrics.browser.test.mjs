@@ -40,11 +40,14 @@ try {
   const line = page.getByText('当前歌词').first()
   await line.hover({ timeout: 10000 })
   const toolbar = page.getByRole('toolbar', { name: '桌面歌词控制栏' })
+  await toolbar.evaluate(node => Promise.all(node.getAnimations().map(animation => animation.finished)))
   assert.equal(await toolbar.evaluate(node => getComputedStyle(node).opacity), '1')
   for (const name of ['上一首', '暂停', '下一首']) {
     await page.getByRole('button', { name }).click()
   }
-  await page.getByRole('button', { name: '增大字号' }).click()
+  const increase = page.getByRole('button', { name: '增大字号' })
+  const initialSize = Number((await increase.getAttribute('title')).match(/(\d+)px/)[1])
+  await increase.click()
   await page.getByRole('button', { name: '锁定桌面歌词' }).click()
   await line.dblclick()
   await page.getByText('译文').dblclick()
@@ -59,7 +62,7 @@ try {
   )
   assert.deepEqual(
     await page.evaluate(() => window.commands),
-    [{ type: 'patchPrefs', patch: { fontSize: 36 } }, { type: 'setLocked', locked: true }],
+    [{ type: 'patchPrefs', patch: { fontSize: initialSize + 2 } }, { type: 'setLocked', locked: true }],
   )
 } finally {
   await browser.close()

@@ -63,6 +63,12 @@ export type AppearanceMotionRuntime = {
   }
 }
 
+// Motion can subtract numeric displacement from a shared child's layout
+// snapshot, but cannot invert vw. Resolve it at navigation time after resizes.
+export function libraryCoverStart() {
+  return { x: window.innerWidth * 0.6, scale: 0.56, opacity: 0, originX: 0, originY: 0 }
+}
+
 export function createAppearanceMotionRuntime(
   motion: AppearanceMotion,
   systemReducedMotion: boolean,
@@ -168,9 +174,9 @@ export function createAppearanceMotionRuntime(
         exit: (offset: () => { x: number; y: number }) => ({ ...offset(), opacity: 0 }),
       },
       cover: {
-        initial: { x: '60vw', scale: 0.56, opacity: 0 },
-        animate: { x: 0, scale: 1, opacity: 1 },
-        exit: { x: '60vw', scale: 0.56, opacity: 0 },
+        initial: libraryCoverStart,
+        animate: { x: 0, scale: 1, opacity: 1, originX: 0, originY: 0 },
+        exit: libraryCoverStart,
       },
       sidebar: {
         initial: { x: '-100%', opacity: 0 },

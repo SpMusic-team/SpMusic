@@ -33,6 +33,7 @@ export const generalPages: Record<string, Preference[]> = {
   通用: [
     heading('启动与窗口'),
     { kind: 'desktop', title: copy.startupPage.title, description: copy.startupPage.description },
+    { kind: 'desktop', title: '开机自启动' },
     { kind: 'desktop', title: copy.closeBehavior.title, description: copy.closeBehavior.description },
     link('启动与恢复', '启动、从托盘恢复、等待存储就绪'),
     // Preserve legacy preference storage keys so existing user settings and backups stay compatible.
@@ -40,6 +41,9 @@ export const generalPages: Record<string, Preference[]> = {
     { ...choice('防止显示器休眠', ['从不', '显示歌词时', '全屏可视化时', '播放时']), id: '行为/防止显示器休眠' },
     heading('软件更新'),
     appUpdateDialog,
+    heading('存储与缓存'),
+    { kind: 'desktop', title: '应用目录' },
+    { kind: 'desktop', title: '清理缓存' },
     ...(performanceRows.length ? [heading('性能'), ...performanceRows] : []),
   ],
   启动与恢复: [

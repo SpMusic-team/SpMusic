@@ -43,7 +43,7 @@ function toSection([title, summary, icon]: string[]) {
 }
 
 const mainSections = [
-  ['通用', '启动与窗口、托盘、软件更新', 'General'],
+  ['通用', '启动与窗口、自启、更新与缓存', 'General'],
   ['外观', '主题配色、亮暗模式、字体图标、播放器与歌词', 'RectangleLandscapeHintCopy'],
   ['音频', '交叉淡入淡出、播放增益、音量、输出', 'Speaker'],
   ['可视化', '预设、透明度、帧率限制', 'SoundWaveCircle'],
@@ -102,7 +102,10 @@ const aliases:Record<string,string> = {
   系统媒体控制:'锁屏 媒体键 SMTC MPRIS',技术支持:'帮助',
   防止显示器休眠:'保持屏幕常亮',从文件导入播放列表:'M3U M3U8',主菜单中显示设置:'最近更改 快捷方式',
   '可视化、歌词时延':'可视化延迟',音频输出:'输出设备 Hi-Res','长音轨前后跳转 10 秒':'快退',
-  通用:'常规 general 语言 开机自启 启动页面 关闭窗口 托盘 更新 缓存 数据 备份 低内存',
+  通用:'常规 general 语言 开机自启 启动页面 关闭窗口 托盘 更新 缓存 数据 目录 低内存',
+  开机自启动:'开机启动 自启 autostart startup',
+  应用目录:'数据目录 配置目录 缓存目录 打开文件夹 storage',
+  清理缓存:'清除缓存 释放空间 cache',
   检查更新:'软件更新 自动更新 升级 新版本 预览版 preview',
 }
 const targets = new Map(Object.keys(allPages).map(name=>[name,name]))

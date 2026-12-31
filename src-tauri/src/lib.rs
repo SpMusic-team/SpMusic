@@ -1,4 +1,5 @@
 pub mod ai_control;
+mod app_general;
 mod app_paths;
 mod app_update;
 mod online;
@@ -1177,6 +1178,11 @@ pub fn run() {
             scrobble::scrobble_account,
             scrobble::scrobble_submit,
             window_show_when_ready,
+            app_general::app_autostart_get,
+            app_general::app_autostart_set,
+            app_general::app_storage_info,
+            app_general::app_storage_open_dir,
+            app_general::app_storage_clear_cache,
             app_update::app_update_runtime_info,
             app_update::app_update_open_releases,
             desktop_lyrics::desktop_lyrics_set_visible,

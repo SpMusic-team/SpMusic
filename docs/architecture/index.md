@@ -241,4 +241,12 @@ Poweramp 设置只提交有对应项的增量，恢复时按所选分类合并�
 
 桌面端（Windows / Linux / macOS，Android 通过条件编译隔离）接入 `tauri-plugin-updater` 与 `tauri-plugin-process`，公钥配置于 `src-tauri/tauri.conf.json`，更新清单指向独立 `updates` 分支的 `https://raw.githubusercontent.com/SpMusic-team/SpMusic/updates/latest.json`，使预发布版（如 `0.1.0-preview.1`）与未来正式版共用同一套签名校验更新通道而不受 GitHub `releases/latest` 跳过 Pre-release 的限制。
 
-后端在 `src-tauri/src/app_update.rs` 注册只读命令 `app_update_runtime_info`（返回当前包版本、平台、安装形态与 `canAutoInstall`：Windows 与 Linux AppImage 支持原地签名下载重启更新，Linux `.deb` 系统包返回 `false` 并由前端平滑引导前往对应版本 GitHub Releases 下载覆盖安装）和受控命令 `app_update_open_releases`（严格校验版本号字符集后仅打开本仓库 Releases 地址）。前端在应用启动后静默检查一次（开关持久化于 `spmusic.app-update.auto-check.v1`，默认开启），并在「设置 → 关于 → 检查更新」提供手动检查、进度条、更新说明与一键升级入口。`.github/workflows/release.yml` 仅在人工推送 `v*` 标签或手动触发时构建 Windows NSIS（`.exe` + `.sig`）与 Linux（`.deb` + `.AppImage` + `.sig`），凡 `0.x` 或带预发布后缀的版本一律标记为 GitHub Pre-release，确保未经明确决定不会发布 `1.0.0` 正式版。
+后端在 `src-tauri/src/app_update.rs` 注册只读命令 `app_update_runtime_info`（返回当前包版本、平台、安装形态与 `canAutoInstall`：Windows 与 Linux AppImage 支持原地签名下载重启更新，Linux `.deb` 系统包返回 `false` 并由前端平滑引导前往对应版本 GitHub Releases 下载覆盖安装）和受控命令 `app_update_open_releases`（严格校验版本号字符集后仅打开本仓库 Releases 地址）。前端在应用启动后静默检查一次（开关持久化于 `spmusic.app-update.auto-check.v1`，默认开启），并在「设置 → 通用 → 软件更新」提供手动检查、进度条、更新说明与一键升级入口。`.github/workflows/release.yml` 仅在人工推送 `v*` 标签或手动触发时构建 Windows NSIS（`.exe` + `.sig`）与 Linux（`.deb` + `.AppImage` + `.sig`），凡 `0.x` 或带预发布后缀的版本一律标记为 GitHub Pre-release，确保未经明确决定不会发布 `1.0.0` 正式版。
+
+## 通用设置：开机自启与存储缓存管理
+
+桌面端在 `src-tauri/src/app_general.rs` 注册以下受控命令，接入设置页首位「通用」分区：
+- `app_autostart_get` / `app_autostart_set`：Windows 通过 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`、Linux 通过 XDG Autostart（`$XDG_CONFIG_HOME/autostart/app.spmusic.desktop.desktop`，AppImage 优先写入 `$APPIMAGE` 真实路径）、macOS 通过 `~/Library/LaunchAgents` 管理开机自启；移动端返回 `supported: false`。
+- `app_storage_info`：后台统计配置/数据目录与缓存目录占用字节数并返回标准路径。
+- `app_storage_open_dir(target)`：仅接受 `data` / `config` / `cache` 白名单枚举，调用系统文件管理器打开对应目录。
+- `app_storage_clear_cache`：先取消正在进行的封面预热，再清空 `cache_dir` 内可重建缓存并保留 `audio/thumbnails` 子目录（供 Windows WebView2 虚拟主机安全复用），绝不触碰用户配置与曲库数据。

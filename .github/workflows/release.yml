@@ -267,28 +267,24 @@ jobs:
           TAG: ${{ needs.prepare.outputs.tag }}
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-          WORKTREE=$(mktemp -d)
+          MANIFEST_TMP=$(mktemp)
+          cp publish-assets/latest.json "$MANIFEST_TMP"
+
           if git ls-remote --exit-code --heads origin updates >/dev/null 2>&1; then
             git fetch origin updates:updates
-            git worktree add "$WORKTREE" updates
-            cp publish-assets/latest.json "$WORKTREE/latest.json"
-            cd "$WORKTREE"
-            git add latest.json
-            if ! git diff --cached --quiet; then
-              git commit -m "chore(updater): publish manifest for ${TAG}"
-              git push origin updates
-            fi
+            git checkout updates
           else
-            git clone --no-checkout . "$WORKTREE"
-            cd "$WORKTREE"
-            git remote set-url origin "$(git -C "$GITHUB_WORKSPACE" remote get-url origin)"
             git checkout --orphan updates
             git rm -rf . >/dev/null 2>&1 || true
-            cp "$GITHUB_WORKSPACE/publish-assets/latest.json" ./latest.json
-            git add latest.json
+          fi
+
+          cp "$MANIFEST_TMP" ./latest.json
+          rm -f "$MANIFEST_TMP"
+          git add latest.json
+          if ! git diff --cached --quiet; then
             git commit -m "chore(updater): publish manifest for ${TAG}"
             git push origin updates
           fi

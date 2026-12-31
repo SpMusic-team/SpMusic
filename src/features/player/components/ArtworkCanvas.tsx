@@ -10,6 +10,7 @@ type ArtworkCanvasProps = {
   standby?: boolean
   retainWhenEmpty?: boolean
   maxBackingEdge?: number
+  repaintKey?: string | number
   onReady?: () => void
   onError?: () => void
 }
@@ -80,6 +81,7 @@ export function ArtworkCanvas({
   standby = false,
   retainWhenEmpty = false,
   maxBackingEdge,
+  repaintKey,
   onReady,
   onError,
 }: ArtworkCanvasProps) {
@@ -134,6 +136,11 @@ export function ArtworkCanvas({
     }
     const observer = new ResizeObserver(scheduleDraw)
     observer.observe(canvas)
+    // WebKitGTK drops a canvas's presented compositor texture when its portal
+    // host is detached and re-inserted under a new keyed projection node.
+    // Re-drawing on repaintKey reuses the existing backing buffer with zero
+    // extra allocation and restores the painted layer before the next frame.
+    void repaintKey
     // Shared-layout ownership remounts the visible canvas during drag/return.
     // Paint its retained source before the first browser paint; deferring this
     // draw to rAF leaves the new projection node with an empty backing store.
@@ -145,7 +152,7 @@ export function ArtworkCanvas({
       // Motion may still retain the outgoing visual element for projection.
       // Keep its last pixels; the detached display canvas is collected with it.
     }
-  }, [aspect, contentRevision, maxBackingEdge, retainWhenEmpty, source])
+  }, [aspect, contentRevision, maxBackingEdge, repaintKey, retainWhenEmpty, source])
 
   return (
     <canvas

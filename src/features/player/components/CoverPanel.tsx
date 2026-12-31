@@ -71,6 +71,7 @@ export const CoverPanel = memo(function CoverPanel({
   const sharedLayoutId = ownsPlayerViewTransition
     ? playerViewTransitionLayoutId('cover', track?.id)
     : undefined
+  const coverFrameKey = sharedLayoutId ?? 'unshared-cover'
 
   useEffect(() => {
     if (phase === 'incoming' && !coverSource) onReady()
@@ -81,7 +82,7 @@ export const CoverPanel = memo(function CoverPanel({
       className="cover-column"
     >
       <motion.div
-        key={sharedLayoutId ?? 'unshared-cover'}
+        key={coverFrameKey}
         className="cover-frame"
         layoutId={sharedLayoutId}
         transition={{ layout: appearanceMotion.playerViewTransition }}
@@ -134,6 +135,7 @@ export const CoverPanel = memo(function CoverPanel({
           className="cover-image"
           standby={layer?.phase === 'preview'}
           source={coverSource}
+          repaintKey={coverFrameKey}
           label={artwork && track && artwork.id === track.id ? `${track.title} 封面` : undefined}
           onReady={onReady}
           onError={onLoadError}

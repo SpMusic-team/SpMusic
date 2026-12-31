@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import { listeningHistory, type ClearScope, type HistoryFilter, type HistoryPage } from '../services/listeningHistory'
 import '../styles/player/listening-history.css'
@@ -10,14 +10,24 @@ function duration(ms: number) {
     seconds >= 60 ? Math.floor(seconds / 60) % 60 + ' 分' : '', seconds % 60 + ' 秒'].filter(Boolean).join(' ')
 }
 
+const Preview = import.meta.env.DEV
+  ? lazy(() => import('../recap/RecapPreview').then(module => ({ default: module.RecapPreview })))
+  : null
+
 export function ListeningHistory() {
   const [open, setOpen] = useState(false)
+  const [preview, setPreview] = useState(false)
   return <>
     <button className="appearance-line" onClick={() => setOpen(true)}>
       <span className="appearance-label"><span className="appearance-title">播放历史</span>
         <small>记录每次本地播放，按日期查看或清除</small></span>
     </button>
     {open && <HistoryDialog close={() => setOpen(false)} />}
+    {Preview && <button className="appearance-line" onClick={() => setPreview(true)}>
+      <span className="appearance-label"><span className="appearance-title">年度报告预览</span>
+        <small>体验完整 13 页 · 模拟数据</small></span>
+    </button>}
+    {preview && Preview && <Suspense fallback="正在展开报告…"><Preview onExit={() => setPreview(false)} /></Suspense>}
   </>
 }
 

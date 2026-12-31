@@ -23,6 +23,7 @@ export default defineConfig({
               priority: 5,
               test: /src[\\/]features[\\/]player[\\/](hooks|model|services)[\\/]/,
               minShareCount: 2,
+              maxSize: 450_000,
             },
             { name: 'settings', priority: 4, test: /[\\/]PlayerSettings\.tsx$/ },
             {

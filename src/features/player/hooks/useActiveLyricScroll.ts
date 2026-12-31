@@ -902,6 +902,9 @@ export function useActiveLyricScroll(
     // the fixed viewport so short layouts cannot move out from under the mouse.
     const inputSurface = lyricList.closest<HTMLElement>('.lyrics-panel') ?? lyricList
     let drag: { pointerId: number; startY: number; lastY: number; active: boolean } | null = null
+    let pendingDragDelta = 0
+    let dragFrame: number | null = null
+    let cachedOverscrollLimit: number | null = null
     let overscrollOffset = 0
     let elasticAnimation: Animation | null = null
     let animationTarget = 0
@@ -934,7 +937,17 @@ export function useActiveLyricScroll(
       setOverscroll(Number.isFinite(visualOffset) ? visualOffset : 0)
     }
 
+    const cancelDragFrame = () => {
+      if (dragFrame !== null) {
+        window.cancelAnimationFrame(dragFrame)
+        dragFrame = null
+      }
+      pendingDragDelta = 0
+    }
+
     const resetOverscroll = () => {
+      cancelDragFrame()
+      cachedOverscrollLimit = null
       clearWheelGestureTimer()
       elasticAnimation?.cancel()
       elasticAnimation = null
@@ -984,9 +997,39 @@ export function useActiveLyricScroll(
     }
 
     const overscrollLimit = () => {
+      if (cachedOverscrollLimit !== null) return cachedOverscrollLimit
       if (prefersReducedMotion()) return 0
       const distance = Number.parseFloat(window.getComputedStyle(lyricList).getPropertyValue('--player-lyrics-overscroll-distance'))
       return Number.isFinite(distance) ? Math.min(180, Math.max(0, distance)) : 0
+    }
+
+    const flushPendingDragDelta = () => {
+      if (pendingDragDelta === 0) return
+      const delta = pendingDragDelta
+      pendingDragDelta = 0
+      scrollWithOverscroll(delta, 'drag')
+    }
+
+    const onDragFrame = () => {
+      dragFrame = null
+      if (pendingDragDelta === 0) return
+      flushPendingDragDelta()
+      if (drag?.active) dragFrame = window.requestAnimationFrame(onDragFrame)
+    }
+
+    const enqueueDragDelta = (delta: number) => {
+      if (delta === 0) return
+      // Leading-edge + rAF coalescing: apply the first movement of a frame
+      // immediately so drag feels instant and single-step moves take effect
+      // synchronously, while coalescing high-frequency mouse bursts within
+      // the same vblank so WebKitGTK does not re-upload scroll tiles mid-frame.
+      if (dragFrame === null || overscrollOffset !== 0) {
+        pendingDragDelta += delta
+        flushPendingDragDelta()
+        if (dragFrame === null) dragFrame = window.requestAnimationFrame(onDragFrame)
+        return
+      }
+      pendingDragDelta += delta
     }
 
     const scrollWithOverscroll = (scrollDelta: number, source: 'drag' | 'wheel') => {
@@ -1052,6 +1095,7 @@ export function useActiveLyricScroll(
 
     const handleWheel = (event: WheelEvent) => {
       if (event.ctrlKey || !Number.isFinite(event.deltaY) || event.deltaY === 0) return
+      flushPendingDragDelta()
       const lineHeight = Number.parseFloat(window.getComputedStyle(lyricList).lineHeight) || 16
       const delta = event.deltaY * (event.deltaMode === WheelEvent.DOM_DELTA_LINE
         ? lineHeight
@@ -1072,6 +1116,9 @@ export function useActiveLyricScroll(
     const finishDrag = () => {
       const previousDrag = drag
       if (!previousDrag) return
+      if (previousDrag.active) flushPendingDragDelta()
+      cancelDragFrame()
+      cachedOverscrollLimit = null
       drag = null
       userDraggingRef.current = false
       delete lyricList.dataset.dragging
@@ -1120,6 +1167,7 @@ export function useActiveLyricScroll(
         drag.active = true
         userDraggingRef.current = true
         suppressDragClickRef.current = true
+        cachedOverscrollLimit = overscrollLimit()
         lyricList.dataset.dragging = 'true'
         const selection = window.getSelection()
         if (
@@ -1135,7 +1183,7 @@ export function useActiveLyricScroll(
         beginManualScroll()
       }
       event.preventDefault()
-      scrollWithOverscroll(drag.lastY - event.clientY, 'drag')
+      enqueueDragDelta(drag.lastY - event.clientY)
       drag.lastY = event.clientY
     }
 

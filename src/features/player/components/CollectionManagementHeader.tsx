@@ -1,4 +1,5 @@
-import type { ReactNode } from 'react'
+import { useContext, useLayoutEffect, useRef, type ReactNode } from 'react'
+import { LibraryChromeTransitionContext } from '../hooks/useLibraryChromeTransition'
 import { motion, type Transition } from 'motion/react'
 import { Button } from '@/components/ui/button'
 import type { useCollectionManagementChrome } from '../hooks/useCollectionManagementChrome'
@@ -60,10 +61,17 @@ export function CollectionManagementHeader({ chrome, category, title = category.
   const prefs = useLibraryPreferences()
   const { headingRef, toolbarRef, toolbarControls, toolbarOffset, navigationMotion, atomicOverview } = chrome
   const projectionKey = sharedProjection ? 'shared' : 'local'
+  const back = useRef<HTMLButtonElement>(null)
+  const { categoryFocus } = useContext(LibraryChromeTransitionContext)
+  useLayoutEffect(() => {
+    if (back.current && !back.current.closest('[inert],[hidden]') && categoryFocus?.consume(category.id)) {
+      back.current.focus({ preventScroll: true })
+    }
+  }, [category.id, categoryFocus])
   return <>
     <motion.div className="playlist-management-parent" variants={navigationMotion.chrome}
       initial={atomicOverview ? 'initial' : false} animate="animate" exit={atomicOverview ? 'exit' : 'animate'} transition={navigationMotion.transition}>
-      <Button variant="outline" onClick={onOverview} aria-label="返回媒体库"><img src={parentIcon} alt="" />媒体库</Button>
+      <Button ref={back} variant="outline" onClick={onOverview} aria-label="返回媒体库"><img src={parentIcon} alt="" />媒体库</Button>
     </motion.div>
     <header ref={headingRef} className="playlist-management-heading">
       <motion.span key={`category-icon:${projectionKey}`} className="playlist-management-category" aria-hidden="true" style={{ background: `var(--playlist-category-${category.id})` }}

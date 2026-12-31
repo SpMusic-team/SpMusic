@@ -11,6 +11,7 @@ type CategoryScrollStore = {
 export const LibraryChromeTransitionContext = createContext<{
   handoff: boolean; playerVisible: boolean; overviewBoundary: boolean; overviewVisible: boolean
   categoryId: string | null
+  categoryFocus?: { request: (id: string | null) => void; consume: (id: string) => boolean }
   geometry: RefObject<LibraryNavigationGeometry> | null
   categoryScroll: CategoryScrollStore | null
   publishDetailVisibility?: (routeKey: string, offscreen: boolean) => void
@@ -21,6 +22,15 @@ export const LibraryChromeTransitionContext = createContext<{
 // must not rejoin the player projection stack after a successor finishes entering.
 export function useLibraryChromeTransition(route: string | null, playerVisible: boolean, parentRouteKey?: string | null) {
   const geometry = useRef<LibraryNavigationGeometry>({ items: new Map() })
+  const keyboardCategory = useRef<string | null>(null)
+  const categoryFocus = useMemo(() => ({
+    request(id: string | null) { keyboardCategory.current = id },
+    consume(id: string) {
+      if (keyboardCategory.current !== id) return false
+      keyboardCategory.current = null
+      return true
+    },
+  }), [])
   const categoryScrollPositions = useRef({ desktop: 0, overlay: 0 })
   const categoryScroll = useMemo<CategoryScrollStore>(() => ({
     read: mode => categoryScrollPositions.current[mode],
@@ -44,5 +54,5 @@ export function useLibraryChromeTransition(route: string | null, playerVisible: 
   }
   // Update during render so descendants see the new route in the same commit.
   if (current !== session) setSession(current)
-  return { handoff: current.handoff, playerVisible, overviewBoundary: current.overviewBoundary, overviewVisible: route === 'overview', categoryId: current.categoryId, geometry, categoryScroll, publishDetailVisibility, offscreenReturn: current.offscreenReturn }
+  return { handoff: current.handoff, playerVisible, overviewBoundary: current.overviewBoundary, overviewVisible: route === 'overview', categoryId: current.categoryId, categoryFocus, geometry, categoryScroll, publishDetailVisibility, offscreenReturn: current.offscreenReturn }
 }

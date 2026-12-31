@@ -1,4 +1,4 @@
-import { useContext, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
+import { useContext, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
 import { motion, useIsPresent } from 'motion/react'
 import { useAppearanceMotion } from '@/features/appearance/hooks/useAppearance'
 import { LibraryChromeTransitionContext, type LibraryNavigationGeometry } from '@/features/player/hooks/useLibraryChromeTransition'
@@ -7,6 +7,7 @@ import { Dialog, DialogContent, DialogTitle, DialogTrigger } from '@/components/
 import { Separator } from '@/components/ui/separator'
 import { toast } from 'sonner'
 import { CategoryEditor } from './MediaSettingsControls'
+import { moveSettingsFocus } from './settingsFocus'
 import foldersIcon from '@/assets/folder-root-menu/9b161.svg'
 import rescanIcon from '@/assets/folder-root-menu/9b2af.svg'
 import settingsIcon from '@/assets/folder-root-menu/e41ce.svg'
@@ -20,6 +21,47 @@ import logo from '@/assets/playlist-library/f8690.png'
 import more from '@/assets/playlist-library/94abf.svg'
 
 const MotionButton = motion.create(Button)
+
+function moveOverviewFocus(event: KeyboardEvent<HTMLElement>) {
+  const { currentTarget: overview, target, key } = event
+  if (event.defaultPrevented || event.nativeEvent.isComposing || event.altKey || event.ctrlKey ||
+      event.metaKey || event.shiftKey || !(target instanceof HTMLButtonElement) || !overview.contains(target)) return
+  if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'].includes(key)) return
+
+  const more = overview.querySelector<HTMLButtonElement>('.media-library-more')
+  const items = [...overview.querySelectorAll<HTMLButtonElement>('[data-category-id]')]
+  const index = items.indexOf(target)
+  if (!items.length || (index < 0 && target !== more)) return
+  event.preventDefault()
+  event.stopPropagation()
+  // Layout offsets exclude Motion's transforms during entry and return.
+  const newRow = items.findIndex(item => item.offsetTop !== items[0].offsetTop)
+  const columns = newRow < 0 ? items.length : newRow
+  const column = index % columns
+  let next: HTMLButtonElement | null | undefined
+  if (key === 'Home') next = items[0]
+  else if (key === 'End') next = items.at(-1)
+  else if (index < 0) {
+    if (key === 'ArrowDown' || key === 'PageDown') next = items[0]
+  } else if (key === 'ArrowLeft') {
+    if (column > 0) next = items[index - 1]
+  } else if (key === 'ArrowRight') {
+    if (column < columns - 1) next = items[index + 1]
+  } else {
+    const direction = key === 'ArrowUp' || key === 'PageUp' ? -1 : 1
+    const row = index - column
+    let dest = row + direction * columns
+    if (key.startsWith('Page')) {
+      const height = overview.clientHeight - Math.min(overview.clientHeight / 2, parseFloat(getComputedStyle(overview).paddingBottom))
+      const step = direction * columns
+      while (items[dest + step] && Math.abs(items[dest + step].offsetTop - target.offsetTop) < height) dest += step
+    }
+    if (dest < 0) next = more
+    else if (dest < items.length) next = items[Math.min(dest + column, items.length - 1)]
+  }
+  next?.focus({ preventScroll: true })
+  next?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+}
 
 function captureOverviewGeometry(overview: HTMLElement | null, geometry: LibraryNavigationGeometry | undefined) {
   if (!overview || !geometry) return
@@ -63,7 +105,10 @@ function MediaLibraryCategory({ category, onSelect }: { category: typeof mediaLi
     }
   }
   return <MotionButton ref={ref} variant="ghost" className="media-library-category"
-    data-category-id={category.id} data-navigation-anchor={selected || undefined} onClick={onSelect}
+    data-category-id={category.id} data-navigation-anchor={selected || undefined} onClick={event => {
+      chrome.categoryFocus?.request(event.detail === 0 ? category.id : null)
+      onSelect()
+    }}
     variants={{ initial: departure, animate: { x: 0, y: 0, opacity: 1 }, exit: departure }}
     initial={chrome.overviewBoundary && selected ? false : 'initial'} animate="animate" exit="exit"
     transition={appearance.libraryNavigation.transition}>
@@ -91,7 +136,8 @@ function MediaLibraryMenu({ library }: { library: NonNullable<PlayerPlaylistView
   ]
   return <Dialog open={open} onOpenChange={value => { if (value) setEditing(false); setOpen(value) }}>
     <DialogTrigger render={<Button ref={trigger} variant="outline" className="media-library-more" aria-label="更多媒体库操作"><span aria-hidden="true" style={{ maskImage: `url("${more}")` }} /></Button>} />
-    {editing ? <DialogContent key="options" className="media-library-options" showCloseButton={false} aria-describedby={undefined} finalFocus={trigger}>
+    {editing ? <DialogContent key="options" className="media-library-options" showCloseButton={false} aria-describedby={undefined} finalFocus={trigger}
+      onKeyDown={event => moveSettingsFocus(event, event.currentTarget)}>
       <DialogTitle>列表选项：媒体库</DialogTitle>
       <CategoryEditor value={JSON.stringify(categoryOptions()) ?? ''} confirm={value => {
         try {
@@ -99,7 +145,8 @@ function MediaLibraryMenu({ library }: { library: NonNullable<PlayerPlaylistView
           setOpen(false)
         } catch { toast.error('媒体库设置保存失败') }
       }} />
-    </DialogContent> : <DialogContent key="menu" className="folder-root-menu media-library-menu" overlayClassName="media-library-scrim" showCloseButton={false} aria-describedby={undefined}>
+    </DialogContent> : <DialogContent key="menu" className="folder-root-menu media-library-menu" overlayClassName="media-library-scrim" showCloseButton={false} aria-describedby={undefined}
+      onKeyDown={event => moveSettingsFocus(event, event.currentTarget)}>
       <DialogTitle>媒体库</DialogTitle>
       <Separator className="folder-root-menu-divider" />
       {actions.map(({ label, icon, run, keepOpen }) => <Button key={label} variant="ghost" className="folder-root-menu-action" disabled={!run} onClick={() => {
@@ -127,12 +174,31 @@ export function MediaLibraryPanel({ playlist }: { playlist: PlayerPlaylistViewMo
     }
     captureOverviewGeometry(overview, chromeTransition.geometry?.current)
   }, [chromeTransition.geometry])
+  useLayoutEffect(() => {
+    const overview = overviewRef.current
+    if (!isPresent || !overview || overview.closest('[hidden],[inert]')) return
+    const items = [...overview.querySelectorAll<HTMLButtonElement>('[data-category-id]')]
+    const previous = items.find(item => item.dataset.categoryId === chromeTransition.categoryId)
+    const target = previous ?? items.find(item => item.offsetTop >= overview.scrollTop) ?? items[0]
+      ?? overview.querySelector<HTMLButtonElement>('.media-library-more')
+    target?.focus({ preventScroll: true })
+    if (target?.matches(':focus-visible')) target.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }, [isPresent, chromeTransition.categoryId])
   useLibraryPreferences()
   const options = categoryOptions()
   const categories = options ? mediaLibraryCategories.filter(item => !options.hidden.includes(item.label))
     .sort((a,b) => options.order.indexOf(a.label)-options.order.indexOf(b.label)) : mediaLibraryCategories
   const library = playlist.library!
   return <motion.section ref={overviewRef} className="media-library-overview" aria-label="媒体库总览"
+    onKeyDown={event => {
+      if (!isPresent || !event.currentTarget.contains(event.target as Node)) return
+      if (event.key === 'Escape' && !event.defaultPrevented && !event.nativeEvent.isComposing &&
+          !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+        event.preventDefault()
+        event.stopPropagation()
+        playlist.onOpenChange(false)
+      } else moveOverviewFocus(event)
+    }}
     onScroll={() => captureOverviewGeometry(overviewRef.current, chromeTransition.geometry?.current)}
     inert={!isPresent || undefined} aria-hidden={!isPresent || undefined}>
     <motion.header className="media-library-heading"

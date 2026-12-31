@@ -6,7 +6,7 @@ status: "active"
 owner_agent: "lead"
 version_scope: "project"
 created: "2026-10-30"
-updated: "2026-10-30"
+updated: "2026-12-31"
 source_documents:
   - "user request: 仿照 Poweramp 实现媒体库最近播放，复用所有歌曲列表、控制器、行为、样式和动效，去除字母索引"
   - "docs/corpus/poweramp-recents-views.md"
@@ -19,6 +19,10 @@ source_documents:
 ---
 
 # 最近播放分类与有效播放记录契约
+
+## 2026-12-31 口径修订
+
+本地曲目按有效媒体推进量判断是否达到「计入播放次数」百分比（默认 50%），实听时长另按播放速率折算为墙钟时间。流媒体维持 30 秒实听。前后实际速率不同时重新锚定。成功跳转只用已验证的当前请求、曲目与代次的返回位置作为新起点，保护期内忽略迟到进度，暂停或切换仍断开。下文固定阈值与不保存逐次历史的描述为早期基线，明细独立参见[逐次播放历史技术方案](./listening-history-technical-design.md)。
 
 ## 1. 决策与范围
 

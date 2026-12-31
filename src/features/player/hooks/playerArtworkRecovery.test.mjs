@@ -127,6 +127,7 @@ async function harness(options = {}) {
     // The fixture starts with no stored queue entries. These synchronous model
     // calls must not use the harness's default async native-command stub.
     useOnlinePlayback: () => ({ current: () => {} }),
+    listeningHistory: { start() {}, observe() {} },
     readLibraryQueue: () => [],
     markLibraryQueuePlayed: (entries) => entries,
     readCustomPlaylists: () => ({ playlists: [] }),

@@ -6,7 +6,7 @@ status: "active"
 owner_agent: "lead"
 version_scope: "corpus"
 created: "2026-11-20"
-updated: "2026-11-27"
+updated: "2026-12-31"
 source_documents:
   - "docs/README.md"
 ---
@@ -18,6 +18,10 @@ Poweramp 与 foobar2000 的逆向取证存档：这里只存**证据和结论**�
 引用语料结论时先读 [poweramp-corpus-conventions.md](./poweramp-corpus-conventions.md)：它说明版本域（build-1025 / build-1035）、证据口径和命名映射，不读会遇到「名字对得上但文件不存在」的假故障。
 
 ## 分组
+
+### 听歌报告
+
+- [网易云音乐历年听歌报告观察](./netease-listening-reports.md) · `CORPUS-NETEASE-LISTENING-REPORTS` · active
 
 ### 插件系统
 

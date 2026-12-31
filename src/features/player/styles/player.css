@@ -33,7 +33,7 @@
    composite controls, and leave the dial and checkbox shapes intact. */
 :root { --app-focus-radius: 30px; }
 :focus-visible:is(button, a, input, select, textarea, [tabindex], li):not(:where(
-  .audio-knob [role=slider], [data-slot=slider] *, [data-slot=checkbox],
+  .audio-knob [role=slider], .eq-control, [data-slot=slider] *, [data-slot=checkbox],
   [data-slot=dialog-content], [data-slot=alert-dialog-content], .settings-search input, .search-page-input input
 )), .search-page-input:has(input:focus-visible) {
   border-radius: var(--app-focus-radius) !important;

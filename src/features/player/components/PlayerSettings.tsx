@@ -232,6 +232,7 @@ export function PlayerSettingsMenu({ onQueue, onEqualizer, equalizerOpen, shortc
     <Dialog.Portal>
       <Dialog.Popup onKeyDown={event=>moveSettingsFocus(event,event.currentTarget)} finalFocus={() => {
         const pane=document.querySelector('.player-settings .settings-pane[data-active=true]')
+        if(!pane && equalizerOpen) return document.querySelector<HTMLElement>('.eq-page:not([inert]) .eq-header nav [aria-pressed=true]') ?? true
         const target=pane?.querySelector<HTMLElement>('[data-entry-focus]')
         if (target) return target.matches('button') ? target : firstSetting(target) ?? pane?.querySelector<HTMLElement>('.settings-toolbar button')
         return firstSetting(pane?.querySelector('.settings-scroll') ?? null) ?? true

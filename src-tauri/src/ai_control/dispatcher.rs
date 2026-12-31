@@ -336,7 +336,7 @@ fn handle_status_get(app: &AppHandle, bridge: &AiControlBridge) -> Result<Value,
     let frontend = bridge
         .call_frontend(app, "status.get", Value::Object(Default::default()), Duration::from_secs(3))
         .ok();
-    let desktop_lyrics_visible = app.get_webview_window("desktop-lyrics").is_some();
+    let desktop_lyrics_visible = desktop_lyrics::is_visible(app);
     #[cfg(desktop)]
     let main_window_visible = app
         .get_webview_window("main")
@@ -573,7 +573,7 @@ fn handle_window_control(app: &AppHandle, params: &Value) -> Result<Value, RpcEr
                 Ok(json!({ "target": "desktopLyrics", "visible": false }))
             }
             ("desktopLyrics", "toggle") => {
-                let currently_visible = app.get_webview_window("desktop-lyrics").is_some();
+                let currently_visible = desktop_lyrics::is_visible(app);
                 desktop_lyrics::set_visible(main, !currently_visible)
                     .map_err(|error| RpcError::internal(error.to_string()))?;
                 Ok(json!({ "target": "desktopLyrics", "visible": !currently_visible }))

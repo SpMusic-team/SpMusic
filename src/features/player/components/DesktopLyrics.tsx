@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
+import { invoke } from '@tauri-apps/api/core'
 import { emitTo, listen } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import {
@@ -30,14 +31,31 @@ import {
 import { SYSTEM_TRAY_ACTION_EVENT, type SystemTrayAction } from '../model/systemTray'
 import '../styles/player/desktop-lyrics.css'
 
+function isDesktopLyricsHelperProcess(): boolean {
+  if (typeof window === 'undefined') return false
+  const { hash } = window.location
+  if (!hash.startsWith('#desktop-lyrics?')) return false
+  return new URLSearchParams(hash.slice('#desktop-lyrics?'.length)).get('helper') === '1'
+}
+
+function emitToMainWindow(event: string, payload?: unknown) {
+  if (isDesktopLyricsHelperProcess()) {
+    return invoke('desktop_lyrics_helper_emit', {
+      event,
+      payload: payload ?? null,
+    })
+  }
+  return payload === undefined ? emitTo('main', event) : emitTo('main', event, payload)
+}
+
 function controlPlayback(action: SystemTrayAction) {
-  void emitTo('main', SYSTEM_TRAY_ACTION_EVENT, { action }).catch(error => {
+  void emitToMainWindow(SYSTEM_TRAY_ACTION_EVENT, { action }).catch(error => {
     console.error('桌面歌词播放控制失败', error)
   })
 }
 
 function sendDesktopLyricsCommand(command: DesktopLyricsCommand) {
-  void emitTo('main', 'desktop-lyrics-command', command).catch(error => {
+  void emitToMainWindow('desktop-lyrics-command', command).catch(error => {
     console.error('桌面歌词命令发送失败', error)
   })
 }
@@ -147,7 +165,7 @@ export function DesktopLyrics() {
       }
     })
     void Promise.all([lineSub, lockSub]).then(() => {
-      if (active) return emitTo('main', 'desktop-lyrics-ready')
+      if (active) return emitToMainWindow('desktop-lyrics-ready')
     }).catch(error => {
       console.error(error)
       setLine({ original: '无法连接播放器', translation: '' })

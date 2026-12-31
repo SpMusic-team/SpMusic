@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 import { invoke, isTauri } from '@tauri-apps/api/core'
-import { emitTo, listen } from '@tauri-apps/api/event'
+import { listen } from '@tauri-apps/api/event'
 import { toast } from 'sonner'
 import { useAppearance } from '@/features/appearance/hooks/useAppearance'
 import { resolveLyricsFontFamily } from '@/features/appearance/model/appearanceCss'
@@ -230,7 +230,7 @@ export function useDesktopLyrics(
         locked,
         prefs,
       }
-      void emitTo('desktop-lyrics', 'desktop-lyrics-line', payload).catch(reportFailure)
+      void invoke('desktop_lyrics_publish_line', { payload }).catch(reportFailure)
     }
     publish()
     return visualClock?.subscribe(publish)

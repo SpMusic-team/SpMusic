@@ -7,7 +7,9 @@ import { DesktopLyrics } from './features/player/components/DesktopLyrics'
 import { applyNetworkValues, readNetworkValues } from './features/player/services/networkSettings'
 
 async function start() {
-  if (location.hash !== '#desktop-lyrics') {
+  const isDesktopLyrics =
+    location.hash === '#desktop-lyrics' || location.hash.startsWith('#desktop-lyrics?')
+  if (!isDesktopLyrics) {
     try {
       await applyNetworkValues(readNetworkValues())
     } catch (error) {
@@ -16,7 +18,7 @@ async function start() {
   }
   createRoot(document.getElementById('root')!).render(
     <StrictMode>
-      {location.hash === '#desktop-lyrics' ? <DesktopLyrics /> : <App />}
+      {isDesktopLyrics ? <DesktopLyrics /> : <App />}
     </StrictMode>,
   )
 }

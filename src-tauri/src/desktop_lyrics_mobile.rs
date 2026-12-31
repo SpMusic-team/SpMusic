@@ -55,3 +55,17 @@ pub async fn desktop_lyrics_reset_position(_window: WebviewWindow) -> Result<(),
 pub async fn desktop_lyrics_set_width(_app: AppHandle, _width: f64) -> Result<(), String> {
     Ok(())
 }
+
+#[tauri::command]
+pub async fn desktop_lyrics_publish_line(
+    _app: AppHandle,
+    _payload: serde_json::Value,
+) -> Result<(), String> {
+    Ok(())
+}
+
+pub fn is_visible(_app: &AppHandle) -> bool {
+    false
+}
+
+pub fn shutdown(_app: &AppHandle) {}

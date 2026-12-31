@@ -9,6 +9,13 @@ use std::{
     time::Duration,
 };
 
+#[cfg(target_os = "linux")]
+use std::{
+    io::{BufRead, BufReader},
+    process::{Child, ChildStdin, Command, Stdio},
+    sync::Arc,
+};
+
 use serde::{Deserialize, Serialize};
 use tauri::{
     AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, WebviewUrl, WebviewWindow,
@@ -25,6 +32,13 @@ const MAX_WIDTH: f64 = 1360.0;
 const MIN_HEIGHT: f64 = 124.0;
 const MAX_HEIGHT: f64 = 280.0;
 
+#[cfg(target_os = "linux")]
+const HELPER_ARG: &str = "--desktop-lyrics-helper";
+#[cfg(target_os = "linux")]
+const HELPER_INIT_ENV: &str = "SPMUSIC_DESKTOP_LYRICS_INIT";
+#[cfg(target_os = "linux")]
+const HELPER_IPC_PREFIX: &str = "SPMUSIC_DL_IPC:";
+
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SavedBounds {
@@ -34,6 +48,53 @@ pub struct SavedBounds {
     pub height: f64,
 }
 
+#[cfg(target_os = "linux")]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct HelperInitConfig {
+    saved_bounds: Option<SavedBounds>,
+    always_on_top: bool,
+}
+
+#[cfg(target_os = "linux")]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+enum MainToHelperMessage {
+    Line {
+        payload: serde_json::Value,
+    },
+    SetLocked {
+        locked: bool,
+    },
+    SetAlwaysOnTop {
+        #[serde(rename = "alwaysOnTop")]
+        always_on_top: bool,
+    },
+    ResetPosition,
+    SetWidth {
+        width: f64,
+    },
+    Close,
+}
+
+#[cfg(target_os = "linux")]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+enum HelperToMainMessage {
+    Ready,
+    Closed,
+    BoundsChanged { bounds: SavedBounds },
+    Command { payload: serde_json::Value },
+    TrayAction { payload: serde_json::Value },
+}
+
+#[cfg(target_os = "linux")]
+struct HelperConnection {
+    generation: u64,
+    stdin: ChildStdin,
+    child: Arc<Mutex<Child>>,
+}
+
 pub struct DesktopLyricsState {
     config_path: PathBuf,
     locked: AtomicBool,
@@ -41,6 +102,10 @@ pub struct DesktopLyricsState {
     unlock_shortcut_registered: AtomicBool,
     bounds_seq: AtomicU64,
     bounds: Mutex<Option<SavedBounds>>,
+    #[cfg(target_os = "linux")]
+    helper_seq: AtomicU64,
+    #[cfg(target_os = "linux")]
+    helper: Mutex<Option<HelperConnection>>,
 }
 
 impl DesktopLyricsState {
@@ -54,6 +119,10 @@ impl DesktopLyricsState {
             unlock_shortcut_registered: AtomicBool::new(false),
             bounds_seq: AtomicU64::new(0),
             bounds: Mutex::new(bounds),
+            #[cfg(target_os = "linux")]
+            helper_seq: AtomicU64::new(0),
+            #[cfg(target_os = "linux")]
+            helper: Mutex::new(None),
         }
     }
 
@@ -106,6 +175,51 @@ impl DesktopLyricsState {
             *guard = None;
         }
         let _ = fs::remove_file(&self.config_path);
+    }
+
+    #[cfg(target_os = "linux")]
+    fn next_helper_generation(&self) -> u64 {
+        self.helper_seq.fetch_add(1, Ordering::AcqRel) + 1
+    }
+
+    #[cfg(target_os = "linux")]
+    fn has_active_helper(&self) -> bool {
+        self.helper
+            .lock()
+            .ok()
+            .is_some_and(|guard| guard.is_some())
+    }
+
+    #[cfg(target_os = "linux")]
+    fn send_helper_message(&self, message: &MainToHelperMessage) -> Result<bool, String> {
+        let mut guard = self
+            .helper
+            .lock()
+            .map_err(|_| "桌面歌词进程锁已损坏".to_string())?;
+        let Some(conn) = guard.as_mut() else {
+            return Ok(false);
+        };
+        let encoded = serde_json::to_string(message).map_err(|error| error.to_string())?;
+        if let Err(error) = writeln!(conn.stdin, "{encoded}").and_then(|()| conn.stdin.flush()) {
+            *guard = None;
+            return Err(format!("写入桌面歌词进程失败：{error}"));
+        }
+        Ok(true)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn take_helper(&self) -> Option<HelperConnection> {
+        self.helper.lock().ok().and_then(|mut guard| guard.take())
+    }
+
+    #[cfg(target_os = "linux")]
+    fn take_helper_if_generation(&self, generation: u64) -> Option<HelperConnection> {
+        let mut guard = self.helper.lock().ok()?;
+        if guard.as_ref().is_some_and(|conn| conn.generation == generation) {
+            guard.take()
+        } else {
+            None
+        }
     }
 }
 
@@ -226,21 +340,124 @@ pub struct AlwaysOnTopStatus {
     pub wayland_limited: bool,
 }
 
-fn is_wayland_without_x11_backend() -> bool {
+fn is_wayland_session() -> bool {
     #[cfg(target_os = "linux")]
     {
-        let has_wayland = std::env::var_os("WAYLAND_DISPLAY").is_some()
+        let has_wayland = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty())
             || std::env::var("XDG_SESSION_TYPE")
                 .map(|value| value.eq_ignore_ascii_case("wayland"))
                 .unwrap_or(false);
-        let forced_x11 = std::env::var("GDK_BACKEND")
-            .map(|value| value.eq_ignore_ascii_case("x11"))
-            .unwrap_or(false);
-        has_wayland && !forced_x11
+        has_wayland
     }
     #[cfg(not(target_os = "linux"))]
     {
         false
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn is_forced_x11_backend() -> bool {
+    std::env::var("GDK_BACKEND")
+        .map(|value| value.eq_ignore_ascii_case("x11"))
+        .unwrap_or(false)
+}
+
+#[cfg(target_os = "linux")]
+fn has_x11_display() -> bool {
+    std::env::var_os("DISPLAY").is_some_and(|value| !value.is_empty())
+}
+
+#[cfg(target_os = "linux")]
+fn should_use_x11_helper_for(has_wayland: bool, has_display: bool, forced_x11: bool) -> bool {
+    has_wayland && has_display && !forced_x11
+}
+
+#[cfg(target_os = "linux")]
+fn should_use_x11_helper() -> bool {
+    should_use_x11_helper_for(is_wayland_session(), has_x11_display(), is_forced_x11_backend())
+}
+
+#[cfg(target_os = "linux")]
+pub fn is_helper_process_args() -> bool {
+    std::env::args().any(|arg| arg == HELPER_ARG)
+}
+
+fn is_wayland_without_x11_backend() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        is_wayland_session() && !is_forced_x11_backend() && !has_x11_display()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
+    }
+}
+
+pub fn is_visible(app: &AppHandle) -> bool {
+    if app.get_webview_window(LABEL).is_some() {
+        return true;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        if app
+            .try_state::<DesktopLyricsState>()
+            .is_some_and(|state| state.has_active_helper())
+        {
+            return true;
+        }
+    }
+    false
+}
+
+pub fn shutdown(app: &AppHandle) {
+    #[cfg(target_os = "linux")]
+    {
+        if let Some(state) = app.try_state::<DesktopLyricsState>() {
+            if let Some(conn) = state.take_helper() {
+                terminate_helper_connection(conn, true);
+            }
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = app;
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn terminate_helper_connection(mut conn: HelperConnection, wait_synchronously: bool) {
+    if let Ok(encoded) = serde_json::to_string(&MainToHelperMessage::Close) {
+        let _ = writeln!(conn.stdin, "{encoded}");
+        let _ = conn.stdin.flush();
+    }
+    drop(conn.stdin);
+    let child = conn.child;
+    let cleanup = move || {
+        let deadline = std::time::Instant::now() + Duration::from_millis(600);
+        loop {
+            let exited = child
+                .lock()
+                .ok()
+                .and_then(|mut guard| guard.try_wait().ok())
+                .flatten()
+                .is_some();
+            if exited {
+                return;
+            }
+            if std::time::Instant::now() >= deadline {
+                if let Ok(mut guard) = child.lock() {
+                    let _ = guard.kill();
+                    let _ = guard.wait();
+                }
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+    };
+    if wait_synchronously {
+        cleanup();
+    } else {
+        std::thread::spawn(cleanup);
     }
 }
 
@@ -317,6 +534,12 @@ pub async fn desktop_lyrics_set_always_on_top(
 ) -> Result<AlwaysOnTopStatus, String> {
     if let Some(state) = app.try_state::<DesktopLyricsState>() {
         state.set_always_on_top_flag(always_on_top);
+        #[cfg(target_os = "linux")]
+        {
+            let _ = state.send_helper_message(&MainToHelperMessage::SetAlwaysOnTop {
+                always_on_top,
+            })?;
+        }
     }
     if let Some(overlay) = app.get_webview_window(LABEL) {
         overlay
@@ -337,6 +560,12 @@ pub async fn desktop_lyrics_reset_position(window: WebviewWindow) -> Result<(), 
     let app = window.app_handle();
     if let Some(state) = app.try_state::<DesktopLyricsState>() {
         state.clear_bounds();
+        #[cfg(target_os = "linux")]
+        {
+            if state.send_helper_message(&MainToHelperMessage::ResetPosition)? {
+                return Ok(());
+            }
+        }
     }
     if let Some(overlay) = app.get_webview_window(LABEL) {
         if let Some((ax, ay, aw, ah)) = monitor_work_area_logical(&window) {
@@ -351,6 +580,12 @@ pub async fn desktop_lyrics_reset_position(window: WebviewWindow) -> Result<(), 
 #[tauri::command]
 pub async fn desktop_lyrics_set_width(app: AppHandle, width: f64) -> Result<(), String> {
     let clamped = width.clamp(MIN_WIDTH, MAX_WIDTH).round();
+    #[cfg(target_os = "linux")]
+    if let Some(state) = app.try_state::<DesktopLyricsState>() {
+        if state.send_helper_message(&MainToHelperMessage::SetWidth { width: clamped })? {
+            return Ok(());
+        }
+    }
     if let Some(overlay) = app.get_webview_window(LABEL) {
         let current = capture_logical_bounds(&overlay);
         let height = current.map(|b| b.height).unwrap_or(DEFAULT_HEIGHT);
@@ -387,8 +622,39 @@ pub async fn desktop_lyrics_set_width(app: AppHandle, width: f64) -> Result<(), 
     Ok(())
 }
 
+#[tauri::command]
+pub async fn desktop_lyrics_publish_line(
+    app: AppHandle,
+    payload: serde_json::Value,
+) -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    if let Some(state) = app.try_state::<DesktopLyricsState>() {
+        if state.send_helper_message(&MainToHelperMessage::Line {
+            payload: payload.clone(),
+        })? {
+            return Ok(());
+        }
+    }
+    if app.get_webview_window(LABEL).is_some() {
+        app.emit_to(LABEL, "desktop-lyrics-line", payload)
+            .map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
 pub fn set_locked(app: &AppHandle, locked: bool) -> Result<bool, String> {
-    let visible = if let Some(overlay) = app.get_webview_window(LABEL) {
+    #[cfg(target_os = "linux")]
+    let helper_visible = if let Some(state) = app.try_state::<DesktopLyricsState>() {
+        state.send_helper_message(&MainToHelperMessage::SetLocked { locked })?
+    } else {
+        false
+    };
+    #[cfg(not(target_os = "linux"))]
+    let helper_visible = false;
+
+    let visible = if helper_visible {
+        true
+    } else if let Some(overlay) = app.get_webview_window(LABEL) {
         overlay
             .set_ignore_cursor_events(locked)
             .map_err(|error| format!("设置桌面歌词鼠标穿透失败：{error}"))?;
@@ -412,8 +678,130 @@ pub fn toggle_lock(app: &AppHandle) {
     let _ = set_locked(app, !currently_locked);
 }
 
+#[cfg(target_os = "linux")]
+fn set_visible_x11_helper(app: &AppHandle, visible: bool) -> tauri::Result<()> {
+    let Some(state) = app.try_state::<DesktopLyricsState>() else {
+        return Ok(());
+    };
+    if !visible {
+        if let Some(conn) = state.take_helper() {
+            terminate_helper_connection(conn, false);
+        }
+        state.set_locked_flag(false);
+        broadcast_lock_state(app, false, false);
+        return Ok(());
+    }
+    if state.has_active_helper() {
+        return Ok(());
+    }
+
+    let exe = std::env::current_exe().map_err(tauri::Error::Io)?;
+    let init = HelperInitConfig {
+        saved_bounds: state.saved_bounds(),
+        always_on_top: state.is_always_on_top(),
+    };
+    let init_json = serde_json::to_string(&init)
+        .map_err(|error| tauri::Error::Io(std::io::Error::other(error)))?;
+
+    let mut command = Command::new(exe);
+    command
+        .arg(HELPER_ARG)
+        .env("GDK_BACKEND", "x11")
+        .env(HELPER_INIT_ENV, init_json)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit());
+    if std::path::Path::new("/proc/driver/nvidia/version").exists()
+        && std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none()
+    {
+        command.env("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+    }
+
+    let mut child = command.spawn().map_err(tauri::Error::Io)?;
+    let stdin = child.stdin.take().ok_or_else(|| {
+        tauri::Error::Io(std::io::Error::other("无法获取桌面歌词子进程标准输入"))
+    })?;
+    let stdout = child.stdout.take().ok_or_else(|| {
+        tauri::Error::Io(std::io::Error::other("无法获取桌面歌词子进程标准输出"))
+    })?;
+
+    let generation = state.next_helper_generation();
+    let child_arc = Arc::new(Mutex::new(child));
+    if let Ok(mut guard) = state.helper.lock() {
+        *guard = Some(HelperConnection {
+            generation,
+            stdin,
+            child: Arc::clone(&child_arc),
+        });
+    }
+    state.set_locked_flag(false);
+    broadcast_lock_state(app, true, false);
+
+    let app_handle = app.clone();
+    std::thread::spawn(move || {
+        let reader = BufReader::new(stdout);
+        for line in reader.lines() {
+            let Ok(line) = line else {
+                break;
+            };
+            let Some(payload) = line.strip_prefix(HELPER_IPC_PREFIX) else {
+                continue;
+            };
+            let Ok(message) = serde_json::from_str::<HelperToMainMessage>(payload) else {
+                tracing::warn!(
+                    operation = "desktop_lyrics.helper.ipc_parse",
+                    raw = %payload,
+                    "failed to parse desktop lyrics helper IPC message"
+                );
+                continue;
+            };
+            match message {
+                HelperToMainMessage::Ready => {
+                    let _ = app_handle.emit_to("main", "desktop-lyrics-ready", ());
+                }
+                HelperToMainMessage::BoundsChanged { bounds } => {
+                    if let Some(state) = app_handle.try_state::<DesktopLyricsState>() {
+                        state.update_bounds(bounds);
+                    }
+                }
+                HelperToMainMessage::Command { payload } => {
+                    let _ = app_handle.emit_to("main", "desktop-lyrics-command", payload);
+                }
+                HelperToMainMessage::TrayAction { payload } => {
+                    let _ = app_handle.emit_to("main", "spmusic://tray-action", payload);
+                }
+                HelperToMainMessage::Closed => {
+                    break;
+                }
+            }
+        }
+
+        if let Ok(mut guard) = child_arc.lock() {
+            let _ = guard.wait();
+        }
+        let was_active = app_handle
+            .try_state::<DesktopLyricsState>()
+            .and_then(|state| state.take_helper_if_generation(generation))
+            .is_some();
+        if was_active {
+            if let Some(state) = app_handle.try_state::<DesktopLyricsState>() {
+                state.set_locked_flag(false);
+            }
+            broadcast_lock_state(&app_handle, false, false);
+            let _ = app_handle.emit_to("main", "desktop-lyrics-closed", ());
+        }
+    });
+
+    Ok(())
+}
+
 pub(crate) fn set_visible(main: WebviewWindow, visible: bool) -> tauri::Result<()> {
     let app = main.app_handle();
+    #[cfg(target_os = "linux")]
+    if should_use_x11_helper() {
+        return set_visible_x11_helper(app, visible);
+    }
+
     if let Some(overlay) = app.get_webview_window(LABEL) {
         if !visible {
             if let (Some(bounds), Some(state)) = (
@@ -520,9 +908,270 @@ pub(crate) fn set_visible(main: WebviewWindow, visible: bool) -> tauri::Result<(
     Ok(())
 }
 
+#[cfg(target_os = "linux")]
+struct HelperStdout(Mutex<std::io::Stdout>);
+
+#[cfg(target_os = "linux")]
+impl HelperStdout {
+    fn new() -> Self {
+        Self(Mutex::new(std::io::stdout()))
+    }
+
+    fn send(&self, message: &HelperToMainMessage) {
+        let Ok(encoded) = serde_json::to_string(message) else {
+            return;
+        };
+        if let Ok(mut stdout) = self.0.lock() {
+            let _ = writeln!(stdout, "{HELPER_IPC_PREFIX}{encoded}");
+            let _ = stdout.flush();
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[tauri::command]
+fn desktop_lyrics_helper_emit(
+    ipc: tauri::State<'_, HelperStdout>,
+    event: String,
+    payload: serde_json::Value,
+) -> Result<(), String> {
+    let message = match event.as_str() {
+        "desktop-lyrics-ready" => HelperToMainMessage::Ready,
+        "desktop-lyrics-command" => HelperToMainMessage::Command { payload },
+        "spmusic://tray-action" => HelperToMainMessage::TrayAction { payload },
+        _ => return Ok(()),
+    };
+    ipc.send(&message);
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn helper_monitor_work_area(app: &AppHandle) -> Option<(f64, f64, f64, f64)> {
+    let monitor = app
+        .primary_monitor()
+        .ok()
+        .flatten()
+        .or_else(|| app.available_monitors().ok()?.into_iter().next())?;
+    let scale = monitor.scale_factor();
+    let area = monitor.work_area();
+    Some((
+        area.position.x as f64 / scale,
+        area.position.y as f64 / scale,
+        area.size.width as f64 / scale,
+        area.size.height as f64 / scale,
+    ))
+}
+
+#[cfg(target_os = "linux")]
+pub fn run_x11_helper() {
+    std::env::set_var("GDK_BACKEND", "x11");
+    if std::path::Path::new("/proc/driver/nvidia/version").exists()
+        && std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none()
+    {
+        std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+    }
+
+    let init = std::env::var(HELPER_INIT_ENV)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<HelperInitConfig>(&raw).ok())
+        .unwrap_or(HelperInitConfig {
+            saved_bounds: None,
+            always_on_top: true,
+        });
+
+    let mut context = tauri::generate_context!();
+    context.config_mut().app.windows.clear();
+
+    let bounds_seq = Arc::new(AtomicU64::new(0));
+    let closed_sent = Arc::new(AtomicBool::new(false));
+
+    tauri::Builder::default()
+        .manage(HelperStdout::new())
+        .invoke_handler(tauri::generate_handler![
+            desktop_lyrics_helper_emit,
+            crate::fonts::fonts_list_custom,
+            crate::fonts::fonts_read_custom_bytes,
+        ])
+        .setup(move |app| {
+            let mut builder = WebviewWindowBuilder::new(
+                app,
+                LABEL,
+                WebviewUrl::App("index.html#desktop-lyrics?helper=1".into()),
+            )
+            .title("SPMusic · 桌面歌词")
+            .transparent(true)
+            .decorations(false)
+            .shadow(false)
+            .resizable(true)
+            .min_inner_size(MIN_WIDTH, MIN_HEIGHT)
+            .max_inner_size(MAX_WIDTH, MAX_HEIGHT)
+            .always_on_top(init.always_on_top)
+            .skip_taskbar(true)
+            .focused(false)
+            .visible(false)
+            .inner_size(DEFAULT_WIDTH, DEFAULT_HEIGHT);
+
+            if let Some((ax, ay, aw, ah)) = helper_monitor_work_area(app.handle()) {
+                let target = match init.saved_bounds {
+                    Some(bounds) => clamp_bounds_to_work_area(bounds, ax, ay, aw, ah),
+                    None => default_bounds_for_work_area(ax, ay, aw, ah, None),
+                };
+                builder = builder
+                    .inner_size(target.width, target.height)
+                    .position(target.x, target.y);
+            }
+
+            let overlay = builder.build()?;
+
+            let handle_for_events = app.handle().clone();
+            let seq_for_events = Arc::clone(&bounds_seq);
+            let closed_for_events = Arc::clone(&closed_sent);
+            overlay.on_window_event(move |event| match event {
+                WindowEvent::Moved(_) | WindowEvent::Resized(_) => {
+                    let seq = seq_for_events.fetch_add(1, Ordering::AcqRel) + 1;
+                    let handle = handle_for_events.clone();
+                    let seq_check = Arc::clone(&seq_for_events);
+                    tauri::async_runtime::spawn(async move {
+                        tokio::time::sleep(Duration::from_millis(250)).await;
+                        if seq_check.load(Ordering::Acquire) != seq {
+                            return;
+                        }
+                        if let Some(overlay) = handle.get_webview_window(LABEL) {
+                            if let Some(bounds) = capture_logical_bounds(&overlay) {
+                                handle
+                                    .state::<HelperStdout>()
+                                    .send(&HelperToMainMessage::BoundsChanged { bounds });
+                            }
+                        }
+                    });
+                }
+                WindowEvent::Destroyed => {
+                    if !closed_for_events.swap(true, Ordering::AcqRel) {
+                        handle_for_events
+                            .state::<HelperStdout>()
+                            .send(&HelperToMainMessage::Closed);
+                    }
+                    handle_for_events.exit(0);
+                }
+                _ => {}
+            });
+
+            let handle_for_stdin = app.handle().clone();
+            let closed_for_stdin = Arc::clone(&closed_sent);
+            std::thread::spawn(move || {
+                let stdin = std::io::stdin();
+                for line in stdin.lock().lines() {
+                    let Ok(line) = line else {
+                        break;
+                    };
+                    if line.trim().is_empty() {
+                        continue;
+                    }
+                    let Ok(message) = serde_json::from_str::<MainToHelperMessage>(&line) else {
+                        continue;
+                    };
+                    match message {
+                        MainToHelperMessage::Line { payload } => {
+                            let _ = handle_for_stdin.emit_to(LABEL, "desktop-lyrics-line", payload);
+                        }
+                        MainToHelperMessage::SetLocked { locked } => {
+                            if let Some(overlay) = handle_for_stdin.get_webview_window(LABEL) {
+                                let _ = overlay.set_ignore_cursor_events(locked);
+                            }
+                            let _ = handle_for_stdin.emit_to(
+                                LABEL,
+                                "desktop-lyrics-lock-changed",
+                                LockChangedPayload { locked },
+                            );
+                        }
+                        MainToHelperMessage::SetAlwaysOnTop { always_on_top } => {
+                            if let Some(overlay) = handle_for_stdin.get_webview_window(LABEL) {
+                                let _ = overlay.set_always_on_top(always_on_top);
+                            }
+                            let _ = handle_for_stdin.emit_to(
+                                LABEL,
+                                "desktop-lyrics-always-on-top-changed",
+                                AlwaysOnTopStatus {
+                                    always_on_top,
+                                    wayland_limited: false,
+                                },
+                            );
+                        }
+                        MainToHelperMessage::ResetPosition => {
+                            if let Some(overlay) = handle_for_stdin.get_webview_window(LABEL) {
+                                if let Some((ax, ay, aw, ah)) = monitor_work_area_logical(&overlay) {
+                                    let target = default_bounds_for_work_area(ax, ay, aw, ah, None);
+                                    let _ = overlay
+                                        .set_size(LogicalSize::new(target.width, target.height));
+                                    let _ = overlay
+                                        .set_position(LogicalPosition::new(target.x, target.y));
+                                }
+                            }
+                        }
+                        MainToHelperMessage::SetWidth { width } => {
+                            let clamped = width.clamp(MIN_WIDTH, MAX_WIDTH).round();
+                            if let Some(overlay) = handle_for_stdin.get_webview_window(LABEL) {
+                                let current = capture_logical_bounds(&overlay);
+                                let height = current.map(|b| b.height).unwrap_or(DEFAULT_HEIGHT);
+                                let _ = overlay.set_size(LogicalSize::new(clamped, height));
+                                if let (Some(prev), Some((ax, ay, aw, ah))) =
+                                    (current, monitor_work_area_logical(&overlay))
+                                {
+                                    let center_x = prev.x + prev.width / 2.0;
+                                    let next = clamp_bounds_to_work_area(
+                                        SavedBounds {
+                                            x: center_x - clamped / 2.0,
+                                            y: prev.y,
+                                            width: clamped,
+                                            height,
+                                        },
+                                        ax,
+                                        ay,
+                                        aw,
+                                        ah,
+                                    );
+                                    let _ = overlay
+                                        .set_position(LogicalPosition::new(next.x, next.y));
+                                    handle_for_stdin
+                                        .state::<HelperStdout>()
+                                        .send(&HelperToMainMessage::BoundsChanged { bounds: next });
+                                }
+                            }
+                        }
+                        MainToHelperMessage::Close => {
+                            if let Some(overlay) = handle_for_stdin.get_webview_window(LABEL) {
+                                if let Some(bounds) = capture_logical_bounds(&overlay) {
+                                    handle_for_stdin
+                                        .state::<HelperStdout>()
+                                        .send(&HelperToMainMessage::BoundsChanged { bounds });
+                                }
+                                let _ = overlay.destroy();
+                            }
+                            if !closed_for_stdin.swap(true, Ordering::AcqRel) {
+                                handle_for_stdin
+                                    .state::<HelperStdout>()
+                                    .send(&HelperToMainMessage::Closed);
+                            }
+                            handle_for_stdin.exit(0);
+                            return;
+                        }
+                    }
+                }
+                handle_for_stdin.exit(0);
+            });
+
+            Ok(())
+        })
+        .build(context)
+        .expect("error while building desktop lyrics X11 helper")
+        .run(|_, _| {});
+}
+
 #[cfg(test)]
 mod tests {
     use super::{clamp_bounds_to_work_area, default_bounds_for_work_area, SavedBounds};
+    #[cfg(target_os = "linux")]
+    use super::{should_use_x11_helper_for, HelperToMainMessage, MainToHelperMessage};
 
     #[test]
     fn clamps_offscreen_bounds_into_monitor_work_area() {
@@ -550,5 +1199,37 @@ mod tests {
         assert_eq!(bounds.width, 860.0);
         assert_eq!(bounds.x, 530.0);
         assert!(bounds.y > 600.0 && bounds.y < 800.0);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn uses_x11_helper_only_on_wayland_with_xwayland_and_without_forced_x11() {
+        assert!(should_use_x11_helper_for(true, true, false));
+        assert!(!should_use_x11_helper_for(true, true, true));
+        assert!(!should_use_x11_helper_for(true, false, false));
+        assert!(!should_use_x11_helper_for(false, true, false));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn helper_ipc_messages_round_trip() {
+        let to_helper = MainToHelperMessage::SetAlwaysOnTop {
+            always_on_top: true,
+        };
+        let encoded = serde_json::to_string(&to_helper).unwrap();
+        let decoded: MainToHelperMessage = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(decoded, to_helper);
+
+        let to_main = HelperToMainMessage::BoundsChanged {
+            bounds: SavedBounds {
+                x: 120.0,
+                y: 800.0,
+                width: 860.0,
+                height: 184.0,
+            },
+        };
+        let encoded = serde_json::to_string(&to_main).unwrap();
+        let decoded: HelperToMainMessage = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(decoded, to_main);
     }
 }

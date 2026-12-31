@@ -44,42 +44,36 @@ source_documents:
 </p>
 
 <p>
-  <a href="#-preview">Preview</a> •
-  <a href="#-key-features">Features</a> •
-  <a href="#-screenshots">Screenshots</a> •
-  <a href="#-download--installation">Download</a> •
-  <a href="#-architecture">Architecture</a> •
-  <a href="#-development">Development</a>
+  <a href="#preview">Preview</a> ·
+  <a href="#key-features">Features</a> ·
+  <a href="#screenshots">Screenshots</a> ·
+  <a href="#download--installation">Download</a> ·
+  <a href="#architecture">Architecture</a> ·
+  <a href="#development">Development</a>
 </p>
 
 </div>
 
 ---
 
-> **Local-first by design:** SpMusic is dedicated to playing, organizing, and enjoying your own local music collection with native audio precision and expressive motion. It does not bundle online streaming catalogs or copyright music services.
+> **Local-first by design:** SpMusic is dedicated to playing, organizing, and enjoying your own local music collection with native audio precision and fluid motion. It does not bundle online streaming catalogs or copyright music services.
 
-## 🎬 Preview
+## Preview
 
 <p align="center">
   <img src="docs/assets/showcase/demo.gif" alt="SpMusic Interactive Demo" width="90%" />
 </p>
 
-## ✨ Key Features
+## Key Features
 
-- **🎵 High-Fidelity Rust Audio Engine**
-  Native decoding via Symphonia & rodio (`FLAC`, `WAV`, `ALAC`, `MP3`, `AAC`, `OGG`, `Opus`, `CUE` split tracks), Windows WASAPI exclusive strict mode, 64-bit float DSP pipeline, gapless transitions, ReplayGain, and zero-copy read-only streaming decryption for common encrypted local formats.
-- **🎨 Expressive UI & Theme Studio**
-  Adaptive artwork-blurred backdrop, fluid shared-element transitions, customizable rounded skins, built-in & custom theme editor, custom typography (`ttf`/`otf`/`woff2` font loading), and flexible icon packs.
-- **💬 Synced & Floating Desktop Lyrics**
-  Supports `LRC`, `ELRC`, `YRC`, and `QRC` word-by-word karaoke sweep, translations, double-line preview, click-through lock (`Ctrl+Alt+L`), and floating controls. On Linux Wayland sessions, the main window runs natively on Wayland while desktop lyrics runs on demand in an isolated X11 helper to keep native always-on-top pinning without NVIDIA XWayland glitches.
-- **🎛️ Parametric Equalizer & Visualizations**
-  Up to 32-band graphic/parametric EQ, tone controls, reverb, limiter, independent tempo/speed controls, built-in spectrum visualizers, and projectM `.milk` external preset support.
-- **📚 Fast Library, Backups & Poweramp Import**
-  Multi-folder indexing with smart categories, playlists, queue snapshots, ratings, bookmarks, full `.spmusic-backup` export/restore, and Poweramp backup migration.
-- **🤖 AI Control (CLI & MCP) & Signed Auto-Updates**
-  Optional local-only (`127.0.0.1`) JSON-RPC & Streamable HTTP MCP server with standalone `spm` CLI, plus Ed25519-signed in-app update checks and one-click upgrades.
+- **High-Fidelity Rust Audio Engine** — Native decoding via Symphonia and rodio (`FLAC`, `WAV`, `ALAC`, `MP3`, `AAC`, `OGG`, `Opus`, `CUE` split tracks), Windows WASAPI exclusive strict mode, 64-bit float DSP pipeline, gapless transitions, ReplayGain, and read-only streaming decryption for common encrypted local formats.
+- **Expressive UI & Theme Studio** — Adaptive artwork-blurred backdrop, fluid shared-element transitions, customizable rounded skins, built-in and custom theme editor, local font loading (`ttf` / `otf` / `woff2`), and flexible icon packs.
+- **Synced & Floating Desktop Lyrics** — Supports `LRC`, `ELRC`, `YRC`, and `QRC` word-by-word sweep, translations, double-line preview, click-through lock (`Ctrl+Alt+L`), and floating controls. On Linux Wayland sessions, the main window runs natively on Wayland while desktop lyrics runs on demand in an isolated X11 helper to keep native always-on-top pinning without NVIDIA XWayland glitches.
+- **Parametric Equalizer & Visualizations** — Up to 32-band graphic/parametric EQ, tone controls, reverb, limiter, independent tempo/speed controls, built-in spectrum visualizers, and projectM `.milk` external preset support.
+- **Fast Library, Backups & Poweramp Import** — Multi-folder indexing with smart categories, playlists, queue snapshots, ratings, bookmarks, full `.spmusic-backup` export/restore, and Poweramp backup migration.
+- **AI Control (CLI & MCP) & Signed Auto-Updates** — Optional local-only (`127.0.0.1`) JSON-RPC & Streamable HTTP MCP server with standalone `spm` CLI, plus Ed25519-signed in-app update checks and one-click upgrades.
 
-## 🖼️ Screenshots
+## Screenshots
 
 <table>
   <tr>
@@ -104,7 +98,7 @@ source_documents:
   </tr>
 </table>
 
-## 📦 Download & Installation
+## Download & Installation
 
 > [!NOTE]
 > SpMusic is currently in active **desktop preview** (`0.x.y-preview.N`). Pre-1.0.0 releases ship for **Windows (x64)** and **Linux (x64)** only; Android is not included prior to `1.0.0`.
@@ -128,7 +122,7 @@ chmod +x spmusic_*_amd64.AppImage && ./spmusic_*_amd64.AppImage
 sudo dpkg -i spmusic_*_amd64.deb
 ```
 
-## 🏗️ Architecture
+## Architecture
 
 <details>
 <summary>View SpMusic module architecture diagram & interactive explorer</summary>
@@ -143,7 +137,7 @@ sudo dpkg -i spmusic_*_amd64.deb
 
 </details>
 
-## 🛠️ Development
+## Development
 
 ### Prerequisites
 
@@ -185,13 +179,13 @@ npm run tauri -- build
 
 </details>
 
-## 📚 Documentation & Workflows
+## Documentation & Workflows
 
 - **Changelog**: [CHANGELOG.md](./CHANGELOG.md)
 - **Release Workflow**: [RELEASE_WORKFLOW.md](./RELEASE_WORKFLOW.md)
 - **Git Workflow**: [GIT_WORKFLOW.md](./GIT_WORKFLOW.md)
 - **Full Docs Index**: [docs/README.md](docs/README.md) · [Architecture](docs/architecture/index.md) · [Implementation](docs/implementation/index.md) · [AI Control (CLI & MCP)](docs/architecture/ai-control-cli-and-mcp.md)
 
-## 📄 License
+## License
 
 Released under the [MIT License](./LICENSE).

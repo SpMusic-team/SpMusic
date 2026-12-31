@@ -153,26 +153,26 @@ function buildChangelogSection(version, dateStr, commitSubjects) {
   const lines = [
     `## [${version}] - ${dateStr}`,
     '',
-    '### ✨ 重点亮点',
+    '### 重点亮点',
     '',
     '- （发布前请用 1~3 句用户视角的话总结本次最直观的变化）',
     '',
   ]
 
   if (groups.feat.length) {
-    lines.push('### 🚀 新增功能', '', ...groups.feat, '')
+    lines.push('### 新增功能', '', ...groups.feat, '')
   }
   if (groups.fix.length) {
-    lines.push('### 🐛 问题修复', '', ...groups.fix, '')
+    lines.push('### 问题修复', '', ...groups.fix, '')
   }
   if (groups.perf.length) {
-    lines.push('### ⚡ 体验与性能优化', '', ...groups.perf, '')
+    lines.push('### 体验与性能优化', '', ...groups.perf, '')
   }
   if (groups.other.length) {
-    lines.push('### 🔧 其他改动', '', ...groups.other, '')
+    lines.push('### 其他改动', '', ...groups.other, '')
   }
   if (!groups.feat.length && !groups.fix.length && !groups.perf.length && !groups.other.length) {
-    lines.push('### 🔧 变更说明', '', '- 常规体验优化与维护更新。', '')
+    lines.push('### 变更说明', '', '- 常规体验优化与维护更新。', '')
   }
   return lines.join('\n').trimEnd()
 }
@@ -253,15 +253,15 @@ function cmdPrepare(args) {
   updateCargoVersion(info.version)
   const inserted = insertChangelogSection(info.version, section)
 
-  console.log(`✓ 已将版本号同步为 ${info.version}`)
+  console.log(`[OK] 已将版本号同步为 ${info.version}`)
   console.log(`  - package.json / package-lock.json`)
   console.log(`  - src-tauri/tauri.conf.json`)
   console.log(`  - src-tauri/Cargo.toml`)
   if (inserted) {
-    console.log(`✓ 已基于 ${previousTag ?? '初始提交'}..HEAD（${commits.length} 条提交）生成 CHANGELOG.md 草稿`)
-    console.log('→ 请先打开 CHANGELOG.md 润色「✨ 重点亮点」，确认无误后再提交并打 Tag：')
+    console.log(`[OK] 已基于 ${previousTag ?? '初始提交'}..HEAD（${commits.length} 条提交）生成 CHANGELOG.md 草稿`)
+    console.log('下一步：请先打开 CHANGELOG.md 润色「重点亮点」，确认无误后再提交并打 Tag：')
   } else {
-    console.log(`ℹ CHANGELOG.md 中已存在 [${info.version}] 段落，已保留现有内容`)
+    console.log(`[INFO] CHANGELOG.md 中已存在 [${info.version}] 段落，已保留现有内容`)
   }
   console.log(`  git tag -a ${info.tag} -m "SPMusic ${info.tag}" && git push origin ${info.tag}`)
 }
@@ -300,7 +300,7 @@ function cmdVerify(args) {
   if (errors.length) {
     throw new Error('发布校验未通过：\n- ' + errors.join('\n- '))
   }
-  console.log(`✓ 版本 ${version} 在 package.json / tauri.conf.json / Cargo.toml / CHANGELOG.md 全部一致`)
+  console.log(`[OK] 版本 ${version} 在 package.json / tauri.conf.json / Cargo.toml / CHANGELOG.md 全部一致`)
 }
 
 const isCli = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))

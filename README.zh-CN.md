@@ -27,12 +27,12 @@
 </p>
 
 <p>
-  <a href="#-动态预览">动态预览</a> •
-  <a href="#-核心特性">核心特性</a> •
-  <a href="#-界面截图">界面截图</a> •
-  <a href="#-下载与安装">下载安装</a> •
-  <a href="#-模块架构">模块架构</a> •
-  <a href="#-本地开发">本地开发</a>
+  <a href="#动态预览">动态预览</a> ·
+  <a href="#核心特性">核心特性</a> ·
+  <a href="#界面截图">界面截图</a> ·
+  <a href="#下载与安装">下载安装</a> ·
+  <a href="#模块架构">模块架构</a> ·
+  <a href="#本地开发">本地开发</a>
 </p>
 
 </div>
@@ -41,28 +41,22 @@
 
 > **本地优先原则**：SpMusic 专注于播放、管理与欣赏你自己的本地音乐收藏，追求轻快、稳定与细腻的交互质感；不提供在线曲库搜索、音乐平台账号同步或版权流媒体服务。
 
-## 🎬 动态预览
+## 动态预览
 
 <p align="center">
   <img src="docs/assets/showcase/demo.gif" alt="SpMusic 交互动效演示" width="90%" />
 </p>
 
-## ✨ 核心特性
+## 核心特性
 
-- **🎵 高保真 Rust 本地音频引擎**
-  基于 Symphonia 与 rodio 原生解码（支持 `FLAC`、`WAV`、`ALAC`、`MP3`、`AAC`、`OGG`、`Opus` 与 `CUE` 分轨），支持 Windows WASAPI 独占严格模式、64 位浮点 DSP 处理、无缝切歌衔接、ReplayGain，以及常见本地加密音频的零副本只读流式解密播放。
-- **🎨 细腻视觉动效与主题工作室**
-  自适应专辑封面模糊背景、共享元素丝滑切歌动效、圆角与控件风格自定义、多套内置主题与自定义主题色板、本地字体导入（`ttf`/`otf`/`woff2`）及图标风格系统。
-- **💬 同步歌词与悬浮桌面歌词**
-  支持 `LRC`、`ELRC`、`YRC`、`QRC` 逐字卡拉 OK 扫色、双语译文、双行预告、鼠标穿透锁定（`Ctrl+Alt+L`）与悬浮微控条。Linux Wayland 环境下主窗口原生运行于 Wayland，桌面歌词按需拆分至独立 X11 进程，兼顾零花屏流畅度与原生置顶。
-- **🎛️ 专业均衡器与实时频谱可视化**
-  提供最高 32 段参数/图形均衡器、音调、混响、压限、变速不变调，以及内建频谱与 projectM `.milk` 外部可视化预设。
-- **📚 高速媒体库、全量备份与 Poweramp 迁移**
-  多目录监听扫描、多维分类视图、自建歌单与队列快照、曲目评级与长音轨书签、`.spmusic-backup` 全量打包备份，以及 Poweramp 设置/歌单/封面导入兼容。
-- **🤖 本地 AI 控制（CLI & MCP）与签名自动更新**
-  内置仅监听 `127.0.0.1` 的 JSON-RPC 与 Streamable HTTP MCP 控制服务及独立 `spm` CLI；集成 Ed25519 签名校验自动更新，启动静默检测并在设置页提供清晰升级进度。
+- **高保真 Rust 本地音频引擎** — 基于 Symphonia 与 rodio 原生解码（支持 `FLAC`、`WAV`、`ALAC`、`MP3`、`AAC`、`OGG`、`Opus` 与 `CUE` 分轨），支持 Windows WASAPI 独占严格模式、64 位浮点 DSP 处理、无缝切歌衔接、ReplayGain，以及常见本地加密音频的零副本只读流式解密播放。
+- **细腻视觉动效与主题工作室** — 自适应专辑封面模糊背景、共享元素丝滑切歌动效、圆角与控件风格自定义、多套内置主题与自定义主题色板、本地字体导入（`ttf` / `otf` / `woff2`）及图标风格系统。
+- **同步歌词与悬浮桌面歌词** — 支持 `LRC`、`ELRC`、`YRC`、`QRC` 逐字卡拉 OK 扫色、双语译文、双行预告、鼠标穿透锁定（`Ctrl+Alt+L`）与悬浮微控条。Linux Wayland 环境下主窗口原生运行于 Wayland，桌面歌词按需拆分至独立 X11 进程，兼顾零花屏流畅度与原生置顶。
+- **专业均衡器与实时频谱可视化** — 提供最高 32 段参数/图形均衡器、音调、混响、压限、变速不变调，以及内建频谱与 projectM `.milk` 外部可视化预设。
+- **高速媒体库、全量备份与 Poweramp 迁移** — 多目录监听扫描、多维分类视图、自建歌单与队列快照、曲目评级与长音轨书签、`.spmusic-backup` 全量打包备份，以及 Poweramp 设置/歌单/封面导入兼容。
+- **本地 AI 控制（CLI & MCP）与签名自动更新** — 内置仅监听 `127.0.0.1` 的 JSON-RPC 与 Streamable HTTP MCP 控制服务及独立 `spm` CLI；集成 Ed25519 签名校验自动更新，启动静默检测并在设置页提供清晰升级进度。
 
-## 🖼️ 界面截图
+## 界面截图
 
 <table>
   <tr>
@@ -87,7 +81,7 @@
   </tr>
 </table>
 
-## 📦 下载与安装
+## 下载与安装
 
 > [!NOTE]
 > SpMusic 当前处于高频迭代的**桌面端预览阶段**（`0.x.y-preview.N`）。在正式 `1.0.0` 发布前，仅提供 **Windows (x64)** 与 **Linux (x64)** 安装包，暂不包含 Android 端。
@@ -111,7 +105,7 @@ chmod +x spmusic_*_amd64.AppImage && ./spmusic_*_amd64.AppImage
 sudo dpkg -i spmusic_*_amd64.deb
 ```
 
-## 🏗️ 模块架构
+## 模块架构
 
 <details>
 <summary>展开查看 SpMusic 模块架构图与交互式架构浏览器</summary>
@@ -126,7 +120,7 @@ sudo dpkg -i spmusic_*_amd64.deb
 
 </details>
 
-## 🛠️ 本地开发
+## 本地开发
 
 ### 环境要求
 
@@ -168,13 +162,13 @@ npm run tauri -- build
 
 </details>
 
-## 📚 项目文档与协作流程
+## 项目文档与协作流程
 
 - **更新日志**：[CHANGELOG.md](./CHANGELOG.md)
 - **发版规范**：[RELEASE_WORKFLOW.md](./RELEASE_WORKFLOW.md)
 - **Git 协作规范**：[GIT_WORKFLOW.md](./GIT_WORKFLOW.md)
 - **完整文档索引**：[docs/README.md](docs/README.md) · [架构索引](docs/architecture/index.md) · [实现索引](docs/implementation/index.md) · [AI 操作（CLI 与 MCP）](docs/architecture/ai-control-cli-and-mcp.md)
 
-## 📄 开源协议
+## 开源协议
 
 本项目基于 [MIT License](./LICENSE) 开源。

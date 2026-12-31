@@ -207,7 +207,7 @@ jobs:
           const visualHeader = `<p align="center"><img src="${showcaseImg}" alt="SpMusic ${tag}" width="840" /></p>`
 
           const installTable = [
-            '### 📦 下载与安装 / Downloads',
+            '### 下载与安装 / Downloads',
             '',
             '| 平台 / Platform | 安装包 / Asset | 说明与更新方式 / Notes & Auto-Update |',
             '| --- | --- | --- |',
@@ -216,7 +216,7 @@ jobs:
             ...(linuxDeb ? [`| **Linux Debian / Ubuntu (x64)** | [\`${linuxDeb}\`](${baseUrl}/${encodeURIComponent(linuxDeb)}) | 系统包（\`sudo dpkg -i ${linuxDeb}\`），应用内检测新版并一键直达下载升级 *(Detects updates & opens release page)* |`] : []),
             `| **SHA-256 Checksums** | [\`SHA256SUMS.txt\`](${baseUrl}/SHA256SUMS.txt) | 校验安装包完整性：\`sha256sum -c SHA256SUMS.txt\` |`,
             '',
-            `📖 完整文档 / Full Docs：[English README](https://github.com/${repo}/blob/develop/README.md) · [简体中文 README](https://github.com/${repo}/blob/develop/README.zh-CN.md) · [CHANGELOG](https://github.com/${repo}/blob/develop/CHANGELOG.md)`,
+            `完整文档 / Full Docs：[English README](https://github.com/${repo}/blob/develop/README.md) · [简体中文 README](https://github.com/${repo}/blob/develop/README.zh-CN.md) · [CHANGELOG](https://github.com/${repo}/blob/develop/CHANGELOG.md)`,
           ].join('\n')
 
           const releaseBody = [

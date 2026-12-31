@@ -10,8 +10,10 @@ use tauri::{State, WebviewWindow};
 
 type Result<T> = std::result::Result<T, String>;
 type Work = Box<dyn FnOnce(&mut Connection) + Send>;
+pub mod recap;
 
 pub struct History {
+    reports: std::sync::Arc<recap::Reports>,
     file: PathBuf,
     writer: mpsc::SyncSender<Work>,
 }
@@ -30,7 +32,7 @@ fn open(file: &Path) -> Result<Connection> {
     let version: i64 = db
         .pragma_query_value(None, "user_version", |r| r.get(0))
         .map_err(failure)?;
-    if version > 1 {
+    if version > 2 {
         return Err("历史库版本过高，已停止写入".into());
     }
     db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;")
@@ -38,6 +40,19 @@ fn open(file: &Path) -> Result<Connection> {
     if version == 0 {
         db.execute_batch(include_str!("listening_history.sql"))
             .map_err(failure)?;
+    }
+    if version < 2 {
+        db.execute_batch(
+            "BEGIN IMMEDIATE;
+            CREATE TABLE recap_versions(year INTEGER PRIMARY KEY, revision INTEGER NOT NULL);
+            DROP INDEX parts_day;
+            CREATE INDEX parts_day ON parts(day,hour,ms);
+            DROP INDEX rounds_day;
+            CREATE INDEX rounds_day ON rounds(qualified_day,track,tag);
+            PRAGMA user_version=2;
+            COMMIT;",
+        )
+        .map_err(failure)?;
     }
     Ok(db)
 }
@@ -63,7 +78,11 @@ impl History {
         if let Err(e) = spawn {
             tracing::warn!("history worker unavailable: {e}");
         }
-        Self { file, writer }
+        Self {
+            file,
+            writer,
+            reports: Default::default(),
+        }
     }
     async fn write<T: Send + 'static>(
         &self,
@@ -159,6 +178,7 @@ fn commit(db: &mut Connection, epoch: i64, items: Vec<Snapshot>) -> Result<()> {
     if !check(&tx, epoch)?.enabled {
         return Err("播放历史已停用".into());
     }
+    let mut years = std::collections::BTreeSet::new();
     for s in items {
         if s.key.is_empty()
             || s.key.len() > 128
@@ -179,14 +199,23 @@ fn commit(db: &mut Connection, epoch: i64, items: Vec<Snapshot>) -> Result<()> {
         if let Some(d) = &s.qualified_day {
             day(d)?;
         }
-        let prior=tx.query_row("SELECT r.revision,t.path FROM rounds r JOIN tracks t ON t.id=r.track WHERE r.token=?",[&s.key],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?))).optional().map_err(failure)?;
-        if let Some((rev, path)) = prior {
+        let prior = tx.query_row(
+            "SELECT r.revision,t.path,r.qualified_day FROM rounds r JOIN tracks t ON t.id=r.track WHERE r.token=?",
+            [&s.key], |r| Ok((r.get::<_,i64>(0)?, r.get::<_,String>(1)?, r.get::<_,Option<String>>(2)?))
+        ).optional().map_err(failure)?;
+        if let Some((rev, path, old_day)) = prior {
             if path != s.path {
                 return Err("播放轮次与曲目不符".into());
             }
             if rev >= s.revision {
                 continue;
             }
+            if let Some(d) = old_day {
+                years.insert(d[..4].to_owned());
+            }
+        }
+        if let Some(d) = &s.qualified_day {
+            years.insert(d[..4].to_owned());
         }
         tx.execute("INSERT OR IGNORE INTO tracks(path) VALUES(?)", [&s.path])
             .map_err(failure)?;
@@ -208,6 +237,7 @@ fn commit(db: &mut Connection, epoch: i64, items: Vec<Snapshot>) -> Result<()> {
             params![s.key,s.revision,track,tag,s.threshold,s.qualified_at,s.qualified_day],|r|r.get(0)).map_err(failure)?;
         for (idx, p) in s.parts.iter().enumerate() {
             day(&p.day)?;
+            years.insert(p.day[..4].to_owned());
             if p.hour > 23
                 || !(-840..=840).contains(&p.offset)
                 || !(1..=3600000).contains(&p.ms)
@@ -221,6 +251,14 @@ fn commit(db: &mut Connection, epoch: i64, items: Vec<Snapshot>) -> Result<()> {
                 ON CONFLICT(round_id,seq) DO UPDATE SET end=excluded.end,ms=excluded.ms",
                 params![id,idx,p.day,p.hour,p.offset,p.start,p.end,p.ms]).map_err(failure)?;
         }
+    }
+    for year in years {
+        tx.execute(
+            "INSERT INTO recap_versions VALUES (?,1)
+            ON CONFLICT(year) DO UPDATE SET revision=revision+1",
+            [year],
+        )
+        .map_err(failure)?;
     }
     tx.commit().map_err(failure)
 }
@@ -424,7 +462,10 @@ pub async fn listening_history_clear(
     scope: Scope,
 ) -> Result<Status> {
     main_only(&window)?;
-    history.write(move |db| clear(db, epoch, scope)).await
+    history.reports.invalidate();
+    let result = history.write(move |db| clear(db, epoch, scope)).await;
+    history.reports.invalidate();
+    result
 }
 #[tauri::command]
 pub async fn listening_history_query(

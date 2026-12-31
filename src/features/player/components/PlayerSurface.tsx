@@ -10,7 +10,7 @@ import { useRecentSettings } from './useRecentSettings'
 import { SongRatingContext } from '../hooks/useSongRating'
 import { BookmarksPanel } from './BookmarksPanel'
 import type { PlayerMoreActions } from '@/features/player/model/playerUiViewModel'
-import { PlayerSettings, PlayerSettingsMenu } from './PlayerSettings'
+import { PlayerSettings, PlayerSettingsMenu, type SettingsActions } from './PlayerSettings'
 import { SearchPanel } from './SearchPanel'
 import { PlayerDragDiagnosticsPanel } from './PlayerDragDiagnosticsPanel'
 import { isPlayerDragDiagnosticsRecording, playerDragDiagnosticId, playerDragDiagnosticInteractionFacts, recordPlayerDragDiagnostic, registerPlayerDragDiagnosticSnapshot } from '@/features/player/diagnostics/playerDragDiagnostics'
@@ -1004,7 +1004,7 @@ export function PlayerSurface({
   const [settingsLiveDrawer, setSettingsLiveDrawer] = useState(false)
   const settingsPage = settingsEntry?.label
   const blocksUnderlying = Boolean(settingsPage) && !settingsLiveDrawer
-  const settingsSearch = useRef<() => void>(null)
+  const settingsActions = useRef<SettingsActions>(null)
   const [startupPage,setStartupPage] = useState(readStartupPage)
   const [settingsPreferences, setSettingsPreferences] = useState(readPlayerSettingsPreferences)
   const openLibrarySettings = useCallback((trigger: HTMLElement | null = null) => {
@@ -1679,7 +1679,7 @@ export function PlayerSurface({
       const insideModal = event.target instanceof Element && event.target.closest('[role="dialog"], [role="alertdialog"]')
       if (modalOpen || insideModal) return
       event.preventDefault()
-      if (settingsPage) settingsSearch.current?.()
+      if (settingsPage) settingsActions.current?.search()
       else if (eqOpen && searchChange) { closeEq(); searchChange(true) }
       else if (searchChange) toggleGlobalSearch()
       else {
@@ -1724,7 +1724,7 @@ export function PlayerSurface({
   const navigateFromSearchSidebar = (navigate?: () => void) => {
     closeEq()
     setCompactSidebarOpen(false)
-    setSettingsEntry(null)
+    settingsActions.current?.close()
     searchChange?.(false)
     navigate?.()
   }
@@ -3698,7 +3698,7 @@ export function PlayerSurface({
   ])
 
   useSystemMedia(playback, dockArtworkLayer, handlePlayToggle, handlePreviousTrack, visualPlaybackState === 'playing', openList => {
-    closeSettings()
+    settingsActions.current?.close()
     closeEq()
     searchChange?.(false)
     playlist.onOpenChange(openList, true)
@@ -3778,6 +3778,12 @@ export function PlayerSurface({
       {viewModel.folderSelection ? <FolderSelectionDialog folderSelection={viewModel.folderSelection} /> : null}
       <main
         className="player-shell"
+        onPointerDownCapture={event => {
+          event.currentTarget.toggleAttribute('data-touch-input', event.pointerType !== 'mouse')
+        }}
+        onPointerMoveCapture={event => {
+          if (event.pointerType === 'mouse') event.currentTarget.removeAttribute('data-touch-input')
+        }}
         data-cover-fade={displaySettings['皮肤/封面边缘'] === '边缘淡出' || undefined}
         data-bold-title={displaySettings['皮肤/加粗曲目标题'] === true || undefined}
         data-plain-titles={displaySettings['皮肤/文本背景'] === false || undefined}
@@ -3846,7 +3852,7 @@ export function PlayerSurface({
               <WindowBar
                 settingsOpen={!!settingsPage}
                 onSettingsClick={trigger=>{
-                  if (settingsPage) return closeSettings()
+                  if (settingsPage) return settingsActions.current?.close()
                   setSettingsEntry({label:'设置',trigger})
                 }}
                 onWindowStateChange={setNativeWindowState}
@@ -3947,7 +3953,7 @@ export function PlayerSurface({
                         outgoingHandoff={role === 'outgoing' ? layerSession?.outgoingHandoff : undefined}
                         outgoingReturnToCenter={layerSession?.outgoingReturnToCenter}
                         onMoreOpenChange={layer.phase === 'active' ? handleMoreOpenChange : undefined}
-                        moreActions={layer.phase === 'active' && role === null ? playback.moreActions : undefined}
+                        moreActions={layer.phase === 'active' && role === null && playback.moreActions ? { ...playback.moreActions, desktopLyrics } : undefined}
                         metadataInteractive={layer.phase === 'active' && role === null && !moreMenuOpen && !playlist.isOpen && !searchOpen && !playback.moreActions?.disabled
                           && !playback.isAudioBusy && !playback.isSelectionPending && !playback.isTransportBusy && timeline.interaction !== 'seeking'}
                         onConsumedPointer={consumeMetadataPointer}
@@ -4081,7 +4087,6 @@ export function PlayerSurface({
           <AnimatePresence initial={false}>
             {/* Fade the backdrop and outgoing content in the same commit. */}
             {playlist.isOpen ? <motion.div key="library-navigation-background" className="library-navigation-background" aria-hidden="true"
-              data-overview={playlist.library?.route?.view === 'overview' || undefined}
               variants={appearanceMotion.variants.backdrop} transition={appearanceMotion.playerViewTransition}
               initial="initial" animate="animate" exit="exit">{listBackground}</motion.div> : null}
             {playlist.isOpen && playlist.library?.route?.view === 'overview' ? <MediaLibraryPanel key="media-library-overview" playlist={playlist} /> : null}
@@ -4164,7 +4169,11 @@ export function PlayerSurface({
 
           </div>
           <div className="search-return-page" hidden={eqOpen} inert={eqOpen||undefined}>
-          {searchOpen && listBackground && <div className="library-navigation-background">{listBackground}</div>}
+          <AnimatePresence initial={false}>
+            {searchOpen && <motion.div key="search-background" className="library-navigation-background search-background" aria-hidden="true"
+              variants={appearanceMotion.variants.backdrop} transition={appearanceMotion.libraryNavigation.transition}
+              initial="initial" animate="animate" exit="exit">{listBackground}</motion.div>}
+          </AnimatePresence>
           {viewModel.search ? <MemoSearchPanel viewModel={viewModel} store={allSongsCoverStore} controllerMode={controllerMode} /> : null}
           </div>
           </div>
@@ -4172,7 +4181,7 @@ export function PlayerSurface({
             spectrum={visualizationScreen === 'equalizer' && playback.isPlaying && playback.track &&
               <EqualizerSpectrum options={visualization} trackId={playback.track.id} still={motionDisabled} />} />
           <ArtworkPicker settingsOpen={!!settingsPage} onSettings={() => setSettingsEntry({ label: '专辑封面', direct: true })} />
-          {settingsPage && <PlayerSettings searchRef={settingsSearch} desktop={{
+          {settingsPage && <PlayerSettings actionsRef={settingsActions} desktop={{
             record, recentLimit:limit,
             onSelectFolders:playlist.library?.onSelectFolders, onImportPlaylist:playlist.library?.onImportPlaylist,
             ratingMode, onRatingModeChange:handleRatingModeChange,

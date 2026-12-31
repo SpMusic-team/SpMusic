@@ -20,7 +20,7 @@ export function EqualizerPresets({bank,current,choose}:{bank:Preset[];current:st
   return <>
     <label className="eq-search"><Search/><input placeholder="搜索" aria-label="搜索预设" value={query} onChange={e=>setQuery(e.target.value)}/>
       {query && <button aria-label="清除搜索" onClick={()=>setQuery('')}><Close/></button>}</label>
-    <div className="eq-chips">
+    <div className="eq-chips" role="group" aria-label="预设筛选">
       {['用户','内置','AutoEq','图形均衡器模式','参数均衡器模式','分配的预设'].map(f=>
         <button key={f} aria-pressed={filters.includes(f)} onClick={()=>setFilters(filters.includes(f)?filters.filter(v=>v!==f):[...filters,f])}>{f}</button>)}
       <button disabled>设备</button><button onClick={()=>{setFilters(['用户','内置','AutoEq','图形均衡器模式','参数均衡器模式']);setQuery('')}}><Close size={14}/>重置过滤器</button>

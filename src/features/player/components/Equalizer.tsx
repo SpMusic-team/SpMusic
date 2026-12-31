@@ -3,15 +3,17 @@ import { layout } from '../model/audioPresets'
 import { cachedAudio } from '../services/audioPreferences'
 import { useEqualizer } from '../hooks/useEqualizer'
 import type { Track } from '../model/playerTypes'
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { ArrowBack, Check, ExpandMore, Tune, MoreVert, Lock, LockOpen, Palette, Edit, Add, Restore, Save, GraphicEq, SurroundSound, Delete, Close } from '@/icons/material/EqualizerIcons'
-import { AnimatePresence, motion } from 'motion/react'
+import { AnimatePresence, motion, useIsPresent } from 'motion/react'
 import { toast } from 'sonner'
 import { Dialog, DialogClose, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import { useAppearanceMotion } from '@/features/appearance/hooks/useAppearance'
 import { channels, colors, filters, frequencies, newBand, presets, resizeBands, reverbLabels, spaces, toneDefaults, validPreset, type Band, type Preset } from '../model/equalizer'
 import { Control, Fader } from './EqualizerControls'
 import { EqualizerPresets } from './EqualizerPresets'
+import { equalizerKey } from './equalizerFocus'
+import { available, focusSetting, moveSettingsFocus } from './settingsFocus'
 import '../styles/player/equalizer.css'
 
 const pages = ['均衡器','音调','混响']
@@ -32,7 +34,8 @@ export function Equalizer({ visible, ...props }: EditorProps & { visible: boolea
 }
 
 function Editor({spectrum,close,paused,track,volume,s,set,failed,retry}: EditorProps & ReturnType<typeof useEqualizer>) {
-  const {disabled:still}=useAppearanceMotion()
+  const {disabled:still, libraryNavigation}=useAppearanceMotion()
+  const present = useIsPresent()
   const {curve,mix,locked}=s
   const [tab,setTab]=useState(0)
   const [panel,setPanel]=useState('')
@@ -47,6 +50,39 @@ function Editor({spectrum,close,paused,track,volume,s,set,failed,retry}: EditorP
   const band=curve.bands[index]
   const user=s.bank.some(p=>p.name===curve.name)
   const [direction,setDirection]=useState(1)
+  const surface=useRef<HTMLElement>(null)
+  const dialog=useRef<HTMLDivElement>(null)
+  const selectionOrigin=useRef<HTMLElement | null>(null)
+  const selecting=selected!==null
+  const dialogOrigin=useRef<HTMLElement | null>(null)
+  const enteredFromKeyboard=useRef(false)
+  useLayoutEffect(()=>{
+    // Preset options can replace the contents of an already open dialog.
+    if(panel && enteredFromKeyboard.current) focusSetting(dialog.current?.querySelector('form input,footer button'))
+  },[panel])
+  useLayoutEffect(()=>{
+    if(!present || paused) return
+    focusSetting(surface.current?.querySelector('.eq-header nav [aria-pressed=true]'))
+  },[present,paused,tab])
+  useLayoutEffect(()=>{
+    if(selecting && !panel){
+      focusSetting(strip.current?.querySelector('.eq-check[aria-pressed=true]') ?? strip.current?.querySelector('.eq-check'))
+    }else if(!selecting && selectionOrigin.current){
+      if(!panel) focusSetting(selectionOrigin.current)
+      selectionOrigin.current=null
+    }
+  },[selecting,panel])
+  function beginSelection(indices:number[],origin:HTMLElement){
+    selectionOrigin.current=origin
+    select(indices)
+  }
+  const back=useCallback(()=>{
+    close()
+    requestAnimationFrame(()=>{
+      const dock=document.querySelector<HTMLElement>('.playlist-playback-nav button[aria-label="均衡器"]')
+      focusSetting(available(dock)?dock:document.querySelector('.settings-trigger:not([inert] *)'))
+    })
+  },[close])
   function navigate(next:number) {
     if(next===tab) return
     setDirection(next>tab?1:-1)
@@ -54,17 +90,17 @@ function Editor({spectrum,close,paused,track,volume,s,set,failed,retry}: EditorP
     select(null)
   }
   useEffect(()=>{
-    if(paused) return
+    if(paused || !present) return
     function key(e:KeyboardEvent){
-      if(e.key!=='Escape'||panel||document.querySelector('[role="dialog"]')||e.target instanceof HTMLInputElement) return
+      if(e.key!=='Escape'||e.isComposing||e.repeat||panel||document.querySelector('[role="dialog"]')||e.target instanceof HTMLInputElement) return
       e.preventDefault()
       e.stopPropagation()
       if(selected) select(null)
-      else close()
+      else back()
     }
     window.addEventListener('keydown',key,true)
     return ()=>window.removeEventListener('keydown',key,true)
-  },[paused,selected,panel,close])
+  },[paused,present,selected,panel,back])
   function edit(patch:Partial<Preset>) {
     if(locked) return
     set(old=>{
@@ -83,6 +119,10 @@ function Editor({spectrum,close,paused,track,volume,s,set,failed,retry}: EditorP
     requestAnimationFrame(()=>strip.current?.scrollTo({left:strip.current.scrollWidth,behavior:still?'instant':'smooth'}))
   }
   function open(dialog:string,i=0){
+    if(!panel && document.activeElement instanceof HTMLElement){
+      dialogOrigin.current=document.activeElement
+      enteredFromKeyboard.current=document.activeElement.matches(':focus-visible')
+    }
     setError('')
     setIndex(i)
     if(dialog!=='删除频段？') select(null)
@@ -135,7 +175,6 @@ function Editor({spectrum,close,paused,track,volume,s,set,failed,retry}: EditorP
   const roomKnob=(i:number)=><Control key={i} label={reverbLabels[i]} value={s.room[i]} min={0} max={1} step={.01} suffix=""
     disabled={!s.reverb} set={v=>set({...s,room:s.room.map((a,j)=>i===j?v:a)})}/>
   const options = panel==='声道'?channels:panel==='滤波器'?filters:panel==='颜色'?colors:[]
-  const surface=useRef<HTMLElement>(null)
   // A touchscreen drag can suppress the following compatibility mouse click in
   // Chromium. Activate a stationary tap once, leaving scroll and pinch native.
   useEffect(()=>{
@@ -170,23 +209,27 @@ function Editor({spectrum,close,paused,track,volume,s,set,failed,retry}: EditorP
       el.removeEventListener('touchend',end)
     }
   },[])
-  const swipe=useRef<{x:number;y:number}|null>(null)
+  const swipe=useRef<{id:number;x:number;y:number}|null>(null)
   return <motion.section ref={surface} className="eq-page" aria-label="音频效果" data-still={still||undefined}
-    initial={{opacity:0,y:still?0:32}} animate={{opacity:1,y:0}} exit={{opacity:0,y:still?0:24}}
-    transition={{duration:still?0:.2,ease:'easeOut'}} inert={paused||undefined}>
+    onKeyDown={e=>equalizerKey(e,navigate)}
+    initial={still ? false : {opacity:0,y:32}} animate={{opacity:1,y:0}} exit={{opacity:0,y:still?0:24}}
+    transition={libraryNavigation.transition} inert={paused || !present || undefined}>
     <header className="eq-header">
-      <button onClick={close} aria-label="返回"><ArrowBack/></button>
+      <button onClick={back} aria-label="返回"><ArrowBack/></button>
       <nav aria-label="音效页面">{pages.map((label,i)=>{
         const Icon=icons[i]
-        return <button key={label} aria-pressed={tab===i} onClick={()=>navigate(i)}><Icon/>{label}</button>
+        return <button key={label} tabIndex={tab===i?0:-1} aria-pressed={tab===i} onClick={()=>navigate(i)}><Icon/>{label}</button>
       })}</nav>
       {failed && <button onClick={retry}>音效应用失败，重试</button>}
+      <small className="eq-key-hint">← → 切换控件 · ↑ ↓ 调节 · F2 输入 · Enter 复位</small>
     </header>
     <div className="eq-stage" onPointerDown={e=>{
-      swipe.current=e.pointerType==='touch' && !(e.target as HTMLElement).closest('button,input,[role="slider"],.eq-strip')?{x:e.clientX,y:e.clientY}:null
-    }} onPointerUp={e=>{
+      swipe.current=e.pointerType==='touch' && e.isPrimary && !(e.target as Element).closest('button,input,.eq-strip')
+        ? {id:e.pointerId,x:e.clientX,y:e.clientY}:null
+    }} onPointerCancel={()=>{swipe.current=null}} onPointerUp={e=>{
       const start=swipe.current
-      if(!start) return
+      swipe.current=null
+      if(start?.id!==e.pointerId) return
       const dx=e.clientX-start.x
       if(Math.abs(dx)>70&&Math.abs(dx)>2*Math.abs(e.clientY-start.y)) navigate(Math.max(0,Math.min(2,tab-Math.sign(dx))))
     }}>
@@ -211,25 +254,25 @@ function Editor({spectrum,close,paused,track,volume,s,set,failed,retry}: EditorP
           const editBand=(title:string)=>open(title,i)
           return curve.graphic?<Fader key={i} label={b.hz>=1000?b.hz/1000+'k':String(b.hz)} value={b.gain} disabled={disabled} set={gain=>changeBand(i,{gain})}/>:
           <section className="eq-band" aria-label={'频段 '+(i+1)} key={i} style={{'--band':colors[b.color]} as CSSProperties}>
-            <Fader label="增益" value={b.gain} disabled={disabled} set={gain=>changeBand(i,{gain})}/>
-            <div className="eq-band-body">
+            <div className="eq-band-fader" inert={selecting}><Fader label="增益" value={b.gain} disabled={disabled} set={gain=>changeBand(i,{gain})}/></div>
+            <div className="eq-band-body" inert={selecting}>
               <div><button disabled={disabled} onClick={()=>editBand('声道')} aria-label={'声道 '+channels[b.channel]}>{channels[b.channel]}</button>
                 <button disabled={disabled} aria-label={'滤波器 '+filters[b.filter]} title={filters[b.filter]} onClick={()=>editBand('滤波器')}><FilterIcon index={b.filter}/></button></div>
               <Control label="Q" value={b.q} min={.1} max={20} step={.01} suffix="" log reset={1.5} disabled={disabled} set={q=>changeBand(i,{q})}/>
               <Control label="频率" value={b.hz} min={10} max={24000} suffix=" Hz" log reset={31} disabled={disabled} set={hz=>changeBand(i,{hz})}/>
             </div>
-            <div className="eq-tools">
+            <div className="eq-tools" inert={selecting}>
               <button disabled={locked} aria-label={b.locked?'解锁频段':'锁定频段'} onClick={()=>changeBand(i,{locked:!b.locked})}>{b.locked?<Lock/>:<LockOpen/>}</button>
               <button disabled={disabled} aria-label="频段颜色" onClick={()=>editBand('颜色')}><Palette/></button>
-              <button disabled={locked} aria-label="选择频段" onClick={()=>select([i])}><Edit/></button>
+              <button disabled={locked} aria-label="选择频段" onClick={e=>beginSelection([i],e.currentTarget)}><Edit/></button>
             </div>
             {selected && <button className="eq-check" aria-pressed={selected.includes(i)} aria-label={'选中频段 '+(i+1)} onClick={()=>select(selected.includes(i)?selected.filter(n=>n!==i):[...selected,i])}>{selected.includes(i)&&<Check/>}</button>}
           </section>
         })}
-        {!curve.graphic&&<div className="eq-add">
+        {!curve.graphic&&<div className="eq-add" inert={selecting}>
           {!curve.bands.length&&<GraphicEq size={48}/>}
           <button disabled={locked||!s.eq||curve.bands.length>=32} onClick={add}><Add/>添加频段</button>
-          {curve.bands.length?<button disabled={locked} onClick={()=>select([])}>选择</button>:<button onClick={()=>choose(presets[1])} disabled={locked}>使用图形均衡器</button>}
+          {curve.bands.length?<button disabled={locked} onClick={e=>beginSelection([],e.currentTarget)}>选择</button>:<button onClick={()=>choose(presets[1])} disabled={locked}>使用图形均衡器</button>}
         </div>}
       </div>
       <div className="eq-tone">
@@ -273,7 +316,12 @@ function Editor({spectrum,close,paused,track,volume,s,set,failed,retry}: EditorP
       e.target.value=''
     }}/>
     <Dialog open={!!panel} onOpenChange={v=>{if(!v)setPanel('')}}>
-      <DialogContent showCloseButton={false} className="eq-dialog" aria-describedby={undefined} data-still={still||undefined}>
+      <DialogContent ref={dialog} showCloseButton={false} className="eq-dialog" aria-describedby={undefined} data-still={still||undefined}
+        onKeyDown={e=>moveSettingsFocus(e,e.currentTarget)}
+        initialFocus={()=>enteredFromKeyboard.current
+          ? dialog.current?.querySelector<HTMLElement>('input,.eq-row:enabled,footer button') ?? true
+          : dialog.current}
+        finalFocus={()=>available(dialogOrigin.current)?dialogOrigin.current:surface.current?.querySelector<HTMLElement>('.eq-header nav [aria-pressed=true]')}>
         <DialogTitle>{panel}</DialogTitle>
         <DialogClose aria-label="关闭" className="absolute top-2 right-2" render={<button type="button" />}><Close/></DialogClose>
         {panel==='预设'?<EqualizerPresets bank={s.bank} current={curve.name} choose={choose}/>:

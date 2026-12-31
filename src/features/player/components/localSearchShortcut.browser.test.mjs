@@ -64,6 +64,7 @@ export const isTauri=()=>true;
 export const convertFileSrc=value=>value;
 export async function invoke(command,args){
   window.commands.push({command,args});
+  if(command==='fonts_list_custom')return [];
   if(command==='global_shortcuts_get_settings')return structuredClone(window.shortcutSettings);
   if(command==='global_shortcuts_set_suspended'){
     window.shortcutSettings.suspended=args.suspended;

@@ -1,3 +1,4 @@
+import { useAppearanceMotion } from '@/features/appearance/hooks/useAppearance'
 import { readPosition, writePosition } from '../model/selectionActions'
 import { ChosenArt } from './ArtworkPicker'
 import { Dialog as DialogPrimitive } from '@base-ui/react/dialog'
@@ -29,6 +30,10 @@ import modeSwitch from '@/assets/selection-panel/playlist-add/mode-switch.svg'
 import multipleAdded from '@/assets/selection-panel/playlist-add/multiple-added.svg'
 function OptionalPortal({ container, children }: { container?: RefObject<HTMLElement | null>; children: ReactNode }) {
   return container ? <DialogPortal container={container}>{children}</DialogPortal> : children
+}
+function PlaylistSheetPopup(props: ComponentProps<typeof DialogContent>) {
+  const motion = useAppearanceMotion()
+  return <DialogContent {...props} data-still={motion.disabled || undefined} overlayClassName="track-info-shade" showCloseButton={false} />
 }
 function StandalonePopup({ className, ...props }: ComponentProps<typeof DialogContent>) {
   return <DialogContent {...props} className={cn(className, 'player-more-song-dialog')} overlayClassName="more-actions-overlay" showCloseButton={false} />
@@ -64,6 +69,13 @@ function PlaylistAddCover({ target, source }: { target: PlaylistAddTarget; sourc
   return <span ref={coverRef} className="playlist-add-cover" data-library-cover-source={target.coverSourcePath}><ChosenArt artKey={'playlist:' + target.scope}><LibraryCover coverTrack={coverTrack} /></ChosenArt></span>
 }
 
+function menuSortIcon(sort: string) {
+  if (sort === 'library-date') return sortLibraryDate
+  if (sort === 'modified') return sortModified
+  if (sort === 'track') return sortTrack
+  return playlistSort
+}
+
 const playlistNameCollator = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' })
 const sortFields = {
   'library-date': (item: PlaylistAddTarget) => item.libraryAddedAtMs,
@@ -71,7 +83,8 @@ const sortFields = {
   track: (item: PlaylistAddTarget) => item.coverTrack?.libraryTrackNumber,
 }
 
-export function PlaylistAddDialog({ selection, request: initialRequest, container, active, onCancel, onDone }: {
+export function PlaylistAddDialog({ selection, request: initialRequest, container, onClosed, active, onCancel, onDone }: {
+  onClosed?: () => void
   selection: Pick<LibraryDockSelection, 'onAddToPlaylist' | 'onRemoveFromPlaylist' | 'onRefreshAddToPlaylist' | 'onCreateAddPlaylist'>
   request: PlaylistAddRequest
   container?: RefObject<HTMLElement | null>
@@ -156,7 +169,8 @@ export function PlaylistAddDialog({ selection, request: initialRequest, containe
     }
   }
   const create = () => {
-    const next = selection.onCreateAddPlaylist?.(name, request.snapshot)
+    if (!name.trim()) { setError('请填写播放列表名称。'); return }
+    const next = selection.onCreateAddPlaylist?.(name.trim(), request.snapshot)
     if (!next) { setError('请填写名称，并确认所选歌曲仍然可用。'); return }
     const created = next.targets.find(target => target.containsAll && !request.targets.some(previous => previous.scope === target.scope))
     if (created) { addedTargets.current.push(created.scope); changed.current = true }
@@ -180,23 +194,17 @@ export function PlaylistAddDialog({ selection, request: initialRequest, containe
     { id: 'multiple', label: '添加到多个播放列表', source: modeMultiple, selected: mode === 'multiple' },
     { id: 'switch', label: '切换', source: modeSwitch, selected: mode === 'switch' },
   ]
-  const Popup = container ? DialogPrimitive.Popup : StandalonePopup
-  return <Dialog open={active} onOpenChange={open => {
-    if (open || busyRef.current) return
-    if (view !== 'main') setView('main')
-    else onCancel()
-  }}>
-    <OptionalPortal container={container}>
-      <Popup ref={popupRef} className={cn('playlist-add-dialog', view !== 'main' && 'playlist-add-subdialog', view === 'create' && 'playlist-add-create-dialog', view === 'sort' && 'playlist-add-sort-dialog')}
-        data-slot="dialog-content" data-picker-view={view} data-insertion-position={position} data-add-mode={mode} aria-busy={busy || undefined} hidden={!active}>
+  const Popup = container ? DialogPrimitive.Popup : PlaylistSheetPopup
+  const panel = <Popup ref={popupRef} className={cn('playlist-add-dialog', !container && 'more-playlist-shell', view !== 'main' && 'playlist-add-subdialog', view === 'create' && 'playlist-add-create-dialog', view === 'sort' && 'playlist-add-sort-dialog')}
+        data-slot="dialog-content" data-picker-view={view} data-insertion-position={position} data-add-mode={mode} aria-busy={busy || undefined} hidden={container ? !active : undefined}>
         {view === 'main' ? <>
         <header className="playlist-add-header">
           <DialogTitle className="playlist-add-title">播放列表</DialogTitle>
           <div className="playlist-add-tools">
-            <Button variant="outline" aria-label="新增播放列表" data-picker-tool="create" disabled={busy || !selection.onCreateAddPlaylist} onClick={() => openView('create')}><SelectionIcon source={playlistAdd} size={32} /></Button>
-            <Button variant="outline" aria-label="播放列表排序" data-picker-tool="sort" disabled={busy} onClick={() => openView('sort')}><SelectionIcon source={playlistSort} size={32} /></Button>
-            <Button variant="outline" aria-label="插入位置" data-picker-tool="position" disabled={busy} onClick={() => openView('position')}><span className="playlist-add-direction"><SelectionIcon source={playlistAscending} size={32} /></span></Button>
-            <Button variant="outline" aria-label="添加模式" data-picker-tool="mode" disabled={busy} onClick={() => openView('mode')}><SelectionIcon source={playlistFilter} size={32} /></Button>
+            <Button variant="outline" aria-label="新增播放列表" title="新增播放列表" data-picker-tool="create" disabled={busy || !selection.onCreateAddPlaylist} onClick={() => openView('create')}><SelectionIcon source={playlistAdd} size={32} /></Button>
+            <Button variant="outline" aria-label="播放列表排序" title="播放列表排序" data-picker-tool="sort" disabled={busy} onClick={() => openView('sort')}><SelectionIcon source={menuSortIcon(sort)} size={32} /></Button>
+            <Button variant="outline" aria-label="插入位置" title={position === 'start' ? '在开头插入' : position === 'end' ? '添加到末尾' : '随机插入'} data-picker-tool="position" disabled={busy} onClick={() => openView('position')}><span className="playlist-add-direction"><SelectionIcon source={position === 'random' ? insertRandom : playlistAscending} size={32} /></span></Button>
+            <Button variant="outline" aria-label="添加模式" title={mode === 'switch' ? '切换列表中的歌曲' : mode === 'multiple' ? '添加到多个播放列表' : '添加到单个播放列表'} data-picker-tool="mode" disabled={busy} onClick={() => openView('mode')}><SelectionIcon source={mode === 'switch' ? playlistFilter : mode === 'multiple' ? modeMultiple : modeSingle} size={32} /></Button>
           </div>
         </header>
         <DialogDescription className="sr-only">{mode === 'switch' ? '切换模式。勾选的列表可移除所选歌曲的列表关系，空心圆可添加缺少的歌曲，歌曲文件不会删除。' : mode === 'multiple' ? '可连续添加到多个列表，是否跳过重复歌曲由播放列表设置决定。' : '选择一个播放列表后立即完成。'}</DialogDescription>
@@ -226,10 +234,17 @@ export function PlaylistAddDialog({ selection, request: initialRequest, containe
                 if (view === 'mode') setMode(row.id as typeof mode)
                 setView('main')
               }}><span className="playlist-add-option-copy"><SelectionIcon source={row.source} size={'width' in row && row.width ? row.width : 32} height={'height' in row ? row.height : undefined} /><span>{row.label}</span></span>{'selected' in row && row.selected ? <SelectionIcon source={menuCheck} size={32} /> : null}</Button>)}
+            {!container && view === 'sort' && menuRows.some(row => 'disabled' in row && row.disabled) &&
+              <p className="playlist-sort-hint">灰色选项缺少对应的日期或音轨号，暂时无法排序。</p>}
           </div>
         </>}
       </Popup>
-    </OptionalPortal>
+  return <Dialog open={active} onOpenChange={open => {
+    if (open || busyRef.current) return
+    if (view === 'main') onCancel()
+    else { setError(null); setView('main') }
+  }} onOpenChangeComplete={open => { if (!open) onClosed?.() }}>
+    <OptionalPortal container={container}>{panel}</OptionalPortal>
   </Dialog>
 }
 

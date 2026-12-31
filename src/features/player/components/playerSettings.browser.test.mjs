@@ -161,6 +161,13 @@ try {
   await popup.waitFor()
   const checkPlayback = async () => {
     const dock = page.locator('.playlist-playback-dock')
+    const nav = popup.locator('.settings-popup-nav')
+    assert.deepEqual(await nav.evaluate(node => {
+      const style = getComputedStyle(node)
+      return [style.backgroundColor, style.boxShadow]
+    }), ['rgba(0, 0, 0, 0)', 'none'], 'navigation shares the playback surface')
+    assert.notEqual(await nav.locator('button:last-child').evaluate(node => getComputedStyle(node).backgroundColor),
+      'rgba(0, 0, 0, 0)', 'the menu button retains its highlight')
     assert.equal((await popup.boundingBox()).height, (await popup.locator('.settings-tags').count()) ? 616 : 538)
     for (const part of ['.playlist-playback-cover', '.playlist-playback-copy', '.playlist-playback-toggle', '.playlist-playback-progress']) {
       assert.deepEqual(await popup.locator(part).boundingBox(), await dock.locator(part).boundingBox(), part + ' remains in position')
@@ -462,7 +469,7 @@ try {
   assert.equal(await activePane.locator('.media-color').evaluate(el=>el.style.backgroundColor),'rgb(69, 120, 154)')
   const shell = page.locator('.player-shell')
   const backgroundValue = name => shell.evaluate((el,key)=>getComputedStyle(el).getPropertyValue(key).trim(),name)
-  assert.equal(await backgroundValue('--background-color-stop'),'#45789A')
+  assert.equal((await backgroundValue('--background-color-stop')).toUpperCase(),'#45789A')
   for (const name of ['渐变背景','背景细节设定','背景虚化','背景亮度','背景饱和度','列表背景虚化','列表背景细节','列表背景亮度','列表背景饱和度']) {
     await activePane.getByRole('slider',{name,exact:true}).press('ArrowLeft')
   }
@@ -484,7 +491,7 @@ try {
   assert.equal(await backgroundValue('--list-detail'),'1')
   assert.equal(await shell.getAttribute('data-list-background'),null)
   assert.equal(await page.locator('body').getAttribute('data-player-background'),'cover-ambient')
-  assert(!Object.keys(await savedBackground()).some(key=>key.startsWith('背景/')))
+  assert(!Object.keys(await systemPrefs()).some(key=>key.startsWith('背景/')))
   assert.equal(await activePane.locator('.media-color').evaluate(el=>el.style.backgroundColor),'rgb(0, 0, 0)')
   await mediaShot('background-list')
   await back()
@@ -931,8 +938,9 @@ try {
   await page.getByRole('radio', {name:'仅艺术家'}).click()
   await page.getByRole('dialog', {name:'曲目副标题'}).waitFor({state:'detached'})
   assert.match(await button('曲目副标题').innerText(), /仅艺术家/)
-  await button('紧凑').click()
-  assert.equal(await button('紧凑').getAttribute('aria-pressed'),'true')
+  const compactLayout = activePane.getByRole('group', { name: '窗口布局' }).getByRole('button', { name: '紧凑', exact: true })
+  await compactLayout.click()
+  assert.equal(await compactLayout.getAttribute('aria-pressed'),'true')
   await button('恢复默认值').evaluate(node => node.scrollIntoView({block:'center'}))
   await button('恢复默认值').click()
   assert.equal(await sheetColor(), 'rgb(247, 249, 255)')

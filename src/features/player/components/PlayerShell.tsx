@@ -280,9 +280,10 @@ export function PlayerShell() {
     if (!isPlaylistOpen || libraryRoute.view !== 'tracks' || isBrowsingActive || playlistEntryPosition.target !== 'top' || playlistEntryPosition.fromManagement) return 0
     return initialTileCount()
   }, [isPlaylistOpen, libraryRoute.view, isBrowsingActive, playlistEntryPosition])
+  const [playlistPickerOpen, setPlaylistPickerOpen] = useState(false)
   const { rows: libraryArtwork, artworkSource: libraryArtworkSource, setVisibleTrackIds: setLibraryVisibleTrackIds, retainSourcePaths: retainLibrarySourcePaths, prepareOpening } = useLibraryArtwork(librarySources,
     isPlaylistOpen && libraryRoute.view === 'tracks' && !isBrowsingActive ? browsedPlaylist ?? null : warmSource,
-    isPlaylistOpen || Boolean(warmSource), warmSource ? player.track?.id : undefined, openingTiles)
+    isPlaylistOpen || playlistPickerOpen || Boolean(warmSource), warmSource ? player.track?.id : undefined, openingTiles)
   const artworkDetailPath = browsedPlaylist?.sourcePath
   const handleLibraryVisibleTrackIds = useCallback((trackIds: readonly string[], keepPersistentArtwork?: boolean, showArtwork?: boolean, demand?: PlaylistArtworkDemand) => {
     if (artworkDetailPath) setLibraryVisibleTrackIds(artworkDetailPath, trackIds, keepPersistentArtwork, showArtwork, demand)
@@ -774,6 +775,9 @@ export function PlayerShell() {
   const currentPath = player.track?.sourcePath ? normalizeAudioSourcePath(player.track.sourcePath) : null
   const librarySong = navigationSongs.find(song => song.key === currentPath)
   const currentAlbum = useMemo(() => librarySong ? albumEntries(navigationSongs).find(album => album.songs.some(song => song.key === librarySong.key)) : undefined, [librarySong, navigationSongs])
+  const currentGenre = useMemo(() => librarySong
+    ? genreEntries([{ ...librarySong, track: { ...librarySong.track, grouping: libraryPrefs } }])[0]
+    : undefined, [librarySong, libraryPrefs])
   const currentArtist = useMemo(() => librarySong ? artistEntries(navigationSongs).find(artist => artist.songs.some(song => song.key === librarySong.key)) : undefined, [librarySong, navigationSongs])
   const currentRoot = currentPath ? [...player.activeFolderPaths].filter(root => insideFolder(currentPath, root))
     .sort((left, right) => right.length - left.length)[0] : undefined
@@ -1016,6 +1020,12 @@ export function PlayerShell() {
         onAddToPlaylist: player.addToPlaylist,
         onRemoveFromPlaylist: player.removeFromPlaylist,
         onCreateAddPlaylist: createAddPlaylist,
+        onPlaylistPickerOpenChange: setPlaylistPickerOpen,
+        onListeningHistory: () => openCurrentCategory('recent-played'),
+        onGenre: currentGenre ? () => {
+          openCurrentCategory('genre')
+          setGenreLocation({ genreKey: currentGenre.key, view: 'albums' })
+        } : undefined,
         onPrepareNavigation: () => { setMoreNavigationTrackId(player.track!.id); for (const source of player.libraryFolderPlaylists) ensurePlaylistSummaries(playlistScope(source)) },
         onArtist: currentArtist ? () => { openCurrentCategory('artist'); setArtistLocation({ artistKey: currentArtist.key, view: 'albums' }) } : undefined,
         onTrackDestination: target => {

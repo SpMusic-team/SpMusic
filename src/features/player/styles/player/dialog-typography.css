@@ -70,9 +70,6 @@
 [data-slot="dialog-content"] :is(.folder-selection-checkbox, .playlist-add-option, .playlist-add-tools, .all-songs-options-header, .audio-info-chain button) {
   color: var(--player-blue);
 }
-[data-slot="dialog-content"] .more-track-title { color: var(--player-ink); font-size: calc(32 * var(--more-unit)); line-height: 1.25; font-weight: 400; }
-[data-slot="dialog-content"] .more-track-byline { color: var(--app-text); font-size: calc(22 * var(--more-unit)); line-height: 1.454545; font-weight: 400; }
-[data-slot="dialog-content"] .more-track-meta { color: var(--app-text); font-size: calc(18 * var(--more-unit)); line-height: 1.444444; font-weight: 400; }
 .settings-popup .settings-popup-body > h2 { color: var(--player-blue); }
 .settings-popup .settings-tags button { background: var(--player-blue); color: var(--player-dock); font: var(--dialog-action); padding-block: 9px; }
 .settings-popup .settings-tags button:focus-visible { outline-color: var(--player-dock); }

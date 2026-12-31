@@ -7921,10 +7921,12 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
       .filter(item => !playbackQueueOrigin(item) && (item.sourceKind === 'custom' || item.sourceKind === 'm3u8'))
       .map(item => {
         const members = new Set(item.tracks.map(track => normalizeAudioSourcePath(occurrenceSource(track.sourcePath))))
+        const first = item.tracks.find(track => track.available && !isStreamSource(track))
         const containedCount = [...paths].filter(path => members.has(path)).length
         return { scope: playlistScope(item), sourceKind: item.sourceKind, name: playlistDisplayName(item), trackCount: item.tracks.length,
           libraryAddedAtMs: item.libraryAddedAtMs, fileModifiedAtMs: item.fileModifiedAtMs,
-          coverTrack: playlistSummaryRowsRef.current[playlistScope(item)]?.[item.tracks[0]?.id] ?? playlistTrackSummaries(item)[0], coverSourcePath: item.tracks[0]?.sourcePath,
+          coverTrack: first ? playlistSummaryRowsRef.current[playlistScope(item)]?.[first.id] ?? pendingPlaylistTrackRow(first) : undefined,
+          coverSourcePath: first?.sourcePath,
           canRepeat, containedCount, containsAll: containedCount === paths.size }
       })
     return { snapshot: frozenSnapshot, targets, suggestedName }

@@ -83,6 +83,10 @@ export type PlayerMoreActions = PlaylistAddCallbacks & {
   addSnapshot?: PlaylistAddSnapshot
   onDeleteSongs?: PlaylistDeleteAction
   onPrepareNavigation?: () => void
+  onPlaylistPickerOpenChange?: (open: boolean) => void
+  desktopLyrics?: Pick<import('../hooks/useDesktopLyrics').DesktopLyricsController, 'enabled' | 'busy' | 'toggle'>
+  onGenre?: () => void
+  onListeningHistory?: () => void
   onArtist?: () => void
   onArtistSongs?: () => void
   onTrackDestination?: (target: 'album' | 'folder') => void

@@ -37,6 +37,7 @@ import { useAllSongsRenderWindow } from '@/features/player/hooks/useAllSongsRend
 import { useCollectionRenderWindow } from '@/features/player/hooks/useCollectionRenderWindow'
 import { useIdlePlaylistCollection } from '@/features/player/hooks/usePlaylistMemoryTarget'
 import { useAllSongsTileNavigation } from '@/features/player/hooks/useAllSongsTileNavigation'
+import { libraryCoverStart } from '@/features/appearance/model/appearanceMotion'
 import { usePlaylistSongReorder } from '@/features/player/hooks/usePlaylistSongReorder'
 import { mergeFilteredSongOrder } from '@/features/player/model/manualSongOrderStorage'
 import { useCollectionLayout } from '@/features/player/hooks/useCollectionLayout'
@@ -428,10 +429,10 @@ export function PlaylistLibraryPanel({ ratingMode = 'thumbs', ratingsByTrackId, 
     const target = Array.from(songsListRef.current?.querySelectorAll<HTMLElement>('[data-song-key]') ?? []).find(row => row.dataset.songKey === pendingSongFocus.current)
     if (target) { target.focus({ preventScroll: true }); pendingSongFocus.current = null }
   }, [renderedSongs])
-  const tileInitial = navigationMotion.cover.initial as { x: string; scale: number; opacity: number }
+  const tileInitial = libraryCoverStart()
   const tileEase = navigationMotion.transition.ease
   useAllSongsTileNavigation(songsListRef, panelRef, isSongs && songsLayout.flow === 'tile' && atomicOverview && !appearanceMotion.disabled,
-    library.allSongsMetadataStatus !== 'loading', isPresent, `translateX(${tileInitial.x}) scale(${tileInitial.scale})`, tileInitial.opacity,
+    library.allSongsMetadataStatus !== 'loading', isPresent, `translateX(${tileInitial.x}px) scale(${tileInitial.scale})`, tileInitial.opacity,
     navigationMotion.transition.duration ?? 0, Array.isArray(tileEase) ? `cubic-bezier(${tileEase.join(',')})` : 'ease')
   const coverStore = useAllSongsWindow(visibleSongs, panelRef, songsListRef,
     isSongs, songsLoading, allSongsCoverStore, songsLayout.showArtwork ? 8 : 0, songsLayout.showArtwork ? renderedSongs : EMPTY_SONG_COVERS)

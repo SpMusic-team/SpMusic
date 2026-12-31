@@ -69,19 +69,106 @@ struct StoredCloseBehavior {
     close_behavior: WindowCloseBehavior,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrayMenuLabels {
+    pub hide_window: String,
+    pub show_window: String,
+    pub play: String,
+    pub pause: String,
+    pub previous: String,
+    pub next: String,
+    pub lock_desktop_lyrics: String,
+    pub unlock_desktop_lyrics: String,
+    pub quit: String,
+}
+
+impl Default for TrayMenuLabels {
+    fn default() -> Self {
+        Self {
+            hide_window: "隐藏主窗口".to_string(),
+            show_window: "显示主窗口".to_string(),
+            play: "播放".to_string(),
+            pause: "暂停".to_string(),
+            previous: "上一首".to_string(),
+            next: "下一首".to_string(),
+            lock_desktop_lyrics: "锁定桌面歌词".to_string(),
+            unlock_desktop_lyrics: "解锁桌面歌词".to_string(),
+            quit: "退出 SpMusic".to_string(),
+        }
+    }
+}
+
+impl TrayMenuLabels {
+    fn sanitize(self) -> Self {
+        let defaults = Self::default();
+        let clean = |value: String, fallback: String| {
+            let trimmed = value.trim();
+            if trimmed.is_empty() {
+                fallback
+            } else {
+                trimmed.chars().take(120).collect()
+            }
+        };
+        Self {
+            hide_window: clean(self.hide_window, defaults.hide_window),
+            show_window: clean(self.show_window, defaults.show_window),
+            play: clean(self.play, defaults.play),
+            pause: clean(self.pause, defaults.pause),
+            previous: clean(self.previous, defaults.previous),
+            next: clean(self.next, defaults.next),
+            lock_desktop_lyrics: clean(self.lock_desktop_lyrics, defaults.lock_desktop_lyrics),
+            unlock_desktop_lyrics: clean(self.unlock_desktop_lyrics, defaults.unlock_desktop_lyrics),
+            quit: clean(self.quit, defaults.quit),
+        }
+    }
+
+    fn toggle_window(&self, window_visible: bool) -> &str {
+        if window_visible {
+            &self.hide_window
+        } else {
+            &self.show_window
+        }
+    }
+
+    fn toggle_playback(&self, playing: bool) -> &str {
+        if playing {
+            &self.pause
+        } else {
+            &self.play
+        }
+    }
+
+    fn toggle_desktop_lyrics_lock(&self, locked: bool) -> &str {
+        if locked {
+            &self.unlock_desktop_lyrics
+        } else {
+            &self.lock_desktop_lyrics
+        }
+    }
+}
+
 pub struct SystemTrayState {
     config_path: PathBuf,
     close_behavior: Mutex<WindowCloseBehavior>,
+    labels: Mutex<TrayMenuLabels>,
     tray_available: AtomicBool,
     exiting: AtomicBool,
     last_window_visible: AtomicU8,
     last_playing: AtomicU8,
+    last_desktop_lyrics_locked: AtomicBool,
     #[cfg(desktop)]
     toggle_window_item: Mutex<Option<tauri::menu::MenuItem<tauri::Wry>>>,
     #[cfg(desktop)]
     toggle_playback_item: Mutex<Option<tauri::menu::MenuItem<tauri::Wry>>>,
     #[cfg(desktop)]
+    previous_item: Mutex<Option<tauri::menu::MenuItem<tauri::Wry>>>,
+    #[cfg(desktop)]
+    next_item: Mutex<Option<tauri::menu::MenuItem<tauri::Wry>>>,
+    #[cfg(desktop)]
     toggle_desktop_lyrics_lock_item: Mutex<Option<tauri::menu::MenuItem<tauri::Wry>>>,
+    #[cfg(desktop)]
+    quit_item: Mutex<Option<tauri::menu::MenuItem<tauri::Wry>>>,
 }
 
 impl SystemTrayState {
@@ -89,17 +176,32 @@ impl SystemTrayState {
         Self {
             config_path,
             close_behavior: Mutex::new(close_behavior),
+            labels: Mutex::new(TrayMenuLabels::default()),
             tray_available: AtomicBool::new(false),
             exiting: AtomicBool::new(false),
             last_window_visible: AtomicU8::new(STATE_UNKNOWN),
             last_playing: AtomicU8::new(STATE_UNKNOWN),
+            last_desktop_lyrics_locked: AtomicBool::new(false),
             #[cfg(desktop)]
             toggle_window_item: Mutex::new(None),
             #[cfg(desktop)]
             toggle_playback_item: Mutex::new(None),
             #[cfg(desktop)]
+            previous_item: Mutex::new(None),
+            #[cfg(desktop)]
+            next_item: Mutex::new(None),
+            #[cfg(desktop)]
             toggle_desktop_lyrics_lock_item: Mutex::new(None),
+            #[cfg(desktop)]
+            quit_item: Mutex::new(None),
         }
+    }
+
+    fn current_labels(&self) -> TrayMenuLabels {
+        self.labels
+            .lock()
+            .map(|guard| guard.clone())
+            .unwrap_or_default()
     }
 
     fn settings(&self) -> Result<WindowCloseBehaviorSettings, String> {
@@ -258,16 +360,25 @@ pub fn initialize(app: &tauri::App, config_dir: &Path) {
     #[cfg(desktop)]
     {
         match install_desktop_tray(app) {
-            Ok((toggle_window_item, toggle_playback_item, toggle_desktop_lyrics_lock_item)) => {
+            Ok(items) => {
                 state.tray_available.store(true, Ordering::Release);
                 if let Ok(mut guard) = state.toggle_window_item.lock() {
-                    *guard = Some(toggle_window_item);
+                    *guard = Some(items.toggle_window);
                 }
                 if let Ok(mut guard) = state.toggle_playback_item.lock() {
-                    *guard = Some(toggle_playback_item);
+                    *guard = Some(items.toggle_playback);
+                }
+                if let Ok(mut guard) = state.previous_item.lock() {
+                    *guard = Some(items.previous);
+                }
+                if let Ok(mut guard) = state.next_item.lock() {
+                    *guard = Some(items.next);
                 }
                 if let Ok(mut guard) = state.toggle_desktop_lyrics_lock_item.lock() {
-                    *guard = Some(toggle_desktop_lyrics_lock_item);
+                    *guard = Some(items.toggle_desktop_lyrics_lock);
+                }
+                if let Ok(mut guard) = state.quit_item.lock() {
+                    *guard = Some(items.quit);
                 }
                 tracing::info!(
                     operation = "system_tray.init",
@@ -289,16 +400,17 @@ pub fn initialize(app: &tauri::App, config_dir: &Path) {
 }
 
 #[cfg(desktop)]
-fn install_desktop_tray(
-    app: &tauri::App,
-) -> Result<
-    (
-        tauri::menu::MenuItem<tauri::Wry>,
-        tauri::menu::MenuItem<tauri::Wry>,
-        tauri::menu::MenuItem<tauri::Wry>,
-    ),
-    String,
-> {
+struct InstalledTrayItems {
+    toggle_window: tauri::menu::MenuItem<tauri::Wry>,
+    toggle_playback: tauri::menu::MenuItem<tauri::Wry>,
+    previous: tauri::menu::MenuItem<tauri::Wry>,
+    next: tauri::menu::MenuItem<tauri::Wry>,
+    toggle_desktop_lyrics_lock: tauri::menu::MenuItem<tauri::Wry>,
+    quit: tauri::menu::MenuItem<tauri::Wry>,
+}
+
+#[cfg(desktop)]
+fn install_desktop_tray(app: &tauri::App) -> Result<InstalledTrayItems, String> {
     use tauri::{
         menu::{MenuBuilder, MenuItem, PredefinedMenuItem},
         tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
@@ -371,7 +483,14 @@ fn install_desktop_tray(
         .build(app)
         .map_err(|error| format!("build tray icon: {error}"))?;
 
-    Ok((toggle_window, toggle_playback, toggle_desktop_lyrics_lock))
+    Ok(InstalledTrayItems {
+        toggle_window,
+        toggle_playback,
+        previous,
+        next,
+        toggle_desktop_lyrics_lock,
+        quit,
+    })
 }
 
 #[cfg(desktop)]
@@ -578,10 +697,68 @@ fn quit_application(app: &AppHandle) {
     app.exit(0);
 }
 
+#[tauri::command]
+pub async fn tray_labels_set(
+    state: State<'_, SystemTrayState>,
+    labels: TrayMenuLabels,
+) -> Result<(), String> {
+    let sanitized = labels.sanitize();
+    {
+        let mut guard = state
+            .labels
+            .lock()
+            .map_err(|_| "托盘语言设置锁不可用".to_string())?;
+        *guard = sanitized.clone();
+    }
+
+    #[cfg(desktop)]
+    {
+        let window_visible = state.last_window_visible.load(Ordering::Acquire) != STATE_FALSE;
+        let playing = state.last_playing.load(Ordering::Acquire) == STATE_TRUE;
+        let locked = state.last_desktop_lyrics_locked.load(Ordering::Acquire);
+
+        if let Ok(guard) = state.toggle_window_item.lock() {
+            if let Some(item) = guard.as_ref() {
+                let _ = item.set_text(sanitized.toggle_window(window_visible));
+            }
+        }
+        if let Ok(guard) = state.toggle_playback_item.lock() {
+            if let Some(item) = guard.as_ref() {
+                let _ = item.set_text(sanitized.toggle_playback(playing));
+            }
+        }
+        if let Ok(guard) = state.previous_item.lock() {
+            if let Some(item) = guard.as_ref() {
+                let _ = item.set_text(&sanitized.previous);
+            }
+        }
+        if let Ok(guard) = state.next_item.lock() {
+            if let Some(item) = guard.as_ref() {
+                let _ = item.set_text(&sanitized.next);
+            }
+        }
+        if let Ok(guard) = state.toggle_desktop_lyrics_lock_item.lock() {
+            if let Some(item) = guard.as_ref() {
+                let _ = item.set_text(sanitized.toggle_desktop_lyrics_lock(locked));
+            }
+        }
+        if let Ok(guard) = state.quit_item.lock() {
+            if let Some(item) = guard.as_ref() {
+                let _ = item.set_text(&sanitized.quit);
+            }
+        }
+    }
+
+    Ok(())
+}
+
 pub fn sync_desktop_lyrics_lock(app: &AppHandle, visible: bool, locked: bool) {
     let Some(state) = app.try_state::<SystemTrayState>() else {
         return;
     };
+    state
+        .last_desktop_lyrics_locked
+        .store(locked, Ordering::Release);
     #[cfg(desktop)]
     {
         let item = state
@@ -590,10 +767,13 @@ pub fn sync_desktop_lyrics_lock(app: &AppHandle, visible: bool, locked: bool) {
             .ok()
             .and_then(|guard| guard.clone());
         if let Some(item) = item {
-            let label = if locked { "解锁桌面歌词" } else { "锁定桌面歌词" };
+            let label = state
+                .current_labels()
+                .toggle_desktop_lyrics_lock(locked)
+                .to_string();
             let enabled = visible || locked;
             tauri::async_runtime::spawn(async move {
-                let _ = item.set_text(label);
+                let _ = item.set_text(&label);
                 let _ = item.set_enabled(enabled);
             });
         }
@@ -613,7 +793,8 @@ pub fn sync_window_visibility(app: &AppHandle, visible: bool) {
     #[cfg(desktop)]
     if let Ok(guard) = state.toggle_window_item.lock() {
         if let Some(item) = guard.as_ref() {
-            if let Err(error) = item.set_text(toggle_window_label(visible)) {
+            let labels = state.current_labels();
+            if let Err(error) = item.set_text(labels.toggle_window(visible)) {
                 tracing::debug!(
                     operation = "system_tray.sync_window_label",
                     error = %error,
@@ -635,7 +816,8 @@ pub fn sync_playback_state(app: &AppHandle, playing: bool) {
     #[cfg(desktop)]
     if let Ok(guard) = state.toggle_playback_item.lock() {
         if let Some(item) = guard.as_ref() {
-            if let Err(error) = item.set_text(toggle_playback_label(playing)) {
+            let labels = state.current_labels();
+            if let Err(error) = item.set_text(labels.toggle_playback(playing)) {
                 tracing::debug!(
                     operation = "system_tray.sync_playback_label",
                     error = %error,
@@ -774,6 +956,42 @@ mod tests {
         assert_eq!(toggle_window_label(false), "显示主窗口");
         assert_eq!(toggle_playback_label(true), "暂停");
         assert_eq!(toggle_playback_label(false), "播放");
+
+        let english = TrayMenuLabels {
+            hide_window: "Hide Window".to_string(),
+            show_window: "Show Window".to_string(),
+            play: "Play".to_string(),
+            pause: "Pause".to_string(),
+            previous: "Previous".to_string(),
+            next: "Next".to_string(),
+            lock_desktop_lyrics: "Lock Desktop Lyrics".to_string(),
+            unlock_desktop_lyrics: "Unlock Desktop Lyrics".to_string(),
+            quit: "Quit SpMusic".to_string(),
+        }
+        .sanitize();
+        assert_eq!(english.toggle_window(true), "Hide Window");
+        assert_eq!(english.toggle_window(false), "Show Window");
+        assert_eq!(english.toggle_playback(true), "Pause");
+        assert_eq!(english.toggle_playback(false), "Play");
+        assert_eq!(english.toggle_desktop_lyrics_lock(false), "Lock Desktop Lyrics");
+        assert_eq!(english.toggle_desktop_lyrics_lock(true), "Unlock Desktop Lyrics");
+
+        let fallback = TrayMenuLabels {
+            hide_window: "   ".to_string(),
+            show_window: "".to_string(),
+            play: "  Play  ".to_string(),
+            pause: "".to_string(),
+            previous: "".to_string(),
+            next: "".to_string(),
+            lock_desktop_lyrics: "".to_string(),
+            unlock_desktop_lyrics: "".to_string(),
+            quit: "".to_string(),
+        }
+        .sanitize();
+        assert_eq!(fallback.hide_window, "隐藏主窗口");
+        assert_eq!(fallback.show_window, "显示主窗口");
+        assert_eq!(fallback.play, "Play");
+        assert_eq!(fallback.quit, "退出 SpMusic");
     }
 
     #[test]

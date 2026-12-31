@@ -531,4 +531,9 @@ export const enCoreExact: Readonly<Record<string, string>> = {
   '5 星（仅菜单和列表）': '5 Stars (Menus & Lists Only)',
   '自定义网址': 'Custom URL',
   '此分类的列表选项尚未接入，后续可在这里调整列表显示。': 'List options for this category are not available yet.',
+
+  // System tray menu
+  '隐藏主窗口': 'Hide Main Window',
+  '显示主窗口': 'Show Main Window',
+  '退出 SpMusic': 'Quit SpMusic',
 }

@@ -1,4 +1,5 @@
 import { useEffect } from 'react'
+import { invoke, isTauri } from '@tauri-apps/api/core'
 import { SOURCE_LOCALE } from './registry'
 import { translateText } from './translate'
 import type { LocaleCode } from './types'
@@ -137,6 +138,23 @@ function restoreTrackedNodesToSource() {
 export function LocaleBridge({ forcedLocale }: { forcedLocale?: LocaleCode } = {}) {
   const activeLocale = useLocale()
   const locale = forcedLocale ?? activeLocale
+
+  useEffect(() => {
+    if (forcedLocale !== undefined || !isTauri()) return
+    void invoke('tray_labels_set', {
+      labels: {
+        hideWindow: translateText('隐藏主窗口', locale),
+        showWindow: translateText('显示主窗口', locale),
+        play: translateText('播放', locale),
+        pause: translateText('暂停', locale),
+        previous: translateText('上一首', locale),
+        next: translateText('下一首', locale),
+        lockDesktopLyrics: translateText('锁定桌面歌词', locale),
+        unlockDesktopLyrics: translateText('解锁桌面歌词', locale),
+        quit: translateText('退出 SpMusic', locale),
+      },
+    }).catch(() => undefined)
+  }, [forcedLocale, locale])
 
   useEffect(() => {
     if (typeof document === 'undefined') return

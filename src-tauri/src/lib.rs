@@ -1198,6 +1198,7 @@ pub fn run() {
             fonts::fonts_delete_custom,
             fonts::fonts_restore_custom,
             system_tray::tray_icon_set,
+            system_tray::tray_labels_set,
             audio_storage_ready,
             system_tray::window_close_behavior_get,
             system_tray::window_close_behavior_set,

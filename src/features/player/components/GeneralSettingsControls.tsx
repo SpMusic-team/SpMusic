@@ -1,45 +1,62 @@
 import { useCallback, useEffect, useState } from 'react'
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { toast } from 'sonner'
+import { Select, SelectContent, SelectItem, SelectTrigger } from '@/components/ui/select'
 import { listAvailableLocales } from '@/features/i18n/registry'
+import type { LanguagePreference } from '@/features/i18n/types'
 import { useLanguagePreference } from '@/features/i18n/useI18n'
 import { formatByteSize } from '../services/appUpdaterModel'
 
 export function LanguageSettingsField({ onSaved }: { onSaved?: () => void }) {
   const [preference, setPreference] = useLanguagePreference()
   const locales = listAvailableLocales()
+  const selectedLocale = locales.find(pack => pack.code === preference)
 
   return (
-    <div className="appearance-choice">
-      <div className="appearance-title">语言</div>
-      <div role="group" aria-label="语言">
-        <button
-          type="button"
-          aria-pressed={preference === 'system'}
-          onClick={() => {
-            if (preference === 'system') return
-            setPreference('system')
-            onSaved?.()
-          }}
-        >
-          跟随系统
-        </button>
-        {locales.map(pack => (
-          <button
-            key={pack.code}
-            type="button"
-            data-i18n-ignore=""
-            aria-pressed={preference === pack.code}
-            onClick={() => {
-              if (preference === pack.code) return
-              setPreference(pack.code)
-              onSaved?.()
-            }}
-          >
-            {pack.nativeName}
-          </button>
-        ))}
+    <div className="appearance-line general-language-row">
+      <div className="appearance-label">
+        <span className="appearance-title">语言</span>
       </div>
+      <Select
+        value={preference}
+        onValueChange={next => {
+          if (!next || next === preference) return
+          setPreference(next as LanguagePreference)
+          onSaved?.()
+        }}
+      >
+        <SelectTrigger
+          aria-label="语言"
+          className="general-language-trigger"
+        >
+          {selectedLocale ? (
+            <span className="general-language-value" data-i18n-ignore="">
+              {selectedLocale.nativeName}
+            </span>
+          ) : (
+            <span className="general-language-value">跟随系统</span>
+          )}
+        </SelectTrigger>
+        <SelectContent
+          align="end"
+          alignItemWithTrigger={false}
+          sideOffset={6}
+          className="general-language-content"
+        >
+          <SelectItem value="system" className="general-language-item">
+            跟随系统
+          </SelectItem>
+          {locales.map(pack => (
+            <SelectItem
+              key={pack.code}
+              value={pack.code}
+              className="general-language-item"
+            >
+              <span data-i18n-ignore="">{pack.nativeName}</span>
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
     </div>
   )
 }

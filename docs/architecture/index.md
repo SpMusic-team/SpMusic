@@ -13,6 +13,10 @@ source_documents:
 
 # 架构文档索引
 
+## 播放队列恢复
+
+主窗口在 `spmusic.player.session.v1` 保存完整会话。自定义队列快照可附带唯一的 `snapshotId`。同一队列内切歌时，`spmusic.player.session.position.v1` 可在进度外记录相同的快照标识、选中下标、歌曲路径、播放状态、队列开关及音量。只有标识、队列路径、下标对应的歌曲路径与状态字段均有效时才应用增量。队列替换或增量写入失败时重新保存完整会话。保留旧版按歌曲及队列路径匹配进度的读取方式。
+
 ## 接入 AI 操作（CLI 与 MCP）
 
 桌面端在 `src-tauri/src/ai_control/` 提供仅绑定 `127.0.0.1` 的本地控制服务（`POST /rpc` 与可独立开关的 Streamable HTTP `POST /mcp`），并通过定向事件 `spmusic://ai-control-request` 与主窗口桥接队列、搜索、切歌、评分、均衡器与视图状态。同一 Cargo 工程提供独立控制台 CLI `spm`（含 `spm mcp` Stdio MCP Server 与客户端配置打印）。主开关与 13 个细项权限默认持久化在 `config_dir/ai-control-settings.json`，高风险文件写入权限默认关闭并延续加密音频只读限制。详见 [接入 AI 操作（CLI 与 MCP）架构契约](./ai-control-cli-and-mcp.md)。

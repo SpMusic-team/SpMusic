@@ -5,7 +5,7 @@ import { useEqualizer } from '../hooks/useEqualizer'
 import type { Track } from '../model/playerTypes'
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { ArrowBack, Check, ExpandMore, Tune, MoreVert, Lock, LockOpen, Palette, Edit, Add, Restore, Save, GraphicEq, SurroundSound, Delete, Close } from '@/icons/material/EqualizerIcons'
-import { AnimatePresence, motion } from 'motion/react'
+import { AnimatePresence, motion, useIsPresent } from 'motion/react'
 import { toast } from 'sonner'
 import { Dialog, DialogClose, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import { useAppearanceMotion } from '@/features/appearance/hooks/useAppearance'
@@ -32,7 +32,8 @@ export function Equalizer({ visible, ...props }: EditorProps & { visible: boolea
 }
 
 function Editor({spectrum,close,paused,track,volume,s,set,failed,retry}: EditorProps & ReturnType<typeof useEqualizer>) {
-  const {disabled:still}=useAppearanceMotion()
+  const {disabled:still, libraryNavigation}=useAppearanceMotion()
+  const present = useIsPresent()
   const {curve,mix,locked}=s
   const [tab,setTab]=useState(0)
   const [panel,setPanel]=useState('')
@@ -172,8 +173,8 @@ function Editor({spectrum,close,paused,track,volume,s,set,failed,retry}: EditorP
   },[])
   const swipe=useRef<{x:number;y:number}|null>(null)
   return <motion.section ref={surface} className="eq-page" aria-label="音频效果" data-still={still||undefined}
-    initial={{opacity:0,y:still?0:32}} animate={{opacity:1,y:0}} exit={{opacity:0,y:still?0:24}}
-    transition={{duration:still?0:.2,ease:'easeOut'}} inert={paused||undefined}>
+    initial={still ? false : {opacity:0,y:32}} animate={{opacity:1,y:0}} exit={{opacity:0,y:still?0:24}}
+    transition={libraryNavigation.transition} inert={paused || !present || undefined}>
     <header className="eq-header">
       <button onClick={close} aria-label="返回"><ArrowBack/></button>
       <nav aria-label="音效页面">{pages.map((label,i)=>{

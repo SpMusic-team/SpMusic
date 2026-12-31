@@ -198,7 +198,7 @@ function MenuPlayback({ render, dismiss }: { render: NonNullable<MenuProps['rend
   return render(dismiss)
 }
 
-export function PlayerSettingsMenu({ onQueue, onEqualizer, shortcuts, onOpen, onHome, onSearch, searchOpen, player, renderPlaybackRow }: MenuProps) {
+export function PlayerSettingsMenu({ onQueue, onEqualizer, equalizerOpen, shortcuts, onOpen, onHome, onSearch, searchOpen, player, renderPlaybackRow }: MenuProps) {
   const { motion: { disabled } } = useAppearance()
   const systemIcons = useSystemIcons()
   const [phase, setPhase] = useState<'closed' | 'open' | 'closing'>('closed')
@@ -253,18 +253,23 @@ export function PlayerSettingsMenu({ onQueue, onEqualizer, shortcuts, onOpen, on
         </div>
         {renderPlaybackRow && <MenuPlayback render={renderPlaybackRow} dismiss={() => setPhase('closing')} />}
         <div className="settings-popup-nav" onClick={() => setPhase('closing')}>
-          <button aria-label={searchOpen ? '返回来源页面' : '打开媒体库'} disabled={!onHome} onClick={onHome}><Glyph name="menuGrid" size={48} /></button>
-          <button aria-label="均衡器" disabled={!onEqualizer} onClick={onEqualizer}><EqualizerIcon size={48} /></button>
-          <button aria-label="搜索" disabled={!onSearch} onClick={onSearch}><Glyph name="menuSearch" size={48} /></button>
-          <button aria-label="收起更多选项"><Glyph name="menuNavigation" size={48} /></button>
+          <PressFeedbackButton className="playlist-playback-nav-button" data-source-active={!player && !equalizerOpen && !searchOpen || undefined}
+            aria-label={searchOpen ? '返回来源页面' : '打开媒体库'} disabled={!onHome} onClick={onHome}><systemIcons.libraryGrid /></PressFeedbackButton>
+          <PressFeedbackButton className="playlist-playback-nav-button" data-source-active={equalizerOpen || undefined}
+            aria-label="均衡器" disabled={!onEqualizer} onClick={onEqualizer}><EqualizerIcon size={48} /></PressFeedbackButton>
+          <PressFeedbackButton className="playlist-playback-nav-button" data-source-active={searchOpen || undefined}
+            aria-label="搜索" disabled={!onSearch} onClick={onSearch}><systemIcons.search /></PressFeedbackButton>
+          <PressFeedbackButton className="playlist-playback-nav-button" aria-current="true" aria-label="收起更多选项"><systemIcons.menu /></PressFeedbackButton>
         </div>
       </Dialog.Popup>
     </Dialog.Portal>
   </Dialog.Root>
 }
 
+export type SettingsActions = { search: () => void; close: () => void }
+
 type PageProps = {
-  searchRef: Ref<() => void>
+  actionsRef: Ref<SettingsActions>
   desktop: DesktopSettings
   direct?: boolean
   initial: string
@@ -276,7 +281,7 @@ type PageProps = {
   onClose: () => void
 }
 
-export function PlayerSettings({ searchRef, desktop, direct, initial, sidebar, initialTarget, history, onHistory, onLiveDrawerChange, onClose }: PageProps) {
+export function PlayerSettings({ actionsRef, desktop, direct, initial, sidebar, initialTarget, history, onHistory, onLiveDrawerChange, onClose }: PageProps) {
   const { appearance, resolvedColorScheme, motion: { disabled } } = useAppearance()
   const [path, setPath] = useState(() => {
     if (initial === '更新日志') return ['设置','关于']
@@ -560,7 +565,7 @@ export function PlayerSettings({ searchRef, desktop, direct, initial, sidebar, i
     }
     if (panel.isConnected) onClose()
   }
-  useImperativeHandle(searchRef,()=>search)
+  useImperativeHandle(actionsRef, () => ({ search, close }))
   return <section ref={page} className="player-settings" style={palette} data-scheme={palette.colorScheme} data-still={still || undefined} data-fast={animationChoice === '快' || undefined} data-live-drawer={liveDrawer || undefined} data-peeking={peeking && isVisualPage || undefined}
     onPointerDownCapture={event => {
       if (event.pointerType === 'mouse' || !event.isPrimary || event.button !== 0) return

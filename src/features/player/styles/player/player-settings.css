@@ -71,17 +71,21 @@
   border-radius: 30px;
   box-shadow: 0 4px 4px -2px #0004;
 }
+/* The playback row already paints the entire dock, including navigation. */
+.settings-popup[data-with-playback] .settings-popup-nav {
+  background: transparent;
+  box-shadow: none;
+}
 .settings-popup-body h2 { font-size: calc(57px * var(--app-font-scale)); font-weight: 400; line-height: 64px; letter-spacing: -.25px; text-align: center; }
 .settings-popup-body p { margin: 10px 0 22px; color: var(--app-text); font: var(--dialog-detail); text-align: center; }
 .settings-popup button, .player-settings .settings-content button { cursor: pointer; }
 .settings-popup button:disabled { cursor: default; }
-.settings-popup button:enabled:hover, .settings-content button:not(.theme-preset-card):not(.icon-pack-card):not(.icon-slot-tile):hover { background-color: color-mix(in srgb, var(--player-blue) 9%, transparent); }
+.settings-popup button:not(:where(.playlist-playback-nav-button)):enabled:hover, .settings-content button:not(.theme-preset-card):not(.icon-pack-card):not(.icon-slot-tile):hover { background-color: color-mix(in srgb, var(--player-blue) 9%, transparent); }
 .settings-popup-body > button { display: flex; align-items: center; gap: 32px; padding-inline: 36px; height: 64px; width: 100%; font-size: var(--settings-label); font-weight: 500; }
 .settings-tags { display: flex; gap: 10px; padding: 16px 33px; overflow-x: auto; scrollbar-width: thin; }
 .settings-tags button { flex: none; max-width: 100%; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; padding: 7px 18px; line-height: 32px; background: var(--player-blue); color: var(--app-surface); border-radius: 30px; font-size: var(--settings-body); font-weight: 500; }
 .settings-popup .settings-tags button:hover { background: color-mix(in srgb, var(--player-blue) 85%, var(--player-ink)); }
 .settings-popup-nav button { display: grid; place-items: center; height: 64px; border-radius: 30px; }
-.settings-popup-nav button:last-child { position: relative; isolation: isolate; }
 
 .player-shell:has(.player-settings) .window-bar { background: transparent; }
 .player-settings {
@@ -108,7 +112,6 @@
   z-index: 1;
 }
 .settings-glyph { display: block; background: currentColor; mask: center / contain no-repeat; }
-.settings-popup-nav button:not(:last-child) { color: var(--player-blue-soft); }
 .settings-toolbar button, .settings-search button:has(.settings-glyph) { flex: none; display: grid; place-items: center; width: 68px; height: 68px; border-radius: 50%; }
 .settings-toolbar h2 { flex: 1; margin-left: 33px; font-size: var(--settings-heading); font-weight: 400; line-height: 40px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .settings-scroll { flex: 1; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--player-outline-variant) transparent; }
@@ -139,15 +142,6 @@
   .settings-tags { padding-inline: 16px; }
 }
 
-.settings-popup-nav button:last-child::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  z-index: -1;
-  background: color-mix(in srgb, var(--player-outline-variant) 55%, var(--player-dock));
-}
-.settings-popup:not([data-still]) .settings-popup-nav button:last-child::before { animation: settings-press 300ms ease-out; }
 .player-settings, .player-settings .settings-scroll { touch-action: pan-y; }
 .settings-search {
   position: absolute;
@@ -168,8 +162,7 @@
 /* A result page unmounts immediately on Back. Restore its search results in the same paint. */
 .settings-search[data-open=true][data-returning] { transition: none; }
 
-.settings-row:active, .settings-popup button:enabled:active { background-color: color-mix(in srgb, var(--app-text-strong) 18%, transparent); }
-@keyframes settings-press { from { clip-path: inset(0 48% round 32px); } to { clip-path: inset(0 round 32px); } }
+.settings-row:active, .settings-popup button:not(:where(.playlist-playback-nav-button)):enabled:active { background-color: color-mix(in srgb, var(--app-text-strong) 18%, transparent); }
 @keyframes settings-reveal { from { opacity: 0; } to { opacity: 1; } }
 .player-settings[data-still] .settings-content * { animation: none !important; transition: none !important; }
 @media (prefers-reduced-motion: reduce) {

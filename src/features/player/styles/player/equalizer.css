@@ -1,5 +1,4 @@
-.player-shell:has(.eq-page) .playlist-playback-dock :is(.playlist-playback-nav-button,.playlist-playback-toggle) { color:color-mix(in srgb,var(--player-blue) 75%,var(--player-dock)) }
-.player-shell:has(.eq-page) .playlist-playback-dock .playlist-playback-nav-button[aria-current=page] { color:var(--player-blue); background:color-mix(in srgb,var(--player-blue) 10%,transparent) }
+.player-shell:has(.eq-page) .playlist-playback-dock .playlist-playback-toggle { color:color-mix(in srgb,var(--player-blue) 75%,var(--player-dock)) }
 .player-shell:has(.eq-page):not(:has(.player-settings)) .window-bar { left:0; width:100%; background:var(--app-surface); z-index:32 }
 .eq-page,.eq-dialog[data-slot] {
   --eq-line:var(--player-blue);

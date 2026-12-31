@@ -146,7 +146,163 @@ const dispatch = extra => page.evaluate(extra => {
 try {
   await page.goto(origin + '/__search_acceptance_test?normal=1')
   await page.waitForFunction(() => window.vm?.playlist.library.allSongs.length === 188 && !window.vm.playlist.library.isImportPending)
-  if(process.env.SPMUSIC_SEARCH_SCROLLBAR_ONLY) {
+  if (process.env.SPMUSIC_TOUCH_NAVIGATION_ONLY) {
+    await page.setViewportSize({ width: 1440, height: 960 })
+    const checkSurface = async () => {
+      // Sample the actual composite across the 40px title strip boundary.
+      // y=114 is the gap below the search input, clear of its tinted fill.
+      const png = await page.screenshot({ clip: { x: 700, y: 20, width: 1, height: 95 } })
+      const pixels = await page.evaluate(async base64 => {
+        const image = new Image()
+        image.src = 'data:image/png;base64,' + base64
+        await image.decode()
+        const ctx = document.createElement('canvas').getContext('2d')
+        ctx.drawImage(image, 0, 0)
+        return [0, image.height - 1].map(y => [...ctx.getImageData(0, y, 1, 1).data])
+      }, png.toString('base64'))
+      assert.deepEqual(pixels[0], pixels[1], 'the title strip continues the library surface')
+    }
+    const overview = page.locator('.media-library-overview')
+    await overview.waitFor()
+    await checkSurface()
+    const ids = await overview.locator('.media-library-category').evaluateAll(nodes => nodes.map(node => node.dataset.categoryId))
+    assert.ok(['folder', 'folders', 'album', 'bookmarks'].every(id => ids.includes(id)))
+    for (const id of ids) {
+      const tile = overview.locator(`[data-category-id="${id}"]`)
+      await tile.evaluate(node => node.scrollIntoView({ block: 'center', behavior: 'instant' }))
+      // With instant returns Chromium may still clear :hover for the previous
+      // tap after the next mouse move. Establish a real hover before sampling.
+      for (let attempt = 0; attempt < 5; attempt++) {
+        await page.mouse.move(5, 5)
+        await tile.hover()
+        if (await tile.evaluate(async node => {
+          await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+          return node.matches(':hover')
+        })) break
+      }
+      await page.waitForFunction(id => {
+        const tile = document.querySelector(`.media-library-category[data-category-id="${id}"]`)
+        return getComputedStyle(tile).backgroundColor !== 'rgba(0, 0, 0, 0)'
+      }, id)
+      await tile.evaluate(node => {
+        window.tileFills = []
+        window.cardPaths = []
+        const paths = new WeakMap()
+        const sampleCards = () => {
+          const cards = document.querySelectorAll('.playlist-management-content :is(.folder-row, .playlist-management-card-button)')
+          for (const card of [...cards].slice(0, 3)) {
+            const box = card.getBoundingClientRect()
+            if (!box.width || !card.offsetWidth) continue
+            const scale = box.width / card.offsetWidth
+            for (const part of card.querySelectorAll('.folder-cover, .folder-name, .playlist-management-cover, .playlist-management-name')) {
+              const rect = part.getBoundingClientRect()
+              if (!rect.width) continue
+              if (!paths.has(part)) {
+                const path = { name: part.className, frames: [] }
+                paths.set(part, path)
+                window.cardPaths.push(path)
+              }
+              paths.get(part).frames.push([rect.x, (rect.x - box.x) / scale, (rect.y - box.y) / scale])
+            }
+          }
+        }
+        const sample = () => {
+          sampleCards()
+          if (!node.isConnected) return
+          window.tileFills.push(getComputedStyle(node).backgroundColor)
+          requestAnimationFrame(sample)
+        }
+        node.addEventListener('pointerdown', sample, { once: true })
+      })
+      await tile.tap()
+      await overview.waitFor({ state: 'detached' })
+      const fills = await page.evaluate(() => window.tileFills)
+      assert.ok(fills.length && fills.every(fill => fill === 'rgba(0, 0, 0, 0)'), id + ' touch frames: ' + fills)
+      const paths = await page.evaluate(() => window.cardPaths)
+      if (process.env.SPMUSIC_TEST_MOTION && ['folder', 'folders', 'album', 'playlists'].includes(id)) {
+        assert.ok(paths.some(path => path.frames.length > 1), id + ' has intermediate card frames')
+      }
+      for (const { name, frames } of paths) {
+        const [, left, top] = frames.at(-1)
+        for (const [i, [x, dx, dy]] of frames.entries()) {
+          assert.ok(!i || x <= frames[i - 1][0] + 1, id + ' ' + name + ' reversed at frame ' + i)
+          assert.ok(Math.abs(dx - left) < 2 && Math.abs(dy - top) < 2,
+            id + ' ' + name + ' moved relative to its card: ' + JSON.stringify(frames))
+        }
+      }
+      await checkSurface()
+      await page.locator('.playlist-management-parent button').tap()
+      await page.locator('.playlist-management').waitFor({ state: 'detached' })
+      await overview.waitFor()
+      console.log('Touch round trip passed', id)
+    }
+    await openSearch()
+    await search().evaluate(node => Promise.all(node.getAnimations().map(a => a.finished)).then(() => {}))
+    await checkSurface()
+    await closeSearch()
+    assert.deepEqual(errors, [])
+  } else if (process.env.SPMUSIC_PAGE_MOTION_ONLY) {
+    const enabled = Boolean(process.env.SPMUSIC_TEST_MOTION)
+    await search().evaluate(node => {
+      window.searchFades = []
+      node.addEventListener('transitionrun', event => {
+        if (event.target === node && event.propertyName === 'opacity') window.searchFades.push(node.hidden)
+      })
+    })
+    await openSearch()
+    const settle = () => search().evaluate(node => Promise.all(node.getAnimations().map(a => a.finished)).then(() => {}))
+    await settle()
+    await closeSearch()
+    assert.deepEqual(await page.evaluate(() => window.searchFades), enabled ? [false, true] : [])
+    await openSearch()
+    await page.keyboard.press('Control+f')
+    assert.equal(await search().evaluate(node => node.inert), true)
+    await openSearch()
+    await settle()
+    assert.equal(await search().evaluate(node => getComputedStyle(node).opacity), '1')
+    await closeSearch()
+    await page.evaluate(() => window.vm.playlist.library.onSelectCategory('bookmarks'))
+    await page.locator('.bookmarks-content').waitFor()
+    await page.locator('.media-library-overview').waitFor({ state: 'detached' })
+    await page.evaluate(() => window.vm.playlist.library.onOpenOverview())
+    await page.locator('.bookmarks-content').waitFor({ state: 'detached' })
+    await page.locator('.media-library-overview').waitFor()
+    const settingsToggle = page.locator('.window-settings-trigger')
+    await settingsToggle.click()
+    await page.locator('.player-settings').waitFor()
+    await settingsToggle.click()
+    await page.locator('.player-settings').waitFor({ state: 'detached' })
+    await page.waitForFunction(() => document.activeElement?.matches('.window-settings-trigger'))
+    const navStyles = async (nav, active) => nav.evaluate(async (node, index) => {
+      const buttons = [...node.querySelectorAll('button')]
+      await Promise.allSettled(buttons.flatMap(button => button.getAnimations().map(a => a.finished)))
+      const styles = buttons.map(button => {
+        const s = getComputedStyle(button)
+        return [s.color, s.backgroundColor, s.borderRadius, s.transitionProperty, s.transitionDuration, s.transitionTimingFunction]
+      })
+      return [styles.splice(index, 1)[0], ...styles]
+    }, active)
+    await assertDockHighlight(false)
+    const home = await navStyles(dockNavigation(), 0)
+    await dockNavigation().getByRole('button', { name: '均衡器' }).click()
+    await page.locator('.eq-page').waitFor()
+    const eq = await navStyles(dockNavigation(), 1)
+    assert.notEqual(eq[0][1], eq[1][1])
+    assert.deepEqual(home, eq)
+    await openSearch()
+    await page.locator('.eq-page').waitFor({ state: 'detached' })
+    assert.deepEqual(await navStyles(dockNavigation(), 2), eq)
+    await dockNavigation().getByRole('button', { name: '更多选项' }).click()
+    const popupNav = page.locator('.settings-popup:not([data-starting-style]) .settings-popup-nav')
+    await popupNav.waitFor()
+    assert.deepEqual(await navStyles(popupNav, 3), eq)
+    await popupNav.getByRole('button', { name: '收起更多选项' }).click()
+    await page.locator('.settings-popup').waitFor({ state: 'detached' })
+    assert.deepEqual(await navStyles(dockNavigation(), 2), eq)
+    await closeSearch()
+    await page.locator('.media-library-overview').waitFor()
+    assert.deepEqual(errors, [])
+  } else if(process.env.SPMUSIC_SEARCH_SCROLLBAR_ONLY) {
     const scrollbarStyle=locator=>locator.evaluate(node=>{
       const bar=getComputedStyle(node,'::-webkit-scrollbar'),track=getComputedStyle(node,'::-webkit-scrollbar-track'),thumb=getComputedStyle(node,'::-webkit-scrollbar-thumb'),button=getComputedStyle(node,'::-webkit-scrollbar-button')
       const unit=parseFloat(getComputedStyle(node).getPropertyValue('--more-unit'))||1
@@ -314,6 +470,7 @@ try {
     await page.waitForFunction(()=>!window.vm.playback.isSelectionPending)
     assert.equal((await page.evaluate(()=>new Set(window.vm.queue.tracks.map(track=>track.id)).size)),189,'aux shuffle uses all unique results')
     await controls().getByRole('button',{name:'搜索视图选项',exact:true}).click()
+    await page.getByRole('menuitemradio').first().waitFor()
     assert.equal(await page.getByRole('menuitemradio').count(),7)
     await page.keyboard.press('Escape')
     await page.getByRole('menu').waitFor({state:'hidden'})

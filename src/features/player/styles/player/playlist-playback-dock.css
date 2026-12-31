@@ -419,11 +419,6 @@ body[data-color-scheme="dark"] .settings-popup-playback {
 .playlist-playback-copy .playlist-playback-stream-details { display: flex; min-width: 0; gap: .65em; align-items: center; }
 .playlist-playback-copy .playlist-playback-stream-url { flex: 1; min-width: 0; }
 
-.playlist-playback-toggle,
-.playlist-playback-nav-button {
-  color: var(--player-blue);
-}
-
 /* Transport settlement temporarily locks the controls against a second
    command. Keep that lock visually stable: Base UI's disabled treatment
    otherwise halves the slider and play-button opacity for a single frame. */
@@ -474,6 +469,9 @@ body[data-color-scheme="dark"] .settings-popup-playback {
 .playlist-playback-toggle .press-feedback-button-ripple { animation-duration: var(--app-motion-prototype-press); }
 
 .playlist-playback-nav-button {
+  color: var(--player-secondary-fix);
+  background: transparent;
+  transition: color var(--app-motion-fast) var(--app-motion-easing), background-color var(--app-motion-fast) var(--app-motion-easing);
   width: 100%;
   min-width: 0;
   height: 64px;
@@ -482,8 +480,7 @@ body[data-color-scheme="dark"] .settings-popup-playback {
   box-sizing: border-box;
 }
 
-.playlist-playback-toggle,
-.playlist-playback-nav-button {
+.playlist-playback-toggle {
   color: var(--player-secondary-fix);
 }
 
@@ -515,11 +512,15 @@ body[data-color-scheme="dark"] .settings-popup-playback {
   justify-items: stretch;
 }
 
-.playlist-playback-nav-button.is-active { color: var(--player-blue); }
+/* While the portal opens or closes, match the active shortcut underneath. */
+.playlist-playback-nav-button[aria-current="page"],
+.settings-popup:not([data-starting-style], [data-closing], [data-ending-style]) .playlist-playback-nav-button[aria-current],
+.settings-popup:is([data-starting-style], [data-closing], [data-ending-style]) .playlist-playback-nav-button[data-source-active] {
+  color: var(--player-blue);
+  background: color-mix(in srgb, var(--player-blue) 10%, transparent);
+}
 .playlist-playback-nav-button:disabled { opacity: 1; }
-.playlist-playback-nav-button:hover { background: transparent; color: var(--player-secondary-fix); }
-.playlist-playback-nav-button.is-active:hover { color: var(--player-blue); }
-.playlist-playback-nav-button .press-feedback-button-ripple { animation-duration: 200ms; }
+.playlist-playback-nav-button .press-feedback-button-ripple { animation-duration: var(--app-motion-prototype-press); }
 
 @media (max-width: 520px) {
   .playlist-hero-actions.playlist-controller-actions { left: 32px; right: 32px; }

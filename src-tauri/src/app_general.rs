@@ -1,7 +1,6 @@
-use std::{
-    fs,
-    path::{Path, PathBuf},
-};
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
+use std::path::PathBuf;
+use std::{fs, path::Path};
 
 use serde::Serialize;
 use tauri::State;

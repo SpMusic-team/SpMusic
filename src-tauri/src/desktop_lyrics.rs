@@ -340,19 +340,12 @@ pub struct AlwaysOnTopStatus {
     pub wayland_limited: bool,
 }
 
+#[cfg(target_os = "linux")]
 fn is_wayland_session() -> bool {
-    #[cfg(target_os = "linux")]
-    {
-        let has_wayland = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty())
-            || std::env::var("XDG_SESSION_TYPE")
-                .map(|value| value.eq_ignore_ascii_case("wayland"))
-                .unwrap_or(false);
-        has_wayland
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        false
-    }
+    std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty())
+        || std::env::var("XDG_SESSION_TYPE")
+            .map(|value| value.eq_ignore_ascii_case("wayland"))
+            .unwrap_or(false)
 }
 
 #[cfg(target_os = "linux")]

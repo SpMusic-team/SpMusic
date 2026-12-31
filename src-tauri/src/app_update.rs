@@ -131,7 +131,9 @@ pub fn app_update_open_releases(version: Option<String>) -> Result<String, Strin
 
 #[cfg(test)]
 mod tests {
-    use super::{build_releases_url, detect_install_capability, RELEASES_BASE_URL};
+    #[cfg(target_os = "linux")]
+    use super::detect_install_capability;
+    use super::{build_releases_url, RELEASES_BASE_URL};
 
     #[test]
     fn builds_safe_release_urls() {

@@ -256,22 +256,6 @@ fn should_minimize_on_close_policy(
     !exiting && tray_available && behavior == WindowCloseBehavior::MinimizeToTray
 }
 
-fn toggle_window_label(window_visible: bool) -> &'static str {
-    if window_visible {
-        "隐藏主窗口"
-    } else {
-        "显示主窗口"
-    }
-}
-
-fn toggle_playback_label(playing: bool) -> &'static str {
-    if playing {
-        "暂停"
-    } else {
-        "播放"
-    }
-}
-
 fn load_close_behavior(path: &Path) -> WindowCloseBehavior {
     match fs::read(path) {
         Ok(bytes) => match serde_json::from_slice::<StoredCloseBehavior>(&bytes) {
@@ -952,10 +936,11 @@ mod tests {
 
     #[test]
     fn tray_labels_reflect_visibility_and_playback_state() {
-        assert_eq!(toggle_window_label(true), "隐藏主窗口");
-        assert_eq!(toggle_window_label(false), "显示主窗口");
-        assert_eq!(toggle_playback_label(true), "暂停");
-        assert_eq!(toggle_playback_label(false), "播放");
+        let defaults = TrayMenuLabels::default();
+        assert_eq!(defaults.toggle_window(true), "隐藏主窗口");
+        assert_eq!(defaults.toggle_window(false), "显示主窗口");
+        assert_eq!(defaults.toggle_playback(true), "暂停");
+        assert_eq!(defaults.toggle_playback(false), "播放");
 
         let english = TrayMenuLabels {
             hide_window: "Hide Window".to_string(),

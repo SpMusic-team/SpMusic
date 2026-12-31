@@ -3933,6 +3933,35 @@ fn decode_image_with_order(
     let decoded_bytes = decoder.total_bytes();
     let full_size = validate_source_dimensions(encoded_width, encoded_height, decoded_bytes);
     if let Err(error) = &full_size {
+        // An oversized player cover would otherwise be decoded a second time
+        // by WebView2 as a full image. Only allow the bounded scanline path.
+        #[cfg(windows)]
+        if target == DecodeTarget::Player
+            && max_edge >= 768
+            && encoded_width <= MAX_SOURCE_EDGE
+            && encoded_height <= MAX_SOURCE_EDGE
+            && decoded_bytes <= MAX_DECODE_BYTES
+            && playlist_resize::probe_sequential_rgb24_jpeg_no_exif(bytes)
+                == Some((encoded_width, encoded_height))
+        {
+            let (w, h) = scaled_dimensions(encoded_width, encoded_height, max_edge)?;
+            let rgb = playlist_resize::stream_player_jpeg(
+                bytes,
+                (encoded_width, encoded_height),
+                (w, h),
+            )
+            .ok_or_else(|| error.clone())?;
+            return Ok((
+                DynamicImage::ImageRgb8(rgb),
+                w,
+                h,
+                encoded_width,
+                encoded_height,
+                false,
+                true,
+                false,
+            ));
+        }
         let reduced_only = target == DecodeTarget::PlaylistJpeg
             && matches!(max_edge, 128 | 256)
             && bytes.starts_with(&[0xff, 0xd8])
@@ -5432,12 +5461,40 @@ mod tests {
             (512, DecodeTarget::PlaylistJpeg),
             (256, DecodeTarget::PlaylistPixels),
             (256, DecodeTarget::Player),
+            (1024, DecodeTarget::Player),
+            (1152, DecodeTarget::Player),
         ] {
             assert!(matches!(
                 decode_image(&bytes, edge, target).unwrap_err().code,
                 CoverPixelsErrorCode::ImageTooLarge
             ));
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn player_streams_oversized_baseline_jpeg_without_allocating_a_full_frame() {
+        // Neutral gray has zero DC differences. Repeat a byte-aligned 16x16
+        // scan to cross 64 Mi pixels without allocating a 200 MiB fixture.
+        let mut encoded = Cursor::new(Vec::new());
+        DynamicImage::ImageRgb8(image::RgbImage::from_pixel(16, 16, image::Rgb([128; 3])))
+            .write_to(&mut encoded, ImageFormat::Jpeg)
+            .unwrap();
+        let mut bytes = encoded.into_inner();
+        let sof = bytes.windows(2).position(|v| v == [0xff, 0xc0]).unwrap();
+        let sos = bytes.windows(2).position(|v| v == [0xff, 0xda]).unwrap();
+        let start = sos + 2 + usize::from(u16::from_be_bytes([bytes[sos + 2], bytes[sos + 3]]));
+        let scan = bytes[start..bytes.len() - 2].to_vec();
+        let side = 8208_u16;
+        bytes[sof + 5..sof + 9].copy_from_slice(&side.to_be_bytes().repeat(2));
+        bytes.truncate(start);
+        bytes.extend_from_slice(&scan.repeat(usize::from(side / 16).pow(2)));
+        bytes.extend_from_slice(&[0xff, 0xd9]);
+        let (image, w, h, sw, sh, rotated, resized) =
+            decode_image(&bytes, 1024, DecodeTarget::Player).unwrap();
+        assert_eq!((w, h, sw, sh, rotated, resized), (1024, 1024, 8208, 8208, false, true));
+        assert!(image.as_bytes().iter().all(|&v| v.abs_diff(128) <= 1));
+        assert!(decode_image(&bytes, 512, DecodeTarget::Player).is_err());
     }
 
     #[cfg(windows)]

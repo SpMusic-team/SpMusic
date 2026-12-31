@@ -25,6 +25,8 @@ mod system_tray;
 mod webview_gestures;
 mod webview_memory;
 mod webview_memory_mode;
+#[cfg(windows)]
+mod webview_cover;
 mod window_state;
 
 use std::sync::Once;
@@ -851,8 +853,10 @@ fn audio_get_output_info() -> Option<AudioOutputInfo> {
 
 #[tauri::command]
 async fn audio_load_cover_pixels(
+    window: tauri::WebviewWindow,
     state: State<'_, AppPaths>,
     input: AudioLoadCoverPixelsInput,
+    shared_buffer: Option<bool>,
 ) -> Result<Response, CoverPixelsError> {
     tracing::debug!(
         command = "audio_load_cover_pixels",
@@ -862,7 +866,16 @@ async fn audio_load_cover_pixels(
         "Tauri command invoked",
     );
     let app_cache_dir = state.cache_dir.clone();
+    let request_id = input.request_id;
     let response = load_cover_pixels(app_cache_dir, input).await?;
+    #[cfg(windows)]
+    let response = if shared_buffer == Some(true) && response.len() >= 1024 * 1024 {
+        webview_cover::deliver(&window, request_id, response).await
+    } else {
+        response
+    };
+    #[cfg(not(windows))]
+    let _ = (window, shared_buffer, request_id);
     tracing::debug!(
         command = "audio_load_cover_pixels",
         response_byte_len = response.len(),

@@ -209,7 +209,7 @@ function createHarness(frameWidth = 0, dpr = 1, fullLayout = false) {
     for (let i = 0; i < 6; i += 1) await Promise.resolve()
   }
 
-  return { canvases, requests, pendingLoads, render, flushMicrotasks, createPool: exports.createPool }
+  return { canvases, requests, pendingLoads, render, flushMicrotasks, createPool: exports.createPool, windowObj }
 }
 
 test('only the newest idle large canvas stays warm and live leases keep their pixels', async () => {
@@ -256,6 +256,37 @@ test('full layout avoids oversized startup frames and releases the IPC pixels af
     assert.equal(visual.slots.find(Boolean).resource.view.contentWidth, 1)
     if ('transfer' in pixels.buffer) assert.equal(pixels.buffer.byteLength, 0)
   }
+})
+
+test('shared foreground pixels release immediately and stale standby pixels release without painting', async () => {
+  const h = createHarness(1024)
+  const current = makeTrack('active')
+  const next = makeTrack('next')
+  const candidates = [{ afterTrackId: current.id, direction: 1, distance: 1,
+    track: next, artwork: { ...next, resourceKey: next.id } }]
+  const idle = []
+  h.windowObj.requestIdleCallback = callback => idle.push(callback)
+  const releases = []
+  const frame = id => ({ width: 1, height: 1, pixels: new Uint8ClampedArray(4), release: () => releases.push(id) })
+  h.render(current)
+  await h.flushMicrotasks()
+  h.pendingLoads.shift().resolve(frame(current.id))
+  await h.flushMicrotasks()
+  assert.deepEqual(releases, [current.id])
+  assert.equal(idle.length, 0)
+  const visual = h.render(current, undefined, candidates)
+  visual.markReady(visual.slots.find(Boolean).id)
+  h.render(current, undefined, candidates)
+  await h.flushMicrotasks()
+  h.pendingLoads.shift().resolve(frame(next.id))
+  await h.flushMicrotasks()
+  idle.shift()({ didTimeout: false, timeRemaining: () => 1 })
+  assert.deepEqual(releases, [current.id])
+  h.render(current, undefined, [])
+  idle.shift()({ didTimeout: true, timeRemaining: () => 0 })
+  await h.flushMicrotasks()
+  assert.deepEqual(releases, [current.id, next.id])
+  assert.equal(h.render(current, undefined, []).slots.some(layer => layer?.track.id === next.id), false)
 })
 
 test('high resolution exceeds the frame size and promotes larger physical frames', async () => {

@@ -671,11 +671,30 @@ function writePixelsToCanvas(
 
 // The player owns the binary command response. putImageData copies it
 // synchronously, so subsequent decodes need not wait for GC to free it.
-function discardPixelBuffer({ pixels }: AudioCoverPixels) {
+function discardPixelBuffer({ pixels, release }: AudioCoverPixels) {
+  if (release) return release()
   const buffer = pixels.buffer
   if ('transfer' in buffer && typeof buffer.transfer === 'function') {
     buffer.transfer(0)
   }
+}
+
+// A WebView idle callback may have less than a millisecond left. Avoid
+// starting a multi-megabyte upload plus a standby render in that interval.
+// Recheck priority each turn so a gesture can promote the pending preview.
+function waitForStandbyUpload(stillSpeculative: () => boolean) {
+  const end = performance.now() + 24
+  return new Promise<void>(resolve => {
+    const check = (deadline: IdleDeadline) => {
+      const remaining = end - performance.now()
+      if (deadline.didTimeout || remaining <= 0 || !stillSpeculative() || deadline.timeRemaining() >= 6) {
+        resolve()
+        return
+      }
+      window.requestIdleCallback(check, { timeout: Math.ceil(remaining) })
+    }
+    window.requestIdleCallback(check, { timeout: 24 })
+  })
 }
 
 async function writeImageToCanvas(
@@ -963,17 +982,19 @@ export function useArtworkVisualResource(
         filePath: requestFilePath,
         maxEdge: effectiveCoverMaxEdge,
         requestId: nextCoverRequestId(),
-      })
+      }, nextCoverRequestId)
       if (isPlayerDragDiagnosticsRecording()) recordPlayerDragDiagnostic('artwork.decode.ready', { fileId: playerDragDiagnosticId(requestFilePath), active: lease.isActive() })
-      // 这条检查发生在像素已经过 IPC 之后：丢弃它省不下这次传输，
-      // 但能避免继续写 canvas、提交资源、进而让落点无人消费的上层状态。
-      if (!lease.isActive() || !isWanted()) {
-        discardPixelBuffer(pixels)
-        lease.release()
-        return null
-      }
       let contentRect: ArtworkContentRect
       try {
+        // Let input run before uploading a speculative frame. Never defer a
+        // foreground frame. One decode slot bounds outstanding shared buffers.
+        if (pixels.release && getPurpose() === 'prefetch' && isWanted() && typeof window.requestIdleCallback === 'function') {
+          await waitForStandbyUpload(() => getPurpose() === 'prefetch' && isWanted())
+        }
+        if (!lease.isActive() || !isWanted()) {
+          lease.release()
+          return null
+        }
         contentRect = writePixelsToCanvas(lease, pixels)
       } finally {
         discardPixelBuffer(pixels)

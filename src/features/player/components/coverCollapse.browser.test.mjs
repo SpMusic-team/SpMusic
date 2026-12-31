@@ -89,7 +89,8 @@ async function open(options = {}) {
     assert(transformed.includes('const handleMoreOpenChange = useCallback'),'distinct-track instrumentation target')
     let traced=transformed.replace('const handleMoreOpenChange = useCallback',readOwner+'const handleMoreOpenChange = useCallback')
     const oldGate='const startCoverDrag = useCallback((event) => {\n\t\tconst coverFrame = event.target.closest(".cover-frame");'
-    const gate=traced.includes(oldGate)?oldGate:'let coverFrame = resolveCoverFrame();'
+    const eventGate=oldGate.replace('useCallback','usePlayerEvent')
+    const gate=traced.includes(eventGate)?eventGate:traced.includes(oldGate)?oldGate:'let coverFrame = resolveCoverFrame();'
     assert(traced.includes(gate),'start drag gate instrumentation')
     traced=traced.replace(gate,gate+`(window.startDragTrace??=[]).push({time:performance.now(),logical:track?.id,geometryReady:trackCardGeometryReady,frameConnected:coverFrame?.isConnected,contains:Boolean(coverFrame&&event.currentTarget.contains(coverFrame)),targetConnected:event.target.isConnected,activeMatch:artworkSlots.some(layer=>layer?.phase==='active'&&layer.track.id===track?.id),phase:coverInteractionPhaseRef.current});`)
       .replace('const clearCoverPress = useCallback(() => {',`const clearCoverPress = useCallback(() => {if(coverPressRef.current)(window.clearPressTrace??=[]).push({time:performance.now(),stack:new Error().stack});`)

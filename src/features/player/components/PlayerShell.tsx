@@ -1,3 +1,4 @@
+import { usePlayerEvent } from '../hooks/usePlayerEvent'
 import { ArtworkProvider } from './ArtworkPicker'
 import type { TrackRating, TrackFeedback } from '../model/playerTypes'
 import type { RatingMode } from '../model/trackRating'
@@ -355,16 +356,16 @@ export function PlayerShell() {
   }, [pendingTrackNavigation, isSearchOpen, libraryRoute, librarySources, ensurePlaylistSummaries])
   const currentTrackId = player.track?.id ?? null
   const needsListRows = isPlaylistOpen || isSearchOpen || player.queueOpen
-  const queueIndex = useMemo(() => {
-    const indexes = new Map<string, number[]>()
+  // Hydration replaces queue summaries on rapid skips. Only the current
+  // song needs positions, including repeated occurrences in the queue.
+  const playingIndexes = useMemo(() => {
+    if (currentTrackId === null) return undefined
+    const indexes: number[] = []
     player.queueTracks.forEach((row, index) => {
-      const existing = indexes.get(row.id)
-      if (existing) existing.push(index)
-      else indexes.set(row.id, [index])
+      if (row.id === currentTrackId) indexes.push(index)
     })
-    return indexes
-  }, [player.queueTracks])
-  const playingIndexes = currentTrackId === null ? undefined : queueIndex.get(currentTrackId)
+    return indexes.length ? indexes : undefined
+  }, [currentTrackId, player.queueTracks])
   const playingIndex = playingIndexes?.[0]
   const shellIndexes = useMemo(() => {
     if (!player.queueTracks.length) return []
@@ -782,7 +783,7 @@ export function PlayerShell() {
   const currentRoot = currentPath ? [...player.activeFolderPaths].filter(root => insideFolder(currentPath, root))
     .sort((left, right) => right.length - left.length)[0] : undefined
   const artistNavigationError = player.libraryFolderErrors[''] || (currentRoot ? player.libraryFolderErrors[currentRoot] : undefined)
-  const handlePlaylistOpenChange = useCallback((open: boolean, currentSource = false) => {
+  const handlePlaylistOpenChange = usePlayerEvent((open: boolean, currentSource = false) => {
     setPlaylistArtworkSettled(false)
     setIsPlaylistOpen(open)
     if (open && (!isPlaylistOpen || currentSource) && player.track) {
@@ -864,26 +865,7 @@ export function PlayerShell() {
           ? player.playbackSourceScope : null)
       }
     }
-  }, [
-    isPlaylistOpen,
-    player.track,
-    player.playbackQueueKind,
-    player.playbackSourceScope,
-    player.activeFolderPaths,
-    librarySources,
-    libraryRoute,
-    allSongDescriptors,
-    summariesByScope,
-    currentPath,
-    albumLocation,
-    artistLocation,
-    albumArtistLocation,
-    composerLocation,
-    genreLocation,
-    yearLocation,
-    flatFolderLocation,
-    folderLocation,
-  ])
+  })
   const actionSource = librarySources.find(source => playlistScope(source) === player.playbackSourceScope)
     ?? librarySources.find(source => playlistScope(source) === player.activePlaylistScope)
   const actionTrack = actionSource?.tracks.find(track => track.id === currentTrackId)
@@ -947,13 +929,19 @@ export function PlayerShell() {
     }
     return player.libraryQueue.map(entry => ({ ...(byPath.get(normalizeAudioSourcePath(entry.sourcePath)) ?? { scope: 'library-queue', trackId: entry.descriptor.id, sourcePath: entry.sourcePath, available: false, track: pendingPlaylistTrackRow(entry.descriptor) }), key: entry.entryId }))
   }, [allSongs, streamSongs, librarySources, summariesByScope, player.libraryQueue])
-  const artPaths = useMemo(() => {
+  const libraryArtPaths = useMemo(() => {
     const paths = new Map<string, string>()
     for (const source of librarySources) for (const track of source.tracks) paths.set(track.id, track.sourcePath)
     for (const track of player.playlistDurationTracks ?? []) paths.set(track.id, track.sourcePath)
-    if (player.track?.sourcePath) paths.set(player.track.id, player.track.sourcePath)
     return paths
-  }, [librarySources, player.playlistDurationTracks, player.track])
+  }, [librarySources, player.playlistDurationTracks])
+  const currentArtPath = player.track?.sourcePath
+  const artPaths = useMemo(() => {
+    if (currentTrackId === null || !currentArtPath || libraryArtPaths.get(currentTrackId) === currentArtPath) {
+      return libraryArtPaths
+    }
+    return new Map(libraryArtPaths).set(currentTrackId, currentArtPath)
+  }, [libraryArtPaths, currentTrackId, currentArtPath])
   const share = useCallback((tracks: readonly ShareTarget[]) => {
     if (!tracks.length) { toast.error('没有可分享的歌曲'); return }
     const byId = artPaths

@@ -102,7 +102,7 @@ const browser = await chromium.launch({ headless:true, channel:'msedge' })
 const screenshotDirectory = process.env.SPMUSIC_SCREENSHOT_DIR || join(tmpdir(), 'spmusic-playlist-motion')
 mkdirSync(screenshotDirectory, {recursive:true})
 const report = []
-async function open(width=2560,height=1440,kind='shell',reducedMotion='reduce',deviceScaleFactor=1,quality) {
+async function open(width=2560,height=1440,kind='shell',reducedMotion='reduce',deviceScaleFactor=1,quality,activeLowMemory=false) {
   const page = await browser.newPage({viewport:{width,height},reducedMotion,colorScheme:'light',deviceScaleFactor})
   if (deviceScaleFactor === 2) {
     if (quality) await page.addInitScript(value=>localStorage.setItem('spmusic.library.preferences.v1',
@@ -114,6 +114,7 @@ async function open(width=2560,height=1440,kind='shell',reducedMotion='reduce',d
         const isTauri = () => true
         window.memoryRequests = []
         const invoke = async (command, args) => {
+          if (command === 'get_webview_memory_mode') return {activeLowMemory:${activeLowMemory}}
           if (command === 'set_playlist_list_visible') window.memoryRequests.push({
             low: args.visible, stage: !!document.querySelector('.player-stage')
           })
@@ -532,8 +533,8 @@ if (process.env.SPMUSIC_PROGRESS_FOCUSED === '1') {
 }
 
 try {
-  for (const quality of [undefined,'高分辨率']) {
-    const {page, errors} = await open(1439,959,'shell','no-preference',2,quality)
+  for (const [quality,compact] of [[undefined,false],['高分辨率',false],['高分辨率',true]]) {
+    const {page, errors} = await open(1439,959,'shell','no-preference',2,quality,compact)
     await importSource(page,'handoff')
     await page.locator('.media-library-category[data-category-id="playlists"]').click()
     await settled(page,'.playlist-management')
@@ -560,7 +561,7 @@ try {
       await page.mouse.up()
       await page.waitForTimeout(500)
     }
-    const dragRequests = quality === '高分辨率' ? [] : [{low:true,stage:true}]
+    const dragRequests = compact ? [] : [{low:true,stage:true}]
     assert.deepEqual(await page.evaluate(()=>window.memoryRequests), dragRequests)
     await page.locator('.window-bar').getByRole('button',{name:'播放列表',exact:true}).click()
     await page.waitForFunction(()=>window.memoryRequests.at(-1)?.stage===false)

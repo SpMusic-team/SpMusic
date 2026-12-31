@@ -1,5 +1,6 @@
+import { usePlayerEvent } from '../hooks/usePlayerEvent'
 import { useSystemMedia } from '../hooks/useSystemMedia'
-import { usePlaylistMemoryTarget } from '../hooks/usePlaylistMemoryTarget'
+import { useHighResolutionDragTarget, usePlaylistMemoryTarget } from '../hooks/usePlaylistMemoryTarget'
 import { activeBackgroundMode, backgroundPreferences } from '../model/backgroundPreferences'
 import { computeZoneContrast, sampleCoverZoneRgb } from '../model/ambientContrast'
 import { useArtPreferences, useDisplayedArt } from '../hooks/useDisplayedArt'
@@ -988,6 +989,34 @@ let lastCoverDragGestureId = 0
 const MemoControlDock = memo(ControlDock)
 const MemoSearchPanel = memo(SearchPanel)
 
+// Keep the per-track artwork callback out of the gesture closures' scope.
+// Otherwise alternating callback updates can retain earlier renders and queues.
+function usePlayerArtwork(playback: PlayerUiViewModel['playback'], libraryOpen: boolean) {
+  const { track } = playback
+  const choices = useContext(Choices)
+  const artPrefs = useArtPreferences()
+  const quality = artPrefs['专辑封面/封面显示质量']
+  const forceDefault = artPrefs['专辑封面/强制默认图像'] === true
+  const displayed = useDisplayedArt('id:' + track?.id, track ?? undefined)
+  const applyChoice = useCallback((art: TrackArtwork) => {
+    const url = forceDefault ? null : art.id === track?.id ? displayed : choices.get('id:' + art.id)
+    return url === undefined ? art : { id: art.id, coverTone: art.coverTone, coverImage: url ?? undefined, resourceKey: 'chosen:' + art.id + ':' + url }
+  }, [choices, forceDefault, displayed, track?.id])
+  const chosenArtwork = useMemo(() => {
+    if (track && displayed !== undefined) return {
+      id: track.id, coverTone: track.coverTone, coverImage: displayed ?? undefined,
+      resourceKey: 'chosen:' + track.id + ':' + displayed,
+    }
+    return playback.artwork
+  }, [displayed, playback.artwork, track])
+  const prefetch = useMemo(() => {
+    if (libraryOpen) return EMPTY_ARTWORK_PREFETCH
+    const entries = playback.artworkPrefetchCandidates ?? (playback.artworkPrefetchCandidate ? [playback.artworkPrefetchCandidate] : EMPTY_ARTWORK_PREFETCH)
+    return displayed !== undefined || choices.size ? entries.map(item => ({ ...item, artwork: applyChoice(item.artwork) })) : entries
+  }, [libraryOpen, displayed, choices, applyChoice, playback.artworkPrefetchCandidates, playback.artworkPrefetchCandidate])
+  return { artPrefs, quality, chosenArtwork, prefetch, hasChoice: forceDefault || choices.size > 0, applyChoice }
+}
+
 export function PlayerSurface({
   viewModel,
   memoryTargetVisible = false,
@@ -1065,10 +1094,10 @@ export function PlayerSurface({
   const searchOpen = viewModel.search?.isOpen ?? false
   const searchChange = viewModel.search?.onOpenChange
   const searchReturnFocus = useRef<HTMLElement | null>(null)
-  const toggleGlobalSearch = useCallback(() => {
+  const toggleGlobalSearch = usePlayerEvent(() => {
     if (!searchOpen) searchReturnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
     searchChange?.(!searchOpen)
-  }, [searchChange, searchOpen])
+  })
   useLayoutEffect(() => {
     if (!searchOpen && searchReturnFocus.current?.isConnected) { searchReturnFocus.current.focus({ preventScroll: true }); searchReturnFocus.current = null }
   }, [searchOpen])
@@ -1137,27 +1166,7 @@ export function PlayerSurface({
   const dockBinding = dockRegistration?.routeKey === libraryRouteKey ? dockRegistration.binding : undefined
   const dockSearchOpen = searchChange ? searchOpen : (dockBinding?.searchOpen ?? false)
   const { track } = playback
-  const choices = useContext(Choices)
-  const artPrefs = useArtPreferences()
-  const quality = artPrefs['专辑封面/封面显示质量']
-  const forceDefault = artPrefs['专辑封面/强制默认图像'] === true
-  const displayed = useDisplayedArt('id:' + track?.id, track ?? undefined)
-  const applyChoice = useCallback((art: TrackArtwork) => {
-    const url = forceDefault ? null : art.id === track?.id ? displayed : choices.get('id:' + art.id)
-    return url === undefined ? art : { id: art.id, coverTone: art.coverTone, coverImage: url ?? undefined, resourceKey: 'chosen:' + art.id + ':' + url }
-  }, [choices, forceDefault, displayed, track?.id])
-  const chosenArtwork = useMemo(() => {
-    if (track && displayed !== undefined) return {
-      id: track.id, coverTone: track.coverTone, coverImage: displayed ?? undefined,
-      resourceKey: 'chosen:' + track.id + ':' + displayed,
-    }
-    return playback.artwork
-  }, [displayed, playback.artwork, track])
-  const prefetch = useMemo(() => {
-    if (playlist.isOpen || searchOpen) return EMPTY_ARTWORK_PREFETCH
-    const entries = playback.artworkPrefetchCandidates ?? (playback.artworkPrefetchCandidate ? [playback.artworkPrefetchCandidate] : EMPTY_ARTWORK_PREFETCH)
-    return displayed !== undefined || choices.size ? entries.map(item => ({ ...item, artwork: applyChoice(item.artwork) })) : entries
-  }, [playlist.isOpen, searchOpen, displayed, choices, applyChoice, playback.artworkPrefetchCandidates, playback.artworkPrefetchCandidate])
+  const { artPrefs, quality, chosenArtwork, prefetch, hasChoice, applyChoice } = usePlayerArtwork(playback, playlist.isOpen || searchOpen)
   const prepareTrackPreview = playback.onPrepareTrackPreview
   const commitTrackPreview = playback.onCommitTrackPreview
   const discardTrackPreview = playback.onDiscardTrackPreview
@@ -1265,8 +1274,8 @@ export function PlayerSurface({
   // Each portal container gets its own set of delegated React listeners.
   // Reuse the three containers across songs, not the card state or pixels.
   const [coverHosts] = useState(() => Array.from({ length: 3 }, () => document.createElement('div')))
-  // Low during rapid high-resolution swipes increases frame intervals.
-  const useDragMemoryTarget = (quality ?? '标准') === '标准'
+  const highResolutionDragTarget = useHighResolutionDragTarget(quality === '高分辨率')
+  const useDragMemoryTarget = (quality ?? '标准') === '标准' || highResolutionDragTarget
   const [hasDraggedCover, setHasDraggedCover] = useState(false)
   // Keep the normal loading state across consecutive flicks. Mounting and
   // measuring a full lyrics list for every intermediate song blocks input.
@@ -1302,7 +1311,7 @@ export function PlayerSurface({
     }
   }, [playback.selectionActivitySequence, playback.selectionVisualIntent, track?.id])
   const preview = playlist.isOpen ? dockPreviewToken : trackCardPreviewToken
-  const chosenPreview = useMemo(() => preview && (forceDefault || choices.size) ? { ...preview, artwork: applyChoice(preview.artwork) } : preview, [preview, forceDefault, choices, applyChoice])
+  const chosenPreview = useMemo(() => preview && hasChoice ? { ...preview, artwork: applyChoice(preview.artwork) } : preview, [preview, hasChoice, applyChoice])
   const {
     slots: artworkSlots,
     commitPaintedPreview,
@@ -1652,7 +1661,7 @@ export function PlayerSurface({
     setSidebarPlaylistOpen(playlist.isOpen)
     setCompactSidebarOpen(false)
   }
-  const requestPlaylistOpenChange = useCallback((nextOpen: boolean) => {
+  const requestPlaylistOpenChange = usePlayerEvent((nextOpen: boolean) => {
     if (!nextOpen) {
       setCompactSidebarOpen(false)
       setSearchRequestId(0)
@@ -1663,7 +1672,7 @@ export function PlayerSurface({
       return
     }
     playlistCloseRequestedRef.current = true
-  }, [currentArtworkReady, onPlaylistOpenChange, track])
+  })
   const collapsePlayer = useCallback(() => {
     playlistCloseRequestedRef.current = false
     cardActionsRef.current.onPlaylistOpenChange(true)
@@ -1769,13 +1778,13 @@ export function PlayerSurface({
       return current
     })
   }, [])
-  const handlePreviousTrack = useCallback(() => {
+  const handlePreviousTrack = usePlayerEvent(() => {
     if (settingsPreferences.replayCurrentOnPrevious && timeline.positionSeconds > 3) {
       timeline.onCommit(0)
       return
     }
     playback.onPrevious()
-  }, [playback, settingsPreferences.replayCurrentOnPrevious, timeline])
+  })
   const fullDockPlayback = useMemo(() => coverDragActive ? {
     ...playback,
     isAudioBusy: true,
@@ -2018,6 +2027,8 @@ export function PlayerSurface({
     )
   }, [animateTrackCardProgress, appearance.motion.durationScale, appearanceMotion.trackCardCommitDurationSeconds, appearanceMotion.trackCardCommitEase, appearanceMotion.trackDragDurationScale, trackCardCoverGeometry?.width, trackCardOvershootX, trackCardProgress, trackCardReducedMotion])
 
+  const previewTokenIdRef = useRef(trackCardPreviewToken?.id)
+  useLayoutEffect(() => { previewTokenIdRef.current = trackCardPreviewToken?.id }, [trackCardPreviewToken?.id])
   const hardResetTrackCardInteraction = useCallback(() => {
     clearCoverPress()
     const gesture = coverDragRef.current
@@ -2028,7 +2039,7 @@ export function PlayerSurface({
         gesture.captureElement.releasePointerCapture(gesture.pointerId)
       }
     }
-    const tokenId = gesture?.token?.id ?? trackCardPreviewToken?.id
+    const tokenId = gesture?.token?.id ?? previewTokenIdRef.current
     if (tokenId !== undefined) discardTrackPreview?.(tokenId)
     finishRetiringTrackCard()
     stopTrackCardAnimation()
@@ -2041,7 +2052,7 @@ export function PlayerSurface({
     publishTrackCardSession(null)
     trackCardProgress.set(0)
     trackCardOvershootX.set(0)
-  }, [clearCoverPress, discardTrackPreview, finishRetiringTrackCard, publishTrackCardSession, stopTrackCardAnimation, trackCardPreviewToken?.id, trackCardOvershootX, trackCardProgress])
+  }, [clearCoverPress, discardTrackPreview, finishRetiringTrackCard, publishTrackCardSession, stopTrackCardAnimation, trackCardOvershootX, trackCardProgress])
 
   const prepareMoreNavigationRef = useRef(playback.moreActions?.onPrepareNavigation)
   useLayoutEffect(() => { prepareMoreNavigationRef.current = playback.moreActions?.onPrepareNavigation }, [playback.moreActions?.onPrepareNavigation])
@@ -2201,7 +2212,7 @@ export function PlayerSurface({
     }
   }, [boundaryPillRawProgress, canResumeInterruptedSettle, discardTrackPreview, publishTrackCardSession, runTrackCardSettle, stopTrackCardAnimation, trackCardOvershootX, trackCardProgress, trackCardReducedMotion])
 
-  const commitCoverDrag = useCallback((gesture: CoverDragGesture, releaseVelocityX: number) => {
+  const commitCoverDrag = usePlayerEvent((gesture: CoverDragGesture, releaseVelocityX: number) => {
     const activeSession = trackCardSessionRef.current
     const token = gesture.token
     if (
@@ -2267,9 +2278,9 @@ export function PlayerSurface({
         completeTrackCardExit(activeSession.outgoingLayerId)
       },
     })
-  }, [appearanceMotion.trackCardCommitDurationSeconds, boundaryPillRawProgress, commitPaintedPreview, commitTrackPreview, completeTrackCardExit, discardCoverDrag, publishTrackCardSession, runTrackCardSettle, trackCardReducedMotion])
+  })
 
-  const startCoverDrag = useCallback((event: CoverPressGesture) => {
+  const startCoverDrag = usePlayerEvent((event: CoverPressGesture) => {
     const coverFrame = (event.target as HTMLElement).closest<HTMLElement>('.cover-frame')
     if (
       event.button !== 0
@@ -2413,9 +2424,9 @@ export function PlayerSurface({
     if (isPlayerDragDiagnosticsRecording()) recordPlayerDragDiagnostic('drag.start.accepted', { gestureId: lastCoverDragGestureId, logicalId: playerDragDiagnosticId(track.id), pointerId: event.pointerId, width: coverDragRef.current.coverWidth, deferredHandoff })
     coverInteractionPhaseRef.current = 'dragging'
     suppressCoverClickRef.current = false
-  }, [artworkSlots, canResumeInterruptedSettle, completeTrackCardExit, prepareTrackPreview, publishTrackCardSession, stopTrackCardAnimation, track, trackCardCoverGeometry, trackCardGeometryReady, trackCardOvershootX, trackCardPreviewToken, trackCardProgress, trackCardReducedMotion])
+  })
 
-  const handleCoverPointerDown = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
+  const handleCoverPointerDown = usePlayerEvent((event: ReactPointerEvent<HTMLDivElement>) => {
     const target = event.target as HTMLElement
     let stableInputRegion = target.closest<HTMLElement>('.cover-input-region')
     // During a flip the transparent part of a moving plane can intercept
@@ -2461,7 +2472,7 @@ export function PlayerSurface({
       runCoverAction(hold)
     }, holdDelay(displaySettings))
     event.currentTarget.setPointerCapture(event.pointerId)
-  }, [displaySettings, clearCoverPress, runCoverAction, track, playlist.isOpen, searchOpen, moreMenuOpen, playback.moreActions?.disabled, playback.isAudioBusy, playback.isSelectionPending, playback.isTransportBusy, timeline.interaction])
+  })
 
   const attachDragPreview = useCallback((
     token: TrackCardPreviewToken,
@@ -2552,7 +2563,7 @@ export function PlayerSurface({
 
   // Called inside the direction-lock commit. A hydrated neighbour can take
   // ownership immediately, without rendering a pending pair for one frame.
-  const beginDragPreview = useCallback((gesture: CoverDragGesture, requestedDirection: -1 | 1) => {
+  const beginDragPreview = usePlayerEvent((gesture: CoverDragGesture, requestedDirection: -1 | 1) => {
     if (useDragMemoryTarget) setHasDraggedCover(true)
     setCoverDragActive(true)
     gesture.moved = true
@@ -2610,9 +2621,9 @@ export function PlayerSurface({
     if (!preview) return
     if ('then' in preview) void preview.then(token => flushSync(() => accept(token)))
     else accept(preview)
-  }, [attachDragPreview, bindPaintedPreview, commitCoverDrag, discardCoverDrag, discardTrackPreview, prepareTrackPreview, useDragMemoryTarget])
+  })
 
-  const handleCoverPointerMove = useCallback((event: CoverPointerSample) => {
+  const handleCoverPointerMove = usePlayerEvent((event: CoverPointerSample) => {
     if (isPlayerDragDiagnosticsRecording() && performance.now() - diagnosticPointerSampleAtRef.current >= 75) {
       diagnosticPointerSampleAtRef.current = performance.now()
       recordPlayerDragDiagnostic('pointer.move', { pointerId: event.pointerId, x: event.clientX, y: event.clientY, phase: coverInteractionPhaseRef.current, press: Boolean(coverPressRef.current), drag: Boolean(coverDragRef.current), released: coverDragRef.current?.released ?? false, targetReady: coverDragRef.current?.targetReady ?? false, direction: coverDragRef.current?.direction ?? null, progress: coverDragRef.current?.progress ?? 0 })
@@ -2874,9 +2885,9 @@ export function PlayerSurface({
         }
       }
     }
-  }, [swipeEnabled, horizontalEnabled, appearanceMotion.trackCardCommitDurationSeconds, appearanceMotion.trackCardCommitEase, appearanceMotion.trackDragDurationScale, beginDragPreview, boundaryPillRawProgress, canResumeInterruptedSettle, commitCoverDrag, discardTrackPreview, finishRetiringTrackCard, publishTrackCardSession, retiringTrackCardProgress, startCoverDrag, stopTrackCardAnimation, trackCardCoverGeometry, trackCardGeometryReady, trackCardOvershootX, trackCardProgress, trackCardReducedMotion])
+  })
 
-  const handleCoverPointerUp = useCallback((event: CoverPointerSample) => {
+  const handleCoverPointerUp = usePlayerEvent((event: CoverPointerSample) => {
     if (isPlayerDragDiagnosticsRecording()) recordPlayerDragDiagnostic('pointer.up', { pointerId: event.pointerId, phase: coverInteractionPhaseRef.current, gestureId: coverDragRef.current?.gestureId ?? null, targetReady: coverDragRef.current?.targetReady ?? false, tokenId: coverDragRef.current?.token?.id ?? null, progress: coverDragRef.current?.progress ?? 0 })
     const activeDrag = coverDragRef.current
     const sequence = coverPressRef.current ?? (activeDrag && !activeDrag.released ? activeDrag : null)
@@ -2978,7 +2989,7 @@ export function PlayerSurface({
     // A ready preview must still own the pair at release.
     if (previewLayerReady) commitCoverDrag(gesture, releaseVelocityX)
     else discardCoverDrag(true)
-  }, [artworkSlots, clearCoverPress, displaySettings, runCoverAction, commitCoverDrag, discardCoverDrag, handleCoverPointerMove, trackCardGeometryReady])
+  })
 
   const handleCoverPointerCancel = useCallback(() => {
     if (isPlayerDragDiagnosticsRecording()) recordPlayerDragDiagnostic('pointer.cancel', { phase: coverInteractionPhaseRef.current, gestureId: coverDragRef.current?.gestureId ?? null })

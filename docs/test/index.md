@@ -6,7 +6,7 @@ status: "active"
 owner_agent: "lead"
 version_scope: "project"
 created: "2026-11-20"
-updated: "2026-12-29"
+updated: "2026-12-31"
 source_documents:
   - "docs/README.md"
 ---
@@ -21,6 +21,7 @@ source_documents:
 
 ## 按能力分类
 
+- [播放页封面共享传输与快速拖动实机验证](./player-cover-memory-2026-12-31.md) · `TEST-PLAYER-COVER-MEMORY-2026-12-31` · done
 - [媒体库年份双路径独立验证](./year-library.md) · `TEST-YEAR-LIBRARY` · active
 - [歌曲评级持久化独立验证](./track-rating-persistence.md) · `TEST-TRACK-RATING-PERSISTENCE` · active
 - [流根页面与网络播放独立验证](./streams-library.md) · `TEST-STREAMS-LIBRARY` · active

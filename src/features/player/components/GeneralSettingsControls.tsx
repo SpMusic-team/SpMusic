@@ -1,63 +1,175 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { Dialog } from '@base-ui/react/dialog'
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { toast } from 'sonner'
-import { Select, SelectContent, SelectItem, SelectTrigger } from '@/components/ui/select'
-import { listAvailableLocales } from '@/features/i18n/registry'
+import { getLocalePack, listAvailableLocales, resolveSystemLocale } from '@/features/i18n/registry'
+import { translateText } from '@/features/i18n/translate'
 import type { LanguagePreference } from '@/features/i18n/types'
-import { useLanguagePreference } from '@/features/i18n/useI18n'
+import { useLanguagePreference, useLocale } from '@/features/i18n/useI18n'
 import { formatByteSize } from '../services/appUpdaterModel'
+import { moveSettingsFocus } from './settingsFocus'
+import { useSettingsPalette } from './useSettingsPalette'
 
-export function LanguageSettingsField({ onSaved }: { onSaved?: () => void }) {
-  const [preference, setPreference] = useLanguagePreference()
+function LanguagePickerSheet({
+  preference,
+  theme,
+  still,
+  onSelect,
+  onClose,
+}: {
+  preference: LanguagePreference
+  theme: string
+  still: boolean
+  onSelect: (next: LanguagePreference) => void
+  onClose: () => void
+}) {
+  const activeLocale = useLocale()
   const locales = listAvailableLocales()
-  const selectedLocale = locales.find(pack => pack.code === preference)
+  const systemPack = getLocalePack(resolveSystemLocale()) ?? locales[0]
+  const [palette] = useState(theme)
+  const colors = useSettingsPalette(palette)
+  const popup = useRef<HTMLDivElement>(null)
+  const [open, setOpen] = useState(true)
+
+  const choose = (next: LanguagePreference) => {
+    onSelect(next)
+    setOpen(false)
+  }
 
   return (
-    <div className="appearance-line general-language-row">
-      <div className="appearance-label">
-        <span className="appearance-title">语言</span>
-      </div>
-      <Select
-        value={preference}
-        onValueChange={next => {
-          if (!next || next === preference) return
-          setPreference(next as LanguagePreference)
-          onSaved?.()
-        }}
-      >
-        <SelectTrigger
-          aria-label="语言"
-          className="general-language-trigger"
+    <Dialog.Root
+      open={open}
+      onOpenChange={setOpen}
+      onOpenChangeComplete={shown => {
+        if (!shown) onClose()
+      }}
+    >
+      <Dialog.Portal>
+        <Dialog.Backdrop
+          data-slot="dialog-overlay"
+          className="appearance-scrim folder-root-menu-overlay"
+          style={colors}
+          data-still={still || undefined}
+        />
+        <Dialog.Popup
+          ref={popup}
+          initialFocus={() =>
+            popup.current?.querySelector<HTMLElement>('[role=radio][aria-checked=true]:enabled') ?? true
+          }
+          data-slot="dialog-content"
+          className="appearance-sheet"
+          style={colors}
+          data-theme={palette}
+          data-dialog="语言"
+          data-still={still || undefined}
+          aria-describedby={undefined}
+          onKeyDown={event => {
+            moveSettingsFocus(event, event.currentTarget)
+            event.stopPropagation()
+          }}
+          onPointerDown={event => event.stopPropagation()}
         >
-          {selectedLocale ? (
-            <span className="general-language-value" data-i18n-ignore="">
-              {selectedLocale.nativeName}
-            </span>
-          ) : (
-            <span className="general-language-value">跟随系统</span>
-          )}
-        </SelectTrigger>
-        <SelectContent
-          align="end"
-          alignItemWithTrigger={false}
-          sideOffset={6}
-          className="general-language-content"
-        >
-          <SelectItem value="system" className="general-language-item">
-            跟随系统
-          </SelectItem>
-          {locales.map(pack => (
-            <SelectItem
-              key={pack.code}
-              value={pack.code}
-              className="general-language-item"
+          <Dialog.Title data-slot="dialog-title" className="playlist-selection-delete-title">
+            语言
+          </Dialog.Title>
+          <div className="appearance-sheet-list language-picker-list" role="radiogroup" aria-label="语言">
+            <button
+              type="button"
+              role="radio"
+              aria-checked={preference === 'system'}
+              onClick={() => choose('system')}
             >
-              <span data-i18n-ignore="">{pack.nativeName}</span>
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-    </div>
+              <span className="language-picker-copy">
+                <span className="language-picker-primary">跟随系统</span>
+                <small className="language-picker-secondary" data-i18n-ignore="">
+                  {systemPack.nativeName}
+                </small>
+              </span>
+            </button>
+            {locales.map(pack => {
+              const localizedName = translateText(pack.displayName, activeLocale)
+              const showSecondary = localizedName !== pack.nativeName
+              return (
+                <button
+                  key={pack.code}
+                  type="button"
+                  role="radio"
+                  aria-checked={preference === pack.code}
+                  onClick={() => choose(pack.code)}
+                >
+                  <span className="language-picker-copy">
+                    <span className="language-picker-primary" data-i18n-ignore="">
+                      {pack.nativeName}
+                    </span>
+                    {showSecondary ? (
+                      <small className="language-picker-secondary">{pack.displayName}</small>
+                    ) : null}
+                  </span>
+                </button>
+              )
+            })}
+          </div>
+          <footer>
+            <Dialog.Close>关闭</Dialog.Close>
+          </footer>
+        </Dialog.Popup>
+      </Dialog.Portal>
+    </Dialog.Root>
+  )
+}
+
+export function LanguageSettingsField({
+  theme = '默认',
+  still = false,
+  onSaved,
+}: {
+  theme?: string
+  still?: boolean
+  onSaved?: () => void
+}) {
+  const [preference, setPreference] = useLanguagePreference()
+  const [open, setOpen] = useState(false)
+  const locales = listAvailableLocales()
+  const selectedPack = locales.find(pack => pack.code === preference)
+  const systemPack = getLocalePack(resolveSystemLocale()) ?? locales[0]
+
+  return (
+    <>
+      <button
+        type="button"
+        className="appearance-line"
+        aria-haspopup="dialog"
+        onClick={() => setOpen(true)}
+      >
+        <span className="appearance-label">
+          <span className="appearance-title">语言</span>
+          <small>
+            {selectedPack ? (
+              <span data-i18n-ignore="">{selectedPack.nativeName}</span>
+            ) : (
+              <>
+                <span>跟随系统</span>
+                {' · '}
+                <span data-i18n-ignore="">{systemPack.nativeName}</span>
+              </>
+            )}
+          </small>
+        </span>
+      </button>
+      {open ? (
+        <LanguagePickerSheet
+          preference={preference}
+          theme={theme}
+          still={still}
+          onSelect={next => {
+            if (next === preference) return
+            setPreference(next)
+            onSaved?.()
+          }}
+          onClose={() => setOpen(false)}
+        />
+      ) : null}
+    </>
   )
 }
 

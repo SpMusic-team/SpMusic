@@ -31,6 +31,7 @@ const enPatterns: readonly LocalePatternRule[] = [
 export const enLocalePack: LocalePack = {
   code: 'en',
   nativeName: 'English',
+  displayName: '英语',
   matchPrefixes: ['en'],
   exact: {
     ...enCoreExact,

@@ -536,4 +536,8 @@ export const enCoreExact: Readonly<Record<string, string>> = {
   '隐藏主窗口': 'Hide Main Window',
   '显示主窗口': 'Show Main Window',
   '退出 SpMusic': 'Quit SpMusic',
+
+  // Language & region
+  '语言与地区': 'Language & Region',
+  '英语': 'English',
 }

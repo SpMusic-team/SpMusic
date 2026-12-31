@@ -6,6 +6,7 @@ export const SOURCE_LOCALE: LocaleCode = 'zh-CN'
 const zhCnLocalePack: LocalePack = {
   code: SOURCE_LOCALE,
   nativeName: '简体中文',
+  displayName: '简体中文',
   matchPrefixes: ['zh-cn', 'zh-sg', 'zh-hans', 'zh'],
 }
 

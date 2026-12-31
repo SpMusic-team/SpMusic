@@ -76,7 +76,7 @@ export function DesktopPreference({
           }}>{label}</button>
         )}</div>
       </div>
-    case '语言': return <LanguageSettingsField onSaved={()=>desktop.record('通用',title)}/>
+    case '语言': return <LanguageSettingsField theme={theme} still={still} onSaved={()=>desktop.record('通用',title)}/>
     case '开机自启动': return <AutoStartSettingsField onSaved={()=>desktop.record('通用',title)}/>
     case '关闭窗口时': return <WindowCloseBehaviorSettingsField onSaved={()=>desktop.record('通用',title)}/>
     case '应用目录': return <StorageDirsSettingsField/>

@@ -6,7 +6,7 @@ status: "active"
 owner_agent: "lead"
 version_scope: "project"
 created: "2026-11-20"
-updated: "2026-12-29"
+updated: "2026-12-31"
 source_documents:
   - "docs/README.md"
 ---
@@ -223,6 +223,8 @@ Poweramp 与 foobar2000 的逆向取证已独立到 [../corpus/index.md](../corp
 
 ## 设置与数据备份
 
-设置页按类别导出 UTF-8 JSON（.spmusic-backup，format 为 spmusic，version 为 1），包含白名单本地偏好、用户歌单、统计、书签和可选的目录规则、流地址。桌面端通过 save_settings_backup 命令弹出保存对话框，浏览器使用下载。导入由用户选择文件，确认后覆盖所选偏好和目录规则，通过 library_restore_streams 一次校验并合并流，刷新窗口加载新状态。音频、缓存图片、账号凭据不随包迁移。
+设置页按类别导出 `.spmusic-backup`（`format` 为 `spmusic`）。仅含结构化数据时输出 UTF-8 JSON（`version: 1`）；包含自定义字体或手动封面图片时输出标准 ZIP（`version: 2`，内含 `backup.json` 及 `covers/`、`fonts/` 资源，上限 128 MB）。支持类别覆盖白名单本地偏好、音频配置与输出选项、均衡器/混响预设、桌面歌词独立设置、全局快捷键、桌面端窗口关闭行为与低内存模式、主题/配色/强调色插件、专辑封面设置与手动指定封面图片（IndexedDB `spmusic-artwork` `choices`，含隐藏封面状态）、自定义字体文件、用户歌单、流、评分与统计、书签、完整列表布局与排序选项、播放队列与会话、搜索历史以及可选的目录规则。桌面端通过 `save_settings_backup` / `save_settings_backup_bytes` 弹出保存对话框，通过 `fonts_restore_custom` 校验并恢复自定义字体，浏览器使用下载。导入由用户选择文件并预览确认后执行，兼容 v1 JSON 与 v2 ZIP；通过 `library_restore_streams` 一次校验并合并流，并支持失败回滚与刷新窗口加载新状态。音频文件、自动下载缓存图片、账号凭据和令牌始终不随包迁移。
 
-Poweramp 仅作为输入。独立 Worker 在本地读取 ZIP 的 lists-export SQLite 表，按已扫描曲库匹配路径，导入为自建歌单和播放记录，不修改源文件。未匹配的歌单项保留为不可用引用，未匹配统计跳过。将 last_pos 中有效且有本机时长的记录合并到既有长音轨进度，保留本机进度和触发时长设置。按歌单、专辑或唯一曲名匹配 selected_playlist 和 selected_aa 图片，使用 spmusic-artwork 的 choices 事务批量保存，保留手动指定的封面。仅处理包内可读数据，不解析加密的 settings-export，不生成 Poweramp 包。
+Poweramp 仅作为输入，不生成 Poweramp 包。独立 Worker 在本地读取 ZIP 内的 `settings-export`（通过 Web Crypto 按 Poweramp `EVP_BytesToKey` SHA-1×8 + AES-256-CBC 本地解密，剥离前缀与 Base64 后打开 SQLite，仅映射 SpMusic 已有对应项的 `prefs`、`eq_presets` 与 `reverb_presets`，解密失败时降级跳过而不阻断其他数据）、`lists-export` SQLite 全部四类 `export_type`（`1` 自建歌单且不把 `playlist_entries.played_at` 混入最近播放，`2` 网络流通过 `library_restore_streams` 合并，`3` 曲目评分/播放次数/最近播放/长音轨续播进度，`4` 书签合并到 `spmusic.bookmarks.v1` 且不写入续播进度）以及全部 6 类封面目录（`selected_playlist`、`selected_aa`、`album_art`、`selected_artist`、`selected_composer`、`selected_genre`，其中 `selected_aa` 优先于 `album_art` 并支持曲目元数据 `artist - title` 与非法字符归一匹配），使用 `spmusic-artwork` 的 `choices` 事务批量保存并保留手动指定的封面。路径匹配自动兼容 Android 挂载前缀与非法字符差异，未匹配的歌单项保留 `readable_name` 与不可用引用。均衡器页面与导入面板同时兼容 Poweramp 导出的明文 EQ JSON（单条或数组）。
+
+Poweramp 设置只提交有对应项的增量，恢复时按所选分类合并。列表和队列按 [显式存储值](../corpus/poweramp-library-full-implementation.md) 转换，评分模式和显示范围按 [播放器设置](../corpus/poweramp-look-and-feel-settings.md) 同步。均衡器和混响按名称及参数复用，参数不同则保留原项并为导入项编号。混响沿用七个参数，额外字段不参与 DSP。预览列出未支持的偏好数量、跳过及冲突情况，不展示原始偏好值。

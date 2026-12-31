@@ -1371,7 +1371,20 @@ export function PlayerShell() {
                 const duration = durationData.durationsByScope.get(song.scope)?.get(song.sourcePath)
                 return {...song,track:{...row,grouping:libraryPrefs,durationSeconds:duration == null ? row.durationSeconds : duration/1000}}
               })
-              return {tracks,albums:albumEntries(songs),durations:new Map(songs.map(s=>[s.sourcePath,(s.track.durationSeconds ?? 0)*1000]))}
+              return {
+                tracks,
+                albums: albumEntries(songs),
+                artists: artistEntries(songs, 'artist'),
+                albumArtists: artistEntries(songs, 'album-artist'),
+                composers: artistEntries(songs, 'composer'),
+                genres: genreEntries(songs),
+                songMeta: new Map(songs.map(s => [s.sourcePath, {
+                  title: s.track.title,
+                  artist: s.track.artist,
+                  albumArtist: s.track.albumArtist,
+                }])),
+                durations: new Map(songs.map(s => [s.sourcePath, (s.track.durationSeconds ?? 0) * 1000])),
+              }
             },
             exportLists: player.exportLists,
             resetStatistics: player.resetStatistics,

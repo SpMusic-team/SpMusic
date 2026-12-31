@@ -9,7 +9,8 @@ import { AnimatePresence, motion, useIsPresent } from 'motion/react'
 import { toast } from 'sonner'
 import { Dialog, DialogClose, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import { useAppearanceMotion } from '@/features/appearance/hooks/useAppearance'
-import { channels, colors, filters, frequencies, newBand, presets, resizeBands, reverbLabels, spaces, toneDefaults, validPreset, type Band, type Preset } from '../model/equalizer'
+import { mergePowerampPresets, parsePowerampEqJson } from '../services/powerampEq'
+import { channels, colors, filters, frequencies, newBand, presets, resizeBands, reverbLabels, spaces, toneDefaults, type Band, type Preset } from '../model/equalizer'
 import { Control, Fader } from './EqualizerControls'
 import { EqualizerPresets } from './EqualizerPresets'
 import { equalizerKey } from './equalizerFocus'
@@ -161,15 +162,14 @@ function Editor({spectrum,close,paused,track,volume,s,set,failed,retry}: EditorP
   }
   async function importPreset(input:File) {
     try{
-      if(input.size>100000) throw Error()
-      const parsed:Preset=JSON.parse(await input.text())
-      if(!validPreset(parsed)) throw Error()
-      let title=parsed.name.trim().slice(0,64)
-      for(let i=1;[...presets,...s.bank].some(p=>p.name===title);i++) title=parsed.name.slice(0,64)+' ('+i+')'
-      const next={...parsed,name:title,assigned:undefined}
-      set({...s,curve:next,bank:[next,...s.bank]})
+      if(input.size>1024*1024) throw Error()
+      const imported=parsePowerampEqJson(await input.text())
+      if(!imported.length) throw Error()
+      const {added,resolved}=mergePowerampPresets(s.bank,imported)
+      set({...s,curve:resolved[0],bank:[...added,...s.bank]})
       select(null)
-    }catch{toast.error('请选择有效的 SPMusic 均衡器 JSON 预设')}
+      if(added.length>1) toast.success(`已导入 ${added.length} 个均衡器预设`)
+    }catch{toast.error('请选择有效的 SPMusic 或 Poweramp 均衡器 JSON 预设')}
   }
   const patchMix=(part:Partial<typeof mix>)=>set({...s,mix:{...mix,...part}})
   const roomKnob=(i:number)=><Control key={i} label={reverbLabels[i]} value={s.room[i]} min={0} max={1} step={.01} suffix=""

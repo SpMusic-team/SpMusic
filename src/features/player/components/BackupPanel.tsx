@@ -33,7 +33,7 @@ export function BackupPanel({restore,close,tracks=()=>({tracks:[]})}:Props) {
   const all = checked.length === groups.length
   return <>
     {restore && <>
-      <input ref={file} hidden type="file" accept=".spmusic-backup,.spmusic-settings,.poweramp-backup" onChange={event=>{
+      <input ref={file} hidden type="file" accept=".spmusic-backup,.spmusic-settings,.poweramp-backup,.json" onChange={event=>{
         const selected = event.target.files?.[0]
         event.target.value = ''
         if (selected) void run(async()=>{
@@ -43,10 +43,10 @@ export function BackupPanel({restore,close,tracks=()=>({tracks:[]})}:Props) {
           setChecked(next.available)
         })
       }}/>
-      <p>{preview ? preview.summary : '选择 SpMusic 或 Poweramp 备份。导入 Poweramp 歌单和统计前，请先扫描本机音乐文件夹。'}</p>
+      <p>{preview ? preview.summary : '选择 SpMusic 备份、Poweramp 备份（含设置、预设、歌单、流、书签、统计与封面）或均衡器 JSON 预设。导入 Poweramp 数据前建议先扫描本机音乐文件夹。'}</p>
       <button disabled={busy} className="media-action" onClick={()=>file.current?.click()}>{preview?'重新选择':'选择文件'}</button>
     </>}
-    {!restore && <p>保存为 .spmusic-backup。可能包含本地路径和流地址，不包含音频、图片和账号凭据。</p>}
+    {!restore && <p>保存为 .spmusic-backup。可包含设置、预设、歌单、统计、封面图片、自定义字体、快捷键、队列与搜索历史；不包含音频文件、自动下载缓存和账号凭据。</p>}
     {error && <p role="alert">{error}</p>}
     {busy && <p role="status">正在处理…</p>}
     {(!restore || preview) && <>

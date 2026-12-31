@@ -15,7 +15,7 @@ type Props = {
   count: number
   lastPlayed?: number
   onClose: () => void
-  onReset: () => void
+  onReset: () => void | Promise<void>
   onEditUrl: (url: string) => Promise<boolean>
   onSaved: () => Promise<void>
   onNavigate: (link: InfoLink, value: string) => void
@@ -106,7 +106,7 @@ export function TrackInfoDialog({ target, count, lastPlayed, onClose, onReset, o
         {!stream && page === '信息/标签' && <button aria-label="音频分析" disabled={!info} onClick={showAnalysis}><AudioLines /></button>}
       </header>
       <div className="ti-scroll" key={page}>
-        {reset ? '清除此曲目的播放次数和最近播放记录？' : page === '编辑 URL' ?
+        {reset ? (stream ? '清除此电台的播放次数和最近播放记录？' : '清除此曲目的播放次数、最近播放记录和全部逐次播放历史？') : page === '编辑 URL' ?
           <input aria-label="URL" type="url" autoFocus onFocus={e => e.target.select()} value={url} onChange={e => setUrl(e.target.value)} /> :
           editing && draft && info ? <>
             <small>{path}</small><small>{describe(info)}</small>
@@ -132,8 +132,11 @@ export function TrackInfoDialog({ target, count, lastPlayed, onClose, onReset, o
       {error && <p className="ti-error" role="alert">{error}</p>}
       <footer>
         {analyzing ? <button onClick={() => setVisible(false)}>关闭</button> : reset ? <>
-          <button onClick={() => setPage('信息/标签')}>取消</button>
-          <button onClick={() => { try { onReset(); setPage('信息/标签') } catch (e) { setError(message(e)) } }}>清除</button>
+          <button disabled={busy} onClick={() => setPage('信息/标签')}>取消</button>
+          <button disabled={busy} onClick={async () => {
+            setBusy(true)
+            try { await onReset(); setPage('信息/标签') } catch (e) { setError(message(e)) } finally { setBusy(false) }
+          }}>清除</button>
         </> : editing ? <>
           <button disabled={busy} onClick={() => setVisible(false)}>取消</button>
           <button disabled={busy || (stream && (!address || address === path))} onClick={() => void save()}>{busy ? '保存中…' : '保存'}</button>

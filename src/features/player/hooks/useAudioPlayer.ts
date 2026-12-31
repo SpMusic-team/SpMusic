@@ -1,4 +1,5 @@
 import { useOnlinePlayback } from './useOnlinePlayback'
+import { clearHistoryStats, listeningHistory } from '../services/listeningHistory'
 import type { QueuePlacement } from '../model/selectionActions'
 import { appendLibraryQueue, markLibraryQueuePlayed, readLibraryQueue, writeLibraryQueue } from '../model/libraryQueue'
 import { readTrackRatings, writeTrackRatings, updateTrackRating } from '../model/trackRatingStorage'
@@ -748,6 +749,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
   const [startupRestoreReady, setStartupRestoreReady] = useState(savedSession === null)
   const scrobbleRef = useOnlinePlayback()
   const recentTrackerRef = useRef(new RecentlyPlayedTracker())
+  useEffect(() => listeningHistory.start(), [])
   const [libraryQueue, setLibraryQueue] = useState(readLibraryQueue)
   const libraryQueueRef = useRef(libraryQueue)
   const nextEntry = useRef<string | null>(null)
@@ -5552,7 +5554,14 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
     }
     const blocked = acceptSeekPosition || timelineInteractionRef.current === 'seeking' || Boolean(seekTargetGuardRef.current && seekTargetGuardRef.current.trackId === nextAudioState.currentTrackId && performance.now() < seekTargetGuardRef.current.expiresAt)
     scrobbleRef.current(nextAudioState, playingTrack, blocked)
-    if (recentTrackerRef.current.sample(nextAudioState, performance.now(), blocked, audioTrackRef.current?.id === nextAudioState.currentTrackId, Boolean(audioTrackRef.current && isStreamSource(audioTrackRef.current)), Number(libraryPreferences()['媒体库/计入播放次数'] ?? 50))) {
+    const threshold = Number(libraryPreferences()['媒体库/计入播放次数'] ?? 50)
+    const stream = Boolean(playingTrack && isStreamSource(playingTrack))
+    const qualified = recentTrackerRef.current.sample(nextAudioState, performance.now(), blocked,
+      playingTrack?.id === nextAudioState.currentTrackId, stream, threshold, acceptSeekPosition)
+    listeningHistory.observe(recentTrackerRef.current.round,
+      !stream && playingTrack?.id === nextAudioState.currentTrackId ? playingTrack : null,
+      recentTrackerRef.current.heardMs, qualified, threshold, nextAudioState.phase === 'playing')
+    if (qualified) {
       const track = audioTrackRef.current
       if (track && track.id === nextAudioState.currentTrackId) {
         const sourcePath = normalizeAudioSourcePath(track.sourcePath)
@@ -7237,6 +7246,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
     const positionMs = Math.round(clampedProgress * 1000)
     const requestTrackId = latestAudioStateRef.current?.currentTrackId
     if (!requestTrackId) return
+    const seekGeneration = latestAudioStateRef.current?.generation
     const requestId = seekRequestIdRef.current + 1
     seekRequestIdRef.current = requestId
     audioStateRequestGenerationRef.current += 1
@@ -7258,6 +7268,8 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
           seekRequestIdRef.current === requestId
           && (latestAudioStateRef.current?.currentTrackId ?? null) === requestTrackId
           && nextAudioState.currentTrackId === requestTrackId
+          && latestAudioStateRef.current?.generation === seekGeneration
+          && nextAudioState.generation === seekGeneration
         ) {
           seekSucceeded = true
           applyAudioState(nextAudioState, false, true)
@@ -8525,8 +8537,9 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
     streamsError,
     refreshStreams,
     addStream,
-    resetSongStats(path: string) {
+    async resetSongStats(path: string) {
       const key = normalizeAudioSourcePath(path)
+      if (!/^https?:/i.test(key)) await clearHistoryStats(key)
       const counts = mostPlayedRef.current.filter(entry => entry.sourcePath !== key)
       const recent = recentlyPlayedRef.current.filter(entry => entry.sourcePath !== key)
       writeMostPlayed(counts)
@@ -8592,7 +8605,13 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
         .map(list => ({name:list.sourceName, tracks:list.tracks.map(track =>
           [track.sourcePath, ratingsRef.current[track.id] ?? 0] as [string,number])}))
     },
-    resetStatistics() {
+    async resetStatistics() {
+      try {
+        await clearHistoryStats()
+      } catch (error) {
+        toast.error('播放历史清除失败：' + String(error))
+        return
+      }
       try {
         writeRecentlyPlayed([])
         writeMostPlayed([])
@@ -8602,7 +8621,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
         setMostPlayed([])
         recentTrackerRef.current.restart()
         toast.success('播放统计已重置')
-      } catch { toast.error('播放统计重置失败') }
+      } catch { toast.error('播放历史已清除，旧播放统计重置失败，请重试') }
     },
     allSongsManualOrder: manualOrders.has(null),
     allSongsManualPaths: manualOrders.get(null),

@@ -22,6 +22,7 @@ mod library_deletion;
 mod library_folder_directories;
 mod library_folders;
 mod library_settings;
+mod listening_history;
 mod visualization_presets;
 mod library_playlist_addition;
 mod library_playlist_resolution;
@@ -1170,6 +1171,11 @@ pub fn run() {
         });
     builder
         .invoke_handler(tauri::generate_handler![
+            listening_history::listening_history_status,
+            listening_history::listening_history_set_enabled,
+            listening_history::listening_history_commit,
+            listening_history::listening_history_query,
+            listening_history::listening_history_clear,
             audio::network::network_configure,
             online::online_artwork,
             online::online_clear_artwork,
@@ -1297,6 +1303,9 @@ pub fn run() {
                 .map(|config| webview_gestures::create_main_window(app, config))
                 .transpose()?;
             let app_paths = AppPaths::prepare_for_app(app.handle())?;
+            app.manage(listening_history::History::start(
+                app.path().app_local_data_dir()?.join("listening/history.sqlite3"),
+            ));
             tracing::info!(
                 operation = "app.setup",
                 config_dir = %app_paths.config_dir.display(),

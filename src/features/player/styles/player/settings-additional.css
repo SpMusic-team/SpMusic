@@ -121,7 +121,7 @@
   font-size: var(--settings-label);
   cursor: pointer;
 }
-.settings-updater-toggle input {
+.appearance-sheet .settings-updater-toggle input {
   margin: 0;
   padding: 0;
   border: 0;

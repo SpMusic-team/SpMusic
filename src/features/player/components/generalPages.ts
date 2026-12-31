@@ -31,6 +31,7 @@ const performanceRows: Preference[] = [
 
 export const generalPages: Record<string, Preference[]> = {
   通用: [
+    { kind: 'desktop', title: '语言' },
     heading('启动与窗口'),
     { kind: 'desktop', title: copy.startupPage.title, description: copy.startupPage.description },
     { kind: 'desktop', title: '开机自启动' },

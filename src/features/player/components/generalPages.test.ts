@@ -8,6 +8,7 @@ test('general settings page hosts unique window, startup, and update entries wit
   const general = generalPages['通用']
   assert.ok(general, '通用 page should exist')
   const titles = general.map(item => item.title)
+  assert.ok(titles.includes('语言'))
   assert.ok(titles.includes('启动页面'))
   assert.ok(titles.includes('开机自启动'))
   assert.ok(titles.includes('关闭窗口时'))

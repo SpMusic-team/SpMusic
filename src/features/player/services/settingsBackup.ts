@@ -26,6 +26,8 @@ const shared = new Set([audio, library, network, eq])
 
 const keys: Record<string, string[]> = {
   设置: [
+    'app.language.v1',
+    'app-update.auto-check.v1',
     'player.settings-preferences.v1',
     'player.startup-page.v1',
     'player.rating-mode.v1',

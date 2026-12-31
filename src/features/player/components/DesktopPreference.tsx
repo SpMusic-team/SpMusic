@@ -7,7 +7,7 @@ import { IconPackGalleryControl, IconPackTransferControl, IconSlotGridControl } 
 import type { DesktopLyricsController } from '../hooks/useDesktopLyrics'
 import { WebviewMemorySettingsField } from './WebviewMemorySettingsField'
 import { WindowCloseBehaviorSettingsField } from './WindowCloseBehaviorSettingsField'
-import { AutoStartSettingsField, ClearCacheSettingsField, StorageDirsSettingsField } from './GeneralSettingsControls'
+import { AutoStartSettingsField, ClearCacheSettingsField, LanguageSettingsField, StorageDirsSettingsField } from './GeneralSettingsControls'
 import { startupPageItems } from './generalPages'
 import type { RatingMode } from '../model/trackRating'
 import type { PlaylistControllerMode } from '../model/playlistControllerMode'
@@ -76,6 +76,7 @@ export function DesktopPreference({
           }}>{label}</button>
         )}</div>
       </div>
+    case '语言': return <LanguageSettingsField onSaved={()=>desktop.record('通用',title)}/>
     case '开机自启动': return <AutoStartSettingsField onSaved={()=>desktop.record('通用',title)}/>
     case '关闭窗口时': return <WindowCloseBehaviorSettingsField onSaved={()=>desktop.record('通用',title)}/>
     case '应用目录': return <StorageDirsSettingsField/>

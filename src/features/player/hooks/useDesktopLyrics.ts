@@ -3,6 +3,8 @@ import { invoke, isTauri } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { toast } from 'sonner'
 import { useAppearance } from '@/features/appearance/hooks/useAppearance'
+import { useLocale } from '@/features/i18n/useI18n'
+import type { LocaleCode } from '@/features/i18n/types'
 import { resolveLyricsFontFamily } from '@/features/appearance/model/appearanceCss'
 import {
   readDesktopLyricsPreferences,
@@ -37,6 +39,7 @@ export type DesktopLine = {
   fontWeight?: number
   still?: boolean
   locked?: boolean
+  locale?: LocaleCode
   prefs?: DesktopLyricsPreferences
 }
 
@@ -72,6 +75,7 @@ export function useDesktopLyrics(
   onNudgeLyricsOffset?: (deltaMs: number) => void,
 ): DesktopLyricsController {
   const { appearance, resolvedColorScheme, motion: { disabled: motionDisabled } } = useAppearance()
+  const locale = useLocale()
   const primary = appearance.colorSchemes[resolvedColorScheme].accent
   const fontFamily = resolveLyricsFontFamily(appearance.typography)
   const fontWeight = Math.min(800, appearance.typography.lyricsWeight + 200)
@@ -214,7 +218,7 @@ export function useDesktopLyrics(
       const useLineSweep = prefs.karaokeSweep && prefs.lineSweepFallback && !line.hasWordTiming && line.hasLyrics
       const quantizedTime = useWordSweep ? Math.round(line.lyricTimeSeconds * 40) / 40 : 0
       const quantizedProgress = useLineSweep ? Math.round(line.progress * 50) / 50 : 0
-      const key = `${line.lineKey}|${line.original}|${line.translation}|${line.nextOriginal}|${line.hasWordTiming}|${quantizedTime}|${quantizedProgress}|${isPlaying}|${offsetMs}`
+      const key = `${line.lineKey}|${line.original}|${line.translation}|${line.nextOriginal}|${line.hasWordTiming}|${quantizedTime}|${quantizedProgress}|${isPlaying}|${offsetMs}|${locale}`
       if (key === previousKey) return
       previousKey = key
       const payload: DesktopLine = {
@@ -228,6 +232,7 @@ export function useDesktopLyrics(
         fontWeight,
         still: motionDisabled,
         locked,
+        locale,
         prefs,
       }
       void invoke('desktop_lyrics_publish_line', { payload }).catch(reportFailure)
@@ -247,6 +252,7 @@ export function useDesktopLyrics(
     fontWeight,
     motionDisabled,
     locked,
+    locale,
     prefs,
   ])
 

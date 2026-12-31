@@ -19,6 +19,7 @@ import {
   X,
 } from 'lucide-react'
 import { syncCustomFontFaces } from '@/features/appearance/services/customFonts'
+import { LocaleBridge } from '@/features/i18n/LocaleBridge'
 import type { DesktopLine, DesktopLyricsCommand } from '../hooks/useDesktopLyrics'
 import { computeWordProgress } from '../model/lyricTimeline'
 import {
@@ -318,6 +319,7 @@ export function DesktopLyrics() {
       }}
       onLostPointerCapture={() => { dragOrigin.current = null }}
     >
+      <LocaleBridge forcedLocale={line?.locale} />
       {!locked && (
         <div
           className="dl-toolbar"

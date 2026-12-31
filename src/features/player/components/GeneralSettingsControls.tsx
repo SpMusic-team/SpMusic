@@ -1,7 +1,48 @@
 import { useCallback, useEffect, useState } from 'react'
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { toast } from 'sonner'
+import { listAvailableLocales } from '@/features/i18n/registry'
+import { useLanguagePreference } from '@/features/i18n/useI18n'
 import { formatByteSize } from '../services/appUpdaterModel'
+
+export function LanguageSettingsField({ onSaved }: { onSaved?: () => void }) {
+  const [preference, setPreference] = useLanguagePreference()
+  const locales = listAvailableLocales()
+
+  return (
+    <div className="appearance-choice">
+      <div className="appearance-title">语言</div>
+      <div role="group" aria-label="语言">
+        <button
+          type="button"
+          aria-pressed={preference === 'system'}
+          onClick={() => {
+            if (preference === 'system') return
+            setPreference('system')
+            onSaved?.()
+          }}
+        >
+          跟随系统
+        </button>
+        {locales.map(pack => (
+          <button
+            key={pack.code}
+            type="button"
+            data-i18n-ignore=""
+            aria-pressed={preference === pack.code}
+            onClick={() => {
+              if (preference === pack.code) return
+              setPreference(pack.code)
+              onSaved?.()
+            }}
+          >
+            {pack.nativeName}
+          </button>
+        ))}
+      </div>
+    </div>
+  )
+}
 
 type AppAutostartStatus = {
   supported: boolean

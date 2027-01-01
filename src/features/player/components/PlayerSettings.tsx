@@ -94,7 +94,7 @@ const aliases:Record<string,string> = {
   歌词字重:'歌词粗细',
   时间与时长等宽数字:'tabular-nums 等宽数字 跳秒',
   圆角风格:'圆角 圆滑度',
-  播放器界面:'播放界面 封面圆角 控制器圆角 进度条 阴影',
+  播放器界面:'播放界面 皮肤 封面边缘 边缘淡出 加粗曲目标题 文本背景 封面圆角 控制器圆角 进度条 阴影',
   歌词:'歌词大小 歌词行间距 歌词间距 歌词强调 歌词时间偏移 未找到歌词时 桌面歌词',
   桌面歌词:'桌面歌词 悬浮歌词 鼠标穿透 锁定 置顶 双行预告 扫色 描边 磨砂 字号 配色 自适应防融合',
   桌面歌词设置:'桌面歌词 悬浮歌词 鼠标穿透 锁定 置顶 双行预告 扫色 描边 磨砂 字号 配色 自适应防融合',
@@ -146,7 +146,6 @@ const LIVE_PREVIEW_STORAGE_KEY = 'spmusic.settings-live-preview.v1'
 const WIDE_DRAWER_MEDIA = '(min-width: 981px)'
 const VISUAL_PREVIEW_PAGES = new Set([
   '外观',
-  '皮肤',
   '列表',
   '播放器界面',
   '手势操作',

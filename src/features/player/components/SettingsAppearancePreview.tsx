@@ -634,6 +634,7 @@ export function SettingsPreview({ desktop, active, close, theme, page, values, u
           draft.colorSchemes[editedColorScheme] = { ...base.colorSchemes[editedColorScheme] }
         })
       } else if (page === '播放器界面') {
+        delete next['皮肤/进度条样式']
         const base = findBuiltinAppearance(appearance.id) ?? defaultAppearance
         desktop.onRatingModeChange('thumbs')
         updateAppearance(draft => {

@@ -157,7 +157,7 @@ export const enSettingsExact: Readonly<Record<string, string>> = {
   '主菜单中显示设置': 'Recent Settings in Menu',
   '精细样式': 'Fine-Tuning',
   '播放器界面': 'Player Interface',
-  '封面与控制栏背景、圆角阴影、按钮样式、进度条与评分模式': 'Cover, dock, corners, buttons, progress bar & ratings',
+  '封面与边缘、标题样式、控制栏、进度条与评分模式': 'Cover & edges, title style, controls, seekbar & rating mode',
   '歌词字号、当前行强调、行距、时间偏移与搜索方式': 'Lyrics size, emphasis, spacing, offset & search',
   '主屏与列表背景效果、虚化、亮度、遮罩与暗角': 'Backdrop blur, brightness, overlay & vignette',
   '桌面歌词设置': 'Desktop Lyrics Settings',

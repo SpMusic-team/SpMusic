@@ -1,4 +1,5 @@
 import type { PreviewValues } from '../components/settingsPreferences'
+import { persistWithIdentity, songForPath } from './songIdentity.ts'
 
 const key = 'spmusic.library.preferences.v1'
 const positions = 'spmusic.library.positions.v1'
@@ -53,7 +54,10 @@ export function rememberTime(path:string, duration:number, time:number, ended:bo
     if (time < 1000 || Math.abs((entries[path]?.time ?? 0) - time) < 2000) return
     entries[path] = {time,duration}
   }
-  try { localStorage.setItem(positions, JSON.stringify(entries)) }
+  try {
+    persistWithIdentity(localStorage, positions, entries, value =>
+      Object.fromEntries(Object.entries(value).map(([source, position]) => [source, { ...position, songId: songForPath(source) }])))
+  }
   catch (error) { console.error('无法保存长音轨进度', error) }
 }
 const categoryKey = '列表/媒体库列表选项'

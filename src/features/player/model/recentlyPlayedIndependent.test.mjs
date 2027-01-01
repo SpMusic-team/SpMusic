@@ -6,7 +6,7 @@ const require=createRequire(import.meta.url)
 const ts=require('typescript')
 const compile=source=>'data:text/javascript;base64,'+Buffer.from(ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ESNext,module:ts.ModuleKind.ESNext}}).outputText).toString('base64')
 const summaryUrl=compile(readFileSync(new URL('./playlistTrackSummary.ts',import.meta.url),'utf8'))
-const source=readFileSync(new URL('./recentlyPlayed.ts',import.meta.url),'utf8').replace("'./playlistTrackSummary'",JSON.stringify(summaryUrl))
+const source=readFileSync(new URL('./recentlyPlayed.ts',import.meta.url),'utf8').replace("'./playlistTrackSummary'",JSON.stringify(summaryUrl)).replace("'./songIdentity.ts'", JSON.stringify(new URL('./songIdentity.ts', import.meta.url).href))
 const {RecentlyPlayedTracker,readRecentlyPlayed,writeRecentlyPlayed,recentlyPlayedSongs}=await import(compile(source))
 const state=(positionMs,overrides={})=>({phase:'playing',generation:1,currentTrackId:'a',positionMs,durationMs:4000,volume:1,error:null,transportTransition:null,transportSettledRequestId:null,...overrides})
 test('ended terminal interval counts and replay in the same generation needs a fresh half',()=>{

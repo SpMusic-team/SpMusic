@@ -349,7 +349,7 @@ function validateSessionPosition(raw: string) {
     && typeof value.positionMs === 'number' && Number.isFinite(value.positionMs) && value.positionMs >= 0)
 }
 
-function validateStandaloneValue(key: string, raw: string) {
+export function validateStandaloneValue(key: string, raw: string) {
   if (key === 'spmusic.custom-playlists.v1') {
     parseCustomPlaylists(raw)
     return

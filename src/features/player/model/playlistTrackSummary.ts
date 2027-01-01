@@ -36,6 +36,7 @@ export type PlaylistSummaryStatus = 'loading' | 'ready'
  */
 export type PlaylistTrackRow = {
   id: string
+  songId?: string
   title: string
   artist: string
   album: string
@@ -122,7 +123,7 @@ function summaryAudioFormat(summary: PlaylistTrackTagSummary | null): Track['aud
  * title → file name, artist → album artist → 本地音频, album → 本地音频.
  */
 export function playlistTrackRowFromSummary(
-  descriptor: Pick<AudioFolderTrackRef, 'id' | 'fileName'> & Partial<Pick<AudioFolderTrackRef, 'sourceKind' | 'sourcePath' | 'title' | 'stationName'>>,
+  descriptor: Pick<AudioFolderTrackRef, 'id' | 'fileName' | 'songId'> & Partial<Pick<AudioFolderTrackRef, 'sourceKind' | 'sourcePath' | 'title' | 'stationName'>>,
   summary: PlaylistTrackTagSummary | null,
 ): PlaylistTrackRow {
   if (isStreamSource(descriptor)) return {
@@ -131,6 +132,7 @@ export function playlistTrackRowFromSummary(
   }
   return {
     id: descriptor.id,
+    ...(descriptor.songId ? { songId: descriptor.songId } : {}),
     title: nonEmptyText(summary?.title) ?? fileNameTitle(descriptor.fileName),
     artist: nonEmptyText(summary?.artist) ?? nonEmptyText(summary?.albumArtist) ?? '本地音频',
     album: nonEmptyText(summary?.album) ?? '本地音频',

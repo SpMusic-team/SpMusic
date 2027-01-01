@@ -1,4 +1,5 @@
 import { normalizeAudioSourcePath } from './audioTrackModel'
+import { persistWithIdentity, songForPath } from './songIdentity.ts'
 
 export const MANUAL_SONG_ORDER_STORAGE_KEY = 'spmusic.song-manual-order.v1'
 const MAX_TRACKS = 100_000
@@ -75,8 +76,9 @@ export function saveManualSongOrder(scope: string | null, paths: readonly string
   }
   orders.set(scope, canonical)
   try {
-    target.setItem(MANUAL_SONG_ORDER_STORAGE_KEY, JSON.stringify({ version: 1,
-      orders: [...orders].map(([savedScope, savedPaths]) => ({ scope: savedScope, paths: savedPaths })) }))
+    const rows = [...orders].map(([savedScope, savedPaths]) => ({ scope: savedScope, paths: savedPaths }))
+    persistWithIdentity(target, MANUAL_SONG_ORDER_STORAGE_KEY, { version: 1, orders: rows },
+      value => ({ ...value, orders: rows.map(row => ({ ...row, songIds: row.paths.map(songForPath) })) }))
   } catch { throw new Error('无法保存歌曲排序，请检查本地存储是否可用或空间是否足够。') }
   return orders
 }

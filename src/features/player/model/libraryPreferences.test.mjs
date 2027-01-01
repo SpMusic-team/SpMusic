@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import ts from 'typescript'
 
-const source = fs.readFileSync(new URL('./libraryPreferences.ts', import.meta.url),'utf8')
+const source = fs.readFileSync(new URL('./libraryPreferences.ts', import.meta.url),'utf8').replace("'./songIdentity.ts'", JSON.stringify(new URL('./songIdentity.ts', import.meta.url).href))
 const js = ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ESNext}}).outputText
 const moduleUrl = 'data:text/javascript;base64,' + Buffer.from(js).toString('base64')
 test('library preferences persist independently, respect thresholds and forget completed tracks', async () => {

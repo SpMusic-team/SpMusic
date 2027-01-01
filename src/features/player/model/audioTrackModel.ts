@@ -49,6 +49,7 @@ export function singleTrackFolderPlaylist(track: AudioTrackRef): AudioFolderPlay
     selectedIndex: 0,
     tracks: [{
       id: track.id,
+      ...(track.songId ? { songId: track.songId } : {}),
       sourcePath: track.sourcePath,
       fileName: track.fileName,
       available: true,
@@ -61,6 +62,7 @@ export function audioFolderTrackPlaceholder(track: AudioFolderTrackRef): AudioTr
     sourceKind: track.sourceKind,
     ...(track.stationName ? { stationName: track.stationName } : {}),
     id: track.id,
+    ...(track.songId ? { songId: track.songId } : {}),
     sourcePath: track.sourcePath,
     fileName: track.fileName,
     durationMs: null,
@@ -95,6 +97,7 @@ export function audioTrackToTrack(track: AudioTrackRef): Track {
 
   return {
     id: track.id,
+    ...(track.songId ? { songId: track.songId } : {}),
     sourcePath: track.sourcePath,
     ...(stream ? { stream: streamInformation(track) } : {}),
     title,
@@ -120,6 +123,7 @@ export function audioTrackToPlaylistVisual(track: AudioTrackRef): PlaylistTrackM
 
   return {
     id: track.id,
+    ...(track.songId ? { songId: track.songId } : {}),
     title,
     artist,
     album,
@@ -162,6 +166,7 @@ function audioFormatEqual(left: Track['audioFormat'], right: Track['audioFormat'
 export function trackPresentationEqual(left: Track, right: Track): boolean {
   return left === right || (
     left.id === right.id
+    && left.songId === right.songId
     && left.sourcePath === right.sourcePath
     && left.stream?.url === right.stream?.url
     && left.stream?.stationName === right.stream?.stationName

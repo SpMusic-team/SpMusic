@@ -1,6 +1,9 @@
 import { clearPresetRatings, refreshPresets, usePresetCatalog } from './visualizationOptions'
 import { ScrobbleAccount } from './ScrobbleAccount'
 import { ListeningHistory } from './ListeningHistory'
+import { captureLibraryStorage, type RehearsalReport } from '../model/libraryRehearsal'
+import { changeIdentity, selectLibraryBackup } from '../services/libraryIdentity'
+import { identityCount } from '../model/songIdentity'
 import { onlineEvents } from '../hooks/useOnlinePlayback'
 import { clearAutomaticArt } from '../hooks/useDisplayedArt'
 import { moveSettingsFocus } from './settingsFocus'
@@ -235,6 +238,7 @@ export function SettingsPreview({ desktop, active, close, theme, page, values, u
       ? 'dark'
       : resolvedColorScheme
   const [scanNotice,setScanNotice] = useState('')
+  const [identityTotal, setIdentityTotal] = useState(identityCount)
   const counts = desktop.librarySettings?.counts
   const scanning = Boolean(desktop.librarySettings?.scanning)
   function scan(full:boolean) {
@@ -336,6 +340,28 @@ export function SettingsPreview({ desktop, active, close, theme, page, values, u
   }
   function change(item: Preference, value: Value) {
     const {title} = item
+    if (title === '从备份补回缺失数据') {
+      if (scanning) { toast.info('请等待媒体库扫描完成'); return }
+      void selectLibraryBackup().catch(error => toast.error('无法恢复备份', { description: String(error) }))
+      return
+    }
+    if (title === '启用永久歌曲 ID' || title === '恢复歌曲身份库' || title === '回滚到路径识别') {
+      if (scanning) { toast.info('请等待媒体库扫描完成'); return }
+      const action = title === '启用永久歌曲 ID' ? 'activate' : title === '恢复歌曲身份库' ? 'recover' : 'rollback'
+      const id = toast.loading(action === 'activate' ? '正在备份并核对媒体库…' : '正在更新歌曲身份设置…')
+      void changeIdentity(action).then(result => {
+        if (!result) { toast.dismiss(id); return }
+        setIdentityTotal(identityCount())
+        const backup = result.backup
+        const notify = backup && (backup.unresolvedRatings || backup.unavailableRoots) ? toast.warning : toast.success
+        notify(action === 'rollback' ? '已回滚到路径识别' : `已启用永久歌曲 ID，共 ${result.count} 条本地路径`, {
+          id, duration: 12000, description: backup
+            ? `备份目录 ${backup.folder}。待确认评分 ${backup.unresolvedRatings} 条，未能扫描 ${backup.unavailableRoots} 个目录。`
+            : '当前评分、歌单和播放记录已保留。',
+        })
+      }).catch(error => toast.error('歌曲身份操作失败', { id, description: String(error), duration: 12000 }))
+      return
+    }
     if (page==='专辑封面' && (title==='重设负状态' || title==='清除缓存')) {
       const missesOnly = title==='重设负状态'
       void Promise.all([invoke('online_clear_artwork',{missesOnly}), clearAutomaticArt(missesOnly ? 'misses' : 'images')]).then(() => {
@@ -566,6 +592,28 @@ export function SettingsPreview({ desktop, active, close, theme, page, values, u
       clearPresetRatings(title === '内建预设值')
     }
     if (item.title === '完整扫描') return scan(true)
+    if (item.title === '备份并演练歌曲迁移') {
+      if (scanning) { toast.info('请等待媒体库扫描完成'); return }
+      const id = toast.loading('正在准备媒体库备份…')
+      void Promise.resolve().then(async () => {
+        const storage = captureLibraryStorage(window.localStorage)
+        const report = await invoke<RehearsalReport | null>('library_identity_rehearse', { storage })
+        if (!report) { toast.dismiss(id); return }
+        if (Object.entries(storage).some(([key, value]) => window.localStorage.getItem(key) !== value)) {
+          toast.warning('备份期间本地记录发生了变化', {
+            id, duration: 12000,
+            description: report.folder + ' 保留了开始时的本地记录。请暂停播放和编辑后重新备份。',
+          })
+          return
+        }
+        const notify = report.unresolvedRatings || report.unavailableRoots ? toast.warning : toast.success
+        notify('已保存副本 ' + report.folder, {
+          id, duration: 12000,
+          description: `评分匹配 ${report.matchedRatings} 条，待确认 ${report.unresolvedRatings} 条，未能扫描 ${report.unavailableRoots} 个目录。累计播放 ${report.playCount} 次，历史记录 ${report.historyRounds} 条。详情见 report.json。`,
+        })
+      }).catch(error => toast.error('备份演练失败', { id, description: String(error), duration: 12000 }))
+      return
+    }
     if (title === '重置统计数据') return desktop.librarySettings?.resetStatistics?.()
     if (item.editor === 'export') {
       void invoke<number | null>('library_export_playlists', { lists: desktop.librarySettings?.exportLists?.(value === 'include') ?? [] }).then(count => {
@@ -733,6 +781,7 @@ export function SettingsPreview({ desktop, active, close, theme, page, values, u
     const folders = appCopy.settings.librarySelection
     const label = <span className="appearance-label">
       <span className="appearance-title">{kind === 'toggle' ? item.caption ?? title : title}</span>
+      {title === '启用永久歌曲 ID' && <small role="status">{identityTotal === undefined ? '当前使用路径识别' : `已启用 · ${identityTotal} 条本地路径`}</small>}
       {(item.experimental || title === '根据音量暂停/恢复') && <small className="audio-experiment">实验</small>}
       {item.device && <small><strong>{driverFor(title,values)} 输出</strong></small>}
       {item.panel==='text' && value!=='' && <small style={{overflowWrap:'anywhere'}}>{value}</small>}

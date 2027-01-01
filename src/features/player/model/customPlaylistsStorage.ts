@@ -1,5 +1,6 @@
 import type { AudioFolderPlaylist, AudioFolderTrackRef } from '@/features/player/services/audioCommands'
 import { playbackQueueOrigin, type PlaybackQueuePlaylist } from './playbackQueue.ts'
+import { bindReference, persistWithIdentity } from './songIdentity.ts'
 
 export const CUSTOM_PLAYLISTS_STORAGE_KEY = 'spmusic.custom-playlists.v1'
 
@@ -109,7 +110,10 @@ export function parseCustomPlaylists(raw: string | null): AudioFolderPlaylist[] 
 }
 
 export function readCustomPlaylists(): { playlists: AudioFolderPlaylist[]; error?: string } {
-  try { return { playlists: parseCustomPlaylists(storage().getItem(CUSTOM_PLAYLISTS_STORAGE_KEY)) } }
+  try {
+    const playlists = parseCustomPlaylists(storage().getItem(CUSTOM_PLAYLISTS_STORAGE_KEY))
+    return { playlists: playlists.map(list => ({ ...list, tracks: list.tracks.map(bindReference) })) }
+  }
   catch (error) { return { playlists: [], error: error instanceof Error ? error.message : '无法读取保存的自定义播放列表。' } }
 }
 
@@ -127,7 +131,8 @@ export function saveCustomPlaylists(playlists: readonly AudioFolderPlaylist[]): 
   const target = storage()
   parseCustomPlaylists(target.getItem(CUSTOM_PLAYLISTS_STORAGE_KEY))
   try {
-    target.setItem(CUSTOM_PLAYLISTS_STORAGE_KEY, JSON.stringify({ version: 1, playlists: normalized }))
+    persistWithIdentity(target, CUSTOM_PLAYLISTS_STORAGE_KEY, { version: 1, playlists: normalized },
+      value => ({ ...value, playlists: normalized.map(list => ({ ...list, tracks: list.tracks.map(bindReference) })) }))
   } catch {
     throw new Error('无法保存播放列表，请检查本地存储是否可用或空间是否足够。')
   }

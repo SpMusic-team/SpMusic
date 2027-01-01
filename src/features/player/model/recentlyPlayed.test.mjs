@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 import ts from 'typescript'
-const code = ts.transpileModule(await readFile(new URL('./recentlyPlayed.ts', import.meta.url), 'utf8'), { compilerOptions: { target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext } }).outputText.replace(/import .*? from '.\/playlistTrackSummary';/, "const normalizeAudioSourcePath = p => p.replaceAll('\\\\', '/');")
+const code = ts.transpileModule(await readFile(new URL('./recentlyPlayed.ts', import.meta.url), 'utf8'), { compilerOptions: { target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext } }).outputText.replace(/import .*? from '.\/playlistTrackSummary';/, "const normalizeAudioSourcePath = p => p.replaceAll('\\\\', '/');").replace("'./songIdentity.ts'", JSON.stringify(new URL('./songIdentity.ts', import.meta.url).href))
 const { RecentlyPlayedTracker, recentlyPlayedSongs, readRecentlyPlayed, writeRecentlyPlayed } = await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`)
 const state = (positionMs, phase = 'playing', generation = 1) => ({ positionMs, phase, generation, currentTrackId: 'a', durationMs: 4000 })
 test('media threshold is invariant to playback rate, wall time is not', () => {

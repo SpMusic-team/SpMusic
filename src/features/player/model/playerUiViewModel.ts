@@ -174,7 +174,7 @@ export type PlaylistTrackItemViewModel = TrackSummary
 
 export type PlaylistTrackMetadata = Pick<
   Track,
-  'id' | 'title' | 'artist' | 'album' | 'stream' | 'durationSeconds' | 'fileExtension' | 'coverTone' | 'audioFormat'
+  'id' | 'songId' | 'title' | 'artist' | 'album' | 'stream' | 'durationSeconds' | 'fileExtension' | 'coverTone' | 'audioFormat'
 > & Readonly<{
   hasLocalArtwork: boolean
   libraryTrackNumber?: number | null

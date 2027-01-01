@@ -1,5 +1,6 @@
 import type { AudioFolderPlaylist } from '@/features/player/services/audioCommands'
 import { isPlaybackQueueOrigin, type PlaybackQueuePlaylist } from './playbackQueue.ts'
+import { bindReference, persistWithIdentity } from './songIdentity.ts'
 
 const STORAGE_KEY = 'spmusic.player.session.v1'
 const POSITION_STORAGE_KEY = 'spmusic.player.session.position.v1'
@@ -59,7 +60,7 @@ export function readPlaybackSession(): SavedPlaybackSession | null {
     if (playlist.folderMode !== undefined && (playlist.sourceKind !== 'folder'
       || !['library', 'file'].includes(playlist.folderMode))) return null
     const saved = session as SavedPlaybackSession
-    return applyCheckpoint(saved)
+    return bindSession(applyCheckpoint(saved))
   } catch {
     return null
   }
@@ -73,7 +74,7 @@ type QueueCheckpoint = Omit<SavedPlaybackSession, 'playlist' | 'version'> & {
 
 export function persistQueueCheckpoint(checkpoint: QueueCheckpoint): boolean {
   try {
-    window.localStorage.setItem(POSITION_STORAGE_KEY, JSON.stringify({ version: 1, ...checkpoint }))
+    persistWithIdentity(window.localStorage, POSITION_STORAGE_KEY, { version: 1, ...checkpoint }, bindReference)
     return true
   } catch {
     return false
@@ -111,20 +112,29 @@ export function persistPlaybackPosition(position: Omit<SavedPlaybackPosition, 'v
   if (!position.sourcePath || !position.playlistSourcePath
     || !Number.isFinite(position.positionMs) || position.positionMs < 0) return
   try {
-    window.localStorage.setItem(POSITION_STORAGE_KEY, JSON.stringify({
+    persistWithIdentity(window.localStorage, POSITION_STORAGE_KEY, {
       version: 1,
       sourcePath: position.sourcePath,
       playlistSourcePath: position.playlistSourcePath,
       positionMs: position.positionMs,
-    } satisfies SavedPlaybackPosition))
+    } satisfies SavedPlaybackPosition, bindReference)
   } catch {
     // Playback must remain usable when local storage is unavailable or full.
   }
 }
 
+function bindSession(session: SavedPlaybackSession): SavedPlaybackSession {
+  const bound = bindReference(session)
+  const custom = session.playlist.customPlaylist
+  if (!custom) return bound
+  return { ...bound, playlist: { ...bound.playlist, customPlaylist: {
+    ...custom, tracks: custom.tracks.map(bindReference),
+  } } }
+}
+
 export function persistPlaybackSession(session: SavedPlaybackSession): boolean {
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(session))
+    persistWithIdentity(window.localStorage, STORAGE_KEY, session, bindSession)
     window.localStorage.removeItem(POSITION_STORAGE_KEY)
     return true
   } catch {

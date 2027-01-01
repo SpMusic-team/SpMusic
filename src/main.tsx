@@ -5,6 +5,7 @@ import App from './app/App'
 import { DesktopLyrics } from './features/player/components/DesktopLyrics'
 
 import { applyNetworkValues, readNetworkValues } from './features/player/services/networkSettings'
+import { initializeIdentity } from './features/player/services/libraryIdentity'
 
 async function start() {
   if (import.meta.env.DEV && new URLSearchParams(location.search).get('recap') === 'demo') {
@@ -17,6 +18,7 @@ async function start() {
   const isDesktopLyrics =
     location.hash === '#desktop-lyrics' || location.hash.startsWith('#desktop-lyrics?')
   if (!isDesktopLyrics) {
+    await initializeIdentity()
     try {
       await applyNetworkValues(readNetworkValues())
     } catch (error) {

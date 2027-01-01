@@ -457,18 +457,24 @@ function FolderHierarchyScene({ categoryId = 'folders', playlist, allSongsCoverS
     return { width: source.width, originX: source.x + source.width / 2 - controls.x,
       originY: source.y + source.height / 2 - controls.y - controllerMotion.offsetY.get() }
   }
-  const renderHeroActions = (compact = false) => <motion.div ref={compact ? compactActionsRef : heroActionsRef}
+  const headerButtonsDisabled = prefs['列表/头部按钮'] === '已禁用'
+  const bottomButtonsMode = prefs['列表/底部按钮']
+  const showCompactActions = bottomButtonsMode !== '已禁用' && (actionsPassed || headerButtonsDisabled)
+  const renderHeroActions = (compact = false) => {
+    if (!compact && headerButtonsDisabled) return null
+    const visibleCompact = showCompactActions && present
+    return <motion.div ref={compact ? compactActionsRef : heroActionsRef}
     className={compact ? 'playlist-hero-actions playlist-controller-actions' : 'playlist-hero-actions'}
     role="group" aria-label="文件夹歌曲操作"
     data-selection-hidden={currentSelection.active || undefined}
-    aria-hidden={currentSelection.active || compact && (!actionsPassed || !present) || undefined}
-    inert={currentSelection.active || compact && (!actionsPassed || !present) || undefined}
-    data-actions-visible={compact ? String(Boolean(actionsPassed && present)) : undefined}
+    aria-hidden={currentSelection.active || compact && !visibleCompact || undefined}
+    inert={currentSelection.active || compact && !visibleCompact || undefined}
+    data-actions-visible={compact ? String(Boolean(visibleCompact)) : undefined}
     custom={compact ? returnGeometry : undefined}
     variants={compact ? { ...appearance.variants.controllerActions, ...appearance.libraryNavigation.detailReturn.controllerOutgoing } : undefined}
-    initial={compact ? 'hidden' : false} animate={compact ? returning ? 'exit' : actionsPassed && present ? 'visible' : 'hidden' : undefined}
+    initial={compact ? 'hidden' : false} animate={compact ? returning ? 'exit' : visibleCompact ? 'visible' : 'hidden' : undefined}
     transition={compact ? returning ? appearance.libraryNavigation.transition : appearance.layoutTransition : { layout: returnTransition }}
-    style={compact ? { y: controllerMotion.offsetY } : undefined}>
+    style={compact ? { y: controllerMotion.offsetY, filter: bottomButtonsMode === '半透明' ? 'opacity(65%)' : undefined } : undefined}>
     <PlaylistActionButtons compact={compact} onBack={compact ? goUp : undefined}
       shuffle={{ ...getShuffleModePresentation('shuffle-all', icons), label: '随机播放文件夹歌曲' }}
       onShuffle={() => { void library.onShufflePlay?.(shuffleCandidates.map(({ scope, trackId }) => ({ scope, trackId }))) }}
@@ -482,6 +488,7 @@ function FolderHierarchyScene({ categoryId = 'folders', playlist, allSongsCoverS
           artwork: <Cover item={heroCover} store={store} />, triggerIcon: <icons.more aria-hidden="true" />,
           metadata: <><icons.music aria-hidden="true" />{recursiveSongs.length}{totalClock(recursiveSongs) ? ` | ${totalClock(recursiveSongs)}` : ''}</> }} /> : renderRootMore()} />
   </motion.div>
+  }
   const { sectionControls } = useCollectionDetailPresence(chrome.offscreenReturn, returnTransition, undefined, Boolean(location))
   const category = mediaLibraryCategories.find(item => item.id === categoryId)!
   return <>
@@ -501,10 +508,11 @@ function FolderHierarchyScene({ categoryId = 'folders', playlist, allSongsCoverS
         category={<Button className="playlist-hero-category" size="sm" variant="ghost" aria-label="返回上一级文件夹" onClick={goUp}><CollectionReturnIcon data-icon="inline-start" aria-hidden="true" />{flat ? '文件夹' : folderPath(location.directoryPath) === folderPath(location.rootPath) ? '文件夹层次结构' : folderName(parentFolder(location.directoryPath))}</Button>}
         title={folderName(location.directoryPath)}
         extraMetadata={<p className="playlist-hero-meta collection-hero-parent-meta">{folderName(parentFolder(location.directoryPath))}</p>}
-        metadata={<p className="playlist-hero-meta"><icons.music aria-hidden="true" />{recursiveSongs.length}{totalClock(recursiveSongs) ? ` | ${totalClock(recursiveSongs)}` : ''}</p>}
+        metadata={prefs['列表/顶部显示信息'] === false ? undefined : <p className="playlist-hero-meta"><icons.music aria-hidden="true" />{recursiveSongs.length}{totalClock(recursiveSongs) ? ` | ${totalClock(recursiveSongs)}` : ''}</p>}
         actions={renderHeroActions()} /> : null}
       <div ref={gridRef} data-layout-level={layout.level} data-layout-flow={layout.flow} data-layout-artwork={layout.showArtwork} style={{ ...layout.style, '--folder-columns': layout.columns } as CSSProperties}>
         {!location ? <CollectionManagementHeader chrome={managementChrome} category={category}
+          trailing={visibleDirectories.length ? <span className="library-header-count">{visibleDirectories.length} 项</span> : undefined}
           sharedProjection={sharedProjection} onOverview={goUp} returnTransition={returnTransition} more={renderRootMore(true)} hideActions={currentSelection.active}
           actions={{
             shuffleLabel: '随机播放文件夹歌曲', shuffleDisabled: playlist.isOpenAudioDisabled || metadataLoading || !shuffleCandidates.length || !library.onShufflePlay,

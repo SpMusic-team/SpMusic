@@ -11,6 +11,7 @@ const enPatterns: readonly LocalePatternRule[] = [
   { pattern: /^已选择\s+(\d+)\s+个文件夹$/, replace: (_m, n) => `${n} folder${n === '1' ? '' : 's'} selected` },
   { pattern: /^已选\s+(\d+)\s+项$/, replace: (_m, n) => `${n} selected` },
   { pattern: /^(\d+)\s+首$/, replace: (_m, n) => `${n} track${n === '1' ? '' : 's'}` },
+  { pattern: /^(\d+)\s+项$/, replace: (_m, n) => `${n} item${n === '1' ? '' : 's'}` },
   { pattern: /^已读取\s+(\d+)\s*\/\s*(\d+)\s+首$/, replace: (_m, a, b) => `Loaded ${a} / ${b} tracks` },
   { pattern: /^SPMusic 桌面版 · (.+)$/, replace: (_m, v) => `SPMusic Desktop · ${v}` },
   { pattern: /^偏移\s+([+-]?\d+(?:\.\d+)?s)$/, replace: (_m, val) => `Offset ${val}` },

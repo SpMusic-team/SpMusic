@@ -223,3 +223,12 @@
 .library-queue-count > :first-child:not(:only-child) { text-align: right; }
 .library-queue-count > :last-child:not(:only-child) { text-align: left; }
 .library-queue-count > :only-child { grid-column: 1 / -1; }
+.library-header-count {
+  margin-left: auto;
+  padding-right: 4px;
+  color: var(--player-muted);
+  font-size: calc(14px * var(--app-font-scale));
+  line-height: 20px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}

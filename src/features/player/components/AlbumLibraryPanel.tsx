@@ -622,13 +622,19 @@ function AlbumScene({ albums: rootEntries, allAlbums, categoryId = 'album', play
   const heroMore = hasHero ? <PlaylistHeroMoreMenu contextLabel={categoryLabel} title={genreMode ? albumDetail ? album?.name ?? '未知专辑' : currentGenre?.name ?? '未知流派' : yearMode ? albumDetail ? album?.name ?? '未知专辑' : currentYear?.name ?? '未知年份' : artistMode ? currentArtist?.name ?? `未知${categoryLabel}` : album?.name ?? '未知专辑'}
     count={menuSongs.length} totalClock={clock(menuSongs) ?? '读取中'} actions={artistMenuActions}
     artwork={<ChosenArt artKey={heroArt?.key} artistName={artistMode && !albumDetail ? heroEntry?.name : undefined} track={albumDetail || artistMode ? (heroEntry?.coverSong ?? heroEntry?.songs[0])?.track : undefined}><ArtistMenuArtwork item={artistMode ? artistCoverItem : heroThumbItem} store={store} /></ChosenArt>} /> : renderMore()
-  const renderActions = (compact = false) => <motion.div ref={compact ? compactRef : actionsRef}
+  const headerButtonsDisabled = prefs['列表/头部按钮'] === '已禁用'
+  const bottomButtonsMode = prefs['列表/底部按钮']
+  const showCompactActions = bottomButtonsMode !== '已禁用' && (actionsPassed || headerButtonsDisabled)
+  const renderActions = (compact = false) => {
+    if (!compact && headerButtonsDisabled) return null
+    const visibleCompact = showCompactActions && present
+    return <motion.div ref={compact ? compactRef : actionsRef}
     className={compact ? 'playlist-hero-actions playlist-controller-actions' : 'playlist-hero-actions'}
-    role="group" aria-label={`${categoryLabel}歌曲操作`} data-selection-hidden={selectionEnabled && selectMode || undefined} aria-hidden={selectionEnabled && selectMode || compact && (!actionsPassed || !present) || undefined} inert={selectionEnabled && selectMode || compact && (!actionsPassed || !present) || undefined}
-    data-actions-visible={compact ? String(actionsPassed && present) : undefined}
+    role="group" aria-label={`${categoryLabel}歌曲操作`} data-selection-hidden={selectionEnabled && selectMode || undefined} aria-hidden={selectionEnabled && selectMode || compact && !visibleCompact || undefined} inert={selectionEnabled && selectMode || compact && !visibleCompact || undefined}
+    data-actions-visible={compact ? String(visibleCompact) : undefined}
     variants={compact ? appearance.variants.controllerActions : undefined} initial={compact ? 'hidden' : false}
-    animate={compact ? actionsPassed && present ? 'visible' : 'hidden' : undefined} transition={appearance.layoutTransition}
-    style={compact ? { y: controllerMotion.offsetY } : undefined}>
+    animate={compact ? visibleCompact ? 'visible' : 'hidden' : undefined} transition={appearance.layoutTransition}
+    style={compact ? { y: controllerMotion.offsetY, filter: bottomButtonsMode === '半透明' ? 'opacity(65%)' : undefined } : undefined}>
     <PlaylistActionButtons compact={compact} onBack={compact ? goBack : undefined}
       shuffle={{ ...getShuffleModePresentation('shuffle-all', icons), label: `随机播放${categoryLabel}歌曲` }}
       onShuffle={shuffleCategory}
@@ -637,6 +643,7 @@ function AlbumScene({ albums: rootEntries, allAlbums, categoryId = 'album', play
       playbackLocked={playlist.isOpenAudioDisabled} searchOpen={showSearch} onSearch={toggleSearch}
       selectMode={selectMode} onSelect={toggleSelection} selectDisabled={!hasHero && !visibleAlbums.length} more={heroMore} />
   </motion.div>
+  }
   return <>
     <motion.section ref={panelRef} className="playlist-management-content folder-hierarchy-content album-library-content" aria-label={categoryLabel}
       data-genre-collection-view={genreMode && !detail || undefined} data-song-view={(genreMode || yearMode) && detail || undefined} data-genre-view={genreMode ? genreRoot ? 'root' : genreLocation?.view : undefined} data-year-view={yearMode ? yearRoot ? 'root' : yearLocation?.view : undefined} data-album-key={location ?? ''} data-album-detail={albumDetail || undefined} data-navigation-key={route} data-has-hero={hasHero || undefined} data-artist-root={artistRoot || undefined} data-artist-view={artistLocation?.view} data-select-mode={selectMode || undefined}
@@ -651,10 +658,10 @@ function AlbumScene({ albums: rootEntries, allAlbums, categoryId = 'album', play
         songKey={heroCover?.key} coverKey={heroCoverItem?.key} artwork={<ChosenArt artKey={heroArt?.key} artistName={artistMode && !albumDetail ? heroEntry?.name : undefined} track={albumDetail || artistMode ? (heroEntry?.coverSong ?? heroEntry?.songs[0])?.track : undefined}><AlbumCover song={heroCoverItem} store={store} hero /></ChosenArt>}
         category={<Button className="playlist-hero-category" size="sm" variant="ghost" aria-label={`返回${genreOverview ? '流派' : genreMode ? currentGenre?.name ?? '流派' : yearOverview ? '年份' : yearMode ? currentYear?.name ?? '年份' : artistOverview ? categoryLabel : artistMode ? currentArtist?.name ?? categoryLabel : '专辑'}`} onClick={goBack}><CollectionReturnIcon data-icon="inline-start" aria-hidden="true" />{genreOverview ? '流派' : genreMode ? currentGenre?.name ?? '流派' : yearOverview ? '年份' : yearMode ? currentYear?.name ?? '年份' : artistOverview ? categoryLabel : artistMode ? currentArtist?.name ?? categoryLabel : '专辑'}</Button>}
         title={genreSongs ? '所有流派歌曲' : yearSongs ? '所有年份歌曲' : artistSongs ? `所有${categoryLabel}歌曲` : album?.name ?? categoryLabel} extraMetadata={album?.artist ? <p className="playlist-hero-meta collection-hero-parent-meta">{album.artist}</p> : undefined}
-        metadata={genreSongs ? <p className="playlist-hero-meta"><span className="artist-songs-meta-icon" style={{ maskImage: `url("${artistSongsMusicNote}")` }} aria-hidden="true" />{songs.length} 首歌曲</p> : yearSongs ? <p className="playlist-hero-meta">{currentYear?.name} · {songs.length} 首歌曲{clock(songs) ? ` | ${clock(songs)}` : ''}</p> : artistSongs ? <p className="playlist-hero-meta"><span className="artist-songs-meta-icon" style={{ maskImage: `url("${artistSongsMusicNote}")` }} aria-hidden="true" />{songs.length} 首歌曲</p>
+        metadata={prefs['列表/顶部显示信息'] === false ? undefined : genreSongs ? <p className="playlist-hero-meta"><span className="artist-songs-meta-icon" style={{ maskImage: `url("${artistSongsMusicNote}")` }} aria-hidden="true" />{songs.length} 首歌曲</p> : yearSongs ? <p className="playlist-hero-meta">{currentYear?.name} · {songs.length} 首歌曲{clock(songs) ? ` | ${clock(songs)}` : ''}</p> : artistSongs ? <p className="playlist-hero-meta"><span className="artist-songs-meta-icon" style={{ maskImage: `url("${artistSongsMusicNote}")` }} aria-hidden="true" />{songs.length} 首歌曲</p>
           : <p className="playlist-hero-meta">{albumDetail ? <span className="album-detail-meta-icon" style={{ maskImage: `url("${artistSongsMusicNote}")` }} aria-hidden="true" /> : <icons.music aria-hidden="true" />}{songs.length}{clock(songs) ? ` | ${clock(songs)}` : ''}{albumDetail && album?.year != null ? ` | ${album.year}` : ''}</p>} actions={renderActions()} /> : null}
       <div ref={gridRef} data-layout-level={layout.level} data-layout-flow={layout.flow} data-layout-artwork={layout.showArtwork} style={layout.style}>
-        {!hasHero ? <CollectionManagementHeader category={category} chrome={managementChrome} sharedProjection={sharedProjection} onOverview={goBack} returnTransition={returnTransition} more={renderMore(true)} hideActions={selectionEnabled && selectMode}
+        {!hasHero ? <CollectionManagementHeader category={category} chrome={managementChrome} trailing={!loading && visibleAlbums.length ? <span className="library-header-count">{visibleAlbums.length} 项</span> : undefined} sharedProjection={sharedProjection} onOverview={goBack} returnTransition={returnTransition} more={renderMore(true)} hideActions={selectionEnabled && selectMode}
           actions={{ shuffleLabel: `随机播放${categoryLabel}歌曲`, onShuffle: shuffleCategory,
             shuffleDisabled: playlist.isOpenAudioDisabled || loading || !candidates.length || !library.onShufflePlay,
             playLabel: `播放${categoryLabel}歌曲`, onPlay: () => play(), playDisabled: playlist.isOpenAudioDisabled || loading || !candidates.length || !library.onPlaySong,

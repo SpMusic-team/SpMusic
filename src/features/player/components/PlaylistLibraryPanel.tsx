@@ -803,7 +803,7 @@ export function PlaylistLibraryPanel({ ratingMode = 'thumbs', ratingsByTrackId, 
       transition={offscreenEntry ? navigationMotion.transition : atomicOverview ? { duration: 0 } : returnTransition}
       initial={atomicOverview ? false : 'initial'} animate={offscreenEntry ? entryControls : 'animate'} exit={atomicOverview ? 'animate' : 'exit'}>
       <CollectionManagementHeader chrome={managementChrome} category={isStreams ? { ...category, overviewIcon: streamRootIcon } : category} title={isSongs && !isQueue && !isRecent && !isLong && !isStreams ? '所有歌曲' : category.label}
-        trailing={isQueue ? <span className="library-queue-count" aria-label={`已播放 ${library.queuePlayedCount ?? 0} 首，队列共 ${library.queueTotalCount ?? 0} 首`}>{sourceSongs?.length ? <><span>{library.queuePlayedCount ?? 0}</span><span>/</span><span>{library.queueTotalCount ?? 0}</span></> : <span>空</span>}</span> : undefined}
+        trailing={isQueue ? <span className="library-queue-count" aria-label={`已播放 ${library.queuePlayedCount ?? 0} 首，队列共 ${library.queueTotalCount ?? 0} 首`}>{sourceSongs?.length ? <><span>{library.queuePlayedCount ?? 0}</span><span>/</span><span>{library.queueTotalCount ?? 0}</span></> : <span>空</span>}</span> : isSongs ? ((sourceSongs?.length ?? 0) > 0 ? <span className="library-header-count">{visibleSongs.length} 首</span> : undefined) : visible.length > 0 ? <span className="library-header-count">{visible.length} 项</span> : undefined}
         sharedProjection={sharedProjection} onOverview={library.onOpenOverview} actionsScope={library.currentScope}
         returnTransition={returnTransition} more={renderMore()} hideActions={isSongs && selectMode}
         actions={hasDataSource ? {

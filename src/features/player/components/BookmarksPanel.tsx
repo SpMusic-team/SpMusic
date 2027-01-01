@@ -181,6 +181,7 @@ export function BookmarksPanel({ playlist, allSongsCoverStore, librarySidebarOpe
       variants={appearance.variants.backdrop} transition={chrome.navigationMotion.transition}
       initial={chrome.atomicOverview ? false : 'initial'} animate="animate" exit={chrome.atomicOverview ? 'animate' : 'exit'}>
       <CollectionManagementHeader chrome={chrome} category={mediaLibraryCategories.find(category => category.id === 'bookmarks')!}
+        trailing={rows.length ? <span className="library-header-count">{visible.length} 项</span> : undefined}
         sharedProjection={!appearance.disabled} onOverview={library.onOpenOverview} returnTransition={appearance.layoutTransition}
         more={<DropdownMenu onOpenChangeComplete={open => {
           if (!open && optionsRequested.current) {

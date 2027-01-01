@@ -73,7 +73,7 @@ export const libraryPages: Record<string,Preference[]> = {
   列表: [
     heading('外观'),
     {...dialog('媒体库列表选项','选择顶部可见的媒体库分类。在媒体库顶部菜单中也可用'),caption:'列表选项: 媒体库',editor:'categories'},
-    toggle('固定播放控制器','滚动列表时保持播放控制器可见'),toggle('播放控制器进度条'),
+    toggle('固定播放控制器','滚动列表时保持播放控制器可见'),toggle('播放控制器进度条',undefined,true),
     toggle('顶部显示信息','在顶部显示歌曲数量和其它信息',true),
     toggle('首字母滚动','在曲目列表中使用首字母滚动',true),
     toggle('提高 A-Z 滚动条灵敏度','扩大 A-Z 字母左侧的点击区域'),

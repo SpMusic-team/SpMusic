@@ -634,10 +634,11 @@ export function PlayerShell() {
       && libraryPrefs['列表/专辑艺术家曲目显示专辑艺术家标签'] !== false && row.albumArtist) artist = row.albumArtist
     if (libraryPrefs['列表/隐藏未知艺术家'] && row.libraryArtistName === null && !row.albumArtist) artist = ''
     let album = libraryPrefs['列表/隐藏未知专辑'] !== false && row.libraryAlbumName === null ? '' : row.album
-    if (number === '分开数字（相关分类）' && row.libraryTrackNumber && libraryRoute.view === 'category'
-      && ['album','artist','album-artist','composer'].includes(libraryRoute.categoryId)) title = String(row.libraryTrackNumber).padStart(2,'0') + '　' + title
+    const relatedCategory = libraryRoute.view === 'category'
+      && ['album', 'artist', 'album-artist', 'composer', 'folder', 'folders'].includes(libraryRoute.categoryId)
+    if (number === '分开数字（相关分类）' && row.libraryTrackNumber && relatedCategory) title = String(row.libraryTrackNumber).padStart(2,'0') + '　' + title
     if (number === '在标题中（每一处）' && row.libraryTrackNumber) title = row.libraryTrackNumber + '. ' + title
-    if (number === '在元数据（相关分类）' && row.libraryTrackNumber) album = [album,'#' + row.libraryTrackNumber].filter(Boolean).join(' · ')
+    if (number === '在元数据（相关分类）' && row.libraryTrackNumber && relatedCategory) album = [album,'#' + row.libraryTrackNumber].filter(Boolean).join(' · ')
     if (libraryPrefs['列表/显示碟片编号'] && row.libraryDiscNumber) album = [album, 'CD ' + row.libraryDiscNumber].filter(Boolean).join(' · ')
     return {...song,track:{...row,title,artist,album,grouping:libraryPrefs}}
   }),[allSongsRows,libraryPrefs,libraryRoute])

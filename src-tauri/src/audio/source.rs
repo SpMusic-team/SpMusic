@@ -394,11 +394,14 @@ pub(super) fn track_id(path: &Path) -> String {
     if let Some(id) = super::virtual_track::entry_id(path) {
         return id;
     }
-    let stable_path = path
-        .canonicalize()
-        .unwrap_or_else(|_| path.to_path_buf())
-        .to_string_lossy()
-        .to_lowercase();
+    let resolved = path.canonicalize();
+    legacy_path_id(resolved.as_deref().unwrap_or(path))
+}
+
+// V1 local IDs must stay reproducible even if the original volume is offline.
+// The caller supplies the recorded spelling. Do not open paths from old snapshots.
+pub(crate) fn legacy_path_id(path: &Path) -> String {
+    let stable_path = path.to_string_lossy().to_lowercase();
     let hash = blake3::hash(stable_path.as_bytes());
     format!("local-{}", &hash.to_hex()[..16])
 }

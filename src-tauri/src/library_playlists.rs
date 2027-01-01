@@ -125,6 +125,11 @@ impl LibraryPlaylistRegistry {
         }
     }
 
+    // Unlike get(), a rehearsal must never backfill timestamps in the backup.
+    pub(crate) fn validate_snapshot(&self) -> Result<(), LibraryError> {
+        self.read().map(|_| ())
+    }
+
     pub fn get(&self) -> Result<Vec<AudioFolderPlaylist>, LibraryError> {
         let _guard = self
             .lock

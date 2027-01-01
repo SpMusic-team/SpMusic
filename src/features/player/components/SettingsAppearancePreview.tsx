@@ -320,6 +320,12 @@ export function SettingsPreview({ desktop, active, close, theme, page, values, u
       case '主屏幕显示可视化': return prefs.showVisualizationOnHome
       case '音量调节步长': return prefs.volumeStep
       case '固定播放控制器': return desktop.controllerMode === 'fixed'
+      case '添加时清空队列':
+        return values['队列/添加时总是清空']
+          ? '总是清空'
+          : values['队列/添加时从不清空']
+            ? '从不清空'
+            : '播完后自动清空'
       default: break
     }
     if (item.title==='评价类型' && values[keyOf(item)]===undefined) return desktop.ratingMode==='stars'?'5 星级总分评价':'顶/踩'
@@ -592,11 +598,17 @@ export function SettingsPreview({ desktop, active, close, theme, page, values, u
       if (title==='DSD 输出') delete next[confirmation]
     }
     if (item.action) return
-    if (page === '队列' && value && item.title.startsWith('添加时')) {
-      next['队列/' + (item.title === '添加时总是清空' ? '添加时从不清空' : '添加时总是清空')] = false
+    if (page === '队列' && item.title === '添加时清空队列') {
+      next['队列/添加时总是清空'] = value === '总是清空'
+      next['队列/添加时从不清空'] = value === '从不清空'
+      return update(next)
     }
     if (item.title === '恢复默认值') {
       for (const row of rows) delete next[keyOf(row)]
+      if (page === '队列') {
+        delete next['队列/添加时总是清空']
+        delete next['队列/添加时从不清空']
+      }
       if (page === '列表') desktop.onControllerModeChange('movable')
       if (page === '外观') {
         const base = findBuiltinAppearance(appearance.id) ?? defaultAppearance
@@ -719,7 +731,6 @@ export function SettingsPreview({ desktop, active, close, theme, page, values, u
     }
     if (kind === 'note') {
       if (item.target) return <button onClick={() => navigate(item.target!)}>{title}</button>
-      if (title.startsWith('点击此处来列出')) return <button onClick={() => navigate(page === '外观' ? '列表' : '外观')}>{title}</button>
       return <AboutNote title={title}/>
     }
     if (kind === 'radio') return <Selection item={item} value={value} change={v => change(item, v)} />
@@ -778,9 +789,7 @@ export function SettingsPreview({ desktop, active, close, theme, page, values, u
       {title==='输出驱动' && driverFor(page,values)!=='ASIO' && info?.exclusive && <FormatProbe key={String(values[page+'/绑定设备'] ?? info.default)} endpoint={page==='系统默认'?'':String(values[page+'/绑定设备'] ?? '未绑定')}/>}
       {title==='播放记录同步' && (value==='Last.fm' || value==='Libre.fm') && <ScrobbleAccount key={value} service={value}/>}
       {kind === 'range' && <Slider item={{...item, disabled}} value={Number(value)} change={v => change(item, v)} />}
-      {extra && <div className="appearance-extra">
-        <span>{extra.split('背景选项').map((part, index) => <span key={index}>{index > 0 && <button onClick={() => navigate('背景')}>背景选项</button>}{part}</span>)}</span>
-      </div>}
+      {extra && <div className="appearance-extra"><span>{extra}</span></div>}
     </>
   }
 

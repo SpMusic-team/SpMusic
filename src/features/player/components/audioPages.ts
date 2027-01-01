@@ -62,7 +62,7 @@ export const audioPages: Record<string, Preference[]> = {
     knob('RG前置放大器',0,-16,16,.1),knob('无增益信息使用前置放大器',0,-16,16,.1),reset,
   ],
   均衡器: [
-    hint('根据加载的预设，均衡器可以处于图形或参数模式\n\n预设列表有图形和参数过滤器（都可以激活）\n\n🎚 图形模式简单易用，提供5-32个预设频段\n\n⠿ 参数模式是一种高级均衡器模式，每个频段均需手动添加和配置'),
+    hint('支持图形（5–32 频段）与参数均衡器两种模式，可在预设列表中按类型筛选和切换。'),
     link('图形均衡器频段','设置频段数量，配置频率'),link('音调','设置低音、高音的频率和Q值'),
     choice('均衡器值',['隐藏','分贝','%'],1),choice('音调值',['隐藏','分贝','%'],2),
     toggle('自动保存','自动保存当前预设',true),
@@ -149,13 +149,12 @@ export function deviceRows(device: string, values: PreviewValues, endpoints:stri
     ...(asio?[select('ASIO 驱动',['未绑定',...asioDrivers]),...(asioDrivers.length?[]:[hint('未找到已注册的 ASIO 驱动。请安装设备厂商提供的 64 位驱动。')])]:[]),
     ...(strict && (asio || device!=='系统默认')?[
       {...select('DSD 输出',['关闭','DoP',...(asio?['原生 DSD']:[])]),disabled:!bound},
-      ...(endpoint.toUpperCase().includes('TP55')?[hint('TP55 标称支持 DSD64、128、256。请另行核实当前驱动支持的传输方式。')]:[]),
       ...(dop && bound?[{...dialog(confirmed?'撤销 DoP 确认':'确认 DoP 支持',endpoint),
         message:confirmed?'下次打开 DSD 文件时将停止 DoP 输出。':'请核实 '+endpoint+' 支持 DoP，并调低硬件音量。不支持的设备可能发出强烈噪声。仅确认 PCM 采样率不足以判断。',
         action:confirmed?'撤销确认':'确认设备'}]:[]),
     ]:[]),
     {...choice(perfect,outputModes,0,perfectDescription),disabled:nonWindowsDesktop || driver!=='自动'},
-    {...choice('采样率',['自动','跟随音轨'],direct?1:0,direct?'按源文件输出，格式不受支持时停止。':'共享输出固定为系统混音采样率。'),disabled:true},
+    hint(direct?'采样率：按源文件输出，格式不受支持时停止。':'采样率：共享输出固定为系统混音采样率。'),
     {...choice('允许的采样率',rates),initial:rates.join('|'),description:'仅独占 · 单位为 kHz，至少保留一项。',disabled:!direct},
     {...choice('采样位数',['自动','16 bit','24 bit','32 bit'],0,'仅独占 · 指定容器宽度，不允许降位。'),disabled:!direct},
     {...select('缓冲区大小',['自动','低延迟','大','超大']),disabled:!direct || asio},

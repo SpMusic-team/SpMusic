@@ -23,7 +23,7 @@ export const visualizationPages: Record<string, Preference[]> = {
     toggle('高清显示','增加可视化分辨率，这将会占用更多系统资源'),
     toggle('裁剪比率','按正方形渲染并裁剪到可视区域，避免画面拉伸'),
     choice('帧率限制',['自动','30 FPS','60 FPS','120 FPS']),
-    toggle('严格','以完整窗口分辨率渲染 .milk 预设，保留更多细节，资源占用更高'),
+    { ...toggle('完整分辨率渲染 .milk','以完整窗口分辨率渲染 .milk 预设，保留更多细节，资源占用更高'), id: '可视化/严格' },
     { ...link('可视化延迟','为每种输出类型或设备类型指定额外延迟'), target:'音频输出' },
     heading('预设'),
     {kind:'scan',title:'重新扫描预设配置',description:'检查文件夹中的新增、更改和删除，支持 .milk 和 ZIP'},

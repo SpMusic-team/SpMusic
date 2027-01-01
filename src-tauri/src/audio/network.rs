@@ -428,7 +428,15 @@ fn decode_stream(
     pcm: &SyncSender<Vec<i16>>,
 ) -> Result<(), AudioCommandError> {
     let failure = |message: String| audio_error(AudioErrorCode::PlaybackFailed, message, true);
-    let client = reqwest::Client::builder()
+    let builder = reqwest::Client::builder();
+    // Keep the local HTTP fixtures independent of the system proxy.
+    #[cfg(test)]
+    let builder = if url.starts_with("http://127.0.0.1:") {
+        builder.no_proxy()
+    } else {
+        builder
+    };
+    let client = builder
         .redirect(reqwest::redirect::Policy::custom(|attempt| {
             if attempt.previous().len() >= 5 {
                 attempt.error("too many redirects")

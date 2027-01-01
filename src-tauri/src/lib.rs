@@ -1,3 +1,8 @@
+// Load Common Controls v6 before the Windows unit test harness starts.
+#[cfg(all(test, windows, target_env = "msvc"))]
+#[link(name = "resource", kind = "static", modifiers = "-bundle")]
+extern "C" {}
+
 pub mod ai_control;
 mod app_general;
 mod app_paths;

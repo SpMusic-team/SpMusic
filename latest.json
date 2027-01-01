@@ -1,15 +1,15 @@
 {
-  "version": "0.1.0-preview.1",
-  "notes": "SPMusic v0.1.0-preview.1 预览版发布（供抢先体验与测试反馈，非 1.0.0 正式版）。\n\n### 安装说明\n- **Windows (x64)**：下载 `spmusic_0.1.0-preview.1_x64-setup.exe` 安装，支持应用内自动检测并一键签名更新。\n- **Linux AppImage (x64)**：下载 `spmusic_0.1.0-preview.1_amd64.AppImage`，赋予可执行权限后直接运行，支持应用内自动检测并一键签名更新。\n- **Linux Debian / Ubuntu (x64)**：下载 `spmusic_0.1.0-preview.1_amd64.deb`，执行 `sudo dpkg -i spmusic_0.1.0-preview.1_amd64.deb` 安装；应用内同样支持自动检测新版本并跳转下载覆盖升级。",
-  "pub_date": "2026-12-31T07:05:47.609Z",
+  "version": "0.1.0-preview.2",
+  "notes": "### 重点亮点\n\n- **新增「通用」设置与多语言支持**：设置页首位新增「通用」分区，整合语言切换（原生单选弹层，首批内置简体中文与 English，系统托盘右键菜单与桌面歌词浮窗实时同步）、开机自启动、软件更新与应用目录/缓存一键清理。\n- **本地逐次听歌历史与年度听歌报告**：完整记录本机播放历史并支持跨年统计、单日查询与按需加载的年度听歌报告回顾。\n- **永久歌曲身份与重复曲目管理**：支持曲目移动、重命名和盘符变更后的播放记录自动迁移，以及完全重复音频识别、评分冲突处理与可撤销合并。\n- **全量设置树体检与结构收口**：修复诊断日志导出、列表设置生效范围、Linux 封面在线下载、全局快捷键音量步长与防休眠等一批设置项问题，并合并重复入口、补齐非 Windows 桌面端平台提示。\n\n### 新增功能\n\n- `[通用]` 新增一级「通用」设置分组，提供开机自启动开关、数据/配置/缓存目录快捷打开与一键清理可重建缓存。\n- `[多语言]` 建立基于语言包注册表的可扩展多语言框架，支持「跟随系统 / 简体中文 / English」无刷新即时切换、多语言设置搜索索引与系统托盘右键菜单实时同步。\n- `[听歌历史]` 接入本地逐次播放历史记录、年度听歌统计聚合与交互式年度听歌报告页面。\n- `[媒体库]` 实现永久歌曲身份与双库事务机制，支持歌曲移动/重命名/盘符变动后自动迁移记录、缺失数据恢复，以及重复音频检测与可撤销合并。\n- `[技术支持]` 实装「导出诊断日志」实时汇总、预览、一键复制与导出文本文件能力。\n\n### 问题修复\n\n- `[设置]` 修复「媒体库 → 列表」中播放控制器进度条默认状态相反、顶部数量信息缺失、专辑/文件夹页底部按钮未生效及音轨号分类判定不一致问题。\n- `[设置]` 修复「最近处理的命令 → 清空」无效、「可移动磁盘接入时扫描」被默认文件夹监听覆盖、「外观」页恢复默认值越界重置子页以及「音量调节步长」未接入全局快捷键的问题。\n- `[Linux]` 修复 Linux / macOS 下默认「仅非计量网络」静默阻断在线专辑封面下载的问题（Linux 接入 `nmcli` 计量网络检测），并修复不支持 `navigator.wakeLock` 时的异常报错。\n- `[歌词]` 修复「防止显示器休眠 → 显示歌词时」未判断歌词展开态与桌面歌词状态的问题，并修正调整歌词行间距时清除默认双阈值间距的问题。\n- `[备份]` 修复 Poweramp 备份导入的 4 项主屏背景参数未写入生效外观配置的问题。\n\n### 体验与性能优化\n\n- `[设置]` 将历史遗留「外观 → 皮肤」页合并入「外观 → 播放器界面」并移除重复进度条样式，清理「背景」「系统媒体控制」「全局快捷键」等跨区重复入口与循环跳转，区分为「音量与重置」「音频输出高级选项」。\n- `[设置]` 为非 Windows 桌面端的 Windows 专属音频独占、系统通知与耳机设备项补充明确平台说明并禁用无效开关；将队列清理双开关精简为单行三选一。\n- `[媒体库]` 补齐媒体库总览键盘导航与分类焦点恢复，并拆分播放器核心构建产物以优化加载体积。\n\n### 已知限制\n\n- 当前仍为预览版本（非 `1.0.0` 正式版），`1.0.0` 之前仅发布 Windows x64 与 Linux x64 桌面安装包，暂不包含 Android 端。\n- 非 Windows 平台的 Last.fm / Libre.fm 授权凭据目前仅在本次会话有效，重启后需重新连接。",
+  "pub_date": "2027-01-01T13:08:26.332Z",
   "platforms": {
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTdkNyUm9xelEwUGlTK3c5cHZpOEFIV2ZBZE9MYWszVGloeTlrOVdwbGJCSkdiaG5maTV5Nk5zOUZqbmdaWDB2NEJIdDBLSmJWbUxKSmtMOWJmUkQxMmJmKzNxdEljcHdFPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NzAwNjQ3CWZpbGU6c3BtdXNpY18wLjEuMC1wcmV2aWV3LjFfeDY0LXNldHVwLmV4ZQp6bVB0bjh1OGlHNENqclBSWmdhQ2NzalVQVU9mQVpaLzR4Vnl0Z1IzdWhKRTFpQnlscXpraFZsUGE2UmI1WCttSmpLaHhybnhBd0VXSEFGOHMyaDlDQT09Cg==",
-      "url": "https://github.com/SpMusic-team/SpMusic/releases/download/v0.1.0-preview.1/spmusic_0.1.0-preview.1_x64-setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTdkNyUm9xelEwUGwxL282TTA0aFQ2QWtTTm1mQkxMR2czZ1V1M3c0TUhWbXhXMDFKQjlPTWcraTFiS29TMXkwRTVQa1hZNE9rcytWUjI3aStHY2o1REs3S21wa1MxMmdBPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4ODA4ODM5CWZpbGU6c3BtdXNpY18wLjEuMC1wcmV2aWV3LjJfeDY0LXNldHVwLmV4ZQpKQ0JCWTBsYmd3YjhMa284VFdMQ25RR2d5WEViaWdPdG94OVZNaVlkYU9pa051WitDS2VGNE56VS9QZHpNWWxpcHZlcGgxRXR5RFZ6UmxYUkF5QVBCQT09Cg==",
+      "url": "https://github.com/SpMusic-team/SpMusic/releases/download/v0.1.0-preview.2/spmusic_0.1.0-preview.2_x64-setup.exe"
     },
     "linux-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTdkNyUm9xelEwUHFrMDZuQllMeHlCMnVpalV5Q1pJOU5xYXNpQ3VhTzg1SHNzT3drQmUxOGlZQ2hjQ1lCWVR0S3FQNjRuQktKQy8zeWlGZ0g2cXk2VWIxZ3pxMWpUQndnPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NzAwNzAyCWZpbGU6c3BtdXNpY18wLjEuMC1wcmV2aWV3LjFfYW1kNjQuQXBwSW1hZ2UKSkp5Rk9QNndzT3R3Y0lTc2VDK3Bqb1Z0REJMcGFYMUJhckhyWi9jR203enJvSCsvTDl5cS82S2RVcTdxc0lrMHIzSlpYbU9QbG1MRVpUUVUwRlFXQmc9PQo=",
-      "url": "https://github.com/SpMusic-team/SpMusic/releases/download/v0.1.0-preview.1/spmusic_0.1.0-preview.1_amd64.AppImage"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTdkNyUm9xelEwUHRaTkVUd20vbDh5UHdudVJLVnNvNC9qREtyemhzbHphMmQ2aFBaZVErQW4xeGhCVVR5MkpKNmZOVjFCb1FmWEIxb1pndHlDOTYvY2RtUEFnZTRHK1FnPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4ODA4MzU4CWZpbGU6c3BtdXNpY18wLjEuMC1wcmV2aWV3LjJfYW1kNjQuQXBwSW1hZ2UKS3lOYi9UdysvUEhwYnMxM0tsNGRrQ00zUGo0R05wL091UmptVHRkbnQzandVcmN4bHJxS0lHUTJoN2lvQ2FNYkQxZU1YSTg1ZUd6eWpkMEViZDhUQ3c9PQo=",
+      "url": "https://github.com/SpMusic-team/SpMusic/releases/download/v0.1.0-preview.2/spmusic_0.1.0-preview.2_amd64.AppImage"
     }
   }
 }

@@ -74,6 +74,22 @@ jobs:
         with:
           ref: ${{ needs.prepare.outputs.ref }}
 
+      - name: 配置 Windows Defender 排除目录以加速构建
+        if: matrix.target == 'windows-x86_64'
+        shell: pwsh
+        run: |
+          $paths = @(
+            $env:GITHUB_WORKSPACE,
+            $env:CARGO_HOME,
+            "$env:USERPROFILE\.cargo",
+            "$env:LOCALAPPDATA\npm-cache",
+            "$env:APPDATA\npm-cache",
+            $env:RUNNER_TEMP
+          ) | Where-Object { $_ }
+          foreach ($p in $paths) {
+            try { Add-MpPreference -ExclusionPath $p -ErrorAction Stop } catch {}
+          }
+
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
@@ -84,12 +100,16 @@ jobs:
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: './src-tauri -> target'
+          shared-key: 'tauri-release-v1-${{ matrix.target }}'
+          # Tag 触发的任务写入的缓存无法被后续新 Tag 读取，跳过回传可省去约 1 分钟；
+          # 缓存由默认分支 develop 上的 warm-release-cache 工作流统一维护并被所有 Tag 继承。
+          save-if: ${{ github.ref == 'refs/heads/develop' }}
 
       - name: 安装 Linux 系统构建依赖
         if: matrix.target == 'linux-x86_64'
         run: |
           sudo apt-get update
-          sudo apt-get install -y \
+          sudo apt-get install -y --no-install-recommends \
             libwebkit2gtk-4.1-dev \
             libappindicator3-dev \
             librsvg2-dev \
@@ -100,7 +120,7 @@ jobs:
             pkg-config
 
       - name: 安装前端依赖
-        run: npm ci
+        run: npm ci --prefer-offline --no-audit --no-fund
 
       - name: 校验版本与 Tag 及 CHANGELOG 一致
         shell: bash

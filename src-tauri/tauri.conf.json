@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "spmusic",
-  "version": "0.1.0-preview.1",
+  "version": "0.1.0-preview.2",
   "identifier": "app.spmusic.desktop",
   "build": {
     "frontendDist": "../dist",
@@ -27,7 +27,9 @@
       "csp": null,
       "assetProtocol": {
         "enable": true,
-        "scope": ["$CACHE/**"]
+        "scope": [
+          "$CACHE/**"
+        ]
       }
     }
   },

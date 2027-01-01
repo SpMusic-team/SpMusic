@@ -75,7 +75,7 @@ jpeg-decoder = { version = "0.3.2", default-features = false }
 # Use image's existing PNG decoder directly for row-wise playlist reduction.
 png = "0.18.1"
 tokio = { version = "1", features = ["time", "sync"] }
-rusqlite = { version = "0.37", features = ["bundled"] }
+rusqlite = { version = "0.37", features = ["bundled", "backup"] }
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 md5 = "0.8"
 aes = "0.8"

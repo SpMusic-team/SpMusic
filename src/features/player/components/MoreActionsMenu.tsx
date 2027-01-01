@@ -304,7 +304,7 @@ export function MoreActionsMenu({
           </section>
         </div>
       </DialogContent>
-      <PlaylistDeleteDialog open={Boolean(deletion)} mode={deleteMode} canRemoveFromList={deletion?.snapshot.canRemoveFromList ?? false} busy={busy} error={error}
+      <PlaylistDeleteDialog snapshot={deletion?.snapshot} open={Boolean(deletion)} mode={deleteMode} canRemoveFromList={deletion?.snapshot.canRemoveFromList ?? false} busy={busy} error={error}
         onCancel={() => { setDeletion(null); setError(null) }} onModeChange={mode => { setDeleteMode(mode); setError(null) }} onConfirm={() => { void confirmDelete() }} />
     </Dialog>
     {addition ? <PlaylistAddDialog request={addition.request} active={!addition.closing} onClosed={() => setAddition(null)}

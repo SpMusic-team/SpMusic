@@ -19,9 +19,15 @@ export default defineConfig({
             { name: 'ui', priority: 20, test: /node_modules[\\/](@base-ui|@floating-ui)[\\/]/ },
             { name: 'motion', priority: 10, test: /node_modules[\\/](framer-motion|motion[^\\/]*)[\\/]/ },
             {
+              name: 'player-model',
+              priority: 6,
+              test: /src[\\/]features[\\/]player[\\/]model[\\/]/,
+              minShareCount: 2,
+            },
+            {
               name: 'player-core',
               priority: 5,
-              test: /src[\\/]features[\\/]player[\\/](hooks|model|services)[\\/]/,
+              test: /src[\\/]features[\\/]player[\\/](hooks|services)[\\/]/,
               minShareCount: 2,
               maxSize: 450_000,
             },

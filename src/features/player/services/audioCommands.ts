@@ -69,6 +69,7 @@ export type AudioErrorCode =
   | 'INTERNAL_ERROR'
 
 export type AudioTrackRef = {
+  songId?: string
   sourceKind?: 'file' | 'stream'
   stationName?: string
   id: string
@@ -415,6 +416,7 @@ export type AudioOpenFileInput = {
 }
 
 export type AudioFolderTrackRef = {
+  songId?: string
   sourceKind?: 'file' | 'stream'
   stationName?: string
   title?: string
@@ -488,16 +490,29 @@ export type AudioEmbedLyricsInput = {
   lyrics: string
 }
 
+type BindTracks = (tracks: (AudioTrackRef | AudioFolderTrackRef)[]) => Promise<void>
+let bindTracks: BindTracks | undefined
+export function setIdentityBinder(binder: BindTracks | undefined) {
+  bindTracks = binder
+}
+
+async function bindTrack(track: AudioTrackRef) {
+  if (track) await bindTracks?.([track])
+  return track
+}
+
 export async function openAudioFile(input?: AudioOpenFileInput): Promise<AudioTrackRef> {
-  return invoke<AudioTrackRef>('audio_open_file', { input: input ?? null })
+  return bindTrack(await invoke<AudioTrackRef>('audio_open_file', { input: input ?? null }))
 }
 
 export async function openAudioSource(): Promise<AudioOpenSourceResult> {
-  return invoke<AudioOpenSourceResult>('audio_open_source')
+  const result = await invoke<AudioOpenSourceResult>('audio_open_source')
+  if (result) await bindTracks?.(result.kind === 'track' ? [result.track] : result.playlist.tracks)
+  return result
 }
 
 export async function loadAudioFile(path: string): Promise<AudioTrackRef> {
-  return invoke<AudioTrackRef>('audio_load_file', { input: { path } })
+  return bindTrack(await invoke<AudioTrackRef>('audio_load_file', { input: { path } }))
 }
 
 export async function preloadAudio(path:string):Promise<void> {
@@ -509,7 +524,7 @@ export async function loadAndPlayAudio(input: AudioLoadAndPlayInput): Promise<Au
 }
 
 export async function hydrateAudioTrack(path: string): Promise<AudioTrackRef> {
-  return invoke<AudioTrackRef>('audio_hydrate_track', { input: { path } })
+  return bindTrack(await invoke<AudioTrackRef>('audio_hydrate_track', { input: { path } }))
 }
 
 export async function probeAudioPlaylistCover(path: string): Promise<AudioPlaylistCoverSource> {
@@ -960,9 +975,11 @@ export function audioStorageReady(path: string) {
 }
 
 export async function listAudioFolderTracks(selectedPath: string): Promise<AudioFolderPlaylist> {
-  return invoke<AudioFolderPlaylist>('audio_list_folder_tracks', {
+  const result = await invoke<AudioFolderPlaylist>('audio_list_folder_tracks', {
     input: { selectedPath },
   })
+  await bindTracks?.(result.tracks)
+  return result
 }
 
 export type DirectorySelectionRule = { relativePath: string; selected: boolean }
@@ -1010,6 +1027,7 @@ export async function deleteLibraryPlaylists(input: { mode: 'list' | 'files'; so
     || result.storageError !== null && (!result.storageError || typeof result.storageError.code !== 'string' || typeof result.storageError.message !== 'string')) {
     throw new Error('播放列表删除结果格式错误，请重新打开列表检查。')
   }
+  if (bindTracks) await bindTracks(result.playlists.flatMap(list => list.tracks))
   return result
 }
 
@@ -1028,6 +1046,7 @@ export async function addLibraryPlaylistTracks(input: { sourcePath: string; trac
     || !Array.isArray(result.failures) || result.failures.some(item => !item || typeof item.sourcePath !== 'string' || typeof item.message !== 'string')) {
     throw new Error('添加结果格式错误，请检查播放列表。')
   }
+  await bindTracks?.(result.playlist.tracks)
   return result
 }
 
@@ -1037,6 +1056,7 @@ export async function reorderLibraryPlaylistTracks(input: { sourcePath: string; 
     || result.tracks.some(track => !track || typeof track.id !== 'string' || typeof track.sourcePath !== 'string')) {
     throw new Error('排序结果格式错误，请重新打开播放列表检查。')
   }
+  await bindTracks?.(result.tracks)
   return result
 }
 
@@ -1050,6 +1070,7 @@ export async function deleteLibraryTracks(input: {
   if (!result || !Array.isArray(result.removedPaths) || !result.removedPaths.every(path => typeof path === 'string')
     || !Array.isArray(result.failures) || result.failures.some(item => !item || typeof item.sourcePath !== 'string' || typeof item.message !== 'string')
     || !Array.isArray(result.playlists)) throw new Error('删除结果格式错误，请检查歌曲文件与播放列表。')
+  if (bindTracks) await bindTracks(result.playlists.flatMap(list => list.tracks))
   return result
 }
 
@@ -1071,6 +1092,7 @@ export async function rescanLibraryPlaylists(input: { sourcePath?: string } = {}
     || !Number.isSafeInteger(result.unresolvedEntries) || result.unresolvedEntries < 0) {
     throw new Error('播放列表重新扫描结果格式错误，请重新打开列表检查。')
   }
+  if (bindTracks) await bindTracks(result.playlists.flatMap(list => list.tracks))
   return result
 }
 
@@ -1079,7 +1101,9 @@ export async function selectLibraryFolders(): Promise<string[] | null> {
 }
 
 export async function importAudioPlaylist(encoding?:string,allowRepeats=false): Promise<(AudioFolderPlaylist & {ratings?:Record<string,number>}) | null> {
-  return invoke('audio_import_playlist',{encoding,allowRepeats})
+  const result = await invoke<(AudioFolderPlaylist & {ratings?:Record<string,number>}) | null>('audio_import_playlist',{encoding,allowRepeats})
+  if (result) await bindTracks?.(result.tracks)
+  return result
 }
 
 export async function getLibraryStreams(): Promise<AudioFolderPlaylist> {
@@ -1117,7 +1141,9 @@ export async function removeLibraryStreams(ids: string[]): Promise<AudioFolderPl
 }
 
 export async function getLibraryPlaylists(): Promise<AudioFolderPlaylist[]> {
-  return invoke<AudioFolderPlaylist[]>('library_get_playlists')
+  const lists = await invoke<AudioFolderPlaylist[]>('library_get_playlists')
+  if (bindTracks) await bindTracks(lists.flatMap(list => list.tracks))
+  return lists
 }
 
 export async function getLibraryFolders(): Promise<LibraryFolders> {
@@ -1133,7 +1159,9 @@ export async function clearLibraryFolders(): Promise<void> {
 }
 
 export async function scanLibraryFolder(path: string, filters?: { startup?:boolean, minimumSeconds:number, ignoreVideo:boolean, parseCue?:boolean, keepImage?:boolean, encoding?:string }): Promise<AudioFolderPlaylist> {
-  return invoke<AudioFolderPlaylist>('library_scan_folder', { path, filters })
+  const result = await invoke<AudioFolderPlaylist>('library_scan_folder', { path, filters })
+  await bindTracks?.(result.tracks)
+  return result
 }
 
 export type LibraryCoverWarmupResult = {

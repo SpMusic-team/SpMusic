@@ -1,12 +1,13 @@
 import type { AudioFolderTrackRef } from '../services/audioCommands'
 import { normalizeAudioSourcePath } from './playlistTrackSummary'
+import { bindReference, persistWithIdentity } from './songIdentity'
 export const LIBRARY_QUEUE_STORAGE_KEY = 'spmusic.library-queue.v1'
 export type LibraryQueueEntry = Readonly<{ entryId: string; sourcePath: string; descriptor: AudioFolderTrackRef; createdAt: number; playedAt: number | null }>
 function descriptorReference(track: AudioFolderTrackRef): AudioFolderTrackRef {
- return { id: track.id, sourcePath: track.sourcePath, fileName: track.fileName, available: track.available,
+ return bindReference({ id: track.id, sourcePath: track.sourcePath, fileName: track.fileName, available: track.available,
   ...(track.sourceKind === 'stream' || track.sourceKind === 'file' ? { sourceKind: track.sourceKind } : {}),
   ...(typeof track.stationName === 'string' ? { stationName: track.stationName } : {}),
-  ...(typeof track.title === 'string' ? { title: track.title } : {}) }
+  ...(typeof track.title === 'string' ? { title: track.title } : {}) })
 }
 export function readLibraryQueue(): LibraryQueueEntry[] {
  try {
@@ -19,7 +20,10 @@ export function readLibraryQueue(): LibraryQueueEntry[] {
   }).map((e: LibraryQueueEntry) => ({ entryId: e.entryId, sourcePath: e.sourcePath, descriptor: descriptorReference(e.descriptor), createdAt: e.createdAt, playedAt: e.playedAt }))
  } catch { return [] }
 }
-export function writeLibraryQueue(entries: readonly LibraryQueueEntry[]) { localStorage.setItem(LIBRARY_QUEUE_STORAGE_KEY, JSON.stringify({ version: 1, entries })) }
+export function writeLibraryQueue(entries: readonly LibraryQueueEntry[]) {
+  persistWithIdentity(localStorage, LIBRARY_QUEUE_STORAGE_KEY, { version: 1, entries },
+    value => ({ ...value, entries: entries.map(bindReference) }))
+}
 export function appendLibraryQueue(entries: readonly LibraryQueueEntry[], tracks: readonly AudioFolderTrackRef[], now = Date.now()): LibraryQueueEntry[] {
  const seen = new Set<string>()
  return [...entries, ...tracks.filter(track => { const path = normalizeAudioSourcePath(track.sourcePath); if (!track.available || seen.has(path)) return false; seen.add(path); return true }).map(descriptor => ({ entryId: crypto.randomUUID(), sourcePath: descriptor.sourcePath, descriptor: descriptorReference(descriptor), createdAt: now, playedAt: null }))]

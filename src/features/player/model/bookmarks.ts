@@ -1,4 +1,5 @@
 import { normalizeAudioSourcePath } from './playlistTrackSummary'
+import { bindReference, persistWithIdentity, referenceKey } from './songIdentity.ts'
 import type { AllSongsItem } from './playerUiViewModel'
 
 export const BOOKMARKS_STORAGE_KEY = 'spmusic.bookmarks.v1'
@@ -19,12 +20,14 @@ export function readBookmarks(): BookmarkEntry[] {
     }).map((entry: BookmarkEntry) => ({ id: entry.id, sourcePath: normalizeAudioSourcePath(entry.sourcePath),
       positionMs: entry.positionMs, createdAt: entry.createdAt, sort: entry.sort }))
       .sort((a: BookmarkEntry, b: BookmarkEntry) => a.sort - b.sort || a.createdAt - b.createdAt || a.id.localeCompare(b.id))
+      .map(bindReference)
   } catch { return [] }
 }
 export function writeBookmarks(entries: readonly BookmarkEntry[]) {
-  localStorage.setItem(BOOKMARKS_STORAGE_KEY, JSON.stringify({ version: 1, entries }))
+  persistWithIdentity(localStorage, BOOKMARKS_STORAGE_KEY, { version: 1, entries },
+    value => ({ ...value, entries: entries.map(bindReference) }))
 }
 export function projectBookmarks(songs: readonly AllSongsItem[], entries: readonly BookmarkEntry[]) {
-  const byPath = new Map(songs.map(item => [normalizeAudioSourcePath(item.sourcePath), item]))
-  return entries.map(bookmark => ({ bookmark, item: byPath.get(normalizeAudioSourcePath(bookmark.sourcePath)) }))
+  const songsByKey = new Map(songs.map(item => [referenceKey(item), item]))
+  return entries.map(bookmark => ({ bookmark, item: songsByKey.get(referenceKey(bookmark)) }))
 }

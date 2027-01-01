@@ -90,7 +90,7 @@ impl History {
             reports: Default::default(),
         }
     }
-    async fn write<T: Send + 'static>(
+    pub(crate) async fn write<T: Send + 'static>(
         &self,
         op: impl FnOnce(&mut Connection) -> Result<T> + Send + 'static,
     ) -> Result<T> {

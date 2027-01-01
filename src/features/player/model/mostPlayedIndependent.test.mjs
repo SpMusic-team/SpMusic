@@ -5,7 +5,7 @@ import test from 'node:test'
 const require=createRequire(import.meta.url),ts=require('typescript')
 const compile=source=>'data:text/javascript;base64,'+Buffer.from(ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ESNext,module:ts.ModuleKind.ESNext}}).outputText).toString('base64')
 const summaryUrl=compile(readFileSync(new URL('./playlistTrackSummary.ts',import.meta.url),'utf8'))
-const source=readFileSync(new URL('./mostPlayed.ts',import.meta.url),'utf8').replace("'./playlistTrackSummary'",JSON.stringify(summaryUrl))
+const source=readFileSync(new URL('./mostPlayed.ts',import.meta.url),'utf8').replace("'./playlistTrackSummary'",JSON.stringify(summaryUrl)).replace("'./songIdentity.ts'", JSON.stringify(new URL('./songIdentity.ts', import.meta.url).href))
 const m=await import(compile(source))
 const song=(id,title=id)=>({sourcePath:'C:/'+id+'.flac',track:{title}})
 const entry=(id,playCount,lastPlayedAt=100)=>({sourcePath:'C:/'+id+'.flac',playCount,lastPlayedAt})
@@ -47,7 +47,7 @@ test('most-played queue origin and saved custom snapshot survive serializer vali
  const {isPlaybackQueueOrigin}=await import(queueUrl)
  assert.equal(isPlaybackQueueOrigin({kind:'most-played'}),true)
  assert.equal(isPlaybackQueueOrigin({kind:'most-played',sourceScope:'folder'}),false)
- const sessionCode=readFileSync(new URL('./playbackSessionStorage.ts',import.meta.url),'utf8').replace("'./playbackQueue.ts'",JSON.stringify(queueUrl))
+ const sessionCode=readFileSync(new URL('./playbackSessionStorage.ts',import.meta.url),'utf8').replace("'./playbackQueue.ts'",JSON.stringify(queueUrl)).replace("'./songIdentity.ts'", JSON.stringify(new URL('./songIdentity.ts', import.meta.url).href))
  const session=await import(compile(sessionCode))
  let raw;globalThis.window={localStorage:{getItem:()=>raw,setItem:(_key,value)=>{raw=value}}}
  const value={version:1,sourcePath:'C:/a.flac',playlist:{sourceKind:'custom',sourcePath:'queue:most',customPlaylist:{sourceKind:'custom',sourcePath:'queue:most',tracks:[{id:'a',sourcePath:'C:/a.flac',fileName:'a.flac',available:true}],playbackQueue:{kind:'most-played'}}},positionMs:1000,wasPlaying:true,wasPaused:false,queueOpen:true,volume:50}

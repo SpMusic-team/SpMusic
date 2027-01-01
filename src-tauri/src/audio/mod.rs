@@ -34,6 +34,7 @@ mod resample;
 mod runtime;
 pub(crate) mod interruption;
 mod source;
+pub(crate) use source::legacy_path_id;
 mod symphonia_source;
 // Only explicit lyrics and tag save commands mutate audio files.
 mod tag_writer;

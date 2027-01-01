@@ -1,6 +1,7 @@
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { toast } from 'sonner'
 import { normalizeAudioSourcePath } from '../model/playlistTrackSummary'
+import { songForPath } from '../model/songIdentity'
 import type { AudioTrackRef } from './audioCommands'
 
 type Status = { enabled: boolean; epoch: number }
@@ -12,6 +13,7 @@ type Snapshot = Tags & {
 }
 export type ClearScope = { kind: 'all' } | { kind: 'range'; from: string; to: string } | { kind: 'track'; path: string }
 export type HistoryEntry = Tags & {
+  songId?: string
   id: number; start: number; ms: number; qualified: boolean; threshold: number; offset: number
 }
 export type HistoryPage = { epoch: number; ms: number; qualified: number; entries: HistoryEntry[]; next: number | null }
@@ -175,6 +177,10 @@ export class HistoryRecorder {
     await this.flush()
     const page = await invoke<HistoryPage>('listening_history_query', { filter })
     this.assertCurrent(page.epoch)
+    for (const entry of page.entries) {
+      const songId = songForPath(entry.path)
+      if (songId) entry.songId = songId
+    }
     return page
   }
 

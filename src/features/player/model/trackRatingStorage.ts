@@ -1,4 +1,5 @@
 import type { TrackRating } from './playerTypes'
+import { persistWithIdentity, songForRating } from './songIdentity.ts'
 
 export const TRACK_RATINGS_STORAGE_KEY = 'spmusic.track-ratings.v1'
 export type TrackRatings = Readonly<Record<string, TrackRating>>
@@ -21,7 +22,8 @@ export function readTrackRatings(): Record<string, TrackRating> {
 }
 export function writeTrackRatings(ratings: TrackRatings): void {
   const entries = Object.entries(ratings).filter(([trackId, rating]) => validId(trackId) && Number.isInteger(rating) && rating >= 1 && rating <= 5).map(([trackId, rating]) => ({ trackId, rating }))
-  localStorage.setItem(TRACK_RATINGS_STORAGE_KEY, JSON.stringify({ version: 1, entries }))
+  persistWithIdentity(localStorage, TRACK_RATINGS_STORAGE_KEY, { version: 1, entries },
+    value => ({ ...value, entries: entries.map(row => ({ ...row, songId: songForRating(row.trackId) })) }))
 }
 export function updateTrackRating(ratings: TrackRatings, trackId: string, rating: TrackRating): Record<string, TrackRating> {
   if (!validId(trackId) || !Number.isInteger(rating) || rating < 0 || rating > 5) return { ...ratings }

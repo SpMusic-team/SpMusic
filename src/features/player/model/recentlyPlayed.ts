@@ -1,4 +1,5 @@
 import { normalizeAudioSourcePath } from './playlistTrackSummary'
+import { bindReference, persistWithIdentity, referenceKey } from './songIdentity.ts'
 import type { AudioPlaybackState } from '../services/audioCommands'
 
 export const RECENTLY_PLAYED_STORAGE_KEY = 'spmusic.recently-played.v1'
@@ -13,16 +14,17 @@ export function readRecentlyPlayed(): RecentlyPlayedEntry[] {
       const sourcePath = normalizeAudioSourcePath(item.sourcePath)
       if ((entries.get(sourcePath)?.lastPlayedAt ?? 0) < item.lastPlayedAt) entries.set(sourcePath, { sourcePath, lastPlayedAt: item.lastPlayedAt })
     }
-    return [...entries.values()]
+    return [...entries.values()].map(bindReference)
   } catch { return [] }
 }
 export function writeRecentlyPlayed(entries: readonly RecentlyPlayedEntry[]): void {
-  localStorage.setItem(RECENTLY_PLAYED_STORAGE_KEY, JSON.stringify({ version: 1, entries }))
+  persistWithIdentity(localStorage, RECENTLY_PLAYED_STORAGE_KEY, { version: 1, entries },
+    value => ({ ...value, entries: entries.map(bindReference) }))
 }
 export function recentlyPlayedSongs<T extends { sourcePath: string }>(songs: readonly T[], entries: readonly RecentlyPlayedEntry[]): T[] {
-  const times = new Map(entries.map(item => [item.sourcePath, item.lastPlayedAt]))
-  return songs.filter(item => times.has(normalizeAudioSourcePath(item.sourcePath))).sort((a, b) =>
-    times.get(normalizeAudioSourcePath(b.sourcePath))! - times.get(normalizeAudioSourcePath(a.sourcePath))!
+  const times = new Map(entries.map(item => [referenceKey(item), item.lastPlayedAt]))
+  return songs.filter(item => times.has(referenceKey(item))).sort((a, b) =>
+    times.get(referenceKey(b))! - times.get(referenceKey(a))!
     || normalizeAudioSourcePath(a.sourcePath).localeCompare(normalizeAudioSourcePath(b.sourcePath)))
 }
 export class RecentlyPlayedTracker {

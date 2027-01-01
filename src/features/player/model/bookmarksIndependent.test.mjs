@@ -7,7 +7,7 @@ const compile = source => `data:text/javascript;base64,${Buffer.from(ts.transpil
   compilerOptions: { target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext },
 }).outputText).toString('base64')}`
 const summaryUrl = compile(await readFile(new URL('./playlistTrackSummary.ts', import.meta.url), 'utf8'))
-const source = (await readFile(new URL('./bookmarks.ts', import.meta.url), 'utf8')).replace("'./playlistTrackSummary'", JSON.stringify(summaryUrl))
+const source = (await readFile(new URL('./bookmarks.ts', import.meta.url), 'utf8')).replace("'./playlistTrackSummary'", JSON.stringify(summaryUrl)).replace("'./songIdentity.ts'", JSON.stringify(new URL('./songIdentity.ts', import.meta.url).href))
 const { BOOKMARKS_STORAGE_KEY, readBookmarks, writeBookmarks, projectBookmarks } = await import(compile(source))
 const entry = (id, positionMs = 58000, sort = 0) => ({ id, sourcePath: 'D:\\Music\\a.flac', positionMs, createdAt: 1234, sort })
 function storage(initial = null) {

@@ -1,3 +1,8 @@
+// Load Common Controls v6 before the Windows unit test harness starts.
+#[cfg(all(test, windows, target_env = "msvc"))]
+#[link(name = "resource", kind = "static", modifiers = "-bundle")]
+extern "C" {}
+
 pub mod ai_control;
 mod app_general;
 mod app_paths;
@@ -18,6 +23,7 @@ mod global_shortcuts;
 #[cfg(not(desktop))]
 #[path = "global_shortcuts_mobile.rs"]
 mod global_shortcuts;
+mod library_catalog;
 mod library_cover_warmup;
 mod library_deletion;
 mod library_folder_directories;
@@ -1253,6 +1259,12 @@ pub fn run() {
             audio_list_folder_tracks,
             library_get_folders,
             library_replace_folders,
+            library_catalog::library_identity_rehearse,
+            library_catalog::identity::library_identity_control,
+            library_catalog::identity::library_identity_register,
+            library_catalog::identity::relocation::library_identity_sync,
+            library_catalog::identity::relocation::library_identity_ack,
+            library_catalog::restore::library_identity_restore,
             library_list_folder_directories,
             library_get_playlists,
             library_delete_playlists,

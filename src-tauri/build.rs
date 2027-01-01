@@ -29,6 +29,14 @@ fn main() {
     // tests that construct a real runtime also need Common Controls v6; otherwise
     // TaskDialogIndirect is imported from the legacy comctl32 before tests start.
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        // The desktop binaries link app_lib as an rlib. Skip unused MSVC import
+        // libraries and export files whose localized creation messages rustc
+        // reports as linker warnings.
+        if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+            println!("cargo:rustc-link-arg=/NOIMPLIB");
+            println!("cargo:rustc-link-arg=/NOEXP");
+        }
+
         let resource =
             std::path::PathBuf::from(std::env::var_os("OUT_DIR").expect("OUT_DIR is set by Cargo"))
                 .join("resource.lib");
@@ -38,6 +46,12 @@ fn main() {
             resource.display()
         );
         println!("cargo:rustc-link-arg-tests={}", resource.display());
+        // Cargo's link-arg-tests covers integration tests only. The lib test
+        // harness links this resource explicitly under cfg(test).
+        println!(
+            "cargo:rustc-link-search=native={}",
+            resource.parent().unwrap().display()
+        );
     }
 
     // Android audio output (`rodio` -> `cpal` -> `oboe`) compiles C++ code

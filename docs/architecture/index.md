@@ -6,12 +6,16 @@ status: "active"
 owner_agent: "lead"
 version_scope: "project"
 created: "2026-11-20"
-updated: "2026-12-31"
+updated: "2027-01-01"
 source_documents:
   - "docs/README.md"
 ---
 
 # 架构文档索引
+
+## 媒体库歌曲身份（规划）
+
+[永久歌曲 ID、文件移动识别与重复音乐合并实施方案](./song-identity.md) · 草案。涵盖路径身份迁移、设备重连、可撤销合并、播放统计与多来源接入边界。
 
 ## 播放页封面像素传输
 
@@ -182,6 +186,7 @@ audio_set_equalizer 发送当前生效的 curve（graphic、gain、bass、treble
 - [媒体库三页面（所有歌曲/文件夹/文件夹层次结构）数据关系与并包关系现状](./media-library-page-relationships.md) · `ARCH-MEDIA-LIBRARY-PAGE-RELATIONSHIPS` · active
 - [最常播放分类与累计播放次数契约](./most-played-library.md) · `ARCH-MOST-PLAYED-LIBRARY` · active
 - [听歌回顾设计方案](./listening-recap.md) · `ARCH-LISTENING-RECAP` · draft
+- [跨应用听歌历史导入与年度报告方案](./external-listening-history.md) · `ARCH-EXTERNAL-LISTENING-HISTORY` · draft
 - [SpMusic 年度听歌报告逐页设计](./listening-recap-storyboard.md) · `ARCH-LISTENING-RECAP-STORYBOARD` · draft
 - [逐次播放历史与听歌回顾技术方案](./listening-history-technical-design.md) · `ARCH-LISTENING-HISTORY-TECHNICAL-DESIGN` · draft
 - [媒体库播放列表与播放模式契约](./library-playlist-playback.md) · `ARCH-LIBRARY-PLAYLIST-PLAYBACK` · active

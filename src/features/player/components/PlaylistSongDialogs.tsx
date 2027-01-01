@@ -1,3 +1,5 @@
+import { useDuplicates } from '../services/duplicateLibrary'
+import type { PlaylistDeleteSnapshot } from '../model/playerUiViewModel'
 import { useAppearanceMotion } from '@/features/appearance/hooks/useAppearance'
 import { readPosition, writePosition } from '../model/selectionActions'
 import { ChosenArt } from './ArtworkPicker'
@@ -249,12 +251,16 @@ export function PlaylistAddDialog({ selection, request: initialRequest, containe
 }
 
 
-export function PlaylistDeleteDialog({ open, container, target, mode: deleteMode, canRemoveFromList: deleteCanRemoveFromList, canDeleteFiles = true, busy: deleteBusy, error: deleteError, onCancel, onModeChange, onConfirm }: {
-  open: boolean; container?: RefObject<HTMLElement | null>; target?: 'playlists' | 'bookmarks' | 'queue'; mode: 'list' | 'files'; canRemoveFromList: boolean; canDeleteFiles?: boolean; busy: boolean; error: string | null
+export function PlaylistDeleteDialog({ open, container, snapshot, target, mode: deleteMode, canRemoveFromList: deleteCanRemoveFromList, canDeleteFiles = true, busy: deleteBusy, error: deleteError, onCancel, onModeChange, onConfirm }: {
+  open: boolean; container?: RefObject<HTMLElement | null>; snapshot?: PlaylistDeleteSnapshot; target?: 'playlists' | 'bookmarks' | 'queue'; mode: 'list' | 'files'; canRemoveFromList: boolean; canDeleteFiles?: boolean; busy: boolean; error: string | null
   onCancel: () => void; onModeChange: (mode: 'list' | 'files') => void; onConfirm: () => void
 }) {
   const Popup = container ? DialogPrimitive.Popup : StandalonePopup
   const cancelRef = useRef<HTMLButtonElement>(null)
+  const {groups} = useDuplicates()
+  const selected = new Set(snapshot?.files ?? snapshot?.songKeys)
+  const duplicateTargets = open && deleteMode === 'files' && target !== 'playlists'
+    ? groups.flatMap(g => g.members.filter(([path,,id]) => selected.has(path) || selected.has(id))) : []
   return <Dialog open={open} onOpenChange={next => { if (!next && !deleteBusy) onCancel() }}>
       <OptionalPortal container={container}>
       <Popup initialFocus={cancelRef} className="playlist-selection-delete-dialog" data-slot="dialog-content" hidden={!open}>
@@ -264,6 +270,10 @@ export function PlaylistDeleteDialog({ open, container, target, mode: deleteMode
           : deleteMode === 'files'
           ? '歌曲文件将移至回收站，并从所有列表中移除'
           : deleteCanRemoveFromList ? canDeleteFiles ? '列表条目将被删除，歌曲文件将保留' : '只移除流列表中的地址，其他播放列表中的引用将保留' : '当前选择不支持删除'}</DialogDescription>
+        {!!duplicateTargets.length && <div style={{maxHeight:'25vh',overflow:'auto',overflowWrap:'anywhere'}}>
+          所选重复文件的位置如下，未选中的副本会保留。
+          {duplicateTargets.map(([path]) => <p key={path}>{path}</p>)}
+        </div>}
         {deleteError ? <p className="playlist-selection-error" role="alert">{deleteError}</p> : null}
         <div className="playlist-selection-delete-actions">
           {deleteCanRemoveFromList && canDeleteFiles && <Button variant="ghost" disabled={deleteBusy || !canDeleteFiles} onClick={() => { onModeChange(deleteMode === 'list' ? 'files' : 'list') }}>{deleteMode === 'list' ? '删除文件' : '仅移除条目'}</Button>}

@@ -13,6 +13,16 @@
   animation: library-spin .85s linear infinite;
 }
 @keyframes library-spin { to { transform: rotate(1turn); } }
+.duplicate-library { padding: 0 var(--gutter) 24px; overflow-wrap: anywhere; line-height: 1.5; }
+.settings-appearance .duplicate-library h3 { padding: 20px 0 12px; }
+.duplicate-library :is(summary,button) { scroll-margin-block: 48px 160px; }
+.duplicate-library p { color: var(--player-muted); font-size: .9em; margin: .5em 0; }
+.duplicate-library summary, .duplicate-library label { cursor: pointer; padding-block: 12px; }
+.duplicate-library details { border-top: 1px solid var(--player-outline-variant); padding-bottom: 8px; }
+.duplicate-library details > div { padding: 10px 14px; border-left: 2px solid var(--player-outline-variant); margin-bottom: 12px; }
+.duplicate-library button { cursor: pointer; border: 1px solid var(--player-outline-variant); padding: 7px 14px; margin: 4px 8px 4px 0; border-radius: 18px; }
+.duplicate-library button:hover { background: var(--player-outline-variant); }
+.duplicate-library button:disabled { cursor: default; opacity: .55; }
 [data-still] .library-spinner { animation: none; }
 .media-color { display: block; width: 94px; height: 46px; border-radius: 24px; margin-top: 10px; border: 1px solid var(--player-outline-variant); }
 .media-tokens { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 14px; font-size: var(--settings-label); }

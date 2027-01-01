@@ -4,7 +4,7 @@ import {createRequire} from 'node:module'
 import test from 'node:test'
 const ts=createRequire(import.meta.url)('typescript')
 const compile=source=>'data:text/javascript;base64,'+Buffer.from(ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ESNext,module:ts.ModuleKind.ESNext}}).outputText).toString('base64')
-const m=await import(compile(readFileSync(new URL('./trackRatingStorage.ts',import.meta.url),'utf8')))
+const m=await import(compile(readFileSync(new URL('./trackRatingStorage.ts',import.meta.url),'utf8').replace("'./songIdentity.ts'", JSON.stringify(new URL('./songIdentity.ts', import.meta.url).href))))
 let raw
 const storage=()=>{globalThis.localStorage={getItem:()=>raw,setItem:(_key,value)=>{raw=value}}}
 test('all integer ratings roundtrip; zero deletes and never serializes; orphan IDs retained',()=>{

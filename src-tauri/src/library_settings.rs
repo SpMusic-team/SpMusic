@@ -359,16 +359,30 @@ fn export_preserves_existing_files_and_sanitizes_names() {
 
 #[tauri::command]
 pub(crate) async fn library_folder_versions(
+    window: tauri::WebviewWindow,
     registry: tauri::State<'_, crate::library_folders::LibraryFolderRegistry>,
 ) -> Result<std::collections::BTreeMap<String, Option<String>>, String> {
     use std::hash::{Hash, Hasher};
+    use tauri::Manager;
+    let dir = window
+        .path()
+        .app_local_data_dir()
+        .map_err(|e| e.to_string())?
+        .join("library");
     let roots = registry.get().map_err(|e| e.message)?.roots;
     tauri::async_runtime::spawn_blocking(move || {
-        roots
+        let locate = crate::library_catalog::identity::relocation::monitor(&dir)?;
+        Ok(roots
             .into_iter()
             .filter(|root| root.selected || root.directory_rules.iter().any(|r| r.selected))
             .map(|root| {
-                let version = crate::audio::load_library_folder(Path::new(&root.path))
+                let Some(path) = locate(&root.path) else {
+                    return (root.path, None);
+                };
+                if path != root.path && Path::new(&path).is_dir() {
+                    return (root.path, Some(format!("remount:{path}")));
+                }
+                let version = crate::audio::load_library_folder(Path::new(&path))
                     .ok()
                     .map(|source| {
                         let mut hash = std::collections::hash_map::DefaultHasher::new();
@@ -381,8 +395,8 @@ pub(crate) async fn library_folder_versions(
                     });
                 (root.path, version)
             })
-            .collect()
+            .collect())
     })
     .await
-    .map_err(|e| e.to_string())
+    .map_err(|e| e.to_string())?
 }

@@ -1,7 +1,8 @@
 import { normalizeAudioSourcePath } from './playlistTrackSummary'
+import { bindReference, persistWithIdentity, referenceKey } from './songIdentity.ts'
 export const MOST_PLAYED_STORAGE_KEY = 'spmusic.most-played.v1'
 export const MOST_PLAYED_OPTIONS_STORAGE_KEY = 'spmusic.most-played.options.v1'
-export type MostPlayedEntry = { sourcePath: string; playCount: number; lastPlayedAt: number }
+export type MostPlayedEntry = { sourcePath: string; songId?: string; playCount: number; lastPlayedAt: number }
 export type MostPlayedOptions = { limit: number; from: number; direction: 'asc' | 'desc' }
 export const DEFAULT_MOST_PLAYED_OPTIONS: MostPlayedOptions = { limit: 200, from: 0, direction: 'desc' }
 export function isMostPlayedOptions(value: unknown): value is MostPlayedOptions {
@@ -20,11 +21,12 @@ export function readMostPlayed(): MostPlayedEntry[] {
       const sourcePath = normalizeAudioSourcePath(item.sourcePath), previous = entries.get(sourcePath)
       if (!previous || item.lastPlayedAt > previous.lastPlayedAt || item.lastPlayedAt === previous.lastPlayedAt && item.playCount > previous.playCount) entries.set(sourcePath, { sourcePath, playCount: item.playCount, lastPlayedAt: item.lastPlayedAt })
     }
-    return [...entries.values()]
+    return [...entries.values()].map(bindReference)
   } catch { return [] }
 }
 export function writeMostPlayed(entries: readonly MostPlayedEntry[]): void {
-  localStorage.setItem(MOST_PLAYED_STORAGE_KEY, JSON.stringify({ version: 1, entries }))
+  persistWithIdentity(localStorage, MOST_PLAYED_STORAGE_KEY, { version: 1, entries },
+    value => ({ ...value, entries: entries.map(bindReference) }))
 }
 export function recordMostPlayed(entries: readonly MostPlayedEntry[], path: string, lastPlayedAt: number): MostPlayedEntry[] {
   const sourcePath = normalizeAudioSourcePath(path), previous = entries.find(item => item.sourcePath === sourcePath)
@@ -42,11 +44,11 @@ export function writeMostPlayedOptions(options: MostPlayedOptions): void {
 }
 export function mostPlayedSongs<T extends { sourcePath: string; track: { title: string } }>(songs: readonly T[], entries: readonly MostPlayedEntry[], options: MostPlayedOptions = DEFAULT_MOST_PLAYED_OPTIONS): T[] {
   const settings = isMostPlayedOptions(options) ? options : DEFAULT_MOST_PLAYED_OPTIONS
-  const stats = new Map(entries.map(item => [normalizeAudioSourcePath(item.sourcePath), item])), seen = new Set<string>()
-  const count = (song: T) => stats.get(normalizeAudioSourcePath(song.sourcePath))!.playCount
+  const stats = new Map(entries.map(item => [referenceKey(item), item])), seen = new Set<string>()
+  const count = (song: T) => stats.get(referenceKey(song))!.playCount
   const tie = (a: T, b: T) => a.track.title.localeCompare(b.track.title) || normalizeAudioSourcePath(a.sourcePath).localeCompare(normalizeAudioSourcePath(b.sourcePath))
   return songs.filter(song => {
-    const path = normalizeAudioSourcePath(song.sourcePath), stat = stats.get(path)
+    const path = referenceKey(song), stat = stats.get(path)
     if (seen.has(path) || !stat || stat.playCount <= 0 || stat.lastPlayedAt <= settings.from) return false
     seen.add(path); return true
   }).sort((a, b) => count(b) - count(a) || tie(a, b)).slice(0, settings.limit)

@@ -2,6 +2,7 @@ export type CoverTone = 'lagoon' | 'violet' | 'rose' | 'amber' | 'blue'
 
 export type Track = {
   id: string
+  songId?: string
   sourcePath?: string
   stream?: Readonly<{ url: string; stationName?: string }>
   title: string

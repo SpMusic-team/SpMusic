@@ -33,6 +33,8 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { toast } from 'sonner'
 import { DevAudioToolsAvailability, DevAudioToolsSlot } from '@/features/player/components/DevAudioToolsSlot'
 import { PlayerSurface } from '@/features/player/components/PlayerSurface'
+import { useDuplicatePlayer } from '../hooks/useDuplicatePlayer'
+import { collapseSongs, expandOrder } from '../model/duplicates'
 import { playlistScope, useAudioPlayer } from '@/features/player/hooks/useAudioPlayer'
 import { usePlaylistLibraryDurations } from '@/features/player/hooks/usePlaylistDuration'
 import { readLayoutLevel } from '@/features/player/hooks/useCollectionLayout'
@@ -166,7 +168,9 @@ export function PlayerShell() {
   // While the player is in front, prepare its source list for the cover's
   // return path. The existing artwork lane keeps this work optional and bounded.
   const libraryPrefs = useLibraryPreferences()
-  const player = useAudioPlayer(isPlaylistOpen && libraryRoute.view === 'tracks', playlistArtworkSettled, !isPlaylistOpen)
+  const rawPlayer = useAudioPlayer(isPlaylistOpen && libraryRoute.view === 'tracks', playlistArtworkSettled, !isPlaylistOpen)
+  const player = useDuplicatePlayer(rawPlayer)
+  const duplicatePaths = player.byPath
   useFolderMonitor(player.activeFolderPaths,player.libraryRestorePending || player.libraryImportPending || player.playlistRescanPending,
     player.rescanSelectedLibraryFolders,player.rescanPlaylists)
   const memoryTargetVisible = player.startupRestoreReady
@@ -569,8 +573,8 @@ export function PlayerShell() {
     folders: new Set(allSongDescriptors.map(song => parentFolder(physicalTrackPath(song.sourcePath)))).size,
     playlists: new Set(player.sessionPlaylists.filter(source => source.sourceKind === 'm3u8'
       || source.sourceKind === 'custom' && source.sourcePath.startsWith('custom:')).map(playlistScope)).size,
-    songs: allSongDescriptors.length,
-  }), [allSongDescriptors,player.sessionPlaylists])
+    songs: collapseSongs(allSongDescriptors,duplicatePaths).length,
+  }), [allSongDescriptors,player.sessionPlaylists,duplicatePaths])
   const allSongsActiveRows = isSongsCategoryOpen ? playlistTracks : null
   const allSongsDurations = isSongsCategoryOpen ? durationData.durationsByScope : null
   // The aggregated rows deliberately carry no artwork. `libraryArtwork` is a Map
@@ -642,9 +646,10 @@ export function PlayerShell() {
     if (libraryPrefs['列表/显示碟片编号'] && row.libraryDiscNumber) album = [album, 'CD ' + row.libraryDiscNumber].filter(Boolean).join(' · ')
     return {...song,track:{...row,title,artist,album,grouping:libraryPrefs}}
   }),[allSongsRows,libraryPrefs,libraryRoute])
-  const allSongs = useMemo(() => allSongsManualPaths
+  const physicalSongs = useMemo(() => allSongsManualPaths
     ? applyManualSongOrder(displaySongs, allSongsManualPaths, item => item.sourcePath)
     : displaySongs, [displaySongs, allSongsManualPaths])
+  const allSongs = useMemo(() => collapseSongs(physicalSongs,duplicatePaths),[physicalSongs,duplicatePaths])
   const decoratePlaylistAddRequest = useCallback((request: PlaylistAddRequest | undefined): PlaylistAddRequest | undefined => {
     if (!request) return undefined
     const targets = request.targets.map(target => {
@@ -713,7 +718,7 @@ export function PlayerShell() {
     let target = following.find(item => remaining.some(candidate => candidate.key === item.key)) ?? remaining[0]
     let entries = remaining
     if (!target) {
-      const folders = flatFolderEntries(allSongs).sort((a, b) => compareByQuickIndex(a.name, b.name))
+      const folders = flatFolderEntries(physicalSongs).sort((a, b) => compareByQuickIndex(a.name, b.name))
       const fallback = folders.find(folder => folder.songs.some(item => item.available))
       entries = fallback ? sortedFolderSongs(fallback.songs.filter(item => item.available), '') : []
       target = entries[0]
@@ -721,7 +726,7 @@ export function PlayerShell() {
     if (!target) return
     void player.selectPlaybackQueueTrack({ kind: remaining.length ? kind : 'all-songs', entries: entries.map(item => ({ scope: item.scope, trackId: item.trackId })) }, target.trackId,
       { autoplay: state.phase === 'playing', suppressCardFlip: true, expected: { trackId, generation: state.generation, sequence: player.selectionActivitySequence, kind } })
-  }, [player, currentTrackId, allSongs])
+  }, [player, currentTrackId, allSongs, physicalSongs])
   const handleFeedbackToggle = useCallback((feedback: TrackFeedback, mode?: RatingMode) => {
     if (!currentTrackId) return
     const rating = feedback === 'liked' ? 5 : 1
@@ -740,7 +745,7 @@ export function PlayerShell() {
     .sort((a, b) => a.order - b.order).map(item => item.key), [streamKeys, streamShuffleSeed])
   const streamSongs = useMemo(() => sortStreamSongs(streamRows, streamSort, player.mostPlayed, player.ratingsByTrackId,
     player.streamPlaylist?.tracks ?? [], streamShuffleKeys, player.recentlyPlayed), [streamRows, streamSort, player.mostPlayed, player.ratingsByTrackId, player.streamPlaylist, streamShuffleKeys, player.recentlyPlayed])
-  const searchSongs = useMemo<AllSongsItem[]>(() => isSearchOpen ? librarySources.filter(source => source.sourceKind !== 'streams').flatMap(source => {
+  const searchSongs = useMemo<AllSongsItem[]>(() => isSearchOpen ? collapseSongs(librarySources.filter(source => source.sourceKind !== 'streams').flatMap(source => {
     const scope = playlistScope(source)
     return source.tracks.filter(descriptor => !isStreamSource(descriptor)).map(descriptor => {
       const row = summariesByScope[scope]?.[descriptor.id] ?? pendingPlaylistTrackRow(descriptor)
@@ -749,7 +754,7 @@ export function PlayerShell() {
         available: descriptor.available, artworkRevision: playlistArtworkRevision(source),
         track: { ...row, grouping:libraryPrefs, durationSeconds:durationMs == null ? row.durationSeconds : durationMs / 1000 } }
     })
-  }) : [], [isSearchOpen, librarySources, summariesByScope, durationData.durationsByScope,libraryPrefs])
+  }),duplicatePaths) : [], [isSearchOpen, librarySources, summariesByScope, durationData.durationsByScope,libraryPrefs,duplicatePaths])
   const searchRowsReady = !player.libraryRestorePending && !player.playlistRestorePending && librarySources.filter(source => source.sourceKind !== 'streams').every(source => player.playlistSummaryStatusByScope[playlistScope(source)] === 'ready' && durationData.settledByScope.get(playlistScope(source)) === true)
   const lowestSongs = useMemo(() => lowestRatedSongs(allSongs, player.ratingsByTrackId), [allSongs, player.ratingsByTrackId])
   const ratedSongs = useMemo(() => highestRatedSongs(allSongs, player.ratingsByTrackId), [allSongs, player.ratingsByTrackId])
@@ -920,7 +925,7 @@ export function PlayerShell() {
 
   const queueSongs = useMemo(() => {
     if (!player.libraryQueue.length) return []
-    const byPath = new Map([...allSongs, ...streamSongs].map(song => [normalizeAudioSourcePath(song.sourcePath), song]))
+    const byPath = new Map([...physicalSongs, ...streamSongs].map(song => [normalizeAudioSourcePath(song.sourcePath), song]))
     for (const source of librarySources) for (const descriptor of source.tracks) {
       const path = normalizeAudioSourcePath(descriptor.sourcePath)
       if (byPath.has(path)) continue
@@ -929,7 +934,7 @@ export function PlayerShell() {
       byPath.set(path, { key: path, scope, trackId: descriptor.id, sourcePath: descriptor.sourcePath, available: descriptor.available, track: summary })
     }
     return player.libraryQueue.map(entry => ({ ...(byPath.get(normalizeAudioSourcePath(entry.sourcePath)) ?? { scope: 'library-queue', trackId: entry.descriptor.id, sourcePath: entry.sourcePath, available: false, track: pendingPlaylistTrackRow(entry.descriptor) }), key: entry.entryId }))
-  }, [allSongs, streamSongs, librarySources, summariesByScope, player.libraryQueue])
+  }, [physicalSongs, streamSongs, librarySources, summariesByScope, player.libraryQueue])
   const libraryArtPaths = useMemo(() => {
     const paths = new Map<string, string>()
     for (const source of librarySources) for (const track of source.tracks) paths.set(track.id, track.sourcePath)
@@ -964,7 +969,7 @@ export function PlayerShell() {
   const stats = infoKey ? player.mostPlayed.find(item => item.sourcePath === infoKey) : undefined
   const navigateInfo = (link: InfoLink, text: string) => {
     setInfo(null)
-    const songs = allSongs.filter(song => song.key === infoKey).map(song => ({
+    const songs = physicalSongs.filter(song => song.key === infoKey).map(song => ({
       ...song, track: summariesByScope[song.scope]?.[song.trackId] ?? song.track,
     }))
     if (link === 'search' || !songs.length) {
@@ -1174,7 +1179,7 @@ export function PlayerShell() {
         bookmarks: player.bookmarks,
         onDeleteBookmarks: player.deleteBookmarks,
         onRestoreBookmark: player.restoreBookmark,
-        allSongs,
+        allSongs: category === 'folder' || category === 'folders' || category === 'bookmarks' ? physicalSongs : allSongs,
         streamSongs,
         streamsLoading: player.streamsLoading,
         streamsError: player.streamsError,
@@ -1198,7 +1203,13 @@ export function PlayerShell() {
         longTracksMinDurationMs,
         onLongTracksMinDurationChange: changeLongTracksMinDuration,
         allSongsManualOrder: player.allSongsManualOrder,
-        onReorderSongs: player.reorderSongs,
+        onReorderSongs: request => {
+          if (request.scope !== null || !duplicatePaths.size) return player.reorderSongs(request)
+          const full = physicalSongs.map(item => item.key)
+          const orderedKeys = expandOrder(full,request.expectedKeys,request.orderedKeys,duplicatePaths)
+          if (!orderedKeys) return Promise.resolve({ok:false,errorMessage:'分组已更改，请重新排序'})
+          return player.reorderSongs({scope:null,expectedKeys:full,orderedKeys})
+        },
         allSongsMetadataStatus: allSongsRowsReady ? 'ready' : 'loading',
         currentScope: browsedScope,
         activeScope: player.playbackSourceScope,

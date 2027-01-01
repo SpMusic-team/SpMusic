@@ -6,12 +6,16 @@ status: "active"
 owner_agent: "lead"
 version_scope: "project"
 created: "2026-11-20"
-updated: "2026-12-31"
+updated: "2027-01-01"
 source_documents:
   - "docs/README.md"
 ---
 
 # 架构文档索引
+
+## 媒体库歌曲身份（规划）
+
+[永久歌曲 ID、文件移动识别与重复音乐合并实施方案](./song-identity.md) · 草案。涵盖路径身份迁移、设备重连、可撤销合并、播放统计与多来源接入边界。
 
 ## 播放页封面像素传输
 

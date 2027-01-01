@@ -6,7 +6,7 @@ status: "active"
 owner_agent: "lead"
 version_scope: "project"
 created: "2026-11-20"
-updated: "2026-12-27"
+updated: "2027-01-01"
 source_documents:
   - "docs/README.md"
 ---
@@ -17,6 +17,8 @@ source_documents:
 
 - [桌面设置迁移与 Android 对照](./desktop-settings-migration.md) · `IMPL-DESKTOP-SETTINGS-MIGRATION` · active
 - [媒体库专辑分类实现](./album-library.md) · `IMPL-ALBUM-LIBRARY` · active
+- [P0.1 媒体库备份与歌曲身份迁移演练](./library-identity-rehearsal.md) · `IMPL-LIBRARY-IDENTITY-REHEARSAL` · active
+- [P0.2 永久歌曲 ID、迁移与恢复](./library-identity.md) · `IMPL-LIBRARY-IDENTITY` · active
 - [媒体库艺术家分类实现](./artist-library.md) · `IMPL-ARTIST-LIBRARY` · active
 - [媒体库专辑艺术家与作曲家分类实现](./contributor-library.md) · `IMPL-CONTRIBUTOR-LIBRARY` · active
 - [专辑艺术家与作曲家分类的标签元数据](./contributor-metadata.md) · `IMPL-CONTRIBUTOR-METADATA` · active

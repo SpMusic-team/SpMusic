@@ -3,8 +3,9 @@ struct Temp(PathBuf);
 impl Temp {
     fn new() -> Self {
         let dir = std::env::temp_dir().join(format!(
-            "spmusic-id-{}-{}",
+            "spmusic-id-{}-{:?}-{}",
             std::process::id(),
+            std::thread::current().id(),
             stamp().unwrap()
         ));
         fs::create_dir(&dir).unwrap();

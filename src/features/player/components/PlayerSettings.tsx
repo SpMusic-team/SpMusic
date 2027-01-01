@@ -1,3 +1,4 @@
+import { clearMediaCommands } from '../model/mediaCommandHistory'
 import { APP_DISPLAY_VERSION } from '../services/appUpdater'
 import { collectSearchTranslations } from '@/features/i18n/translate'
 import { PluginSettings } from './PluginSettings'
@@ -737,7 +738,7 @@ export function PlayerSettings({ actionsRef, desktop, direct, initial, sidebar, 
             {(!sidebar || liveDrawer) && <button type="button" aria-label="关闭设置" title="关闭设置" onClick={close}><Glyph name="Size32ThemeRegular" /></button>}
             {name==='最近处理的命令' && <button aria-label="命令选项" aria-expanded={commandsMenu} onClick={()=>setCommandsMenu(!commandsMenu)}><EllipsisVertical/></button>}
           </div>
-          {name==='最近处理的命令' && commandsMenu && <button className="settings-command-clear" onClick={closeCommands}>清空</button>}
+          {name==='最近处理的命令' && commandsMenu && <button className="settings-command-clear" onClick={()=>{ clearMediaCommands(); closeCommands() }}>清空</button>}
           <div className="settings-scroll" onPointerDown={()=>{if(commandsMenu)setCommandsMenu(false)}}>
             {networkError && active && <p role="alert">{networkError}</p>}
             {pluginPages[name] || name === '插件配置'

@@ -1,3 +1,10 @@
+import {
+  APPEARANCE_STORAGE_KEY,
+  loadAppearanceStorage,
+} from '../../appearance/model/appearanceStorage'
+import { createAppearanceThemeDocument } from '../../appearance/model/appearanceThemeCodec'
+import { findBuiltinAppearance } from '../../appearance/model/builtinAppearances'
+import { defaultAppearance } from '../../appearance/model/defaultAppearance'
 import { defaults, spaces, readEqualizer, storageKey as EQ_KEY } from '../model/equalizer'
 import { LONG_TRACKS_MIN_DURATION_STORAGE_KEY, isLongTracksMinDurationMs } from '../model/longTracks'
 import { MOST_PLAYED_OPTIONS_STORAGE_KEY, readMostPlayedOptions } from '../model/mostPlayed'
@@ -218,8 +225,8 @@ export function mapPowerampSettings(data: PowerampData): MappedPowerampSettings 
   put(library, '专辑封面/纵横比', pick(['默认', '保持纵横比', '正方形'], getInt(prefs, 'aa_aspect')))
   put(library, '专辑封面/流媒体优先使用音轨的封面', getBool(prefs, 'aa_per_stream_track'))
 
-  // Background
-  put(library, '背景/主屏幕背景效果', getBool(prefs, 'aa_blur_enabled'))
+  // Background (main screen effect/blur/brightness/saturation live in spmusic.appearance.v2)
+  const bgEnabled = getBool(prefs, 'aa_blur_enabled')
   put(library, '背景/列表背景', getBool(prefs, 'list_aa_blur_enabled'))
   const bgGrad = getInt(prefs, 'aa_bg_gradient')
   if (bgGrad !== undefined) put(library, '背景/渐变背景', clamp(bgGrad, 0, 10))
@@ -230,13 +237,42 @@ export function mapPowerampSettings(data: PowerampData): MappedPowerampSettings 
   }
   put(library, '背景/渐变背景列表', getBool(prefs, 'aa_bg_gradient_for_list'))
   const blur = getInt(prefs, 'aa_blur')
-  if (blur !== undefined) put(library, '背景/背景虚化', clamp(blur, 0, 15))
   const blurScale = getInt(prefs, 'aa_blur_scale')
   if (blurScale !== undefined) put(library, '背景/背景细节设定', clamp(blurScale, 0, 10))
   const blurIntensity = getInt(prefs, 'aa_blur_intensity')
-  if (blurIntensity !== undefined) put(library, '背景/背景亮度', clamp(blurIntensity, 0, 200))
   const blurSat = getInt(prefs, 'aa_blur_saturation')
-  if (blurSat !== undefined) put(library, '背景/背景饱和度', clamp(blurSat, 0, 200))
+
+  if (bgEnabled !== undefined || blur !== undefined || blurIntensity !== undefined || blurSat !== undefined) {
+    const storage = loadAppearanceStorage()
+    const active = storage.userThemes.find(theme => theme.id === storage.currentThemeId)
+      ?? findBuiltinAppearance(storage.currentThemeId)
+      ?? defaultAppearance
+    const nextTheme = structuredClone(active)
+    if (bgEnabled !== undefined) {
+      nextTheme.player.backgroundEffect = bgEnabled
+        ? (nextTheme.player.backgroundEffect === 'off' ? 'cover-ambient' : nextTheme.player.backgroundEffect)
+        : 'off'
+    }
+    if (blur !== undefined) {
+      nextTheme.player.backgroundBlur = Math.round((clamp(blur, 0, 15) / 15) * 100)
+    }
+    if (blurIntensity !== undefined) {
+      nextTheme.player.backgroundBrightness = clamp(blurIntensity, 0, 200)
+    }
+    if (blurSat !== undefined) {
+      nextTheme.player.backgroundSaturation = clamp(blurSat, 0, 200)
+    }
+    const existingIndex = storage.userThemes.findIndex(theme => theme.id === nextTheme.id)
+    const userThemes = existingIndex >= 0
+      ? storage.userThemes.map((theme, idx) => (idx === existingIndex ? nextTheme : theme))
+      : [...storage.userThemes, nextTheme]
+    values[APPEARANCE_STORAGE_KEY] = JSON.stringify({
+      schemaVersion: 5,
+      currentThemeId: nextTheme.id,
+      colorSchemePreference: storage.colorSchemePreference,
+      userThemes: userThemes.map(createAppearanceThemeDocument),
+    })
+  }
 
   // Visualization
   put(library, '可视化/媒体库界面的可视化', getBool(prefs, 'vis_in_lib'))

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Field, FieldContent, FieldDescription, FieldError, FieldGroup, FieldLabel, FieldSet } from '@/components/ui/field'
+import { readPlayerSettingsPreferences } from '@/features/player/model/playerSettingsPreferences'
 import {
   defaultShortcutBindings, formatShortcut, shortcutActions, shortcutLabels, shortcutFromKeyEvent,
   shortcutErrorMessage, validateShortcutBindings,
@@ -166,9 +167,10 @@ export function GlobalShortcutSettings({ active = true, onSaved }: {active?:bool
   }
 
   const disabled = loading || busy || !settings || needsRecovery
+  const volumeStep = readPlayerSettingsPreferences().volumeStep
   return (
     <FieldSet className="global-shortcut-settings" disabled={loading || !settings}>
-      <FieldDescription>应用在后台也可使用。点击组合录制，清除可禁用该项。音量每次调整 5%。</FieldDescription>
+      <FieldDescription>应用在后台也可使用。点击组合录制，清除可禁用该项。音量每次调整 {volumeStep}。</FieldDescription>
       {loading ? <FieldDescription role="status">正在读取快捷键…</FieldDescription> : null}
       <FieldGroup>
         {shortcutActions.map((action) => {

@@ -22,7 +22,7 @@ function readHistory(): History {
 export function useRecentSettings() {
   const [history,setHistory] = useState(readHistory)
   useEffect(()=>{
-    if (!history.entries.length) return
+    if (!history.entries.length && history.limit === 5) return
     try { localStorage.setItem(storageKey,JSON.stringify(history)) } catch { /* session only */ }
   },[history])
   const record = useCallback((page:string,title:string,limit?:number)=>{
@@ -33,6 +33,9 @@ export function useRecentSettings() {
       return {limit:size,entries:[{page,title},...previous.entries.filter(entry=>!matches(entry))].slice(0,maximum)}
     })
   },[])
+  const setLimit = useCallback((limit: number) => {
+    setHistory(previous => (previous.limit === limit ? previous : { ...previous, limit }))
+  }, [])
   const shortcuts = useMemo(() => history.entries.slice(0, history.limit), [history])
-  return {shortcuts,limit:history.limit,record}
+  return {shortcuts,limit:history.limit,record,setLimit}
 }

@@ -1,4 +1,5 @@
 import { shortcutActions, shortcutLabels } from '@/features/shortcuts/model/globalShortcuts'
+import { aiPermissionGroups, defaultAiControlSettings } from '../model/aiControl'
 import { heading, link, choice, toggle, reset, hint, type Preference } from './settingsPreferences'
 
 export { startupPageItems } from './generalPages'
@@ -36,8 +37,10 @@ export const behaviorPages:Record<string,Preference[]> = {
     toggle('启用本地 HTTP MCP 服务','开启 Streamable HTTP 端点（仅监听 127.0.0.1）'),
     toggle('CLI 自动启动播放器','当 SpMusic 未运行时，允许 spm 自动拉起桌面端',true),
     toggle('要求 Bearer 令牌鉴权','防止本机其他未授权程序发送控制请求',true),
-    toggle('修改音频文件标签','覆写本地歌曲元数据（高风险，默认关闭）'),
-    toggle('内嵌歌词到音频文件','将歌词写入音频文件内嵌标签（高风险，默认关闭）'),
-    toggle('删除本地音乐文件','回收或移除本地歌曲文件（高风险，默认关闭）'),
+    { kind: 'desktop', title: '本地服务端口', description: '配置本地 127.0.0.1 控制与 HTTP MCP 服务端口' },
+    { kind: 'desktop', title: '访问令牌', description: '用于本地 HTTP 与 CLI 鉴权的 Bearer 令牌' },
+    ...aiPermissionGroups.flatMap(group =>
+      group.items.map(item => toggle(item.label, item.description, defaultAiControlSettings.permissions[item.key])),
+    ),
   ],
 }

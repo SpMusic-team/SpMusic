@@ -73,6 +73,21 @@
   font-family: monospace;
   font-size: .9em;
 }
+.settings-diagnostics-preview {
+  margin: 14px 36px 8px;
+  padding: 14px 16px;
+  max-height: 220px;
+  overflow: auto;
+  border-radius: 14px;
+  background: var(--app-surface);
+  color: var(--app-text);
+  font-family: monospace;
+  font-size: calc(12.5px * var(--app-font-scale));
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
 
 .scrobble-account {
   display: flex;

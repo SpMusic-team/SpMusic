@@ -4,6 +4,7 @@ import { listen } from '@tauri-apps/api/event'
 import { toast } from 'sonner'
 import { isShortcutAction, shortcutErrorMessage } from '../model/globalShortcuts'
 import { isShortcutCaptureSuspended } from '../services/globalShortcutCommands'
+import { readPlayerSettingsPreferences, volumeStepToPercent } from '@/features/player/model/playerSettingsPreferences'
 
 type ShortcutPlayer = {
   track: unknown
@@ -24,7 +25,8 @@ export function useGlobalShortcuts(player: ShortcutPlayer) {
     else if (action === 'next') player.next()
     else if (action === 'togglePlayback') { if (player.track) player.togglePlayback() }
     else if (!player.volumeDisabled) {
-      volumeRef.current = Math.max(0, Math.min(100, volumeRef.current + (action === 'volumeUp' ? 5 : -5)))
+      const step = volumeStepToPercent(readPlayerSettingsPreferences().volumeStep)
+      volumeRef.current = Math.max(0, Math.min(100, volumeRef.current + (action === 'volumeUp' ? step : -step)))
       player.changeVolume(volumeRef.current)
     }
   })

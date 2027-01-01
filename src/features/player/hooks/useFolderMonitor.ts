@@ -19,7 +19,7 @@ export function useFolderMonitor(paths: readonly string[], busy:boolean, rescan:
         const versions = await invoke<Record<string,string|null>>('library_folder_versions')
         if (cancelled) return
         if (previous && paths.some(path => versions[path] != null && (previous![path] === null
-          ? reconnect || watch : watch && versions[path] !== previous![path]))) pending = true
+          ? reconnect : watch && versions[path] !== previous![path]))) pending = true
         else if (pending) {
           pending = false
           await rescan(true)

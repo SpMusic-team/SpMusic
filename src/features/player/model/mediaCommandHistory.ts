@@ -22,3 +22,9 @@ export function recordMediaCommand(action: string, result: string) {
     ...entries.slice(0, 29)]
   listeners.forEach(listener => listener())
 }
+
+export function clearMediaCommands() {
+  if (!entries.length) return
+  entries = []
+  listeners.forEach(listener => listener())
+}

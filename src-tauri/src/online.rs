@@ -101,6 +101,26 @@ pub(crate) fn client() -> Result<Client, String> {
         .map_err(|_| "无法建立网络连接".into())
 }
 
+#[cfg(any(target_os = "linux", test))]
+fn parse_linux_nmcli_metered(stdout: &str) -> Option<bool> {
+    let mut saw_unmetered = false;
+    for raw in stdout.lines() {
+        let value = raw
+            .split_once(':')
+            .map(|(_, right)| right)
+            .unwrap_or(raw)
+            .trim()
+            .to_ascii_lowercase();
+        if value.starts_with("yes") {
+            return Some(false);
+        }
+        if value.starts_with("no") {
+            saw_unmetered = true;
+        }
+    }
+    saw_unmetered.then_some(true)
+}
+
 fn unmetered() -> bool {
     #[cfg(windows)]
     {
@@ -113,9 +133,22 @@ fn unmetered() -> bool {
                     && cost.OverDataLimit() == Ok(false)
             })
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
     {
-        false
+        let output = std::process::Command::new("nmcli")
+            .args(["-t", "-f", "GENERAL.METERED", "dev", "show"])
+            .output();
+        match output {
+            Ok(out) if out.status.success() => {
+                let text = String::from_utf8_lossy(&out.stdout);
+                parse_linux_nmcli_metered(&text).unwrap_or(true)
+            }
+            _ => true,
+        }
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
+    {
+        true
     }
 }
 
@@ -410,5 +443,18 @@ mod tests {
         let row = |artist: &str, url: &str| serde_json::json!({"artistName":artist,"collectionName":"Record","artworkUrl100":url});
         let data = serde_json::json!({"results":[row("other","https://a.mzstatic.com/other"),row("artist","https://a.mzstatic.com.example.org/100x100bb"),row("artist","https://a.mzstatic.com/100x100bb")]});
         assert_eq!(candidate(&data, &p).unwrap().path(), "/2400x2400bb");
+    }
+
+    #[test]
+    fn parses_linux_nmcli_metered_output() {
+        assert_eq!(parse_linux_nmcli_metered("GENERAL.METERED:no (guessed)\n"), Some(true));
+        assert_eq!(parse_linux_nmcli_metered("GENERAL.METERED:no\n"), Some(true));
+        assert_eq!(parse_linux_nmcli_metered("GENERAL.METERED:yes\n"), Some(false));
+        assert_eq!(
+            parse_linux_nmcli_metered("GENERAL.METERED:no\nGENERAL.METERED:yes (guessed)\n"),
+            Some(false)
+        );
+        assert_eq!(parse_linux_nmcli_metered("GENERAL.METERED:unknown\n"), None);
+        assert_eq!(parse_linux_nmcli_metered(""), None);
     }
 }

@@ -1717,7 +1717,7 @@ export function PlayerSurface({
   const trackCardReducedMotion = motionDisabled || displaySettings['播放器界面/专辑封面动画'] === false
   const [nativeWindowState, setNativeWindowState] = useState<WindowLayoutState>({ maximized: false, fullscreen: false })
   const [settingsHistory, setSettingsHistory] = useState<string[]>([])
-  const {shortcuts,limit,record} = useRecentSettings()
+  const {shortcuts,limit,record,setLimit} = useRecentSettings()
   const settingsMenu = useMemo(() => ({
     shortcuts, equalizerOpen:eqOpen, onEqualizer:()=>setEqOpen(open=>!open), onOpen: (label:string,target?:string) => setSettingsEntry({label,target}),
   }), [shortcuts,eqOpen])
@@ -4193,7 +4193,7 @@ export function PlayerSurface({
               <EqualizerSpectrum options={visualization} trackId={playback.track.id} still={motionDisabled} />} />
           <ArtworkPicker settingsOpen={!!settingsPage} onSettings={() => setSettingsEntry({ label: '专辑封面', direct: true })} />
           {settingsPage && <PlayerSettings actionsRef={settingsActions} desktop={{
-            record, recentLimit:limit,
+            record, setRecentLimit: setLimit, recentLimit:limit,
             onSelectFolders:playlist.library?.onSelectFolders, onImportPlaylist:playlist.library?.onImportPlaylist,
             ratingMode, onRatingModeChange:handleRatingModeChange,
             controllerMode, onControllerModeChange:handleControllerModeChange,

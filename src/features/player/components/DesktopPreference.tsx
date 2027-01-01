@@ -17,6 +17,7 @@ import '../styles/player/settings-desktop.css'
 
 export type DesktopSettings = {
   record: (page:string,title:string,limit?:number)=>void
+  setRecentLimit?: (limit:number)=>void
   onSelectFolders?: () => void
   onImportPlaylist?: () => void
   recentLimit: number
@@ -88,17 +89,17 @@ export function DesktopPreference({
     case '中文字体（混排回退）': return <FontSlotControl slot="cjkFont" theme={theme} still={still} onChanged={()=>desktop.record('字体与排版',title)}/>
     case '歌词独立字体': return <FontSlotControl slot="lyricsFont" theme={theme} still={still} onChanged={()=>desktop.record('字体与排版',title)}/>
     case '导入本地字体': return <CustomFontManagerControl onChanged={()=>desktop.record('字体与排版',title)}/>
-    case '图标包选择': return <IconPackGalleryControl onSelect={()=>desktop.record('图标与风格','图标包')}/>
+    case '图标包选择': return <IconPackGalleryControl onSelect={()=>desktop.record('图标与风格','图标包选择')}/>
     case '图标槽位自定义': return <IconSlotGridControl theme={theme} still={still} onChanged={()=>desktop.record('图标与风格',title)}/>
     case '图标包导入导出': return <IconPackTransferControl onChanged={()=>desktop.record('图标与风格',title)}/>
-    case '桌面歌词设置': return <DesktopLyricsSettingsControl controller={desktop.desktopLyrics} onChanged={()=>desktop.record('歌词',title)}/>
+    case '桌面歌词设置': return <DesktopLyricsSettingsControl controller={desktop.desktopLyrics} onChanged={()=>desktop.record('桌面歌词',title)}/>
     case '复制当前主题':
     case '删除当前主题':
     case '导入主题文件':
     case '导出当前主题':
       return <ThemeActionControl title={title} onChanged={()=>desktop.record('主题管理',title)} onRequestDelete={()=>onRequestDeleteTheme?.()}/>
     case '自定义 CSS 编辑器':
-      return <ThemeCssEditorControl onChanged={()=>desktop.record('高级自定义 CSS','自定义 CSS')}/>
+      return <ThemeCssEditorControl onChanged={()=>desktop.record('高级自定义 CSS','自定义 CSS 编辑器')}/>
     case '开发音频控制台':
       return import.meta.env.DEV && desktop.debugToolsEnabled ? <button className="appearance-line" role="switch" aria-checked={desktop.debugToolsOpen} onClick={()=>{
         desktop.onDebugToolsOpenChange?.(!desktop.debugToolsOpen)

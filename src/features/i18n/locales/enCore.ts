@@ -540,4 +540,9 @@ export const enCoreExact: Readonly<Record<string, string>> = {
   // Language & region
   '语言与地区': 'Language & Region',
   '英语': 'English',
+  '导出文件': 'Export File',
+  '导出中…': 'Exporting...',
+  '已复制诊断信息': 'Diagnostics copied',
+  '已导出诊断日志': 'Diagnostics exported',
+  '无法写入剪贴板': 'Unable to copy to clipboard',
 }

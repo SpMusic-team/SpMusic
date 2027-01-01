@@ -360,7 +360,10 @@ export function SettingsPreview({ desktop, active, close, theme, page, values, u
       for (const row of rows) {
         if (!editable(row) || (title==='恢复按钮布局' && row.title!=='自定义播放按钮')) continue
         if (row.title==='主菜单中显示设置') {
-          if (desktop.recentLimit!==row.initial) desktop.record(page,row.title,Number(row.initial))
+          if (desktop.recentLimit!==row.initial) {
+            if (desktop.setRecentLimit) desktop.setRecentLimit(Number(row.initial))
+            else desktop.record(page,row.title,Number(row.initial))
+          }
         } else if (valueOf(row)!==defaultValueOf(row)) {
           desktop.record(page,row.title)
         }
@@ -606,12 +609,8 @@ export function SettingsPreview({ desktop, active, close, theme, page, values, u
           hideTitleBarFullscreen: defaultPlayerSettingsPreferences.hideTitleBarFullscreen,
         })
         updateAppearance(draft => {
-          draft.icons.provider = base.icons.provider
           draft.components = { ...base.components }
           draft.radii = { ...base.radii }
-          draft.player.coverRadius = base.player.coverRadius
-          draft.player.controls.radius = base.player.controls.radius
-          draft.player.controls.material = base.player.controls.material
           draft.motion.level = defaultAppearance.motion.level
           draft.motion.durationScale = defaultAppearance.motion.durationScale
         })

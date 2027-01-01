@@ -1,41 +1,20 @@
-.listening-shade[data-slot] { z-index: 2110; }
-.listening-history[data-slot] {
-  z-index: 2111;
-  display: flex;
-  flex-direction: column;
-  width: min(640px, calc(100vw - 32px));
+.listening-report-window {
+  margin: 0;
+  border: 0;
+  padding: 0;
+  width: 100vw;
   max-width: none;
-  max-height: min(82dvh, 760px);
-  padding: 24px;
-  gap: 16px;
-  overflow: auto;
-  border-radius: 24px;
-  color: var(--player-ink);
-  background: var(--app-surface);
-  font: 500 15px/1.5 var(--app-font-family);
-  overflow-wrap: anywhere;
+  height: 100dvh;
+  max-height: none;
+  overflow: hidden;
+  background: var(--app-bg);
+  color: var(--app-text-strong);
 }
-.listening-history :is(form,footer,.lh-controls,.lh-summary,.lh-entry) {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px;
+.listening-report-window::backdrop { background: transparent; }
+.listening-report-window[data-closing] { pointer-events: none; }
+.listening-report-window > button {
+  width: 100%;
+  height: 100%;
+  color: #102e4c;
+  background: linear-gradient(130deg, #dceefa, #f0f6fc 68%, #dae8fc);
 }
-.listening-history .lh-entry { flex-wrap: nowrap; padding: 12px 0; border-bottom: 1px solid color-mix(in srgb,currentColor 12%,transparent); }
-.listening-history small { display: block; opacity: .76; font-size: 13px; }
-.listening-history button:not([data-slot]), .listening-history input {
-  padding: 6px 10px;
-  color: var(--player-blue);
-  background: color-mix(in srgb,var(--player-blue) 9%,transparent);
-  border-radius: 10px;
-  white-space: nowrap;
-}
-.listening-history button:not(:disabled):hover { text-decoration: underline; }
-.listening-history button:disabled { opacity: .5; }
-.listening-history button.danger:not([data-slot]), .listening-history [role="alert"] { color: var(--destructive, #d04444); }
-.listening-history .lh-list { min-height: 84px; overflow-y: auto; overscroll-behavior: contain; }
-.listening-history .lh-list > p { text-align: center; padding: 24px 0; }
-.listening-history .lh-entry > div { min-width: 0; }
-.listening-history [role="switch"] b { margin-left: 6px; }
-.listening-history [role="switch"][aria-checked="true"] { background: var(--player-blue); color: white; }

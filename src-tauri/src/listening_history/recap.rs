@@ -561,7 +561,7 @@ pub async fn listening_recap_summary(
 ) -> Result<Summary> {
     main_only(&window)?;
     let file = history.file.clone();
-    let reports = history.reports.clone();
+    let reports = history.reports.lock().unwrap().clone();
     tauri::async_runtime::spawn_blocking(move || {
         reports.summary(&mut reader(file)?, request_id, from_year, to_year)
     })
@@ -576,7 +576,25 @@ pub fn listening_recap_cancel(
     request_id: String,
 ) -> Result<()> {
     main_only(&window)?;
-    history.reports.cancel(Some(&request_id));
+    history.reports.lock().unwrap().cancel(Some(&request_id));
+    Ok(())
+}
+
+impl History {
+    // A queued reader may still own its Arc. It must never populate the next session.
+    pub(super) fn release_reports(&self) {
+        let old = std::mem::take(&mut *self.reports.lock().unwrap());
+        old.invalidate();
+    }
+}
+
+#[tauri::command]
+pub async fn listening_recap_release(
+    window: WebviewWindow,
+    history: State<'_, History>,
+) -> Result<()> {
+    main_only(&window)?;
+    history.release_reports();
     Ok(())
 }
 
@@ -590,11 +608,12 @@ pub struct DayFilter {
     date: String,
     path: Option<String>,
     epoch: i64,
-    revision: i64,
+    revision: Option<i64>,
     after: Option<Cursor>,
 }
 #[derive(Serialize)]
 pub struct DayPage {
+    revision: i64,
     entries: Vec<Repeat>,
     next: Option<Cursor>,
 }
@@ -603,7 +622,11 @@ fn daily(db: &mut Connection, filter: DayFilter) -> Result<DayPage> {
     let year = filter.date[..4].parse().map_err(|_| "无效年份")?;
     let tx = db.transaction().map_err(failure)?;
     check(&tx, filter.epoch)?;
-    if revision(&tx, year)? != filter.revision {
+    let current = revision(&tx, year)?;
+    if filter
+        .revision
+        .map_or(filter.after.is_some(), |v| v != current)
+    {
         return Err("年度记录已更新，请重新查询".into());
     }
     let cursor = filter.after.unwrap_or(Cursor {
@@ -633,6 +656,7 @@ fn daily(db: &mut Connection, filter: DayFilter) -> Result<DayPage> {
     while let Some(r) = rows.next().map_err(failure)? {
         if entries.len() == 50 {
             return Ok(DayPage {
+                revision: current,
                 entries,
                 next: last,
             });
@@ -649,6 +673,7 @@ fn daily(db: &mut Connection, filter: DayFilter) -> Result<DayPage> {
         });
     }
     Ok(DayPage {
+        revision: current,
         entries,
         next: None,
     })

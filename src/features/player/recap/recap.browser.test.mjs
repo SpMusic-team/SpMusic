@@ -15,6 +15,7 @@ try {
     await page.waitForTimeout(380)
   }
   const next = async n=>{await click('下一页');await show(n)}
+  await click('查看报告')
   await show(1)
   // Check mid-animation too. Translated sections used to create a temporary scrollbar.
   const sizes=await page.locator('.rr-stage').evaluate(async stage=>{

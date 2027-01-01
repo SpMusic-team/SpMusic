@@ -31,10 +31,15 @@ export type RecapYear = {
   unknownAlbum: number
 }
 export type ListeningRecap = { epoch: number; years: RecapYear[] }
-type Cursor = { track: number; count: number }
-type DayPage = { entries: DailySong[]; next: Cursor | null }
+export type Cursor = { track: number; count: number }
+export type DayPage = { revision: number; entries: DailySong[]; next: Cursor | null }
 
 let latest: AbortController | undefined
+
+export function releaseRecap() {
+  latest?.abort()
+  return invoke<void>('listening_recap_release')
+}
 
 /** A single calendar year by default. The newest selection supersedes pending work. */
 export async function listeningRecap(fromYear: number, toYear = fromYear, signal?: AbortSignal) {
@@ -68,12 +73,12 @@ export async function listeningRecap(fromYear: number, toYear = fromYear, signal
   }
 }
 
-export async function recapDay(report: ListeningRecap, date: string, path?: string, after?: Cursor) {
+export async function recapDay(report: ListeningRecap, date: string, path?: string, after?: Cursor, revision?: number | null) {
   const year = report.years.find(item => item.year === Number(date.slice(0, 4)))
   if (!year) throw new Error('日期不在本次回顾范围内')
   listeningHistory.assertCurrent(report.epoch)
   const page = await invoke<DayPage>('listening_recap_day', {
-    filter: { date, path, after, epoch: report.epoch, revision: year.revision },
+    filter: { date, path, after, epoch: report.epoch, revision: revision === undefined ? year.revision : revision },
   })
   listeningHistory.assertCurrent(report.epoch)
   return page

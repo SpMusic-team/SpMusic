@@ -691,7 +691,7 @@ export function SettingsPreview({ desktop, active, close, theme, page, values, u
       action: '删除',
     })}/>
     if (kind === 'heading') return <h3>{title}</h3>
-    if (title === '播放历史' && page === '媒体库') return <ListeningHistory />
+    if (title === '年度听歌报告' && page === '媒体库') return <ListeningHistory />
     if (kind === 'scan' && page === '媒体库') return <RowButton className="appearance-line" aria-busy={scanning} disabled={scanning} onClick={() => scan(false)}>
       <span className="appearance-label">
         <span className="appearance-title" aria-live="polite">{scanning ? '正在扫描文件夹…' : title}</span>

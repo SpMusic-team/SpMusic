@@ -13,7 +13,7 @@ type Work = Box<dyn FnOnce(&mut Connection) + Send>;
 pub mod recap;
 
 pub struct History {
-    reports: std::sync::Arc<recap::Reports>,
+    reports: std::sync::Mutex<std::sync::Arc<recap::Reports>>,
     file: PathBuf,
     writer: mpsc::SyncSender<Work>,
 }
@@ -54,6 +54,12 @@ fn open(file: &Path) -> Result<Connection> {
         )
         .map_err(failure)?;
     }
+    // Explicit enable/disable and clear operations always advance the epoch.
+    db.execute(
+        "UPDATE meta SET enabled=1 WHERE id=1 AND enabled=0 AND epoch=0",
+        [],
+    )
+    .map_err(failure)?;
     Ok(db)
 }
 
@@ -462,9 +468,9 @@ pub async fn listening_history_clear(
     scope: Scope,
 ) -> Result<Status> {
     main_only(&window)?;
-    history.reports.invalidate();
+    history.release_reports();
     let result = history.write(move |db| clear(db, epoch, scope)).await;
-    history.reports.invalidate();
+    history.release_reports();
     result
 }
 #[tauri::command]
@@ -543,9 +549,13 @@ mod tests {
     #[test]
     fn restart_revision_delete_and_disabled() {
         let file = test_file("history");
+        let db = open(&file).unwrap();
+        assert!(status(&db).unwrap().enabled);
+        db.execute("UPDATE meta SET enabled=0", []).unwrap();
+        drop(db);
         let mut db = open(&file).unwrap();
-        assert!(!status(&db).unwrap().enabled);
-        assert!(commit(&mut db, 0, vec![sample("a", "a")]).is_err());
+        assert!(status(&db).unwrap().enabled);
+        commit(&mut db, 0, vec![sample("a", "a")]).unwrap();
         enable(&mut db, 0, true).unwrap();
         let write = |db: &mut Connection| commit(db, 1, vec![sample("a", "a")]);
         write(&mut db).unwrap();
@@ -583,6 +593,9 @@ mod tests {
         let page = query(&mut db, filter()).unwrap();
         assert_eq!((page.ms, page.qualified), (1000, 0));
         enable(&mut db, 2, false).unwrap();
+        drop(db);
+        let mut db = open(&file).unwrap();
+        assert!(!status(&db).unwrap().enabled);
         assert!(commit(&mut db, 3, vec![sample("late", "a")]).is_err());
         clear(&mut db, 3, Scope::All).unwrap();
         assert_eq!(query(&mut db, filter()).unwrap().ms, 0);

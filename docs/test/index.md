@@ -24,6 +24,7 @@ source_documents:
 - [播放页封面共享传输与快速拖动实机验证](./player-cover-memory-2026-12-31.md) · `TEST-PLAYER-COVER-MEMORY-2026-12-31` · done
 - [逐次播放采集与历史查询可行性验证](./2026-12-31-listening-history-phase1.md) · `TEST-LISTENING-HISTORY-PHASE1` · done
 - [逐次播放历史第二阶段验证](./2026-12-31-listening-history-phase2.md) · `TEST-LISTENING-HISTORY-PHASE2` · done
+- [年度报告模块加载与资源释放验证](./2026-12-31-listening-history-phase4.md) · `TEST-LISTENING-HISTORY-PHASE4` · done
 - [年度统计与聚合验证](./2026-12-31-listening-history-phase3.md) · `TEST-LISTENING-HISTORY-PHASE3` · done
 
 - [媒体库年份双路径独立验证](./year-library.md) · `TEST-YEAR-LIBRARY` · active

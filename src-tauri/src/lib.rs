@@ -1180,6 +1180,7 @@ pub fn run() {
             listening_history::recap::listening_recap_summary,
             listening_history::recap::listening_recap_day,
             listening_history::recap::listening_recap_cancel,
+            listening_history::recap::listening_recap_release,
             audio::network::network_configure,
             online::online_artwork,
             online::online_clear_artwork,

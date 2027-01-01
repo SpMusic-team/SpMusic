@@ -183,7 +183,7 @@ fn day_paging_ties_and_unknown() {
     let filter = |after| DayFilter {
         date: date.into(),
         epoch: 1,
-        revision: y.revision,
+        revision: Some(y.revision),
         path: None,
         after,
     };
@@ -202,6 +202,23 @@ fn day_paging_ties_and_unknown() {
     assert_eq!((one.entries.len(), one.entries[0].count), (1, 3));
     commit(&mut db, 1, vec![song("extra", "a", date)]).unwrap();
     assert!(daily(&mut db, filter(None)).is_err());
+    let fresh = daily(
+        &mut db,
+        DayFilter {
+            revision: None,
+            ..filter(None)
+        },
+    )
+    .unwrap();
+    assert_ne!(fresh.revision, y.revision);
+    assert!(daily(
+        &mut db,
+        DayFilter {
+            revision: None,
+            ..filter(fresh.next)
+        }
+    )
+    .is_err());
     assert!(Reports::default()
         .summary(&mut db, "x".into(), 2025, 2024)
         .is_err());
@@ -413,4 +430,29 @@ fn recap_distributions() {
         }
         println!("{n} rounds / {unique} songs, aggregate={elapsed:?}");
     }
+}
+
+#[test]
+fn closing_report_detaches_cache_without_touching_history() {
+    let mut db = db();
+    commit(&mut db, 1, vec![song("first", "song", "2024-01-02")]).unwrap();
+    let (writer, _rx) = std::sync::mpsc::sync_channel(1);
+    let history = History {
+        writer,
+        file: Default::default(),
+        reports: Default::default(),
+    };
+    let old = history.reports.lock().unwrap().clone();
+    let first = report(&old, &mut db, 2024, 2024);
+    assert_eq!(old.cache.lock().unwrap().len(), 1);
+    history.release_reports();
+    assert!(old.cache.lock().unwrap().is_empty());
+    let fresh = history.reports.lock().unwrap().clone();
+    assert!(!Arc::ptr_eq(&old, &fresh));
+    let again = report(&fresh, &mut db, 2024, 2024);
+    assert_eq!(
+        serde_json::to_vec(&first).unwrap(),
+        serde_json::to_vec(&again).unwrap()
+    );
+    assert!(status(&db).unwrap().enabled);
 }

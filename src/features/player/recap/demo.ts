@@ -1,6 +1,4 @@
-export const chapters = ['年度封面','听歌时长','听歌日历','一天的旋律','四季唱片','那一天','曲风色谱','年度专辑','年度单曲','年度艺人','历年唱片架','我选的一首','年度封底']
-export const seasons = ['春','夏','秋','冬']
-export const months = ['一','二','三','四','五','六','七','八','九','十','十一','十二']
+import { seasons,sequence,type Year } from './model'
 export const tracks = [
   ['海面来信','南岸电台','潮汐目录','独立流行'],
   ['候鸟停靠','月台以北','远方邮局','民谣'],
@@ -15,12 +13,7 @@ export const tracks = [
   ['星际潮汐','回声岛','蓝调时刻','电子'],
   ['蓝色星期三','夜航员','深夜影院','爵士'],
 ].map(([title, artist, album, genre],id)=>({title,artist,album,genre,id}))
-export type Track = typeof tracks[number]
-export const pad = (n:number)=>String(n).padStart(2,'0')
-export const format = (minutes:number)=>minutes<60 ? minutes+' 分钟' : Math.floor(minutes/60)+' 小时'+(minutes%60?' '+minutes%60+' 分钟':'')
-export const dateText = (date:Date)=> (date.getUTCMonth()+1)+' 月 '+date.getUTCDate()+' 日'
-export const palette = ['#287ab0','#e27854','#61a78e','#8271ba','#c89c46','#8394a6']
-export const sequence = (n:number)=>Array.from({length:n},(_,i)=>i)
+type Track=typeof tracks[number]
 export const sum = (a:number[])=>a.reduce((n,v)=>n+v,0)
 export function random(seed:number) {
   return ()=>{seed=(Math.imul(1664525,seed)+1013904223)>>>0;return seed/4294967296}
@@ -55,7 +48,7 @@ function makeYear(year:number){
     }
     minutes[month]+=duration
     seasonMinutes[season]+=duration
-    return {date,month,season,duration,counts,index:i}
+    return {date,month,season,duration,counts,index:i,qualified:sum(counts)}
   })
   type Day=typeof days[number]
   function rank(by:keyof Omit<Track,'id'>, subset:Day[]=days){
@@ -68,7 +61,7 @@ function makeYear(year:number){
       row.dates.add(day)
       board.set(name,row)
     })
-    return [...board.values()].sort((a,b)=>b.count-a.count||b.dates.size-a.dates.size)
+    return [...board.values()].map(r=>({...r,days:r.dates.size,first:[...r.dates][0].date})).sort((a,b)=>b.count-a.count||b.dates.size-a.dates.size)
   }
   const songs=rank('title'), genres=rank('genre')
   const total=sum(songs.map(row=>row.count))
@@ -87,9 +80,8 @@ function makeYear(year:number){
     return {songs:rank('title',subset),artists:rank('artist',subset),minutes:seasonMinutes[i]}
   })
   const repeat=days.reduce((best,d)=>Math.max(...d.counts)>Math.max(...best.counts)?d:best)
-  return {year,days,hours,minutes,seasonal,genres,shares,songs,albums:rank('album'),artists:rank('artist'),
+  return {year,songCount:songs.length,genreEligible:true,repeatCount:Math.max(...repeat.counts),days,hours,minutes,seasonal,genres,shares,songs,albums:rank('album'),artists:rank('artist'),
     total,duration:sum(minutes),active:days.filter(d=>d.duration).length,windows,peak,
     longest,start:end-longest+1,end,repeat,repeatTrack:tracks[repeat.counts.indexOf(Math.max(...repeat.counts))]}
 }
-export const years=[2022,2023,2024,2025,2026].map(makeYear)
-export type Year=typeof years[number]
+export const years=[2022,2023,2024,2025,2026].map(makeYear) satisfies Year[]

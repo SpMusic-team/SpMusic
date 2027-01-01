@@ -55,6 +55,12 @@ function tags(track: AudioTrackRef): Tags {
 }
 
 export class HistoryRecorder {
+  private listeners = new Set<() => void>()
+
+  onHistoryChange(listener: () => void) {
+    this.listeners.add(listener)
+    return () => { this.listeners.delete(listener) }
+  }
   private status?: Status
   private loading?: Promise<Status>
   private round = -1
@@ -208,6 +214,7 @@ export class HistoryRecorder {
         this.row = undefined
         this.currentTrack = undefined
       }
+      this.listeners.forEach(listener => listener())
       return this.status
     } finally {
       this.changing = false

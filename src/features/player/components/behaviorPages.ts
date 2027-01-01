@@ -1,8 +1,13 @@
+import { isTauri } from '@tauri-apps/api/core'
 import { shortcutActions, shortcutLabels } from '@/features/shortcuts/model/globalShortcuts'
 import { aiPermissionGroups, defaultAiControlSettings } from '../model/aiControl'
 import { heading, link, choice, toggle, reset, hint, type Preference } from './settingsPreferences'
 
 export { startupPageItems } from './generalPages'
+
+const isWindows = /Windows/i.test(globalThis.navigator?.userAgent ?? '')
+const nonWindowsDesktop = isTauri() && !isWindows
+const winOnly = (item: Preference): Preference => (nonWindowsDesktop ? { ...item, disabled: true } : item)
 
 export const behaviorPages:Record<string,Preference[]> = {
   行为: [
@@ -15,21 +20,22 @@ export const behaviorPages:Record<string,Preference[]> = {
     reset,
   ],
   系统媒体控制:[
-    hint(/Windows/i.test(globalThis.navigator?.userAgent ?? '')
+    hint(isWindows
       ? '由 Windows 管理媒体面板和锁屏显示。通话设置适用于向系统报告通话状态的应用。'
       : '系统媒体控制目前仅支持 Windows。'),
-    toggle('响应媒体键','播放、暂停、上一首和下一首',true),
-    toggle('发送歌曲信息','允许系统媒体面板显示曲名和艺术家',true),
-    toggle('发送专辑封面','没有封面时使用 SPMusic 图标',true),
-    heading('锁定与解锁'),toggle('锁定电脑时暂停'),
-    toggle('解锁后继续播放','仅恢复因锁定而暂停的播放'),
-    heading('播放中断'),choice('通话期间',['不处理','降低音量','暂停']),
-    {kind:'range',title:'通话时音量',initial:25,range:[0,100,5,'静音','原音量','%']},
+    winOnly(toggle('响应媒体键','播放、暂停、上一首和下一首',true)),
+    winOnly(toggle('发送歌曲信息','允许系统媒体面板显示曲名和艺术家',true)),
+    winOnly(toggle('发送专辑封面','没有封面时使用 SPMusic 图标',true)),
+    heading('锁定与解锁'),winOnly(toggle('锁定电脑时暂停')),
+    winOnly(toggle('解锁后继续播放','仅恢复因锁定而暂停的播放')),
+    heading('播放中断'),winOnly(choice('通话期间',['不处理','降低音量','暂停'])),
+    winOnly({kind:'range',title:'通话时音量',initial:25,range:[0,100,5,'静音','原音量','%']}),
     link('通知','切歌通知与点击行为'),reset,
   ],
   通知: [
-    toggle('切歌时显示系统通知'),toggle('通知显示封面',undefined,true),
-    choice('点击通知打开',['播放器','当前播放列表']),reset,
+    ...(!isWindows ? [hint('系统切歌通知目前仅支持 Windows。')] : []),
+    winOnly(toggle('切歌时显示系统通知')),winOnly(toggle('通知显示封面',undefined,true)),
+    winOnly(choice('点击通知打开',['播放器','当前播放列表'])),reset,
   ],
   全局快捷键: shortcutActions.map(action=>({kind:'desktop',title:shortcutLabels[action]+'快捷键'})),
   '接入 AI 操作': [

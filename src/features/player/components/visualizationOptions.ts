@@ -126,6 +126,7 @@ export function clearPresetRatings(effects: boolean) {
 export function useScreenWakeLock(enabled: boolean) {
   useEffect(() => {
     if (!enabled) return
+    if (typeof navigator === 'undefined' || !navigator.wakeLock?.request) return
     let disposed = false
     let lock: WakeLockSentinel | undefined
     async function acquire() {

@@ -1,6 +1,9 @@
 import { useEffect, useState } from 'react'
+import { isTauri } from '@tauri-apps/api/core'
 import { onlineEvents } from '../hooks/useOnlinePlayback'
 import { scrobbleAccount, type Account } from '../services/networkSettings'
+
+const sessionOnlyCredentials = isTauri() && !/Windows/i.test(globalThis.navigator?.userAgent ?? '')
 
 export function ScrobbleAccount({ service }: { service: string }) {
   const [account, setAccount] = useState<Account>()
@@ -38,6 +41,7 @@ export function ScrobbleAccount({ service }: { service: string }) {
   return <section className="scrobble-account" aria-label={service + ' 账户'} aria-busy={busy}>
     {account?.name ? <>
       <small>已连接 {account.name}</small>
+      {sessionOnlyCredentials && <small>当前平台仅在本次运行会话内保留授权，重启后需重新连接。</small>}
       <button disabled={busy} onClick={() => void run('disconnect')}>断开账户</button>
     </> : account?.pending ? <>
       <small>请先在浏览器中允许 {service} 访问账户，再返回此处完成授权。</small>

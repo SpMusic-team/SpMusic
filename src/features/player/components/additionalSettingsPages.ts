@@ -1,5 +1,10 @@
+import { isTauri } from '@tauri-apps/api/core'
 import { APP_DISPLAY_VERSION } from '../services/appUpdater'
 import { choice, dialog, heading, hint, link, note, reset, toggle, type Preference, type PreviewValues } from './settingsPreferences'
+
+const isWindows = /Windows/i.test(globalThis.navigator?.userAgent ?? '')
+const nonWindowsDesktop = isTauri() && !isWindows
+const winOnly = (item: Preference): Preference => (nonWindowsDesktop ? { ...item, disabled: true } : item)
 
 export const rootActions: Preference[] = [
   link('技术支持','常见问题、诊断日志'),
@@ -8,17 +13,18 @@ export const rootActions: Preference[] = [
 ]
 export const headsetPages: Record<string,Preference[]> = {
   耳机与设备: [
+    ...(!isWindows ? [hint('耳机与设备控制目前仅支持 Windows。')] : []),
     heading('设备连接'),
-    toggle('连接有线耳机时恢复','仅恢复因断开设备而暂停的播放'),
-    toggle('连接蓝牙耳机时恢复','仅恢复因断开设备而暂停的播放'),
-    toggle('耳机断开时暂停','耳机、蓝牙或 USB DAC 断开时暂停播放',true),
-    toggle('USB DAC 连接时暂停','避免切换设备时音量突然变化',true),
+    winOnly(toggle('连接有线耳机时恢复','仅恢复因断开设备而暂停的播放')),
+    winOnly(toggle('连接蓝牙耳机时恢复','仅恢复因断开设备而暂停的播放')),
+    winOnly(toggle('耳机断开时暂停','耳机、蓝牙或 USB DAC 断开时暂停播放',true)),
+    winOnly(toggle('USB DAC 连接时暂停','避免切换设备时音量突然变化',true)),
     link('音频输出','选择输出设备和驱动'),
     heading('媒体键'),
-    toggle('严格区分播放和暂停','收到明确的播放或暂停命令时，不切换到相反状态',true),
-    {kind:'range',title:'忽略蓝牙命令',description:'蓝牙音频接入后暂时忽略系统播放命令',initial:1,range:[0,20,1,'0','20',' 秒']},
-    toggle('忽略重复/随机','忽略设备发送的重复和随机播放命令'),
-    toggle('媒体键操作提示音'),link('最近处理的命令'),reset,
+    winOnly(toggle('严格区分播放和暂停','收到明确的播放或暂停命令时，不切换到相反状态',true)),
+    winOnly({kind:'range',title:'忽略蓝牙命令',description:'蓝牙音频接入后暂时忽略系统播放命令',initial:1,range:[0,20,1,'0','20',' 秒']}),
+    winOnly(toggle('忽略重复/随机','忽略设备发送的重复和随机播放命令')),
+    winOnly(toggle('媒体键操作提示音')),link('最近处理的命令'),reset,
   ],
   最近处理的命令:[note('暂无媒体键记录')],
 }

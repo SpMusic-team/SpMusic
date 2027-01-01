@@ -1797,9 +1797,13 @@ export function PlayerSurface({
   const visualPlaybackState = pendingVisualPlaybackState ?? realPlaybackState
   const visualizationScreen = blocksUnderlying || searchOpen ? null : eqOpen ? 'equalizer'
     : playlist.isOpen ? visualization.library ? 'library' : null : 'player'
+  const lyricsVisiblyDisplayed = (visualizationScreen === 'player'
+    && !!playback.track?.lyrics.length
+    && (lyricsOpen || (typeof window !== 'undefined' && window.innerWidth >= 960)))
+    || desktopLyrics.enabled
   useScreenWakeLock(playback.isPlaying && (visualization.wake === '播放时'
     || (visualization.wake === '全屏可视化时' && visualizationScreen === 'player' && visualizationMode === 'fullscreen')
-    || (visualization.wake === '显示歌词时' && visualizationScreen === 'player' && !!playback.track?.lyrics.length)))
+    || (visualization.wake === '显示歌词时' && lyricsVisiblyDisplayed)))
   const [playbackTransitionPending, setPlaybackTransitionPending] = useState(false)
   const playbackTransitionRequestRef = useRef<PlaybackTransitionRequest | null>(null)
   const playbackTransitionDuration = appearanceMotion.disabled || reduceMotion

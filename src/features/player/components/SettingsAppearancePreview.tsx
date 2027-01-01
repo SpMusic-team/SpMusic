@@ -512,9 +512,13 @@ export function SettingsPreview({ desktop, active, close, theme, page, values, u
       case '歌词行间距':
         updateAppearance(draft => {
           const next = Math.min(120, Math.max(0, Number(value)))
-          draft.player.lyricsTightThresholdSeconds = 0
-          draft.player.lyricsTightSpacing = Math.min(48, next)
-          draft.player.lyricsNormalSpacing = next
+          const normalGapDelta = Math.max(
+            0,
+            defaultAppearance.player.lyricsNormalSpacing - defaultAppearance.player.lyricsTightSpacing,
+          )
+          draft.player.lyricsTightThresholdSeconds = defaultAppearance.player.lyricsTightThresholdSeconds
+          draft.player.lyricsTightSpacing = next
+          draft.player.lyricsNormalSpacing = Math.min(125, next + normalGapDelta)
         })
         return
       case '主题权限等级': {

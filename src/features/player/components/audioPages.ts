@@ -1,4 +1,9 @@
+import { isTauri } from '@tauri-apps/api/core'
 import { choice, dialog, heading, hint, link, reset, toggle, type Preference, type PreviewValues } from './settingsPreferences'
+
+const isWindows = /Windows/i.test(globalThis.navigator?.userAgent ?? '')
+const nonWindowsDesktop = isTauri() && !isWindows
+const winOnly = (item: Preference): Preference => (nonWindowsDesktop ? { ...item, disabled: true } : item)
 
 export const fade = '交叉淡入淡出、淡入淡出与无间隙'
 export const gain = '播放增益（RG）'
@@ -95,16 +100,17 @@ export const audioPages: Record<string, Preference[]> = {
   ],
   音频输出检测日志: [hint('尚无设备检测记录')],
   比特完美: [
+    ...(!isWindows ? [hint('WASAPI 独占、ASIO 与 64-bit 独占链路目前仅支持 Windows，当前平台使用系统共享音频输出。')] : []),
     hint('全局默认值 · 各设备可以单独覆盖。更改在下次打开音轨时生效。'),
-    toggle(perfect,perfectDescription),
+    winOnly(toggle(perfect,perfectDescription)),
     hint('支持明确标注 16、24 或 32 位的双声道整数 PCM、FLAC 和 ALAC。跳过软件音量、增益、均衡器、变速、混响、淡入淡出和重采样。降低软件音量会暂停独占播放。'),
     custom('极致输出',perfect),
     heading('采样率与位深'),
     hint('独占时始终跟随原采样率。可以用更宽的整数容器补零，绝不降位。共享模式经过 16 位样本和系统混音，部分 DSP 使用 64 位浮点运算。'),
     custom('采样率输出',followRate),
     heading('高精度处理'),
-    toggle('64-bit 音频输出链路','自动驱动且未启用严格模式时，使用 WASAPI 独占。解码后以双精度处理增益、音效和音量，最后量化为设备整数位深。此模式会改变样本。'),
-    toggle('浮点输出抖动','仅在上述链路最终量化时添加三角分布噪声。'),
+    winOnly(toggle('64-bit 音频输出链路','仅 Windows · 自动驱动且未启用严格模式时，使用 WASAPI 独占。解码后以双精度处理增益、音效和音量，最后量化为设备整数位深。此模式会改变样本。')),
+    winOnly(toggle('浮点输出抖动','仅在上述链路最终量化时添加三角分布噪声。')),
     heading('验证范围'),
     hint('音频信息记录驱动协商结果。设备内部处理需要外部回录验证。DSF 和未压缩 DFF 请在音频输出中绑定设备并配置 DoP 或 ASIO 原生 DSD。'),reset,
   ],
@@ -137,9 +143,9 @@ export function deviceRows(device: string, values: PreviewValues, endpoints:stri
   const dop = values[prefix+'DSD 输出']==='DoP'
   const confirmed = values[prefix+'DoP 确认设备']===endpoint
   const rows:Preference[] = [
-    hint(strict?'严格输出 · 先调低硬件音量，播放器音量需为 100%。':direct?'WASAPI 独占 · 64 位浮点处理。':'此配置将使用共享输出。选择自动驱动可继承全局比特完美设置。'),
+    hint(nonWindowsDesktop ? '当前平台使用系统共享音频输出，WASAPI 独占与 ASIO 仅支持 Windows。' : strict?'严格输出 · 先调低硬件音量，播放器音量需为 100%。':direct?'WASAPI 独占 · 64 位浮点处理。':'此配置将使用共享输出。选择自动驱动可继承全局比特完美设置。'),
     ...(asio || device==='系统默认'?[]:[select('绑定设备',['未绑定',...new Set(endpoints)])]),
-    choice('输出驱动',['自动','WASAPI 共享','WASAPI 独占','ASIO']),
+    winOnly(choice('输出驱动',['自动','WASAPI 共享','WASAPI 独占','ASIO'])),
     ...(asio?[select('ASIO 驱动',['未绑定',...asioDrivers]),...(asioDrivers.length?[]:[hint('未找到已注册的 ASIO 驱动。请安装设备厂商提供的 64 位驱动。')])]:[]),
     ...(strict && (asio || device!=='系统默认')?[
       {...select('DSD 输出',['关闭','DoP',...(asio?['原生 DSD']:[])]),disabled:!bound},
@@ -148,7 +154,7 @@ export function deviceRows(device: string, values: PreviewValues, endpoints:stri
         message:confirmed?'下次打开 DSD 文件时将停止 DoP 输出。':'请核实 '+endpoint+' 支持 DoP，并调低硬件音量。不支持的设备可能发出强烈噪声。仅确认 PCM 采样率不足以判断。',
         action:confirmed?'撤销确认':'确认设备'}]:[]),
     ]:[]),
-    {...choice(perfect,outputModes,0,perfectDescription),disabled:driver!=='自动'},
+    {...choice(perfect,outputModes,0,perfectDescription),disabled:nonWindowsDesktop || driver!=='自动'},
     {...choice('采样率',['自动','跟随音轨'],direct?1:0,direct?'按源文件输出，格式不受支持时停止。':'共享输出固定为系统混音采样率。'),disabled:true},
     {...choice('允许的采样率',rates),initial:rates.join('|'),description:'仅独占 · 单位为 kHz，至少保留一项。',disabled:!direct},
     {...choice('采样位数',['自动','16 bit','24 bit','32 bit'],0,'仅独占 · 指定容器宽度，不允许降位。'),disabled:!direct},

@@ -9,8 +9,10 @@ import { immersive, presets, storageKey, type Preset } from './spectrum'
 
 export function visualizationOptions(values: PreviewValues, deviceName = '') {
   const value = (name: string) => {
-    const row = visualizationPages.可视化.find(item => item.title === name)!
-    const stored = values['可视化/' + name]
+    const key = '可视化/' + name
+    const row = visualizationPages.可视化.find(item => item.id === key || item.title === name)
+    if (!row) return undefined
+    const stored = values[key]
     if (row.range && typeof stored === 'number') return Math.max(row.range[0], Math.min(row.range[1], stored))
     if (row.options && !row.options.includes(String(stored))) return row.initial
     return typeof stored === typeof row.initial ? stored : row.initial

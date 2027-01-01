@@ -341,7 +341,7 @@ export function PlayerSettings({ actionsRef, desktop, direct, initial, sidebar, 
     void loadAudio().then(saved => {
       if (active && initial === audioRevision.current) {
         const next = {
-          ...Object.fromEntries(Object.entries(latestValues.current).filter(([key]) => !audioPages[key.split('/')[0]])),
+          ...Object.fromEntries(Object.entries(latestValues.current).filter(([key]) => !audioPages[key.split('/')[0]] && !key.startsWith('高级选项/'))),
           ...saved,
         }
         latestValues.current = next

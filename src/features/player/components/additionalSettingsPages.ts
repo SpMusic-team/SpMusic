@@ -14,11 +14,11 @@ export const headsetPages: Record<string,Preference[]> = {
     toggle('耳机断开时暂停','耳机、蓝牙或 USB DAC 断开时暂停播放',true),
     toggle('USB DAC 连接时暂停','避免切换设备时音量突然变化',true),
     link('音频输出','选择输出设备和驱动'),
-    heading('媒体键'),link('系统媒体控制','媒体键响应与播放信息'),
+    heading('媒体键'),
     toggle('严格区分播放和暂停','收到明确的播放或暂停命令时，不切换到相反状态',true),
     {kind:'range',title:'忽略蓝牙命令',description:'蓝牙音频接入后暂时忽略系统播放命令',initial:1,range:[0,20,1,'0','20',' 秒']},
     toggle('忽略重复/随机','忽略设备发送的重复和随机播放命令'),
-    toggle('媒体键操作提示音'),link('全局快捷键'),link('最近处理的命令'),reset,
+    toggle('媒体键操作提示音'),link('最近处理的命令'),reset,
   ],
   最近处理的命令:[note('暂无媒体键记录')],
 }
@@ -48,8 +48,8 @@ export const supportPages:Record<string,Preference[]> = {
     link('常见问题'),{...dialog('导出诊断日志','预览可包含的诊断内容'),panel:'logs'},
   ],
   常见问题:[
-    hint('找不到歌曲？请在音乐文件夹中检查已选择的目录和访问状态。'),
-    link('音乐文件夹'),hint('想在关闭窗口后继续播放？在关闭窗口时选择最小化到托盘。'),
+    hint('找不到歌曲？请在媒体库中检查已选择的音乐文件夹和访问状态。'),
+    link('媒体库','选择音乐文件夹并检查目录访问状态'),hint('想在关闭窗口后继续播放？在关闭窗口时选择最小化到托盘。'),
     link('关闭窗口时'),link('全局快捷键'),link('音频输出'),
   ],
 }

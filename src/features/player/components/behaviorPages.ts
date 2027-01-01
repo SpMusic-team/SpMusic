@@ -12,6 +12,7 @@ export const behaviorPages:Record<string,Preference[]> = {
     link('系统媒体控制','媒体键、歌曲信息、锁定与通话'),
     link('全局快捷键','在后台切换歌曲、播放或暂停、调整音量'),
     link('接入 AI 操作','CLI、MCP 服务、权限细项与客户端配置'),
+    reset,
   ],
   系统媒体控制:[
     hint(/Windows/i.test(globalThis.navigator?.userAgent ?? '')
@@ -28,7 +29,7 @@ export const behaviorPages:Record<string,Preference[]> = {
   ],
   通知: [
     toggle('切歌时显示系统通知'),toggle('通知显示封面',undefined,true),
-    choice('点击通知打开',['播放器','当前播放列表']),link('系统媒体控制'),reset,
+    choice('点击通知打开',['播放器','当前播放列表']),reset,
   ],
   全局快捷键: shortcutActions.map(action=>({kind:'desktop',title:shortcutLabels[action]+'快捷键'})),
   '接入 AI 操作': [

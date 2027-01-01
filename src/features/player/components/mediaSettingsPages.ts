@@ -7,7 +7,6 @@ const blur = ['减少模糊','加深模糊'] as const
 const readability = note('有些主题可能调整该选项以提升文本的可读性')
 export const backgroundPages: Record<string,Preference[]> = {
   背景: [
-    toggle('主屏幕背景效果',undefined,true),
     choice('播放器背景效果',['封面氛围','主题渐变','纯色','关闭'],0,'选择主屏播放器的背景呈现方式'),
     toggle('列表背景','使用播放封面或主题渐变作为列表背景',false),
     hint('主题可能覆盖、变更或完全禁用背景\n\n将列表背景变暗以提升文本的可读性'),
@@ -40,7 +39,6 @@ export const coverPages: Record<string,Preference[]> = {
     heading('高级选项'),
     toggle('强制默认图像','总是显示默认图像，替代其它专辑封面'),
     choice('封面显示质量',['节省内存','标准','高分辨率'],1),
-    link('系统媒体控制','设置系统媒体面板中显示的封面'),
     toggle('可按标题/文件名搜索','缺少专辑名时，向 iTunes 发送艺人及歌名或文件名',true),
     toggle('优先使用已下载的专辑封面','优先采用下载的专辑封面，而不是同文件夹中的 Cover.jpg/AlbumArt.jpg'),
     choice('纵横比',['默认','保持纵横比','正方形'],0,'默认居中裁切并铺满封面。保持纵横比可显示完整图片。播放列表横向封面和页面头图始终铺满'),

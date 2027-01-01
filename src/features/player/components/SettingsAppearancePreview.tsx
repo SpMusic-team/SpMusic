@@ -48,7 +48,7 @@ import { mediaCommands, subscribeMediaCommands } from '../model/mediaCommandHist
 import { PressFeedbackButton } from './PressFeedbackButton'
 import { Dialog } from '@base-ui/react/dialog'
 import { AudioLines, TriangleAlert, Info } from 'lucide-react'
-import { activeBackgroundMode, savedModeKey } from '../model/backgroundPreferences'
+import { savedModeKey } from '../model/backgroundPreferences'
 import { backgroundPages, coverPages, libraryPages } from './mediaSettingsPages'
 import { MediaEditor, MediaSummary } from './MediaSettingsControls'
 import { visualizationPages } from './visualizationPages'
@@ -314,7 +314,6 @@ export function SettingsPreview({ desktop, active, close, theme, page, values, u
       case '<< 按钮重放当前音轨': return prefs.replayCurrentOnPrevious
       case '歌词大小': return lyricsSizeFromScale(appearance.player.lyricsFontScale)
       case '歌词时间偏移': return prefs.lyricsOffsetMs
-      case '主屏幕背景效果': return appearance.player.backgroundEffect !== 'off'
       case '背景虚化': return blurSliderFromPercent(appearance.player.backgroundBlur)
       case '背景亮度': return appearance.player.backgroundBrightness
       case '背景饱和度': return appearance.player.backgroundSaturation
@@ -327,7 +326,6 @@ export function SettingsPreview({ desktop, active, close, theme, page, values, u
     return values[keyOf(item)] ?? item.initial ?? (item.title==='自定义播放按钮'?defaultButtons:'')
   }
   const defaultValueOf = (row: Preference): Value => {
-    if (row.title === '主屏幕背景效果') return true
     if (row.title === '背景虚化') return blurSliderFromPercent(defaultAppearance.player.backgroundBlur)
     if (row.title === '背景亮度') return defaultAppearance.player.backgroundBrightness
     if (row.title === '背景饱和度') return defaultAppearance.player.backgroundSaturation
@@ -542,12 +540,6 @@ export function SettingsPreview({ desktop, active, close, theme, page, values, u
       case '歌词时间偏移':
         updatePrefs({ lyricsOffsetMs: Number(value) })
         return
-      case '主屏幕背景效果':
-        if (!value) update({ ...values, [savedModeKey]: appearance.player.backgroundEffect })
-        updateAppearance(draft => {
-          draft.player.backgroundEffect = value ? activeBackgroundMode(values) : 'off'
-        })
-        return
       case '背景虚化':
         updateAppearance(draft => { draft.player.backgroundBlur = blurPercentFromSlider(Number(value)) })
         return
@@ -664,8 +656,10 @@ export function SettingsPreview({ desktop, active, close, theme, page, values, u
       } else if (page === '可视化') {
         if (catalog.folder) void refreshPresets('clear')
         updatePrefs({ showVisualizationOnHome: defaultPlayerSettingsPreferences.showVisualizationOnHome })
-      } else if (page === '高级选项') {
+      } else if (page === '音量与重置') {
         updatePrefs({ volumeStep: defaultPlayerSettingsPreferences.volumeStep })
+      } else if (page === '行为') {
+        updatePrefs({ replayCurrentOnPrevious: defaultPlayerSettingsPreferences.replayCurrentOnPrevious })
       }
       if (devices.includes(page) || page === '音频输出') {
         for (const key of Object.keys(next)) {
@@ -729,6 +723,7 @@ export function SettingsPreview({ desktop, active, close, theme, page, values, u
       || (page === '图形均衡器频段' && (kind === 'range' ? !values[page+'/自定义频段'] : kind === 'choice' && !!values[page+'/自定义频段']))
       || (title === '顶部可视化面板透明度' && values['可视化/显示顶部可视化面板'] === false)
       || (title === '我了解风险并启用自定义样式' && appearance.metadata.tier === 'standard')
+      || (page === '背景' && appearance.player.backgroundEffect === 'off' && ['渐变背景', '背景渐变色', '背景虚化', '背景细节设定', '背景亮度', '背景饱和度', '背景遮罩强度', '暗角强度'].includes(title))
     const library = title==='音乐文件夹' ? desktop.librarySettings : undefined
     const folders = appCopy.settings.librarySelection
     const label = <span className="appearance-label">

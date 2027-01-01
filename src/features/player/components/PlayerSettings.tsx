@@ -26,7 +26,7 @@ import { aboutPages, changelog, headsetPages, networkPages, rootActions, support
 import { PressFeedbackButton } from './PressFeedbackButton'
 import { SettingsPreview, Sheet } from './SettingsAppearancePreview'
 import { cachedAudio, loadAudio, saveAudio } from '../services/audioPreferences'
-import { audioPages, audioParent, outputAdvanced } from './audioPages'
+import { audioPages, audioParent } from './audioPages'
 import { useSettingsPalette } from './useSettingsPalette'
 import type { Preference, PreviewValues } from './settingsPreferences'
 import { IconButton } from './IconButton'
@@ -46,10 +46,9 @@ function toSection([title, summary, icon]: string[]) {
 
 const mainSections = [
   ['通用', '语言、启动与窗口、更新与缓存', 'General'],
-  ['外观', '主题配色、亮暗模式、字体图标、播放器与歌词', 'RectangleLandscapeHintCopy'],
+  ['外观', '主题配色、亮暗模式、字体图标、播放器、歌词与背景', 'RectangleLandscapeHintCopy'],
   ['音频', '交叉淡入淡出、播放增益、音量、输出', 'Speaker'],
   ['可视化', '预设、透明度、帧率限制', 'SoundWaveCircle'],
-  ['背景', '模糊、细节、强度、饱和度', 'ColorBackgroundAccent'],
   ['专辑封面', '下载、图片质量、清除缓存', 'Image'],
   ['媒体库', '重新扫描、音乐文件夹、列表、队列选项', 'FolderMultiple'],
   ['耳机与设备','连接时暂停或恢复、蓝牙、媒体键','Headphones'],
@@ -62,7 +61,7 @@ const mainSections = [
 const supportSections = rootActions.map((item,i)=>toSection([item.title,item.description ?? '', ['QuestionCircle','ArrowExit','ArrowEnter'][i]]))
 const sections = [...mainSections,...supportSections]
 const groups:Record<string,Record<string,Preference[]>> = {
-  通用:generalPages,外观:appearancePages,音频:audioPages,可视化:visualizationPages,背景:backgroundPages,
+  通用:generalPages,外观:{...appearancePages,...backgroundPages},音频:audioPages,可视化:visualizationPages,
   专辑封面:coverPages,媒体库:libraryPages,耳机与设备:headsetPages,行为:behaviorPages,
   网络与串流:networkPages,插件:pluginPages,关于:aboutPages,技术支持:supportPages,
 }
@@ -104,6 +103,9 @@ const aliases:Record<string,string> = {
   系统媒体控制:'锁屏 媒体键 SMTC MPRIS',技术支持:'帮助',
   防止显示器休眠:'保持屏幕常亮',从文件导入播放列表:'M3U M3U8',主菜单中显示设置:'最近更改 快捷方式',
   '可视化、歌词时延':'可视化延迟',音频输出:'输出设备 Hi-Res','长音轨前后跳转 10 秒':'快退',
+  音量与重置:'高级选项 音量步长 音量面板 混响预设',
+  音频输出高级选项:'高级选项 设备断开 自动切换 检测日志',
+  背景:'主屏幕背景 列表背景 模糊 虚化 细节 亮度 饱和度 遮罩 暗角',
   通用:'常规 general 语言 language locale 开机自启 启动页面 关闭窗口 托盘 更新 缓存 数据 目录 低内存',
   语言:'language locale 中文 english 多语言 国际化 i18n',
   开机自启动:'开机启动 自启 autostart startup',
@@ -686,7 +688,7 @@ export function PlayerSettings({ actionsRef, desktop, direct, initial, sidebar, 
           }}>
           <div className="settings-toolbar">
             <button aria-label="返回" onClick={back}><Glyph name="Size32ThemeRegular1" /></button>
-            <h2>{name === outputAdvanced ? '高级选项' : name}</h2>
+            <h2>{name}</h2>
             {VISUAL_PREVIEW_PAGES.has(name) && <>
               <button
                 type="button"

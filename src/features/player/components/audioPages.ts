@@ -27,12 +27,11 @@ const root = [
   dialog('音频信息','查看实际输出记录与设备配置'),
   link(fade,'交叉淡入淡出选项、淡入淡出类型与时长、无间隙'),
   link(gain,'启用播放增益、设置来源、前置放大器值'),
-    link('系统媒体控制','通话和锁定时的播放行为'),link('启动与恢复'),
   link('均衡器','均衡器设置、频段数量、频率'),
   link('重采样','重采样/抖动 设置'),
-    link('音频输出','输出设备、驱动、采样率和缓冲区'),
+  link('音频输出','输出设备、驱动、采样率和缓冲区'),
   link('比特完美','WASAPI 独占、原始采样率与验证范围'),
-  link('高级选项','音量步长、重置均衡器/混响预设'),
+  link('音量与重置','音量步长、音量面板与恢复混响预设'),
 ]
 
 export const audioPages: Record<string, Preference[]> = {
@@ -87,7 +86,7 @@ export const audioPages: Record<string, Preference[]> = {
   音频输出: [
     hint('输出设置在下次打开音轨时生效。可视化和歌词时延按驱动分别保存。先为设备类别绑定系统中的实际输出，再选择该类别。'),
     select('输出设备',['跟随系统默认',...devices.slice(1)]),
-    ...devices.map(name => ({ ...link(name), device:true })),heading('其他'),{...link('高级选项'),target:outputAdvanced},reset,
+    ...devices.map(name => ({ ...link(name), device:true })),heading('其他'),link(outputAdvanced),reset,
   ],
   [outputAdvanced]: [
     toggle('连接新设备时自动切换','使用系统默认输出时，在默认设备改变后恢复共享播放。'),
@@ -109,11 +108,13 @@ export const audioPages: Record<string, Preference[]> = {
     heading('验证范围'),
     hint('音频信息记录驱动协商结果。设备内部处理需要外部回录验证。DSF 和未压缩 DFF 请在音频输出中绑定设备并配置 DoP 或 ASIO 原生 DSD。'),reset,
   ],
-  高级选项: [
+  音量与重置: [
     heading('音量'),choice('音量调节步长',['1%','2%','5%','10%'],2),
-    toggle('音量面板','音量变化时短暂显示音量面板'),toggle('根据音量暂停/恢复','静音时暂停，恢复音量时继续播放'),link('全局快捷键'),heading('其他'),
-    hint('当前解码器不支持 Tracker 模块。'),
-    restoreEq,action('恢复混响预设','内置混响预设将会恢复成默认值','内置混响预设将会恢复成默认值'),reset,
+    // Preserve legacy audio-v1.json storage keys for Rust runtime and VolumeControl.
+    { ...toggle('音量面板','音量变化时短暂显示音量面板'), id: '高级选项/音量面板' },
+    { ...toggle('根据音量暂停/恢复','静音时暂停，恢复音量时继续播放'), id: '高级选项/根据音量暂停/恢复' },
+    heading('其他'),
+    action('恢复混响预设','内置混响预设将会恢复成默认值','内置混响预设将会恢复成默认值'),reset,
   ],
 }
 

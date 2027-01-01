@@ -41,4 +41,10 @@ test('general settings page hosts unique window, startup, and update entries wit
     'utf8',
   )
   assert.ok(!additionalSource.includes('appUpdateDialog'))
+
+  // Guard against circular navigation loops removed in P1 IA cleanup.
+  assert.ok(!generalPages['启动与恢复']?.some(item => item.title === '启动页面'))
+  assert.ok(titles.includes('主菜单中显示设置'))
+  const notifyBlock = behaviorSource.slice(behaviorSource.indexOf('通知:'))
+  assert.ok(!notifyBlock.slice(0, notifyBlock.indexOf('全局快捷键:')).includes("link('系统媒体控制'"))
 })

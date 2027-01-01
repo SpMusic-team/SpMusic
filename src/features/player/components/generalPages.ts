@@ -41,6 +41,7 @@ export const generalPages: Record<string, Preference[]> = {
     // Preserve legacy preference storage keys so existing user settings and backups stay compatible.
     { ...choice('托盘图标', ['默认', '浅色', '深色']), id: '行为/托盘图标' },
     { ...choice('防止显示器休眠', ['从不', '显示歌词时', '全屏可视化时', '播放时']), id: '行为/防止显示器休眠' },
+    { kind: 'range', title: '主菜单中显示设置', initial: 5, range: [0, 10, 1, '已禁用', '最大', ''] },
     heading('软件更新'),
     appUpdateDialog,
     heading('存储与缓存'),
@@ -52,7 +53,6 @@ export const generalPages: Record<string, Preference[]> = {
     toggle('启动时恢复播放', '仅当上次退出时正在播放，才从保存的进度继续播放'),
     toggle('从托盘恢复时继续播放', '通过托盘重新打开主窗口时，继续播放已暂停的歌曲'),
     toggle('等待存储就绪', '启动续播前最多等待 10 秒，让可移动磁盘或网络目录就绪'),
-    link('启动页面'),
     reset,
   ],
 }

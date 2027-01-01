@@ -32,7 +32,7 @@ try {
         return {batch:'retry',changes:[{from:'D:/a.flac',to:'F:/b.flac',oldId:'legacy',newId:'moved',songId}],
           blocked:[],conflicts:[],unavailable:0,hashed:1,rows:[['F:/b.flac',songId,'moved']],settings:{roots:[],revision:2}}
       }
-      if (command === 'library_identity_sync') return {batch:null,changes:[],blocked:[],conflicts:[],unavailable:0,hashed:1,rows:[],settings:{roots:[],revision:1}}
+      if (command === 'library_identity_sync') return {batch:null,changes:[],duplicates:window.families ?? [],blocked:[],conflicts:[],unavailable:0,hashed:1,rows:[],settings:{roots:[],revision:1}}
       if (command === 'library_identity_control') {
         window.actions.push(args.action)
         if (args.action === 'activate' && args.ticket !== 'prepare-test') throw new Error('missing ticket')
@@ -85,6 +85,28 @@ try {
   })
   assert.equal(saved[0].songId, 'song-' + 'a'.repeat(32))
   assert.equal(saved[1].songId, undefined)
+  await page.evaluate(async () => {
+    window.families = [{ digest:'d'.repeat(64), bytes:2097152, members:[
+      ['D:/a.flac','song-'+'a'.repeat(32),'legacy'],['E:/b.flac','song-'+'b'.repeat(32),'orphan'],
+    ] }]
+    localStorage.setItem('spmusic.most-played.v1',JSON.stringify({version:1,entries:[
+      {sourcePath:'D:/a.flac',playCount:128,lastPlayedAt:10},{sourcePath:'E:/b.flac',playCount:36,lastPlayedAt:20},
+    ]}))
+    await window.syncTestPositions()
+  })
+  const panel = pane.getByRole('region',{name:'重复音乐'})
+  await page.mouse.move(10,10)
+  await panel.getByText(/评分冲突/).click()
+  await panel.getByText(/合计播放 164 次/).waitFor()
+  await panel.getByRole('button',{name:'按 5 星合并'}).click()
+  await panel.locator('summary').filter({hasText:'已合并'}).waitFor()
+  await panel.getByRole('button',{name:'拆分并保留独立'}).press('Enter')
+  await page.evaluate(async () => {
+    await window.syncTestPositions()
+    localStorage.removeItem('spmusic.most-played.v1')
+  })
+  await panel.locator('summary').filter({hasText:'已分开'}).waitFor()
+  assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('spmusic.track-ratings.v1')).entries), saved)
   await action('回滚到路径识别', '回滚')
   await pane.getByText('当前使用路径识别').waitFor()
   assert.deepEqual(await page.evaluate(async () => (await import('/src/features/player/model/trackRatingStorage.ts')).readTrackRatings()), { legacy:5,orphan:3 })

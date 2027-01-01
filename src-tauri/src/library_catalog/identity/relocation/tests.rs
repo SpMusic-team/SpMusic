@@ -75,6 +75,10 @@ fn duplicate_copy_and_ambiguous_missing_files_do_not_steal_identity() {
     let copy = scan();
     assert!(copy.changes.is_empty());
     assert_ne!(copy.rows[0].1, copy.rows[1].1);
+    assert_eq!(copy.duplicates.len(), 1);
+    assert_eq!(copy.duplicates[0].bytes, 8);
+    assert_eq!(copy.duplicates[0].members.len(), 2);
+    assert_eq!(scan().duplicates[0].members, copy.duplicates[0].members);
     fs::copy(&b, b.with_file_name("other.mp3")).unwrap();
     fs::remove_file(&a).unwrap();
     fs::remove_file(&b).unwrap();
@@ -154,6 +158,22 @@ fn repeat_entries_keep_their_own_ids_when_parent_moves() {
     let repeated = moved.rows.iter().find(|r| r.1 == registered[0].1).unwrap();
     assert_eq!(repeated.2.as_ref(), Some(&entry));
     assert!(repeated.0.contains("/new.mp3/.spmusic-entry-"));
+}
+
+#[test]
+fn duplicates_ignore_missing_empty_and_changed_locations() {
+    let (dir, registry, a, b) = setup();
+    let scan = || sync(&dir.0, &registry).unwrap();
+    fs::write(a.with_file_name("empty.mp3"), b"").unwrap();
+    fs::write(b.with_file_name("empty.mp3"), b"").unwrap();
+    fs::copy(&a, &b).unwrap();
+    assert_eq!(scan().duplicates.len(), 1);
+    fs::write(&b, b"different").unwrap();
+    let changed = scan();
+    assert_eq!(changed.conflicts.len(), 1);
+    assert!(changed.duplicates.is_empty());
+    fs::remove_file(&b).unwrap();
+    assert!(scan().duplicates.is_empty());
 }
 
 #[test]

@@ -16,6 +16,13 @@ pub(crate) struct Change {
     new_id: String,
     song_id: String,
 }
+#[derive(Serialize)]
+struct Duplicate {
+    digest: String,
+    bytes: u64,
+    members: Vec<Binding>,
+}
+
 #[derive(Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Delta {
@@ -25,6 +32,7 @@ pub(crate) struct Delta {
     conflicts: Vec<String>,
     unavailable: usize,
     hashed: usize,
+    duplicates: Vec<Duplicate>,
     replay: bool,
     rows: Vec<Binding>,
     settings: LibraryFolderSettings,
@@ -524,6 +532,51 @@ fn sync(dir: &Path, registry: &LibraryFolderRegistry) -> Result<Delta> {
                 params![path, vol],
             )
             .map_err(sql)?;
+        }
+    }
+    // Only use this scan's verified physical files. A historical observation
+    // alone cannot establish current availability or ownership of a path.
+    let conflicts: HashSet<_> = delta.conflicts.iter().collect();
+    let mut groups = BTreeMap::new();
+    for (path, (e, id)) in &files {
+        if e.bytes == 0 || conflicts.contains(path) || !id.starts_with("local-") {
+            continue;
+        }
+        groups
+            .entry((&e.hash, e.bytes))
+            .or_insert_with(Vec::new)
+            .push((path, id));
+    }
+    {
+        let mut lookup = tx
+            .prepare(
+                "SELECT song_id FROM identities WHERE path=?1 AND legacy_id=?2 AND
+            (SELECT count(*) FROM identities WHERE legacy_id=?2)=1",
+            )
+            .map_err(sql)?;
+        use rusqlite::OptionalExtension;
+        for ((digest, bytes), paths) in groups {
+            if paths.len() < 2 {
+                continue;
+            }
+            let mut members: Vec<Binding> = Vec::new();
+            for (path, id) in paths {
+                if let Some(song) = lookup
+                    .query_row(params![path, id], |r| r.get(0))
+                    .optional()
+                    .map_err(sql)?
+                {
+                    members.push((path.clone(), song, Some(id.clone())));
+                }
+            }
+            if members.len() > 1 {
+                members.sort_unstable_by(|a, b| a.1.cmp(&b.1));
+                delta.duplicates.push(Duplicate {
+                    digest: digest.clone(),
+                    bytes,
+                    members,
+                });
+            }
         }
     }
     tx.commit().map_err(sql)?;

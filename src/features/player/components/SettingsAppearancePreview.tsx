@@ -1,5 +1,6 @@
 import { clearPresetRatings, refreshPresets, usePresetCatalog } from './visualizationOptions'
 import { ScrobbleAccount } from './ScrobbleAccount'
+import { DuplicateLibrary } from './DuplicateLibrary'
 import { ListeningHistory } from './ListeningHistory'
 import { captureLibraryStorage, type RehearsalReport } from '../model/libraryRehearsal'
 import { changeIdentity, selectLibraryBackup } from '../services/libraryIdentity'
@@ -804,6 +805,7 @@ export function SettingsPreview({ desktop, active, close, theme, page, values, u
         : kind === 'link' || kind === 'dialog' ? <RowButton className="appearance-line" aria-label={title} disabled={disabled || (title==='音乐文件夹' && !desktop.onSelectFolders)}
           onClick={() => title==='音乐文件夹' ? desktop.onSelectFolders?.() : kind === 'link' ? navigate(item.target ?? title) : setSheet(item)}>{item.device && <DeviceIcon name={title}/>}{label}</RowButton>
           : kind === 'knob' ? <div className="appearance-line">{label}<AudioKnob item={item} value={Number(value)} change={v => change(item,v)}/></div> : label}
+      {title === '启用永久歌曲 ID' && identityTotal !== undefined && <DuplicateLibrary busy={scanning} />}
       {library && <div className="desktop-selection">
         {Object.entries(library.errors).map(([path,error])=><small key={path} role="alert">{path && path+'：'}{error}</small>)}
         <button disabled={library.status==='loading'||library.status==='clearing'||(!library.selectedFolderCount&&!Object.keys(library.errors).length)}

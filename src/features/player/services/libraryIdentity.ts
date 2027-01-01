@@ -2,8 +2,53 @@ import { invoke, isTauri } from '@tauri-apps/api/core'
 import { toast } from 'sonner'
 import { captureLibraryStorage, restoreMissingStorage, type RehearsalReport } from '../model/libraryRehearsal'
 import { listeningHistory } from './listeningHistory'
-import { bindDiscovered, installIdentity, type Binding, type IdentityState } from '../model/songIdentity'
-import { setIdentityBinder } from './audioCommands'
+import { bindDiscovered, identityCount, installIdentity, type Binding, type IdentityState } from '../model/songIdentity'
+import { setIdentityBinder, type LibraryFolderSettings } from './audioCommands'
+import { occurrenceSource } from '../model/playlistOccurrences'
+import { resetPositionCache } from '../model/libraryPreferences'
+import { relocateStorage, type Move } from '../model/relocation'
+
+type Delta = { replay: boolean, batch: string | null, changes: Move[], blocked: string[], conflicts: string[], unavailable: number,
+  hashed: number, rows: Binding[], settings: LibraryFolderSettings }
+let blocked = new Set<string>()
+let conflicts = new Set<string>()
+export function unavailablePath(path: string) {
+  const normalized = occurrenceSource(path).replaceAll('\\','/')
+  if (conflicts.has(normalized)) return true
+  for (const root of blocked) {
+    if (normalized.startsWith(root.replaceAll('\\','/').replace(/\/?$/, '/'))) return true
+  }
+  return false
+}
+export function isBlockedFolder(path: string) { return blocked.has(path) }
+
+async function synchronize(retrying = false): Promise<Delta> {
+  await listeningHistory.flush()
+  const delta = await invoke<Delta>('library_identity_sync')
+  blocked = new Set(delta.blocked)
+  conflicts = new Set(delta.conflicts)
+  if (conflicts.size) toast.warning('检测到原路径的文件内容变化，已暂时隔离 ' + conflicts.size + ' 首，保留原评分和记录', {id:'identity-conflicts'})
+  if (delta.batch) {
+    relocateStorage(localStorage, delta.changes)
+    resetPositionCache()
+  }
+  if (delta.rows.length) installIdentity({enabled:true, rows:delta.rows})
+  if (delta.batch) await invoke('library_identity_ack', {batch:delta.batch})
+  if (delta.replay && !retrying) {
+    const current = await synchronize(true)
+    return {...current,changes:[...delta.changes,...current.changes]}
+  }
+  if (delta.unavailable || blocked.size) toast.warning('部分文件或设备不可用，已保留原有歌曲记录', {id:'identity-offline'})
+  return delta
+}
+
+export async function syncPositions() {
+  if (pending) throw new Error('歌曲身份正在更新，请稍后重试')
+  if (identityCount() === undefined) return
+  pending = true
+  try { return await synchronize() }
+  finally { pending = false }
+}
 
 type Action = 'activate' | 'recover' | 'rollback' | 'status'
 
@@ -11,7 +56,10 @@ function apply(state: IdentityState) {
   installIdentity(state)
   setIdentityBinder(state.enabled ? async tracks => {
     try {
-      await bindDiscovered(tracks, rows => invoke<Binding[]>('library_identity_register', { tracks: rows }))
+      for (const track of tracks) {
+        if ('available' in track && unavailablePath(track.sourcePath)) track.available = false
+      }
+      await bindDiscovered(tracks.filter(t => !unavailablePath(t.sourcePath)), rows => invoke<Binding[]>('library_identity_register', { tracks: rows }))
     } catch (error) {
       toast.error('部分歌曲暂用原路径，未更新身份库', { id: 'song-registration', description: String(error) })
     }
@@ -48,7 +96,15 @@ export async function changeIdentity(action: Action) {
       storage: backup ? captureLibraryStorage(window.localStorage) : undefined,
     })
     apply(state)
-    return { count: state.rows.length, backup }
+    blocked.clear()
+    conflicts.clear()
+    if (state.enabled) {
+      try { await synchronize() }
+      catch (error) {
+        toast.error('歌曲位置校正未完成，请重新扫描', { description: String(error), duration: 12000 })
+      }
+    }
+    return { count: identityCount() ?? 0, backup }
   } finally {
     pending = false
   }

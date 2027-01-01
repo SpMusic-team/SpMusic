@@ -37,6 +37,7 @@ export function saveLibraryPreferences(values: PreviewValues) {
 export function longEnough(duration: number) {
   return duration > 0 && duration >= Number(current['媒体库/音轨进度与 -10/+10秒按钮的触发时长'] ?? 45) * 60000
 }
+export function resetPositionCache() { saved = undefined }
 let saved: Record<string, {time:number, duration:number}> | undefined
 export function resumeTime(path: string) {
   saved ??= read(positions)

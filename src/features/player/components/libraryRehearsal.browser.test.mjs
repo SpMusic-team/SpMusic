@@ -23,6 +23,16 @@ try {
         }]})
         return {storage,registries:0,history:false}
       }
+      if (command === 'library_identity_ack') {
+        window.ack = [args.batch, JSON.parse(localStorage.getItem('spmusic.track-ratings.v1')).entries[0].trackId]
+        return
+      }
+      if (command === 'library_identity_sync' && window.move) {
+        const songId = 'song-' + 'a'.repeat(32)
+        return {batch:'retry',changes:[{from:'D:/a.flac',to:'F:/b.flac',oldId:'legacy',newId:'moved',songId}],
+          blocked:[],conflicts:[],unavailable:0,hashed:1,rows:[['F:/b.flac',songId,'moved']],settings:{roots:[],revision:2}}
+      }
+      if (command === 'library_identity_sync') return {batch:null,changes:[],blocked:[],conflicts:[],unavailable:0,hashed:1,rows:[],settings:{roots:[],revision:1}}
       if (command === 'library_identity_control') {
         window.actions.push(args.action)
         if (args.action === 'activate' && args.ticket !== 'prepare-test') throw new Error('missing ticket')
@@ -39,7 +49,7 @@ try {
     const response = await route.fetch()
     const body = (await response.text()).replace(/import \{ invoke, isTauri \} from [^;]+;/,
       'const invoke=window.rehearsalInvoke, isTauri=()=>!!sessionStorage.getItem("spmusic.restore-ticket");')
-    await route.fulfill({ response, body })
+    await route.fulfill({ response, body: body + '\nwindow.syncTestPositions = syncPositions;\n' })
   })
   await page.route('**/src/features/player/components/SettingsAppearancePreview.tsx*', async route => {
     const response = await route.fetch()
@@ -92,6 +102,17 @@ try {
   await page.waitForFunction(() => localStorage.getItem('spmusic.bookmarks.v1')?.includes('bookmark'))
   assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('spmusic.track-ratings.v1')).entries), saved)
   assert.equal(await page.evaluate(() => sessionStorage.getItem('spmusic.restore-ticket')), null)
+  const relocated = await page.evaluate(async () => {
+    window.move = true
+    await window.syncTestPositions()
+    await window.syncTestPositions()
+    return {
+      ack: window.ack,
+      ratings: (await import('/src/features/player/model/trackRatingStorage.ts')).readTrackRatings(),
+      bookmark: JSON.parse(localStorage.getItem('spmusic.bookmarks.v1')).entries[0].sourcePath,
+    }
+  })
+  assert.deepEqual(relocated, { ack:['retry','moved'], ratings:{ moved:5, orphan:3 }, bookmark:'F:/b.flac' })
 } finally {
   await browser.close()
 }

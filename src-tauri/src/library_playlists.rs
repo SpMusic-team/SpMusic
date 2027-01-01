@@ -519,6 +519,43 @@ impl LibraryPlaylistRegistry {
         Ok(stored.playlists.remove(index).restore())
     }
 
+    pub(crate) fn relocate_tracks(
+        &self,
+        paths: &std::collections::HashMap<String, String>,
+    ) -> Result<(), LibraryError> {
+        let _guard = self.lock.lock().unwrap_or_else(|p| p.into_inner());
+        let mut stored = self.read()?;
+        let mut changed = false;
+        for list in &mut stored.playlists {
+            for track in &mut list.tracks {
+                let original = Path::new(&track.source_path);
+                let next = paths
+                    .get(&track.source_path.replace('\\', "/"))
+                    .cloned()
+                    .or_else(|| {
+                        let parent = crate::audio::virtual_track::entry_parent(original)?;
+                        let target = Path::new(paths.get(&parent.to_str()?.replace('\\', "/"))?);
+                        Some(
+                            target
+                                .join(original.file_name()?)
+                                .with_extension(target.extension()?)
+                                .to_str()?
+                                .to_string(),
+                        )
+                    });
+                if let Some(next) = next {
+                    track.source_path = next;
+                    changed = true;
+                }
+            }
+            list.validate()?;
+        }
+        if changed {
+            self.write(&stored)?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn resolve_entries<F>(
         &self,
         target_source_path: Option<&str>,

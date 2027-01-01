@@ -1,3 +1,5 @@
+import { isBlockedFolder, syncPositions, unavailablePath } from '../services/libraryIdentity'
+import { identityCount } from '../model/songIdentity'
 import { useOnlinePlayback } from './useOnlinePlayback'
 import { clearHistoryStats, listeningHistory } from '../services/listeningHistory'
 import type { QueuePlacement } from '../model/selectionActions'
@@ -436,10 +438,12 @@ async function waitForStartupStorage(path: string, cancelled: () => boolean) {
   }
 }
 
+
 async function scanSelectedFolder(path:string, startup=false) {
+  if (isBlockedFolder(path)) throw new Error('原设备未连接，已暂停扫描该位置')
   const prefs = libraryPreferences()
   const minimumSeconds = Number(String(prefs['媒体库/忽略短音频'] ?? '6').match(/\d+/)?.[0] ?? 0)
-  if (startup && prefs['扫描器/启动时扫描'] === false) {
+  if (startup && identityCount() === undefined && prefs['扫描器/启动时扫描'] === false) {
     const cached = await scanSnapshot(path)
     if (cached?.sourceKind === 'folder' && Array.isArray(cached.tracks)) return cached
   }
@@ -448,6 +452,7 @@ async function scanSelectedFolder(path:string, startup=false) {
     parseCue:prefs['扫描器/解析 CUE 文件'] !== false, keepImage:!!prefs['列表/显示 CUE 光盘镜像文件'],
     encoding:String(prefs['扫描器/标签编码'] ?? 'UTF-8'),
   })
+  if (identityCount() !== undefined) playlist.tracks = playlist.tracks.filter(t => !unavailablePath(t.sourcePath))
   if (typeof indexedDB !== 'undefined') void scanSnapshot(path,playlist)
   return playlist
 }
@@ -2355,6 +2360,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
     } else if (savedCustom.playlists.length) {
       const restoredCustom: AudioFolderPlaylist[] = []
       for (const playlist of savedCustom.playlists) {
+        for (const track of playlist.tracks) if (unavailablePath(track.sourcePath)) track.available = false
         const scope = playlistScope(playlist)
         if (sessionPlaylistDescriptorsRef.current.has(scope)) continue
         sessionPlaylistDescriptorsRef.current.set(scope, playlist)
@@ -2404,10 +2410,37 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
     return () => { disposed = true }
   }, [ensurePlaylistSummaries, enqueueCoverWarmup])
 
+  const refreshPositions = useCallback(async () => {
+    const delta = await syncPositions()
+    if (!delta || playlistSummaryDisposedRef.current) return
+    if (delta.changes.length || delta.blocked.length || delta.conflicts.length) {
+      setRatingsByTrackId(ratingsRef.current = readTrackRatings())
+      setMostPlayed(mostPlayedRef.current = readMostPlayed())
+      setRecentlyPlayed(recentlyPlayedRef.current = readRecentlyPlayed())
+      setBookmarks(bookmarksRef.current = readBookmarks())
+      setLibraryQueue(libraryQueueRef.current = readLibraryQueue())
+      setManualOrders(manualOrdersRef.current = readManualSongOrders().orders)
+      setLibraryAddedTimes(libraryAddedTimesRef.current = readLibraryAddedTimes())
+      const restored = [...readCustomPlaylists().playlists, ...await getLibraryPlaylists()]
+      const replacements = new Map(restored.map(p => [playlistScope(p), p]))
+      for (const [scope, playlist] of replacements) {
+        for (const track of playlist.tracks) if (unavailablePath(track.sourcePath)) track.available = false
+        sessionPlaylistDescriptorsRef.current.set(scope, playlist)
+        ensurePlaylistSummaries(scope, playlist, true)
+      }
+      setSessionPlaylists(previous => previous.map(p => replacements.get(playlistScope(p)) ?? p))
+    }
+    const active = new Set(delta.settings.roots.filter(r => !isBlockedFolder(r.path)).map(r => folderSelectionPath(r.path)))
+    const retained = libraryFolderPlaylistsRef.current.filter(p => active.has(folderSelectionPath(p.sourcePath)))
+    libraryFolderPlaylistsRef.current = retained
+    setLibraryFolderPlaylists(retained)
+    return delta.settings
+  }, [ensurePlaylistSummaries])
+
   const rescanSelectedLibraryFolders = useCallback(async (background = false) => {
     if (playlistSummaryDisposedRef.current || libraryImportPendingRef.current
       || libraryRestorePendingRef.current || libraryStatusRef.current === 'clearing') return
-    const paths = folderSettingsRef.current?.roots.filter(isRootSelectionActive).map(root => root.path) ?? []
+    let paths = folderSettingsRef.current?.roots.filter(isRootSelectionActive).map(root => root.path) ?? []
     if (!paths.length) return
     const runId = ++libraryImportRunRef.current
     libraryImportPendingRef.current = true
@@ -2418,6 +2451,11 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
     let cursor = 0
     let failures = 0
     try {
+      const updated = await refreshPositions()
+      if (updated && isCurrent()) {
+        if (folderSettingsRef.current?.revision !== updated.revision) commitFolderSettings(updated)
+        paths = updated.roots.filter(isRootSelectionActive).map(root => root.path)
+      }
       const scanNext = async () => {
         while (isCurrent() && cursor < paths.length) {
           const path = paths[cursor++]
@@ -2444,6 +2482,8 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
       await Promise.all([scanNext(), scanNext()])
       if (!background && isCurrent() && !failures) toast.success('已扫描 ' + paths.length + ' 个音乐文件夹')
       if (isCurrent() && failures) toast.error(`重新扫描完成，${failures} 个文件夹扫描失败`)
+    } catch (error) {
+      toast.error("歌曲位置校正失败", { description: String(error) })
     } finally {
       if (libraryImportRunRef.current === runId) libraryImportPendingRef.current = false
       if (isCurrent() && libraryImportRunRef.current === runId) {
@@ -2451,7 +2491,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
         setLibraryRescanPending(false)
       }
     }
-  }, [rememberLibraryPlaylist, ensurePlaylistSummaries, enqueueCoverWarmup])
+  }, [refreshPositions, commitFolderSettings, rememberLibraryPlaylist, ensurePlaylistSummaries, enqueueCoverWarmup])
 
   const selectFolders = useCallback(async () => {
     if (deletePendingRef.current || playlistSummaryDisposedRef.current || libraryImportPendingRef.current
@@ -2474,7 +2514,8 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
     setFolderSelectionError(undefined)
     let scanScheduled = false
     try {
-      const settings = await replaceLibraryFolders(input)
+      const selected = await replaceLibraryFolders(input)
+      const settings = await refreshPositions() ?? selected
       if (playlistSummaryDisposedRef.current) return
       commitFolderSettings(settings)
       const epoch = ++libraryEpochRef.current
@@ -2551,7 +2592,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
         if (!playlistSummaryDisposedRef.current) setLibraryImportPending(false)
       }
     }
-  }, [commitFolderSettings, rememberLibraryPlaylist, ensurePlaylistSummaries, enqueueCoverWarmup])
+  }, [refreshPositions, commitFolderSettings, rememberLibraryPlaylist, ensurePlaylistSummaries, enqueueCoverWarmup])
 
   const importPlaylist = useCallback(async () => {
     if (deletePendingRef.current || playlistSummaryDisposedRef.current || libraryImportPendingRef.current

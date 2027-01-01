@@ -2,6 +2,7 @@ use super::*;
 use rusqlite::params;
 use serde::Deserialize;
 use std::path::PathBuf;
+pub(crate) mod relocation;
 #[cfg(test)]
 mod tests;
 
@@ -165,6 +166,7 @@ fn pair(dir: &Path) -> Result<Connection> {
     )
     .map_err(sql)?;
     consistent(&db)?;
+    relocation::schema(&db)?;
     Ok(db)
 }
 fn consistent(db: &Connection) -> Result<()> {
@@ -351,6 +353,9 @@ pub(crate) async fn library_identity_control(
                 activate(&dir, &data, &storage.ok_or("缺少本地快照")?, pending)?;
             }
             "rollback" => {
+                if enabled(&dir).unwrap_or(false) && relocation::has_pending(&dir)? {
+                    return Err("文件位置变更尚未完成，请先重新扫描".into());
+                }
                 PENDING.lock().map_err(|_| "准备状态不可用")?.take();
                 switch(&dir, false)?;
             }

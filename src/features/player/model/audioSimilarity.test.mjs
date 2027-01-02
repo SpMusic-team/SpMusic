@@ -23,8 +23,22 @@ test('gain and small encoding differences suggest a pair, never an automatic mer
   assert.deepEqual(restoredPairs([a],{...journal,events:[merge]}),[])
 })
 test('ambiguous versions, different dynamics, different durations and silence remain separate',async()=>{
-  assert.deepEqual(await candidates([[a,x],[b,y],[c,x]]),[])
+  const [trio]=await candidates([[a,x],[b,y],[c,x]])
+  assert.equal(trio.members.length,3)
+  const confirmed=decision(preview([trio],journal,{},new Map())[0],'merge')
+  assert.equal(restoredPairs([c,b,a],{...journal,events:[confirmed]})[0].digest,trio.digest)
+  assert.deepEqual(await candidates([[a,x],[b,{...y,seconds:150.8}],[c,{...x,seconds:151.5}]]),[])
   for (const profile of [{...x,seconds:153},{...x,levels:[...x.levels].reverse()},{...x,levels:x.levels.map(()=>-700)}]) {
     assert.deepEqual(await candidates([[a,x],[b,profile]]),[])
+  }
+})
+
+test('all three spectral regions must agree even with identical intro and dynamics',async()=>{
+  const profile={...x,windows:3,spectrum:Array.from({length:1800},(_,i)=>-i%37)}
+  const encoded={...profile,...y,spectrum:profile.spectrum.map(v=>v+1)}
+  assert.equal((await candidates([[a,profile],[b,encoded]])).length,1)
+  for (const start of [0,600,1200]) {
+    const different={...encoded,spectrum:encoded.spectrum.map((v,i)=>i>=start&&i<start+600?-40:v)}
+    assert.deepEqual(await candidates([[a,profile],[b,different]]),[])
   }
 })

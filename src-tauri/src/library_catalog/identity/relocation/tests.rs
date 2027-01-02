@@ -29,10 +29,15 @@ fn setup() -> (Temp, LibraryFolderRegistry, PathBuf, PathBuf) {
 
 #[test]
 fn profiles_require_selected_unchanged_files_and_reject_silence() {
+    compare_containers(13);
+    compare_containers(48);
+}
+
+fn compare_containers(seconds: u32) {
     let (dir, registry, a, _) = setup();
     fs::remove_file(&a).unwrap();
     let path = a.with_extension("wav");
-    let size = 13u32 * 8000 * 2;
+    let size = seconds * 8000 * 2;
     let mut wav = b"RIFF".to_vec();
     wav.extend((36 + size).to_le_bytes());
     wav.extend(b"WAVEfmt ");
@@ -61,6 +66,7 @@ fn profiles_require_selected_unchanged_files_and_reject_silence() {
     let items = profiles::inputs(&dir.0, &delta.settings, request).unwrap();
     let evidence = items[0].as_ref().unwrap();
     let reference = profiles::checked(evidence).unwrap();
+    assert_eq!(reference.levels.len(), if seconds == 48 { 150 } else { 63 });
     // Encode the same samples as big-endian AIFF, with an 80-bit 8 kHz rate.
     let mut aiff = b"FORM".to_vec();
     aiff.extend((46 + size).to_be_bytes());

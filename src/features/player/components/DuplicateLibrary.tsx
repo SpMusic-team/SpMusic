@@ -38,7 +38,7 @@ export function DuplicateLibrary({ busy }: { busy:boolean }) {
       onChange={e => attempt(() => setAutomatic(state,e.target.checked))}/> 自动合并内容完全相同且评分无冲突的歌曲</label>
     <p>合并只改变显示方式。原文件、每份播放记录和歌单顺序都会保留。关闭自动合并不会拆分已有分组。</p>
     <button disabled={busy && !running} onClick={compare}>{running ? '停止比对' : '查找跨格式相似版本'}</button>
-    <p>读取本地单曲的时长及前 30 秒音量变化，跳过完整副本组和已决定的版本。相似版本请试听后手动确认。</p>
+    <p>对比时长、频谱和音量变化。长曲分别检查前、中、后三段。跳过完整副本组和已决定的版本，请试听后手动确认。</p>
     {message && <p role="status">{message}</p>}
     <p role="status">发现 {groups.length} 组，已合并 {groups.filter(g => g.merged).length} 组。更改文件后请重新扫描。</p>
     {ordered.slice(0,limit).map(g => {

@@ -105,7 +105,7 @@ export async function compareAudio(signal:AbortSignal, progress:(message:string)
   const groups=preview([...previous.groups.filter(g=>!g.similar),...retained,...found],
     previous.journal,checkedRatings(),readLibraryAddedTimes())
   publish({...previous,groups})
-  progress('已比对 '+rows.length+' 首，跳过 '+(files.length-rows.length)+' 首，发现 '+found.length+' 对待确认版本。')
+  progress('已比对 '+rows.length+' 首，跳过 '+(files.length-rows.length)+' 首，发现 '+found.length+' 组待确认版本。')
 }
 
 export function decideGroup(group:Group, action:'merge'|'split'|'rate', source?:Member) {

@@ -49,7 +49,8 @@ export function projectSelectedFolder(playlist: AudioFolderPlaylist, root: RootS
   const tracks = playlist.tracks.filter(track => {
     const normalized = folderSelectionPath(track.sourcePath)
     if (!normalized.startsWith(`${base}/`)) return false
-    const relative = relativeDirectory(track.sourcePath)
+    if (!root.directoryRules.length) return root.selected
+    const relative = normalized.slice(base.length + 1)
     return isDirectorySelected(root, relative.includes('/') ? relative.slice(0, relative.lastIndexOf('/')) : '')
   })
   return { ...playlist, tracks, directoryPaths: playlist.directoryPaths?.filter(path => {

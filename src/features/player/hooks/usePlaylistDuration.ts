@@ -17,7 +17,8 @@ const noKnownDurations: ReadonlyMap<string, number> = new Map()
 // Keep duplicates and availability in the identity while allowing a reorder
 // to reuse the prepared result instead of unmounting the painted song grid.
 function durationSourceKey(sources: readonly DurationSource[]): string {
-  return JSON.stringify(sources.map(({ sourcePath, available }) => JSON.stringify([sourcePath, available !== false])).sort())
+  // JSON escapes embedded NULs, so a delimiter cannot collide with a path.
+  return sources.map(({ sourcePath, available }) => JSON.stringify([sourcePath, available !== false])).sort().join('\u0000')
 }
 
 function knownForScope(knownDurationsByScope: ReadonlyMap<string, ReadonlyMap<string, number>>, scope: string): ReadonlyMap<string, number> {
@@ -50,15 +51,19 @@ export function usePlaylistLibraryDurations(
   knownDurationsByScope: ReadonlyMap<string, ReadonlyMap<string, number>>,
   preferredScopes: readonly string[] = [],
 ): PlaylistLibraryDurationData {
-  const tasks = useMemo(() => [{ scope, sources }, ...librarySources.filter((item) => item.scope !== scope)]
+  // Reprioritizing the visible category should not serialize and sort every
+  // file path again or republish unchanged per-scope duration maps.
+  const indexed = useMemo(() => [{ scope, sources }, ...librarySources.filter((item) => item.scope !== scope)]
+    .map((item) => ({ ...item, sourceKey: durationSourceKey(item.sources) })),
+  [sources, scope, librarySources])
+  const tasks = useMemo(() => [...indexed]
     .sort((left, right) => {
       const leftPriority = preferredScopes.indexOf(left.scope)
       const rightPriority = preferredScopes.indexOf(right.scope)
       return (leftPriority < 0 ? preferredScopes.length : leftPriority)
         - (rightPriority < 0 ? preferredScopes.length : rightPriority)
-    })
-    .map((item) => ({ ...item, sourceKey: durationSourceKey(item.sources) })),
-  [sources, scope, librarySources, preferredScopes])
+    }),
+  [indexed, preferredScopes])
   const [completed, setCompleted] = useState<ReadonlyMap<string, CompletedDuration>>(new Map())
   const completedRef = useRef(completed)
   const readKnownDurationsByScope = useEffectEvent(() => knownDurationsByScope)
@@ -103,7 +108,7 @@ export function usePlaylistLibraryDurations(
     void Promise.resolve().then(() => {
       if (!current) return
       let next: Map<string, CompletedDuration> | null = null
-      for (const task of tasks) {
+      for (const task of indexed) {
         const cached = completedRef.current.get(task.scope)
         if (!cached || cached.sourceKey !== task.sourceKey) continue
         const result = mergeKnownDurations(task.sources, cached.result, knownForScope(knownDurationsByScope, task.scope))
@@ -116,12 +121,12 @@ export function usePlaylistLibraryDurations(
       setCompleted(next)
     })
     return () => { current = false }
-  }, [tasks, knownDurationsByScope])
+  }, [indexed, knownDurationsByScope])
   return useMemo(() => {
     const totals = new Map<string, PlaylistDurationResult>()
     const settledByScope = new Map<string, boolean>()
     const durationsByScope = new Map<string, ReadonlyMap<string, number>>()
-    for (const task of tasks) {
+    for (const task of indexed) {
       const cached = completed.get(task.scope)
       const result = cached?.sourceKey === task.sourceKey ? cached.result : undefined
       const known = knownForScope(knownDurationsByScope, task.scope)
@@ -130,7 +135,7 @@ export function usePlaylistLibraryDurations(
       durationsByScope.set(task.scope, result ? result.durationsByPath : known)
     }
     return { totals, settledByScope, durationsByScope }
-  }, [tasks, completed, knownDurationsByScope])
+  }, [indexed, completed, knownDurationsByScope])
 }
 
 export function usePlaylistDuration(sources: readonly DurationSource[], scope: string, knownDurations: ReadonlyMap<string, number>): PlaylistDurationResult {

@@ -118,6 +118,8 @@ console.log('BROWSER', browser.version())
 const report = []
 async function open(kind = 'shell') {
   const page = await browser.newPage()
+  // This fixture measures background work with the playlist closed.
+  await page.addInitScript(() => localStorage.setItem('spmusic.player.startup-page.v1', 'player'))
   page.setDefaultTimeout(10000)
   const errors = []
   page.on('pageerror', error => errors.push(error.message))
@@ -191,7 +193,9 @@ try {
   assert.deepEqual({count:first.count,status:first.status,total:first.total},{count:33,status:'ready',total:33})
   await page.evaluate(()=>window.viewModel.playlist.onOpenChange(false))
   await page.evaluate(()=>window.viewModel.playlist.onOpenChange(true))
-  await page.evaluate(()=>window.viewModel.playlist.onTrackSelect('a-1'))
+  // Selecting a library row now creates a separate playback snapshot. Navigate
+  // the existing queue to check reuse within the same duration scope.
+  await page.evaluate(()=>window.viewModel.queue.onTrackSelect('a-1'))
   await page.waitForFunction(()=>window.viewModel.playlist.currentTrackId==='a-1'&&!window.viewModel.playback.isSelectionPending)
   assert.equal(await probeCount(page),initialProbes,'view entry and track navigation reuse prepared statistics')
   await waitReady(page,33,'shell')
@@ -319,14 +323,20 @@ try {
       const before=await probeCount(changes)
       await update(changes,c.entries,c.scope)
       await changes.waitForFunction(()=>window.pending.length===1)
-      assert.equal((await result(changes)).status,'loading',c.name+' invalidates old total')
-      assert.equal((await result(changes)).totalSeconds,undefined)
+      const current = await result(changes)
+      if (c.name === 'order') {
+        assert.equal(current.status,'ready','reordering keeps the same multiset of durations')
+        assert.equal(current.totalSeconds,2)
+      } else {
+        assert.equal(current.status,'loading',c.name+' invalidates old total')
+        assert.equal(current.totalSeconds,undefined)
+      }
       assert.equal(await probeCount(changes),before+1)
       await release(changes)
       await waitReady(changes,c.total)
     }
     assert.deepEqual(changeErrors,[])
-    report.push({case:'ordered sources, duplicates, availability, path and scope invalidate',variants:cases.map(c=>c.name)})
+    report.push({case:'reorder retains totals, duplicates, availability, path and scope invalidate',variants:cases.map(c=>c.name)})
     await changes.close()
 
     const {page:stale,errors:staleErrors}=await open('hook')

@@ -1911,8 +1911,10 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
     // Refresh presentation only. The playback snapshot and native transport
     // continue to own the queue and decoder across a library rescan.
     const active = folderPlaylistRef.current
-    const matchingPaths = new Set(playlist.tracks.map(item => normalizeAudioSourcePath(item.sourcePath)))
-    const affected = active?.tracks.filter(item => matchingPaths.has(normalizeAudioSourcePath(item.sourcePath))) ?? []
+    const current = audioTrackRef.current
+    // A cold restore without a player queue has no artwork to invalidate.
+    const matchingPaths = active || current ? new Set(playlist.tracks.map(artworkSourcePath)) : undefined
+    const affected = active?.tracks.filter(item => matchingPaths?.has(artworkSourcePath(item))) ?? []
     if (affected.length) {
       playlistVisualGenerationRef.current += 1
       for (const item of affected) {
@@ -1925,8 +1927,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
       playlistVisualWindowKeyRef.current = null
       refreshPlaylistVisualDemandRef.current()
     }
-    const current = audioTrackRef.current
-    if (current && matchingPaths.has(normalizeAudioSourcePath(current.sourcePath))) {
+    if (current && matchingPaths?.has(normalizeAudioSourcePath(current.sourcePath))) {
       const refresh = ++currentArtworkRefreshRef.current
       const selection = selectionRequestIdRef.current
       const activeEpoch = playlistScopeEpochRef.current
@@ -2196,10 +2197,14 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
     if (!playlist) return
     if (playlist.tracks.length === 0) {
       playlistSummaryRunRef.current.delete(scope)
-      const nextRows = { ...playlistSummaryRowsRef.current }
-      delete nextRows[scope]
-      playlistSummaryRowsRef.current = nextRows
-      setPlaylistTrackSummariesByScope(nextRows)
+      // Reusing an empty folder after overview warmup must not invalidate
+      // the entire library's rows during the first category transition.
+      if (playlistSummaryRowsRef.current[scope]) {
+        const nextRows = { ...playlistSummaryRowsRef.current }
+        delete nextRows[scope]
+        playlistSummaryRowsRef.current = nextRows
+        setPlaylistTrackSummariesByScope(nextRows)
+      }
       commitPlaylistSummaryStatus(scope, 'ready')
       return
     }

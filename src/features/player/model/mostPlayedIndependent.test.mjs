@@ -21,6 +21,13 @@ test('count ties select deterministically by title then path and normalized dupl
  const songs=[song('z','Same'),song('a','Same'),song('b','Alpha'),{sourcePath:'C:\\b.flac',track:{title:'Alpha'}}]
  assert.deepEqual(m.mostPlayedSongs(songs,[entry('a',5),entry('z',5),entry('b',5)],{limit:2,from:0,direction:'desc'}).map(x=>x.sourcePath),['C:/b.flac','C:/a.flac'])
 })
+test('ascending top results retain title and path order for ties across the cutoff', () => {
+  const songs = [song('z', 'Same'), song('b', 'Same'), song('a', 'Same'), song('x', 'First'), song('y')]
+  const stats = [entry('z', 5), entry('b', 5), entry('a', 5), entry('x', 5), entry('y', 8)]
+  const result = m.mostPlayedSongs(songs, stats, { limit: 4, from: 0, direction: 'asc' })
+  assert.deepEqual(result, [songs[3], songs[2], songs[1], songs[4]])
+  assert.equal(result[0], songs[3])
+})
 test('recording adds one without mutating input; safe integer cap cannot overflow',()=>{
  const original=[entry('a',1)]
  assert.equal(m.recordMostPlayed(original,'C:\\a.flac',200)[0].playCount,2)

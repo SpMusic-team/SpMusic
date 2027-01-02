@@ -117,6 +117,13 @@ function initialTileCount() {
   return estimatePlaylistOpeningTileCount(level)
 }
 
+// Keep the full view model available to consumers without eagerly sorting
+// every other category on each metadata or duration update.
+function lazySongList(select: () => AllSongsItem[]) {
+  let cached: AllSongsItem[] | undefined
+  return () => cached ??= select()
+}
+
 export function PlayerShell() {
   const [streamShuffleSeed] = useState(() => Math.random())
   const [streamSort, setStreamSort] = useState<StreamSort>(() => {
@@ -321,7 +328,7 @@ export function PlayerShell() {
     if (categoryId === 'composer') setComposerLocation(null)
     if (categoryId === 'year') setYearLocation(null)
     if (categoryId === 'genre') setGenreLocation(null)
-    if (categoryId === 'songs' || categoryId === 'streams') setPlaylistEntryPosition((previous) => ({ requestId: previous.requestId + 1, target: 'top' }))
+    if (categoryId === 'songs' || categoryId === 'streams' || categoryId === 'most-played') setPlaylistEntryPosition((previous) => ({ requestId: previous.requestId + 1, target: 'top' }))
   }
   const openLibrary = () => selectLibraryCategory('playlists')
   const openLibraryOverview = () => {
@@ -354,6 +361,20 @@ export function PlayerShell() {
   useEffect(() => {
     if (!isBrowsingActive && browsedScope) ensurePlaylistSummaries(browsedScope)
   }, [browsedScope, ensurePlaylistSummaries, isBrowsingActive])
+  // Restored folders initially contain file names only. Prepare one folder at
+  // a time while the overview is idle. A category can reuse the in-flight pass.
+  useEffect(() => {
+    if (!isPlaylistOpen || libraryRoute.view !== 'overview' || isSearchOpen ||
+      player.libraryRestorePending || player.libraryImportPending || player.libraryStatus !== 'ready' ||
+      !window.requestIdleCallback) return
+    const pending = player.libraryFolderPlaylists.find(source => player.playlistSummaryStatusByScope[playlistScope(source)] !== 'ready')
+    if (!pending) return
+    const scope = playlistScope(pending)
+    if (player.playlistSummaryStatusByScope[scope] === 'loading') return
+    const idle = window.requestIdleCallback(() => ensurePlaylistSummaries(scope))
+    return () => window.cancelIdleCallback(idle)
+  }, [isPlaylistOpen, libraryRoute.view, isSearchOpen, player.libraryRestorePending, player.libraryImportPending,
+    player.libraryStatus, player.libraryFolderPlaylists, player.playlistSummaryStatusByScope, ensurePlaylistSummaries])
   useEffect(() => {
     if (!pendingTrackNavigation && !isSearchOpen && (libraryRoute.view !== 'category' || !['queue', 'streams', 'songs', 'recent-played', 'recent-added', 'lowest-rated', 'highest-rated', 'most-played', 'long-tracks', 'bookmarks', 'folders', 'folder', 'album', 'artist', 'album-artist', 'composer', 'year', 'genre'].includes(libraryRoute.categoryId))) return
     for (const source of librarySources) ensurePlaylistSummaries(playlistScope(source))
@@ -386,14 +407,14 @@ export function PlayerShell() {
   // Layering order: queue row < read-only tag summary < hydrated metadata <
   // windowed visual. The hydration pump stays authoritative for lyrics, cover
   // file paths, `hasLocalArtwork` and the exact duration.
+  const activeSummaries = player.activePlaylistScope ? summariesByScope[player.activePlaylistScope] : undefined
   const rawPlaylistTracks = useMemo<PlaylistTrackItemViewModel[]>(() => {
     // `queueTracks` always describes the active scope, so its summaries come
     // from the active scope key and never from the list being browsed.
-    const summaries = player.activePlaylistScope ? summariesByScope[player.activePlaylistScope] : undefined
     const descriptors = queueDescriptors.byId
     const streams = new Map(player.streamPlaylist?.tracks.map(item => [item.id, item]))
     return projectPlaylistRows(player.queueTracks, needsListRows ? null : shellIndexes, (queueTrack) => {
-      const summaryRow = summaries?.[queueTrack.id]
+      const summaryRow = activeSummaries?.[queueTrack.id]
       const metadata = player.playlistTrackMetadata[queueTrack.id]
       const windowedVisual = player.playlistTrackVisuals[queueTrack.id]
       const hydratedTrack = summaryRow || metadata || windowedVisual
@@ -411,7 +432,7 @@ export function PlayerShell() {
         audioFormat: currentTrack.audioFormat,
       }
     })
-  }, [needsListRows, shellIndexes, player.activePlaylistScope, player.playlistTrackMetadata, player.playlistTrackVisuals, player.queueTracks, player.track, queueDescriptors, player.streamPlaylist, summariesByScope])
+  }, [needsListRows, shellIndexes, activeSummaries, player.playlistTrackMetadata, player.playlistTrackVisuals, player.queueTracks, player.track, queueDescriptors, player.streamPlaylist])
   // Browsing another session list reuses that scope's summary rows; until they
   // land, rows keep the filename title with an explicitly unknown artist/album
   // instead of the fabricated `本地音频` / playlist-name placeholder.
@@ -597,7 +618,7 @@ export function PlayerShell() {
         || summariesByScope[player.activePlaylistScope ?? '']?.[trackId]
       const displayRow = activeRow && activeRowReady ? activeRow : sourceRow ?? activeRow ?? item.track
       // Hydration owns presentation, while the tag lane owns grouping identity.
-      const row = sourceRow ? {
+      const row = sourceRow && displayRow !== sourceRow ? {
         ...displayRow, libraryAlbumName: sourceRow.libraryAlbumName, libraryArtistName: sourceRow.libraryArtistName,
         libraryComposerName: sourceRow.libraryComposerName, libraryGenreName: sourceRow.libraryGenreName,
         libraryYear: sourceRow.libraryYear,
@@ -631,8 +652,8 @@ export function PlayerShell() {
   const displaySongs = useMemo<AllSongsItem[]>(() => allSongsRows.map(song => {
     const row = song.track
     const number = libraryPrefs['列表/显示音轨号']
-    const file = song.sourcePath.split(/[\\/]/).pop()
-    let title = libraryPrefs['列表/将文件名作为标题'] && file ? file : row.title
+    const file = libraryPrefs['列表/将文件名作为标题'] && song.sourcePath.split(/[\\/]/).pop()
+    let title = file || row.title
     let artist = libraryPrefs['列表/音轨使用专辑艺术家标签'] && row.albumArtist ? row.albumArtist : row.artist
     if (libraryRoute.view === 'category' && libraryRoute.categoryId === 'album-artist'
       && libraryPrefs['列表/专辑艺术家曲目显示专辑艺术家标签'] !== false && row.albumArtist) artist = row.albumArtist
@@ -734,7 +755,7 @@ export function PlayerShell() {
   }, [currentTrackId, handleRatingChange, player.ratingsByTrackId])
   const handleDevAudioToolsClose = useCallback(() => setIsDevAudioToolsOpen(false), [])
 
-  const recentAddedSongs = useMemo(() => recentlyAddedSongs(allSongs), [allSongs])
+  const recentAddedSongs = useMemo(() => lazySongList(() => recentlyAddedSongs(allSongs)), [allSongs])
   const streamRows = useMemo<AllSongsItem[]>(() => (player.streamPlaylist?.tracks ?? []).map(descriptor => ({
     key: descriptor.id, scope: STREAMS_SCOPE, trackId: descriptor.id, sourcePath: descriptor.sourcePath,
     available: descriptor.available, libraryAddedAtMs: descriptor.createdAtMs,
@@ -756,13 +777,13 @@ export function PlayerShell() {
     })
   }),duplicatePaths) : [], [isSearchOpen, librarySources, summariesByScope, durationData.durationsByScope,libraryPrefs,duplicatePaths])
   const searchRowsReady = !player.libraryRestorePending && !player.playlistRestorePending && librarySources.filter(source => source.sourceKind !== 'streams').every(source => player.playlistSummaryStatusByScope[playlistScope(source)] === 'ready' && durationData.settledByScope.get(playlistScope(source)) === true)
-  const lowestSongs = useMemo(() => lowestRatedSongs(allSongs, player.ratingsByTrackId), [allSongs, player.ratingsByTrackId])
-  const ratedSongs = useMemo(() => highestRatedSongs(allSongs, player.ratingsByTrackId), [allSongs, player.ratingsByTrackId])
-  const mostSongs = useMemo(() => mostPlayedSongs(allSongs, player.mostPlayed, mostPlayedOptions), [allSongs, player.mostPlayed, mostPlayedOptions])
+  const lowestSongs = useMemo(() => lazySongList(() => lowestRatedSongs(allSongs, player.ratingsByTrackId)), [allSongs, player.ratingsByTrackId])
+  const ratedSongs = useMemo(() => lazySongList(() => highestRatedSongs(allSongs, player.ratingsByTrackId)), [allSongs, player.ratingsByTrackId])
+  const mostSongs = useMemo(() => lazySongList(() => mostPlayedSongs(allSongs, player.mostPlayed, mostPlayedOptions)), [allSongs, player.mostPlayed, mostPlayedOptions])
   const mostPlayedCounts = useMemo(() => new Map(player.mostPlayed.map(item => [item.sourcePath, item.playCount])), [player.mostPlayed])
   const allSongsLastPlayedAt = useMemo(() => new Map(player.recentlyPlayed.map(item => [item.sourcePath, item.lastPlayedAt])), [player.recentlyPlayed])
-  const recentSongs = useMemo(() => recentlyPlayedSongs(allSongs, player.recentlyPlayed), [allSongs, player.recentlyPlayed])
-  const longSongs = useMemo(() => longTracksSongs(allSongs, durationData.durationsByScope, longTracksMinDurationMs), [allSongs, durationData.durationsByScope, longTracksMinDurationMs])
+  const recentSongs = useMemo(() => lazySongList(() => recentlyPlayedSongs(allSongs, player.recentlyPlayed)), [allSongs, player.recentlyPlayed])
+  const longSongs = useMemo(() => lazySongList(() => longTracksSongs(allSongs, durationData.durationsByScope, longTracksMinDurationMs)), [allSongs, durationData.durationsByScope, longTracksMinDurationMs])
   const category = libraryRoute.view === 'category' ? libraryRoute.categoryId : undefined
   const libraryQueueKind = category === 'streams' || category === 'recent-played' || category === 'recent-added'
     || category === 'lowest-rated' || category === 'highest-rated' || category === 'most-played' || category === 'long-tracks'
@@ -1188,18 +1209,18 @@ export function PlayerShell() {
         onDeleteStreams: player.deleteStreams,
         streamSort,
         onStreamSortChange: setStreamSort,
-        mostPlayedSongs: mostSongs,
-        highestRatedSongs: ratedSongs,
-        lowestRatedSongs: lowestSongs,
+        get mostPlayedSongs() { return mostSongs() },
+        get highestRatedSongs() { return ratedSongs() },
+        get lowestRatedSongs() { return lowestSongs() },
         mostPlayedCounts,
         allSongsLastPlayedAt,
         allSongsShuffleOrder: player.libraryShuffleOrder?.kind === libraryQueueKind ? player.libraryShuffleOrder.order : undefined,
         mostPlayedOptions,
         onMostPlayedOptionsChange: changeMostPlayedOptions,
         onClearMostPlayed: player.clearMostPlayed,
-        recentSongs,
-        recentAddedSongs,
-        longSongs,
+        get recentSongs() { return recentSongs() },
+        get recentAddedSongs() { return recentAddedSongs() },
+        get longSongs() { return longSongs() },
         longTracksMinDurationMs,
         onLongTracksMinDurationChange: changeLongTracksMinDuration,
         allSongsManualOrder: player.allSongsManualOrder,

@@ -44,13 +44,25 @@ export function writeMostPlayedOptions(options: MostPlayedOptions): void {
 }
 export function mostPlayedSongs<T extends { sourcePath: string; track: { title: string } }>(songs: readonly T[], entries: readonly MostPlayedEntry[], options: MostPlayedOptions = DEFAULT_MOST_PLAYED_OPTIONS): T[] {
   const settings = isMostPlayedOptions(options) ? options : DEFAULT_MOST_PLAYED_OPTIONS
-  const stats = new Map(entries.map(item => [referenceKey(item), item])), seen = new Set<string>()
-  const count = (song: T) => stats.get(referenceKey(song))!.playCount
-  const tie = (a: T, b: T) => a.track.title.localeCompare(b.track.title) || normalizeAudioSourcePath(a.sourcePath).localeCompare(normalizeAudioSourcePath(b.sourcePath))
-  return songs.filter(song => {
-    const path = referenceKey(song), stat = stats.get(path)
-    if (seen.has(path) || !stat || stat.playCount <= 0 || stat.lastPlayedAt <= settings.from) return false
-    seen.add(path); return true
-  }).sort((a, b) => count(b) - count(a) || tie(a, b)).slice(0, settings.limit)
-    .sort((a, b) => (settings.direction === 'asc' ? count(a) - count(b) : count(b) - count(a)) || tie(a, b))
+  if (!entries.length || !songs.length) return []
+  // Resolve identity and count once per row, outside the comparator. Removing
+  // a match also keeps the first library occurrence of a song.
+  const remaining = new Map(entries.map(item => [referenceKey(item), item]))
+  const ranked: { song: T; path: string; count: number }[] = []
+  for (const song of songs) {
+    const key = referenceKey(song)
+    const stat = remaining.get(key)
+    if (!stat) continue
+    remaining.delete(key)
+    if (stat.playCount > 0 && stat.lastPlayedAt > settings.from) {
+      ranked.push({ song, path: normalizeAudioSourcePath(song.sourcePath), count: stat.playCount })
+    }
+    if (!remaining.size) break
+  }
+  // Always choose the highest counts first. Ascending display only reorders
+  // that selection and keeps the title/path order within each tied count.
+  ranked.sort((a, b) => b.count - a.count || a.song.track.title.localeCompare(b.song.track.title) || a.path.localeCompare(b.path))
+  if (ranked.length > settings.limit) ranked.length = settings.limit
+  if (settings.direction === 'asc') ranked.sort((a, b) => a.count - b.count)
+  return ranked.map(item => item.song)
 }

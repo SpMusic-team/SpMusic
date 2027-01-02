@@ -1,3 +1,5 @@
+import { useExternalFolders, scanSources, externalFolder, externalTrackReady } from '../services/externalLibrary'
+import { isExternalPath } from '../services/audioCommands'
 import { isBlockedFolder, syncPositions, unavailablePath } from '../services/libraryIdentity'
 import { identityCount } from '../model/songIdentity'
 import { useOnlinePlayback } from './useOnlinePlayback'
@@ -428,7 +430,7 @@ async function waitForStartupStorage(path: string, cancelled: () => boolean) {
   })
   try {
     while (!cancelled()) {
-      const ready = await Promise.race([audioStorageReady(path), timeout])
+      const ready = await Promise.race([isExternalPath(path) ? externalTrackReady(path) : audioStorageReady(path), timeout])
       if (ready !== false) return ready === true
       if (await Promise.race([new Promise<void>(resolve => window.setTimeout(resolve, 500)), timeout]) === null) break
     }
@@ -440,6 +442,7 @@ async function waitForStartupStorage(path: string, cancelled: () => boolean) {
 
 
 async function scanSelectedFolder(path:string, startup=false) {
+  if (isExternalPath(path)) return externalFolder(path)
   if (isBlockedFolder(path)) throw new Error('原设备未连接，已暂停扫描该位置')
   const prefs = libraryPreferences()
   const minimumSeconds = Number(String(prefs['媒体库/忽略短音频'] ?? '6').match(/\d+/)?.[0] ?? 0)
@@ -817,11 +820,16 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
   const observedStationNamesRef = useRef(new Map<string, string>())
   const streamInfoRefreshQueuedRef = useRef(false)
   const lastStationReadyRef = useRef<string | null>(null)
+  const externalFolders = useExternalFolders()
+  const externalRoots = useMemo(() => externalFolders.map(f => ({path:f.sourcePath,selected:true,directoryRules:[]})),[externalFolders])
+  const externalRootsRef = useRef(externalRoots)
   const [libraryFolderPlaylists, setLibraryFolderPlaylists] = useState<readonly AudioFolderPlaylist[]>([])
   const [libraryAddedTimes, setLibraryAddedTimes] = useState(readLibraryAddedTimes)
   const libraryAddedTimesRef = useRef(libraryAddedTimes)
   const libraryFolderPlaylistsRef = useRef(libraryFolderPlaylists)
-  useLayoutEffect(() => { libraryFolderPlaylistsRef.current = libraryFolderPlaylists }, [libraryFolderPlaylists])
+  useLayoutEffect(() => {
+    libraryFolderPlaylistsRef.current = externalFolders.length ? [...libraryFolderPlaylists,...externalFolders] : libraryFolderPlaylists
+  }, [libraryFolderPlaylists,externalFolders])
   const [manualOrders, setManualOrders] = useState(() => readManualSongOrders().orders)
   const manualOrdersRef = useRef(manualOrders)
   const [folderSettings, setFolderSettings] = useState<LibraryFolderSettings | null>(null)
@@ -1953,7 +1961,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
   const commitFolderSettings = useCallback((settings: LibraryFolderSettings) => {
     pendingFolderSettingsRef.current = null
     for (const root of settings.roots) knownLibraryFolderScopesRef.current.add(`folder\u0000${normalizeAudioSourcePath(root.path)}`)
-    folderSettingsRef.current = settings
+    folderSettingsRef.current = {...settings,roots:[...settings.roots,...externalRootsRef.current]}
     // A selection change can reveal rows from the previous scan immediately.
     rememberLibraryMembership(libraryFolderPlaylistsRef.current, settings)
     setFolderSettings(settings)
@@ -1989,7 +1997,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
         if (playlistSummaryDisposedRef.current || libraryEpochRef.current !== epoch) return
         const activeScope = folderPlaylistRef.current ? playlistScope(folderPlaylistRef.current) : null
         for (const [scope, playlist] of sessionPlaylistDescriptorsRef.current) {
-          if (playlist.sourceKind === 'folder' && scope !== activeScope) sessionPlaylistDescriptorsRef.current.delete(scope)
+          if (playlist.sourceKind === 'folder' && scope !== activeScope && !isExternalPath(playlist.sourcePath)) sessionPlaylistDescriptorsRef.current.delete(scope)
         }
         setSessionPlaylists((previous) => previous.filter((item) => item.sourceKind !== 'folder'))
         setLibraryFolderPlaylists([])
@@ -2410,6 +2418,30 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
     return () => { disposed = true }
   }, [ensurePlaylistSummaries, enqueueCoverWarmup])
 
+  useLayoutEffect(() => {
+    externalRootsRef.current = externalRoots
+    const previous = folderSettingsRef.current
+    const local = previous?.roots.filter(root => !isExternalPath(root.path)) ?? []
+    const combined = {revision:previous?.revision ?? 0, roots:[...local,...externalRoots]}
+    folderSettingsRef.current = combined
+    const active = new Set(externalFolders.map(playlistScope))
+    for (const [scope,source] of sessionPlaylistDescriptorsRef.current) {
+      if (source.sourceKind === 'folder' && isExternalPath(source.sourcePath) && !active.has(scope)) {
+        sessionPlaylistDescriptorsRef.current.delete(scope)
+        playlistSummaryRunRef.current.delete(scope)
+        knownLibraryFolderScopesRef.current.delete(scope)
+      }
+    }
+    if (externalFolders.length) rememberLibraryMembership(externalFolders,combined)
+    for (const source of externalFolders) {
+      const scope = playlistScope(source)
+      libraryPlaylistObjectsRef.current.add(source)
+      knownLibraryFolderScopesRef.current.add(scope)
+      sessionPlaylistDescriptorsRef.current.set(scope,source)
+      ensurePlaylistSummaries(scope,source)
+    }
+  },[externalFolders,externalRoots,rememberLibraryMembership,ensurePlaylistSummaries])
+
   const refreshPositions = useCallback(async () => {
     const delta = await syncPositions()
     if (!delta || playlistSummaryDisposedRef.current) return
@@ -2432,15 +2464,16 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
     }
     const active = new Set(delta.settings.roots.filter(r => !isBlockedFolder(r.path)).map(r => folderSelectionPath(r.path)))
     const retained = libraryFolderPlaylistsRef.current.filter(p => active.has(folderSelectionPath(p.sourcePath)))
-    libraryFolderPlaylistsRef.current = retained
+    libraryFolderPlaylistsRef.current = [...retained,...externalFolders]
     setLibraryFolderPlaylists(retained)
     return delta.settings
-  }, [ensurePlaylistSummaries])
+  }, [ensurePlaylistSummaries,externalFolders])
 
   const rescanSelectedLibraryFolders = useCallback(async (background = false) => {
     if (playlistSummaryDisposedRef.current || libraryImportPendingRef.current
       || libraryRestorePendingRef.current || libraryStatusRef.current === 'clearing') return
-    let paths = folderSettingsRef.current?.roots.filter(isRootSelectionActive).map(root => root.path) ?? []
+    if (!background) void scanSources()
+    let paths = folderSettingsRef.current?.roots.filter(r => isRootSelectionActive(r) && !isExternalPath(r.path)).map(root => root.path) ?? []
     if (!paths.length) return
     const runId = ++libraryImportRunRef.current
     libraryImportPendingRef.current = true
@@ -2528,7 +2561,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
       const activeScope = folderPlaylistRef.current ? playlistScope(folderPlaylistRef.current) : null
       const removedScopes = new Set<string>()
       for (const [scope, source] of sessionPlaylistDescriptorsRef.current) {
-        if (source.sourceKind === 'folder' && !registered.has(folderSelectionPath(source.sourcePath)) && scope !== activeScope) {
+        if (source.sourceKind === 'folder' && !isExternalPath(source.sourcePath) && !registered.has(folderSelectionPath(source.sourcePath)) && scope !== activeScope) {
           sessionPlaylistDescriptorsRef.current.delete(scope)
           playlistSummaryRunRef.current.delete(scope)
           removedScopes.add(scope)
@@ -6864,7 +6897,8 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
         if (cancelled()) return
         const behavior = libraryPreferences()
         const resume = saved.wasPlaying && behavior['启动与恢复/启动时恢复播放'] === true
-        const wait = resume && behavior['启动与恢复/等待存储就绪'] === true && !isStreamSource(saved)
+        const external = isExternalPath(saved.sourcePath)
+        const wait = external || (resume && behavior['启动与恢复/等待存储就绪'] === true && !isStreamSource(saved))
         if (wait) {
           waitingForStorageRef.current = true
           const interrupted = () => cancelled() || selectionRequestIdRef.current !== 0
@@ -6874,7 +6908,8 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
             toast.error('存储未就绪，已保留上次播放记录')
             return
           }
-          waitingForStorageRef.current = false
+          // The first download may still fail after a successful directory scan.
+          waitingForStorageRef.current = external
         }
         let folderMode = saved.playlist.folderMode
         if (saved.playlist.sourceKind === 'folder' && !folderMode) {
@@ -6922,7 +6957,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
         if (!playlist || playlist.sourceKind !== saved.playlist.sourceKind
           || normalizeAudioSourcePath(playlist.sourcePath) !== normalizeAudioSourcePath(saved.playlist.sourcePath)
           || !target?.available) {
-          clearSavedPlaybackSession()
+          if (!external) clearSavedPlaybackSession()
           return
         }
         if ((playlist as PlaybackQueuePlaylist).libraryQueueEntryIds) { libraryQueueCursorRef.current = { scope: playlistScope(playlist), index: playlist.selectedIndex }; setCurrentQueueEntryId((playlist as PlaybackQueuePlaylist).libraryQueueEntryIds?.[playlist.selectedIndex] ?? null) }
@@ -6967,6 +7002,7 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
         setQueueOpen(saved.queueOpen)
         setVolume(saved.volume)
         confirmedVolumeRef.current = saved.volume
+        waitingForStorageRef.current = false
         if (resume) startupResumeIdRef.current = restoreSelectionId
       } catch (error) {
         if (!cancelled() && selectionRequestIdRef.current === (restoreSelectionId ?? 0)) {
@@ -8522,12 +8558,27 @@ export function useAudioPlayer(libraryVisible = true, backgroundArtworkAllowed =
         || Boolean(latestAudioStateRef.current?.transportTransition))
     }
   }, [activatePlaylistScope, applyAudioState, clearSavedPlaybackSession, ensurePlaylistSummaries, findPlaylistForScope, persistedCustomPlaylists, selectableSourceTracks, selectedLibraryTracks, libraryRestorePending, playlistRestorePending, libraryStatus])
-  const activeFolderPaths = useMemo(() => folderSettings?.roots.filter(isRootSelectionActive).map(root => root.path) ?? [], [folderSettings])
-  const visibleSessionPlaylists = useMemo(() => sessionPlaylists.filter(source => source.sourceKind !== 'folder'), [sessionPlaylists])
+  const activeFolderPaths = useMemo(() => [...(folderSettings?.roots ?? []),...externalRoots]
+    .filter(isRootSelectionActive).map(root => root.path), [folderSettings,externalRoots])
+  const visibleSessionPlaylists = useMemo(() => {
+    const online = new Set(externalFolders.flatMap(folder=>folder.tracks.map(t=>normalizeAudioSourcePath(t.sourcePath))))
+    return sessionPlaylists.filter(source=>source.sourceKind !== 'folder').map(source=>{
+      if (!source.tracks.some(t=>isExternalPath(t.sourcePath))) return source
+      return {...source,tracks:source.tracks.map(t=>isExternalPath(t.sourcePath)
+        ? {...t,available:online.has(normalizeAudioSourcePath(occurrenceSource(t.sourcePath)))} : t)}
+    })
+  }, [sessionPlaylists,externalFolders])
+  useLayoutEffect(()=>{
+    for (const playlist of visibleSessionPlaylists) {
+      if (playlist.tracks.some(track=>isExternalPath(track.sourcePath))) {
+        sessionPlaylistDescriptorsRef.current.set(playlistScope(playlist),playlist)
+      }
+    }
+  },[visibleSessionPlaylists])
   const visibleLibraryFolderPlaylists = useMemo(() => libraryFolderPlaylists.flatMap(source => {
     const root = folderSettings?.roots.find(root => folderSelectionPath(root.path) === folderSelectionPath(source.sourcePath))
     return root && isRootSelectionActive(root) ? [projectSelectedFolder(source, root)] : []
-  }), [folderSettings, libraryFolderPlaylists])
+  }).concat(externalFolders), [folderSettings, libraryFolderPlaylists,externalFolders])
 
   return {
     startupRestoreReady,

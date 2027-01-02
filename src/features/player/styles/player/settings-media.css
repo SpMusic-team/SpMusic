@@ -23,6 +23,17 @@
 .duplicate-library button { cursor: pointer; border: 1px solid var(--player-outline-variant); padding: 7px 14px; margin: 4px 8px 4px 0; border-radius: 18px; }
 .duplicate-library button:hover { background: var(--player-outline-variant); }
 .duplicate-library button:disabled { cursor: default; opacity: .55; }
+.external-sources { padding: 12px var(--gutter) 100px; overflow-wrap:anywhere; line-height:1.55; }
+.settings-appearance .external-sources h3 { padding: 22px 0 4px; }
+.external-sources p { margin: 8px 0; color:var(--player-muted); font-size:.92em; }
+.external-sources article { border-top:1px solid var(--player-outline-variant); padding-block:16px; }
+.external-sources button, .external-sources input { border:1px solid var(--player-outline-variant); color:inherit; border-radius:12px; padding:10px 16px; margin:6px 8px 6px 0; }
+.external-sources label, .external-sources input { display:block; width:100%; }
+.external-sources input { background:transparent; box-sizing:border-box; user-select:text; }
+.external-sources button { cursor:pointer; }
+.external-sources button:hover { background:var(--player-outline-variant); }
+.external-sources button:disabled { opacity:.55; cursor:wait; }
+.external-sources [role=alert] { color:var(--player-error,currentColor); }
 [data-still] .library-spinner { animation: none; }
 .media-color { display: block; width: 94px; height: 46px; border-radius: 24px; margin-top: 10px; border: 1px solid var(--player-outline-variant); }
 .media-tokens { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 14px; font-size: var(--settings-label); }

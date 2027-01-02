@@ -45,6 +45,9 @@ pub fn delete_tracks(
     folders: &LibraryFolderRegistry,
     registry: &LibraryPlaylistRegistry,
 ) -> Result<DeleteTracksResult, LibraryError> {
+    if input.mode == DeleteMode::Files && input.track_paths.iter().any(|p| crate::library_sources::managed(Path::new(p))) {
+        return Err(LibraryError::invalid("手机和 WebDAV 为只读来源，请从歌单移除条目或在设置中移除来源"));
+    }
     if input.track_paths.is_empty() || input.track_paths.len() > 8192 {
         return Err(LibraryError::invalid("请选择 1 至 8192 个歌曲条目"));
     }

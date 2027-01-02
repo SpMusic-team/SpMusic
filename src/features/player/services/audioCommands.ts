@@ -376,9 +376,28 @@ export async function probeAudioPlaylistDurations(paths: string[]): Promise<Audi
   })
 }
 
+export const isExternalPath = (path:string) => /[\\/]spmusic-source-v1[\\/]/i.test(path)
+
+export type ExternalSource = { id:string, path:string, phone:boolean, label:string, count:number, revision:number }
+export type SourceAction = {action:'list'|'phone'} | {action:'webdav',url:string,user:string,password:string}
+  | {action:'remove'|'scan'|'probe',id:string,revision:number}
+export async function librarySources(input:SourceAction) {
+  const result = await invoke<{sources:ExternalSource[], playlist:AudioFolderPlaylist|null}>('library_sources',{input})
+  if (result.playlist) await bindTracks?.(result.playlist.tracks)
+  return result
+}
+
+let playIntent = 0
+async function prepareSource(path:string, intent:number) {
+  try { await invoke('library_prepare_source',{path}) }
+  catch (error) { throw {code:'UNREADABLE_FILE',message:String(error),recoverable:true} }
+  if (intent !== playIntent) throw {code:'SUPERSEDED',message:'已切换歌曲',recoverable:true}
+}
+
 let gaplessRevision = 0
 export async function queueGapless(generation:number,path:string|null) {
-  await invoke('audio_gapless_next',{generation,path,revision:++gaplessRevision})
+  // Never download the next song speculatively. Uncached tracks use normal playback.
+  await invoke('audio_gapless_next',{generation,path:path && isExternalPath(path) ? null : path,revision:++gaplessRevision})
 }
 
 export type AudioPlaybackState = {
@@ -512,14 +531,19 @@ export async function openAudioSource(): Promise<AudioOpenSourceResult> {
 }
 
 export async function loadAudioFile(path: string): Promise<AudioTrackRef> {
+  const intent = ++playIntent
+  if (isExternalPath(path)) await prepareSource(path,intent)
   return bindTrack(await invoke<AudioTrackRef>('audio_load_file', { input: { path } }))
 }
 
 export async function preloadAudio(path:string):Promise<void> {
+  if (isExternalPath(path)) return
   await invoke('audio_preload',{path})
 }
 
 export async function loadAndPlayAudio(input: AudioLoadAndPlayInput): Promise<AudioLoadAndPlayResult> {
+  const intent = ++playIntent
+  if (isExternalPath(input.path)) await prepareSource(input.path,intent)
   return invoke<AudioLoadAndPlayResult>('audio_load_and_play', { input })
 }
 
@@ -1197,6 +1221,7 @@ export async function transitionAudioPlayback(
 }
 
 export async function stopAudio(): Promise<AudioPlaybackState> {
+  ++playIntent
   return invoke<AudioPlaybackState>('audio_stop')
 }
 

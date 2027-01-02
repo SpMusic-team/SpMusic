@@ -301,7 +301,7 @@ export type PlaylistLibraryViewModel = PlaylistAddCallbacks & {
   onComposerLocationChange?: (location: import('./artistLibrary').ArtistLocation) => void
   albumLocation?: string | null
   onAlbumLocationChange?: (key: string | null) => void
-  folderRoots?: readonly { path: string; directoryPaths?: readonly string[]; status: 'loading' | 'ready' | 'error'; error?: string; selection?: RootSelection }[]
+  folderRoots?: readonly { path: string; label?: string; directoryPaths?: readonly string[]; status: 'loading' | 'ready' | 'error'; error?: string; selection?: RootSelection }[]
   directoryModifiedAtMs?: ReadonlyMap<string, number>
   isFolderRestorePending?: boolean
   folderError?: string

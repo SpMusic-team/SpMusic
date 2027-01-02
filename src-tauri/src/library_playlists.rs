@@ -608,6 +608,9 @@ impl LibraryPlaylistRegistry {
                 if crate::audio::network::is_stream(&track.source_path) {
                     continue;
                 }
+                if crate::library_sources::managed(Path::new(&track.source_path)) {
+                    continue;
+                }
                 if fs::metadata(crate::audio::virtual_track::physical(Path::new(&track.source_path))).is_ok_and(|meta| meta.is_file()) {
                     continue;
                 }

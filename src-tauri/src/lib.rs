@@ -29,6 +29,7 @@ mod library_deletion;
 mod library_folder_directories;
 mod library_folders;
 mod library_settings;
+mod library_sources;
 mod listening_history;
 mod visualization_presets;
 mod library_playlist_addition;
@@ -423,7 +424,9 @@ async fn library_add_playlist_tracks(
         let audio = app.state::<AudioController>();
         let folders = app.state::<LibraryFolderRegistry>();
         let playlists = app.state::<LibraryPlaylistRegistry>();
-        library_playlist_addition::add_playlist_tracks(input, &audio, &folders, &playlists)
+        let external = library_sources::registered(&app.state::<AppPaths>(), &input.track_paths)
+            .map_err(LibraryError::storage)?;
+        library_playlist_addition::add_playlist_tracks(input, &audio, &folders, &playlists, external)
     })
     .await
     .map_err(|error| LibraryError::storage(format!("添加任务意外中断，请检查播放列表：{error}")))?
@@ -1257,6 +1260,8 @@ pub fn run() {
             audio_hydrate_track,
             audio_probe_playlist_cover,
             audio_list_folder_tracks,
+            library_sources::library_sources,
+            library_sources::cache::library_prepare_source,
             library_get_folders,
             library_replace_folders,
             library_catalog::library_identity_rehearse,

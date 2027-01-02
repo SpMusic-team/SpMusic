@@ -41,6 +41,7 @@ pub fn add_playlist_tracks(
     audio: &AudioController,
     folders: &LibraryFolderRegistry,
     registry: &LibraryPlaylistRegistry,
+    external: Vec<String>,
 ) -> Result<AddPlaylistTracksResult, LibraryError> {
     if input.track_paths.is_empty() || input.track_paths.len() > 8192 {
         return Err(LibraryError::invalid("请选择 1 至 8192 个歌曲条目"));
@@ -62,7 +63,7 @@ pub fn add_playlist_tracks(
             known.insert(path_key(&track.source_path), track.source_path.clone());
         }
     }
-    for path in selected_folder_track_paths(&folders.get()?) {
+    for path in selected_folder_track_paths(&folders.get()?).into_iter().chain(external) {
         known.insert(path_key(&path), path);
     }
     add_known_tracks(input, &known, registry)

@@ -94,7 +94,7 @@ export function folderEntries(roots: NonNullable<PlaylistLibraryViewModel['folde
   return [...groups].map(([path, directorySongs]) => {
     const owner = location ? root : roots.find(item => folderPath(item.path) === path)
     const complete = owner?.directoryPaths !== undefined
-    return { path, name: folderName(path), parentName: folderName(parentFolder(path)),
+    return { path, name: !location && owner?.label || folderName(path), parentName: folderName(parentFolder(path)),
       songs: directorySongs, status: owner?.status ?? 'loading', error: owner?.error, complete }
   }).filter(directory => !(directory.status === 'ready' && directory.complete && !directory.songs.length))
     .sort((a, b) => folderCollator.compare(a.name, b.name))

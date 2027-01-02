@@ -70,6 +70,9 @@ symphonia-adapter-libopus = { version = "0.2.0", features = ["bundled"] }
 matroska-demuxer = { path = "vendor/matroska-demuxer", version = "=0.8.0" }
 blake3 = "1.8.5"
 base64 = "0.22.1"
+quick-xml = { version = "0.41", features = ["serialize"] }
+percent-encoding = "2"
+tempfile = "3"
 zune-jpeg = "0.5.15"
 jpeg-decoder = { version = "0.3.2", default-features = false }
 # Use image's existing PNG decoder directly for row-wise playlist reduction.
@@ -129,6 +132,8 @@ windows = { version = "0.54.0", features = [
   "Win32_Media_Audio",
   "Win32_Devices_DeviceAndDriverInstallation",
   "Win32_System_Com",
+  "Win32_System_SystemServices",
   "Win32_Storage_FileSystem",
+  "Win32_Storage_EnhancedStorage",
   "Win32_UI_Shell_PropertiesSystem",
 ] }

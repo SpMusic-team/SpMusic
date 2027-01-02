@@ -1164,7 +1164,7 @@ export function PlayerShell() {
           const source = player.libraryFolderPlaylists.find(item => normalizeAudioSourcePath(item.sourcePath) === normalizeAudioSourcePath(path))
           const error = player.libraryFolderErrors[path]
           const selection = player.folderSelection.committed?.roots.find(root => normalizeAudioSourcePath(root.path) === normalizeAudioSourcePath(path))
-          return { path, directoryPaths: source?.directoryPaths, error, selection,
+          return { path, label: source?.sourceName, directoryPaths: source?.directoryPaths, error, selection,
             status: error ? 'error' as const : source ? 'ready' as const : 'loading' as const }
         }),
         queueSongs,
@@ -1360,7 +1360,7 @@ export function PlayerShell() {
             scanning: player.libraryRescanPending || player.playlistRescanPending,
             scan: player.libraryRestorePending || player.libraryImportPending || player.libraryStatus === 'clearing'
               ? undefined : async full => {
-                if (player.activeFolderPaths.length) await player.rescanSelectedLibraryFolders()
+                await player.rescanSelectedLibraryFolders()
                 if (full) await player.rescanPlaylists()
               },
             backupTracks: () => {

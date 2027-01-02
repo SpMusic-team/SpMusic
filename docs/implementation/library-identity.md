@@ -1,22 +1,24 @@
 ---
 doc_id: "IMPL-LIBRARY-IDENTITY"
-title: "P0.2 永久歌曲 ID、迁移与恢复"
+title: "永久歌曲 ID、移动识别、查重与多来源媒体库"
 doc_type: "implementation"
 status: "active"
 owner_agent: "lead"
 version_scope: "project"
 created: "2027-01-01"
-updated: "2027-01-01"
+updated: "2027-01-02"
 source_documents:
   - "docs/architecture/song-identity.md"
   - "docs/implementation/library-identity-rehearsal.md"
   - "src-tauri/src/library_catalog/identity.rs"
   - "src-tauri/src/library_catalog/restore.rs"
+  - "src-tauri/src/library_sources/mod.rs"
+  - "src/features/player/services/externalLibrary.ts"
   - "src/features/player/services/libraryIdentity.ts"
   - "src/features/player/model/songIdentity.ts"
 ---
 
-# P0.2 永久歌曲 ID、迁移与恢复
+# 永久歌曲 ID、移动识别、查重与多来源媒体库
 
 ## 如何选择操作
 
@@ -60,6 +62,17 @@ source_documents:
 - 播放次数按每个位置累计一次，最近播放取最大时间。拆分重新显示各自的实时记录，不会从旧快照恢复已清空的统计。若旧数据曾在不同文件间手动复制过播放次数，无法识别历史重叠。手动排序保存时展开组内成员。
 - [主窗口决定日志](../../src/features/player/services/duplicateLibrary.ts)保存至 WebView 本地存储的 spmusic.duplicate-decisions.v1。拆分会阻止相同成员自动重合。停用身份时只显示原始记录。日志不可读时暂停分组，不覆盖原数据。该日志不包含在 P0.2 的十二键备份中，清除应用存储会丢失分组选择。
 - [分组合并测试](../../src/features/player/model/duplicates.test.mjs)验证 5 星与 3 星冲突、128 与 36 次播放、重复出现、拆分、改名和排除规则。[设置页测试](../../src/features/player/components/libraryRehearsal.browser.test.mjs)覆盖冲突选择、合并后拆分、重扫与原始评分核对。
+
+## P1 手机与 WebDAV 文件夹
+
+在「设置 → 媒体库 → 手机与 WebDAV」添加目录。此入口与永久 ID 开关独立。添加或重连成功后，普通音频进入所有歌曲、搜索和文件夹视图。可以按位置点播、收藏、评分和加入歌单。媒体库重新扫描也会刷新外部来源。清空本地文件夹选择不移除这些来源。
+
+- 手机需要解锁并启用 USB 文件传输。在 Windows 的“此电脑”中选择可读取的 MTP 音乐目录。仅暴露照片、未授权访问、无法提供 Shell 流或没有可重新打开目录标识的设备不支持。有独立盘符的磁盘继续使用原音乐文件夹入口。
+- WebDAV 使用 HTTPS 目录 URL，支持匿名或 Basic 认证。需要应用专用密码的服务请使用相应密码。拒绝重定向、跨站地址和越界条目。扫描上限为 4096 个目录、48 层和 10 万首，单个目录响应不超过 16 MiB。遇到不安全名称或不完整响应时保留上次索引。
+- [来源服务](../../src-tauri/src/library_sources/mod.rs)在应用数据目录的 external-sources.sqlite3 单独保存来源、文件索引和缓存记录，包含设备标识、目录、账号及文件名等私人信息。密码只进系统凭据管理器，非 Windows 仅保存在进程内。移除会停用来源、清除密码并保留上次索引，不删除文件或清除播放数据。此表不在旧版媒体库备份内。
+- [连接状态](../../src/features/player/services/externalLibrary.ts)在启动时读取，运行时约每分钟检查一次。断线后从媒体库可见列表撤下，重连重新列目录。凭据失效时暂停自动重试，可用同一地址和账号重新添加。相同设备根或服务器、账号、目录及相对路径复用位置。设备标识变化、远程改名和同址换歌暂时不能可靠重认。
+- [只读缓存](../../src-tauri/src/library_sources/cache.rs)单曲最多 512 MiB，已登记缓存总量限制 2 GiB。首次点播先完整取回，校验长度后发布，可能有等待时间。未缓存的文件先显示文件名，元数据和封面取决于缓存。外部来源不参加本地文件指纹合并。移除来源不会立即擦除已下载的缓存，用户可以在应用中清理缓存。
+- [临时目录与回环测试](../../src-tauri/src/library_sources/tests.rs)覆盖来源隔离、移除期间重扫、WebDAV 请求、缓存和认证失败。[浏览器测试](../../src/features/player/components/externalSources.browser.test.mjs)模拟桌面传输，验证混合媒体库、点播、断线和移除。真实 MTP 设备与 HTTPS 服务需要另行验收。
 
 ## 恢复边界与失败处理
 

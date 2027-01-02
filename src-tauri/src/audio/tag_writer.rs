@@ -44,6 +44,9 @@ pub(super) fn checked_update_tag(
     update: impl FnOnce(&mut Tag, TagType),
     verify: impl FnOnce(&Path) -> Result<(), String>,
 ) -> Result<(), String> {
+    if crate::library_sources::managed(path) {
+        return Err("外部音乐来源只读，不能写入标签".into());
+    }
     if super::encrypted::is_encrypted_audio_extension(path) {
         return Err(super::encrypted::READ_ONLY_ENCRYPTED_ERROR.to_string());
     }

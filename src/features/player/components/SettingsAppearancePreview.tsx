@@ -1,5 +1,6 @@
 import { clearPresetRatings, refreshPresets, usePresetCatalog } from './visualizationOptions'
 import { ScrobbleAccount } from './ScrobbleAccount'
+import { ExternalSources } from './ExternalSources'
 import { DuplicateLibrary } from './DuplicateLibrary'
 import { ListeningHistory } from './ListeningHistory'
 import { captureLibraryStorage, type RehearsalReport } from '../model/libraryRehearsal'
@@ -749,6 +750,7 @@ export function SettingsPreview({ desktop, active, close, theme, page, values, u
       message: '该自定义主题将从本地主题库永久移除，内置主题不受影响。',
       action: '删除',
     })}/>
+    if (page === '手机与 WebDAV' && title === '外部音乐来源') return <ExternalSources />
     if (kind === 'heading') return <h3>{title}</h3>
     if (title === '年度听歌报告' && page === '媒体库') return <ListeningHistory />
     if (kind === 'scan' && page === '媒体库') return <RowButton className="appearance-line" aria-busy={scanning} disabled={scanning} onClick={() => scan(false)}>

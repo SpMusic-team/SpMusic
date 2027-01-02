@@ -130,7 +130,7 @@ pub(crate) fn scan_library_tree(
     directory: &Path,
     filters: Option<crate::library_settings::Filters>,
 ) -> Result<AudioFolderPlaylist, AudioCommandError> {
-    if !directory.is_absolute()
+    if crate::library_sources::managed(directory) || !directory.is_absolute()
         || directory
             .components()
             .any(|part| matches!(part, std::path::Component::ParentDir))
@@ -255,6 +255,7 @@ fn load_recursive_library_playlist(
                     continue;
                 }
             };
+            if crate::library_sources::managed(&normalized) { continue; }
             if metadata.is_dir() {
                 pending.push((normalized, modified_at_ms(&metadata)));
             } else if metadata.is_file()

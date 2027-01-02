@@ -3,7 +3,7 @@ import type { MostPlayedEntry } from './mostPlayed'
 import type { RecentlyPlayedEntry } from './recentlyPlayed'
 
 export type Member = [path: string, song: string, track: string]
-export type Family = { digest: string, bytes: number, members: Member[] }
+export type Family = { digest: string, bytes: number, members: Member[], similar?: boolean }
 type Ratings = Readonly<Record<string, TrackRating>>
 type Action = 'auto' | 'merge' | 'split' | 'rate'
 type Decision = {
@@ -32,6 +32,7 @@ export function readJournal(raw: string | null): Journal {
 }
 
 export function decision(group: Group, action: Action, source = group.source): Decision {
+  if (group.similar && (action === 'auto' || action === 'rate' && !group.merged)) throw new Error('相似版本需要手动确认')
   if (!group.members.includes(source)) throw new Error('评分来源不属于当前组')
   return { action, digest:group.digest, songs:group.members.map(m => m[1]),
     representative:group.representative[1], ratingSource:source[1], at:Date.now() }
@@ -70,7 +71,7 @@ export function preview(families: Family[], journal: Journal, ratings: Ratings, 
     const explicit = last?.action === 'merge' || last?.action === 'rate'
     const source = (explicit && members.find(m => m[1] === last.ratingSource)) || rated[0] || representative
     return { ...family, members, representative, source, excluded, conflict,
-      merged: !excluded && (explicit || last?.action === 'auto' && !conflict) }
+      merged: !excluded && (explicit || !family.similar && last?.action === 'auto' && !conflict) }
   })
 }
 

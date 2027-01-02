@@ -3,6 +3,7 @@ use crate::library_folders::{track_is_selected, LibraryFolderSettings, ReplaceFo
 use crate::listening_history::History;
 use std::collections::{HashMap, HashSet};
 use tauri::Manager;
+pub(crate) mod profiles;
 #[cfg(test)]
 mod tests;
 mod volume;
@@ -33,6 +34,7 @@ pub(crate) struct Delta {
     unavailable: usize,
     hashed: usize,
     duplicates: Vec<Duplicate>,
+    singles: Vec<(String, u64, Binding)>,
     replay: bool,
     rows: Vec<Binding>,
     settings: LibraryFolderSettings,
@@ -556,9 +558,7 @@ fn sync(dir: &Path, registry: &LibraryFolderRegistry) -> Result<Delta> {
             .map_err(sql)?;
         use rusqlite::OptionalExtension;
         for ((digest, bytes), paths) in groups {
-            if paths.len() < 2 {
-                continue;
-            }
+            let single = paths.len() == 1;
             let mut members: Vec<Binding> = Vec::new();
             for (path, id) in paths {
                 if let Some(song) = lookup
@@ -569,7 +569,11 @@ fn sync(dir: &Path, registry: &LibraryFolderRegistry) -> Result<Delta> {
                     members.push((path.clone(), song, Some(id.clone())));
                 }
             }
-            if members.len() > 1 {
+            if single && members.len() == 1 {
+                delta
+                    .singles
+                    .push((digest.clone(), bytes, members.pop().unwrap()));
+            } else if members.len() > 1 {
                 members.sort_unstable_by(|a, b| a.1.cmp(&b.1));
                 delta.duplicates.push(Duplicate {
                     digest: digest.clone(),

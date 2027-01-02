@@ -1,4 +1,6 @@
 import { useSyncExternalStore } from 'react'
+import { invoke } from '@tauri-apps/api/core'
+import { candidates, restoredPairs, type Profile, type Single } from '../model/audioSimilarity'
 import { toast } from 'sonner'
 import { readLibraryAddedTimes } from '../model/allSongsListOptions'
 import { readTrackRatings, TRACK_RATINGS_STORAGE_KEY } from '../model/trackRatingStorage'
@@ -12,6 +14,7 @@ const subscribe = (listener: () => void) => {
 type State = { groups: Group[], journal: Journal, raw: string | null, error?: string }
 const initial: State = { groups: [], journal: readJournal(null), raw:null }
 let state = initial
+let singles:Single[] = []
 function publish(next: State) {
   state = next
   for (const listener of listeners) listener()
@@ -45,15 +48,16 @@ function commit(previous:State, journal:Journal) {
 }
 
 function automatic(groups:Group[]) {
-  return groups.filter(g => !g.merged && !g.conflict && !g.excluded).map(g => decision(g,'auto'))
+  return groups.filter(g => !g.similar && !g.merged && !g.conflict && !g.excluded).map(g => decision(g,'auto'))
 }
 
-export function refreshDuplicates(families?:Family[]) {
+export function refreshDuplicates(families?:Family[], files:Single[] = []) {
+  singles = files
   if (!families) { publish(initial); return }
   try {
     const raw = localStorage.getItem(decisionKey)
     const journal = readJournal(raw)
-    const groups = preview(families,journal,checkedRatings(),readLibraryAddedTimes())
+    const groups = preview([...families,...restoredPairs(files,journal)],journal,checkedRatings(),readLibraryAddedTimes())
     const events = journal.automatic ? automatic(groups) : []
     if (!events.length) { publish({groups,journal,raw}); return }
     const next = { ...journal,revision:journal.revision+1,events:[...journal.events,...events] }
@@ -73,6 +77,35 @@ export function setAutomatic(previous:State, enabled:boolean) {
   const groups = preview(previous.groups,journal,checkedRatings(),readLibraryAddedTimes())
   commit(previous,{...journal,revision:journal.revision+1,automatic:enabled,
     events:[...journal.events,...(enabled ? automatic(groups) : [])]})
+}
+
+export async function compareAudio(signal:AbortSignal, progress:(message:string)=>void) {
+  const previous = state
+  const retained = restoredPairs(singles,state.journal)
+  const used = new Set(retained.flatMap(f=>f.members.map(m=>m[1])))
+  const files = singles.filter(s=>!used.has(s[2][1]))
+  const rows:[Single,Profile][] = []
+  const check = () => {
+    signal.throwIfAborted()
+    if (previous!==state || previous.error || localStorage.getItem(decisionKey)!==previous.raw) {
+      throw new Error('媒体库或分组已更新，请重新比对')
+    }
+  }
+  check()
+  for (let i=0;i<files.length;i+=4) {
+    const batch=files.slice(i,i+4)
+    progress('正在比对 '+i+' / '+files.length)
+    const profiles=await invoke<(Profile|null)[]>('library_audio_profiles',{files:batch.map(([hash,,[path]])=>[path,hash])})
+    check()
+    profiles.forEach((p,j)=>{ if (p) rows.push([batch[j],p]) })
+  }
+  progress('正在筛选相似版本…')
+  const found=await candidates(rows,check)
+  check()
+  const groups=preview([...previous.groups.filter(g=>!g.similar),...retained,...found],
+    previous.journal,checkedRatings(),readLibraryAddedTimes())
+  publish({...previous,groups})
+  progress('已比对 '+rows.length+' 首，跳过 '+(files.length-rows.length)+' 首，发现 '+found.length+' 对待确认版本。')
 }
 
 export function decideGroup(group:Group, action:'merge'|'split'|'rate', source?:Member) {

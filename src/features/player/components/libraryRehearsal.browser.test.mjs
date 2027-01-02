@@ -32,7 +32,10 @@ try {
         return {batch:'retry',changes:[{from:'D:/a.flac',to:'F:/b.flac',oldId:'legacy',newId:'moved',songId}],
           blocked:[],conflicts:[],unavailable:0,hashed:1,rows:[['F:/b.flac',songId,'moved']],settings:{roots:[],revision:2}}
       }
-      if (command === 'library_identity_sync') return {batch:null,changes:[],duplicates:window.families ?? [],blocked:[],conflicts:[],unavailable:0,hashed:1,rows:[],settings:{roots:[],revision:1}}
+      if (command === 'library_audio_profiles') return [0,1].map(()=>({seconds:60,levels:Array.from({length:150},(_,i)=>-100-10*(i%5))}))
+      if (command === 'library_identity_sync') return {batch:null,changes:[],duplicates:window.families ?? [],singles:[
+        ['c',8000,['D:/other.wav','song-c','wav']],['d',2000,['D:/other.mp3','song-d','mp3']],
+      ],blocked:[],conflicts:[],unavailable:0,hashed:1,rows:[],settings:{roots:[],revision:1}}
       if (command === 'library_identity_control') {
         window.actions.push(args.action)
         if (args.action === 'activate' && args.ticket !== 'prepare-test') throw new Error('missing ticket')
@@ -50,6 +53,10 @@ try {
     const body = (await response.text()).replace(/import \{ invoke, isTauri \} from [^;]+;/,
       'const invoke=window.rehearsalInvoke, isTauri=()=>!!sessionStorage.getItem("spmusic.restore-ticket");')
     await route.fulfill({ response, body: body + '\nwindow.syncTestPositions = syncPositions;\n' })
+  })
+  await page.route('**/src/features/player/services/duplicateLibrary.ts*', async route => {
+    const response = await route.fetch()
+    await route.fulfill({response,body:(await response.text()).replace(/import \{ invoke \} from [^;]+;/,'const invoke=window.rehearsalInvoke;')})
   })
   await page.route('**/src/features/player/components/SettingsAppearancePreview.tsx*', async route => {
     const response = await route.fetch()
@@ -106,6 +113,14 @@ try {
     localStorage.removeItem('spmusic.most-played.v1')
   })
   await panel.locator('summary').filter({hasText:'已分开'}).waitFor()
+  await panel.getByText('查找跨格式相似版本').click()
+  await panel.getByText(/相似版本 · 待确认/).click()
+  const similar = panel.locator('details').filter({hasText:'相似版本'})
+  await similar.getByRole('button',{name:'合并显示'}).click()
+  await page.evaluate(()=>window.syncTestPositions())
+  await similar.getByText(/相似版本 · 已合并/).waitFor()
+  await similar.getByText('拆分并保留独立').click()
+  await similar.getByText(/相似版本 · 已分开/).waitFor()
   assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('spmusic.track-ratings.v1')).entries), saved)
   await action('回滚到路径识别', '回滚')
   await pane.getByText('当前使用路径识别').waitFor()

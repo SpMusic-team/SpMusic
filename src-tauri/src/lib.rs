@@ -1268,6 +1268,7 @@ pub fn run() {
             library_catalog::identity::library_identity_control,
             library_catalog::identity::library_identity_register,
             library_catalog::identity::relocation::library_identity_sync,
+            library_catalog::identity::relocation::profiles::library_audio_profiles,
             library_catalog::identity::relocation::library_identity_ack,
             library_catalog::restore::library_identity_restore,
             library_list_folder_directories,

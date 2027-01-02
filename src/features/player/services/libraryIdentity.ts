@@ -8,9 +8,10 @@ import { occurrenceSource } from '../model/playlistOccurrences'
 import { resetPositionCache } from '../model/libraryPreferences'
 import { refreshDuplicates } from './duplicateLibrary'
 import type { Family } from '../model/duplicates'
+import type { Single } from '../model/audioSimilarity'
 import { relocateStorage, type Move } from '../model/relocation'
 
-type Delta = { duplicates: Family[], replay: boolean, batch: string | null, changes: Move[], blocked: string[], conflicts: string[], unavailable: number,
+type Delta = { duplicates: Family[], singles?: Single[], replay: boolean, batch: string | null, changes: Move[], blocked: string[], conflicts: string[], unavailable: number,
   hashed: number, rows: Binding[], settings: LibraryFolderSettings }
 let blocked = new Set<string>()
 let conflicts = new Set<string>()
@@ -40,7 +41,7 @@ async function synchronize(retrying = false): Promise<Delta> {
     const current = await synchronize(true)
     return {...current,changes:[...delta.changes,...current.changes]}
   }
-  refreshDuplicates(delta.duplicates ?? [])
+  refreshDuplicates(delta.duplicates ?? [],delta.singles)
   if (delta.unavailable || blocked.size) toast.warning('部分文件或设备不可用，已保留原有歌曲记录', {id:'identity-offline'})
   return delta
 }

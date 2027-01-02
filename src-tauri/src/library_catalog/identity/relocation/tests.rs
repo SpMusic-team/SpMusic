@@ -28,6 +28,65 @@ fn setup() -> (Temp, LibraryFolderRegistry, PathBuf, PathBuf) {
 }
 
 #[test]
+fn profiles_require_selected_unchanged_files_and_reject_silence() {
+    let (dir, registry, a, _) = setup();
+    fs::remove_file(&a).unwrap();
+    let path = a.with_extension("wav");
+    let size = 13u32 * 8000 * 2;
+    let mut wav = b"RIFF".to_vec();
+    wav.extend((36 + size).to_le_bytes());
+    wav.extend(b"WAVEfmt ");
+    wav.extend(16u32.to_le_bytes());
+    wav.extend([1, 0, 1, 0]);
+    wav.extend(8000u32.to_le_bytes());
+    wav.extend(16000u32.to_le_bytes());
+    wav.extend([2, 0, 16, 0]);
+    wav.extend(b"data");
+    wav.extend(size.to_le_bytes());
+    wav.resize(44 + size as usize, 0);
+    fs::write(&path, &wav).unwrap();
+    assert!(profiles::decode(fs::File::open(&path).unwrap()).is_none());
+    for (i, frame) in wav[44..].chunks_exact_mut(2).enumerate() {
+        let amplitude: i16 = if i / 1600 % 2 == 0 { 200 } else { 1000 };
+        frame.copy_from_slice(&(if i % 2 == 0 { amplitude } else { -amplitude }).to_le_bytes());
+    }
+    fs::write(&path, &wav).unwrap();
+    let delta = sync(&dir.0, &registry).unwrap();
+    let (hash, _, (name, _, _)) = &delta.singles[0];
+    let request = vec![(name.clone(), hash.clone())];
+    assert!(
+        profiles::inputs(&dir.0, &LibraryFolderSettings::default(), request.clone()).unwrap()[0]
+            .is_none()
+    );
+    let items = profiles::inputs(&dir.0, &delta.settings, request).unwrap();
+    let evidence = items[0].as_ref().unwrap();
+    let reference = profiles::checked(evidence).unwrap();
+    // Encode the same samples as big-endian AIFF, with an 80-bit 8 kHz rate.
+    let mut aiff = b"FORM".to_vec();
+    aiff.extend((46 + size).to_be_bytes());
+    aiff.extend(b"AIFFCOMM");
+    aiff.extend(18u32.to_be_bytes());
+    aiff.extend(1u16.to_be_bytes());
+    aiff.extend((size / 2).to_be_bytes());
+    aiff.extend(16u16.to_be_bytes());
+    aiff.extend([0x40, 0x0b, 0xfa, 0, 0, 0, 0, 0, 0, 0]);
+    aiff.extend(b"SSND");
+    aiff.extend((size + 8).to_be_bytes());
+    aiff.extend([0; 8]);
+    for frame in wav[44..].chunks_exact(2) {
+        aiff.extend([frame[1], frame[0]]);
+    }
+    let alternate = path.with_extension("aiff");
+    fs::write(&alternate, aiff).unwrap();
+    let other = profiles::decode(fs::File::open(alternate).unwrap()).unwrap();
+    // The demuxers report slightly different fractional frame durations.
+    assert!((other.seconds - reference.seconds).abs() < 0.001);
+    assert_eq!(other.levels, reference.levels);
+    fs::write(&path, b"changed").unwrap();
+    assert!(profiles::checked(evidence).is_none());
+}
+
+#[test]
 fn rename_across_roots_replays_until_acknowledged() {
     let (dir, registry, a, b) = setup();
     let scan = || sync(&dir.0, &registry).unwrap();

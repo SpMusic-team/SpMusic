@@ -470,7 +470,14 @@ body[data-color-scheme="dark"] .visualization-stage[data-shaded="true"] .audio-v
 .control-primary button:not(.play-button):hover, .control-primary button:not(.play-button):focus-visible, .control-primary button:not(.play-button):active, .control-primary button:not(.play-button)[data-selected="true"], .control-auxiliary button:hover, .control-auxiliary button:focus-visible, .control-auxiliary button:active, .control-auxiliary button[data-selected="true"] { background: transparent; }
 .control-primary .previous-button, .control-primary .next-button { width: calc(72 * var(--control-unit, var(--prototype-unit))); height: calc(72 * var(--control-unit, var(--prototype-unit))); border: calc(1 * var(--control-unit, var(--prototype-unit))) solid var(--player-blue); box-shadow: 0 calc(2 * var(--control-unit, var(--prototype-unit))) calc(4 * var(--control-unit, var(--prototype-unit))) rgba(0,0,0,var(--player-controls-shadow)); }
 .control-primary .previous-button svg, .control-primary .next-button svg { width: calc(32 * var(--control-unit, var(--prototype-unit))); height: calc(32 * var(--control-unit, var(--prototype-unit))); }
-.control-primary .play-button { width: calc(84 * var(--control-unit, var(--prototype-unit)) * var(--player-primary-size-scale)); height: calc(84 * var(--control-unit, var(--prototype-unit)) * var(--player-primary-size-scale)); background: var(--player-blue); color: var(--app-accent-contrast); box-shadow: 0 calc(2 * var(--control-unit, var(--prototype-unit))) calc(2 * var(--control-unit, var(--prototype-unit))) rgba(0,0,0,var(--player-controls-shadow)); }
+.control-primary .play-button {
+  width: calc(84 * var(--control-unit, var(--prototype-unit)) * var(--player-primary-size-scale));
+  height: calc(84 * var(--control-unit, var(--prototype-unit)) * var(--player-primary-size-scale));
+  border-radius: 50%;
+  background: var(--player-blue);
+  color: var(--app-accent-contrast);
+  box-shadow: 0 calc(2 * var(--control-unit, var(--prototype-unit))) calc(2 * var(--control-unit, var(--prototype-unit))) rgba(0,0,0,var(--player-controls-shadow));
+}
 .control-primary .play-button svg { width: calc(48 * var(--control-unit, var(--prototype-unit))); height: calc(48 * var(--control-unit, var(--prototype-unit))); }
 .player-control-icon-frame { min-width: 0; display: grid; flex: 0 0 auto; place-items: center; line-height: 0; }
 .player-control-icon-swap { min-width: 0; display: grid; flex: 0 0 auto; place-items: center; line-height: 0; }

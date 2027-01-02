@@ -166,13 +166,25 @@ try {
   await page.waitForTimeout(400)
   await shot('narrow')
   await button('收起预设').click()
+  const assertRoundPlayButton = async phase => {
+    const play = page.locator(`.control-primary[data-playback-state="${phase}"] .play-button`)
+    await play.waitFor()
+    const shape = await play.evaluate(button => {
+      const rect = button.getBoundingClientRect()
+      return [rect.width, rect.height, getComputedStyle(button).borderRadius]
+    })
+    assert.equal(shape[0], shape[1])
+    assert.equal(shape[2], '50%')
+  }
   await page.evaluate(()=>window.playbackPhase('paused'))
   await page.locator('canvas.audio-visualization').waitFor({state:'detached'})
   await page.waitForTimeout(500)
   await shot('paused')
+  await assertRoundPlayButton('paused')
   assert.equal(await page.locator('.visualization-panel').evaluate(panel=>panel.inert),true)
   await page.evaluate(()=>window.playbackPhase('playing'))
   await page.locator('canvas.audio-visualization').waitFor()
+  await assertRoundPlayButton('playing')
   await button('选择预设 spectrum-centered-wide').waitFor()
   await page.route('**/src/features/player/components/visualizationOptions.ts*',async route=>{
     const response=await route.fetch()

@@ -31,7 +31,7 @@ try {
   page.setDefaultTimeout(15000)
   await page.route('**/src/features/player/services/audioCommands.ts*', route => route.fulfill({ contentType: 'text/javascript', body: service }))
   await page.addInitScript(() => localStorage.setItem('spmusic.player.startup-page.v1','player'))
-  await page.goto(origin)
+  await page.goto(origin, { timeout: 45000 })
   const button = name => page.getByRole('button', { name, exact: true })
   const control = button('音频可视化')
   const shot = async name => {
@@ -40,9 +40,65 @@ try {
   await control.click()
   await button('选择预设 spectrum-centered').waitFor()
   await page.locator('canvas.audio-visualization').waitFor()
+  const panel = page.locator('.visualization-panel')
+  const restingCover = page.locator('.cover-input-region')
+  const assertAnchored = async () => {
+    const cover = await restingCover.boundingBox()
+    const box = await panel.boundingBox()
+    assert.equal(box.x, Math.round(cover.x))
+    assert.equal(box.y, Math.max(44, Math.round(cover.y)))
+    assert.equal(box.width, Math.round(cover.width))
+  }
+  await page.waitForTimeout(400)
+  await assertAnchored()
+  // Hold the card mid-transition across several visualization measurements.
+  const motion = await page.locator('.cover-frame').first().evaluateHandle(cover =>
+    cover.closest('.track-card-plane').animate(
+      { transform: ['translateX(90px) rotateY(25deg)'] }, { duration: 1, fill: 'forwards' },
+    ))
+  await page.waitForTimeout(150)
+  await assertAnchored()
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.waitForTimeout(500)
+  await assertAnchored()
+  await motion.evaluate(animation => animation.cancel())
+  await page.setViewportSize({ width: 1160, height: 740 })
   await page.locator('.visualization-layer[data-idle="true"]').waitFor()
   await page.waitForTimeout(600)
+  await assertAnchored()
+  const fade = await panel.evaluate(node => ({
+    opacity: getComputedStyle(node).opacity,
+    toolbar: Number(getComputedStyle(node.querySelector('.visualization-toolbar')).opacity),
+    filter: getComputedStyle(node).backdropFilter,
+  }))
+  assert.equal(fade.opacity, '1')
+  assert.ok(fade.toolbar > 0 && fade.toolbar < 1)
+  assert.match(fade.filter, /blur\(/)
+  assert.equal(
+    await panel.evaluate(node => getComputedStyle(node).borderTopRightRadius),
+    await page.locator('.cover-frame').first().evaluate(node => getComputedStyle(node).borderTopRightRadius),
+  )
   await shot('fade')
+  const shade = page.locator('.visualization-cover-shade')
+  for (const colorScheme of ['light', 'dark']) {
+    await page.emulateMedia({ colorScheme })
+    await page.locator(`body[data-color-scheme="${colorScheme}"]`).waitFor()
+    assert.equal(await shade.evaluate(node => getComputedStyle(node).backgroundColor),
+      colorScheme === 'light' ? 'rgb(255, 255, 255)' : 'rgb(0, 0, 0)')
+    assert.equal(await shade.evaluate(node => getComputedStyle(node).opacity), '0.75')
+    assert.equal(await page.locator('.track-pill').first().evaluate(node => getComputedStyle(node).opacity), '0.25')
+    await page.waitForFunction(scheme => {
+      const canvas = document.querySelector('canvas.audio-visualization')
+      const pixels = canvas.getContext('2d').getImageData(0, Math.floor(canvas.height / 2), canvas.width, 1).data
+      return pixels.some((alpha, i) => i % 4 === 3 && alpha > 200 && (
+        scheme === 'light'
+          ? pixels[i - 3] < 150 && pixels[i - 2] < 150 && pixels[i - 1] < 150
+          : pixels[i - 3] > 200 && pixels[i - 2] > 200 && pixels[i - 1] > 200
+      ))
+    }, colorScheme)
+    await shot('fade-' + colorScheme)
+  }
+  await page.emulateMedia({ colorScheme: 'light' })
   const swipeTitle = async (distance, expected) => {
     const rect = await page.locator('.visualization-title').boundingBox()
     const x = rect.x + rect.width / 2
@@ -55,6 +111,7 @@ try {
     assert.equal(await page.locator('.visualization-list').count(), 0)
   }
   await swipeTitle(-14, 'spectrum-centered')
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('.visualization-cover-shade')).opacity === '0')
   await swipeTitle(-80, 'spectrum-centered-narrow')
   await swipeTitle(80, 'spectrum-centered')
   await swipeTitle(80, '光轨')
@@ -68,6 +125,7 @@ try {
   await page.locator('.visualization-layer[data-fullscreen="true"][data-idle="true"]').waitFor()
   await page.waitForTimeout(600)
   await shot('full')
+  assert.equal(await shade.count(), 0)
   await page.mouse.move(370,300)
   await button('选择预设 spectrum-centered-wide').click()
   await page.waitForTimeout(400)

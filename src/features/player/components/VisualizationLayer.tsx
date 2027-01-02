@@ -57,6 +57,8 @@ function ActiveVisualization({ stage, fullscreen, trackId, still, close, setting
   const preset = presets.includes(selection.preset) ? selection.preset : presets[0] ?? available[0]
   const [idle, setIdle] = useState(fullscreen && options.autoHide)
   const hidden = idle && !!trackId && !expanded
+  const confined = options.confine && !immersive(preset)
+  const shadeCover = confined && !fullscreen && options.cover
   const hidePanel = !trackId || (hidden && fullscreen)
   const previousTrack = useRef(trackId)
   const duration = still ? 0 : .32
@@ -95,7 +97,9 @@ function ActiveVisualization({ stage, fullscreen, trackId, still, close, setting
       frame = requestAnimationFrame(measure)
       if (now - measuredAt < 30) return
       measuredAt = now
-      const rect = stage.current?.querySelector('.cover-frame')?.getBoundingClientRect()
+      // The input region stays at rest while incoming and outgoing cards rotate.
+      // Keep the last bounds while the more menu temporarily removes it.
+      const rect = stage.current?.querySelector('.cover-input-region')?.getBoundingClientRect()
       if (rect && rect.width > 0 && layer) {
         const bounds = [rect.left, rect.top, rect.width, rect.height].map(Math.round)
         if (last !== bounds.join()) {
@@ -151,12 +155,13 @@ function ActiveVisualization({ stage, fullscreen, trackId, still, close, setting
     host.setAttribute('data-viz-active','true')
     host.style.setProperty('--viz-art',options.cover ? '1' : '0')
     host.style.setProperty('--viz-track',String(hidden && !fullscreen ? options.trackOpacity : 1))
+    host.style.setProperty('--viz-cover',String(hidden && !fullscreen && !shadeCover ? options.trackOpacity : 1))
     host.style.setProperty('--viz-controls',String(hidden && !fullscreen ? options.controlsOpacity : 1))
     return () => {
       host.removeAttribute('data-viz-active')
-      for (const key of ['--viz-art','--viz-track','--viz-controls']) host.style.removeProperty(key)
+      for (const key of ['--viz-art','--viz-track','--viz-cover','--viz-controls']) host.style.removeProperty(key)
     }
-  },[stage,screen,trackId,hidden,fullscreen,options])
+  },[stage,screen,trackId,hidden,fullscreen,options,shadeCover])
   if (screen === 'library') return trackId && presets.length > 0 && <div className="visualization-library" aria-hidden>
     <AudioVisualization key={preset.name} options={options} preset={preset} trackId={trackId} still={still} />
   </div>
@@ -165,13 +170,16 @@ function ActiveVisualization({ stage, fullscreen, trackId, still, close, setting
   const ordered = sorted ? [...presets].sort((a,b) => presetTitle(a).localeCompare(presetTitle(b))) : presets
   const filtered = ordered.filter(p => (presetTitle(p) + p.label).includes(query.trim().toLowerCase()))
 
-  return <motion.div className="visualization-layer" ref={root} data-fullscreen={fullscreen} data-immersive={immersive(preset) || !options.confine} data-idle={hidden}
+  return <motion.div className="visualization-layer" ref={root} data-fullscreen={fullscreen} data-immersive={!confined} data-idle={hidden}
     initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration }}>
     <motion.div className="visualization-wash" animate={{ opacity: hidden || expanded ? fullscreen ? 1 : .25 : 0 }}
       transition={{ duration: hidden ? duration * 1.6 : duration * .6 }} />
     <AnimatePresence>
     {trackId && presets.length > 0 && <motion.div className="visualization-stage" layout transition={{ duration }} initial={{ opacity: 0 }} exit={{ opacity: 0 }}
+      data-shaded={shadeCover && (hidden || expanded) && options.trackOpacity <= .5}
       animate={{ opacity: hidden || expanded ? 1 : fullscreen || immersive(preset) ? .24 : .46 }}>
+      {shadeCover && <motion.div className="visualization-cover-shade" initial={false}
+        animate={{ opacity: hidden || expanded ? 1 - options.trackOpacity : 0 }} transition={{ duration }} />}
       <AnimatePresence initial={false}>
         <AudioVisualization key={preset.name} options={options} preset={preset} trackId={trackId} still={still} />
       </AnimatePresence>
@@ -181,7 +189,11 @@ function ActiveVisualization({ stage, fullscreen, trackId, still, close, setting
     {expanded && trackId && <div className="visualization-dismiss" onPointerDown={() => expand(false)} />}
     {options.panel && <motion.section className="visualization-panel" aria-label="频谱预设" data-expanded={expanded}
       inert={hidePanel} transition={{ duration: duration * .75 }}
-      animate={{ opacity: hidePanel ? 0 : hidden ? options.panelOpacity : 1, y: hidePanel ? -16 : 0 }}>
+      animate={{
+        opacity: hidePanel ? 0 : 1,
+        '--viz-panel-opacity': hidden && !fullscreen ? options.panelOpacity : 1,
+        y: hidePanel ? -16 : 0,
+      }}>
       <div className="visualization-toolbar">
         {expanded ? <>
           <input className="visualization-search" placeholder="搜索预设" value={query} onChange={e => search(e.target.value)} />

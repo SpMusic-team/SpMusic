@@ -325,6 +325,19 @@ body[data-player-controls-density="comfortable"] .control-dock { --player-contro
 }
 .visualization-layer:is([data-fullscreen="true"],[data-immersive="true"]) .visualization-stage { inset: 0; width: 100%; height: 100%; }
 .audio-visualization { color: var(--player-blue); pointer-events: none; }
+.visualization-cover-shade {
+  position: absolute;
+  inset: 0;
+  border-radius: calc(var(--player-cover-radius-responsive, 60px) * .5);
+  background: white;
+}
+body[data-color-scheme="dark"] .visualization-cover-shade {
+  background: black;
+}
+body[data-color-scheme="dark"] .visualization-stage[data-shaded="true"] .audio-visualization {
+  color: color-mix(in srgb, white 82%, var(--player-blue));
+  --player-ink: white;
+}
 .visualization-stage, .visualization-library, .visualization-equalizer {
   container-type: size;
   overflow: hidden;
@@ -361,35 +374,47 @@ body[data-player-controls-density="comfortable"] .control-dock { --player-contro
   background: var(--app-surface);
   color: var(--player-blue);
 }
-.player-stage[data-viz-active] :is(.track-pills,.cover-frame,.player-control-region,.track-lyrics-region) {
+/* Shared layout animations own the inline opacity of the frame and pill group. */
+.player-stage[data-viz-active] :is(.track-pill,.cover-art,.player-control-region,.track-lyrics-region) {
   transition: opacity .32s ease;
 }
-.player-stage[data-viz-active] :is(.track-pills,.cover-frame) { opacity: var(--viz-track); }
+.player-stage[data-viz-active] .track-pill { opacity: var(--viz-track); }
+.player-stage[data-viz-active] .cover-art { opacity: var(--viz-cover); }
 .player-stage[data-viz-active] :is(.cover-image,.cover-mark) { opacity: var(--viz-art); }
 .player-stage[data-viz-active] .cover-art::before,
 .player-stage[data-viz-active] .cover-art::after { opacity: var(--viz-art); }
 .player-stage[data-viz-active] :is(.player-control-region,.track-lyrics-region) { opacity: var(--viz-controls); }
 @media (prefers-reduced-motion: reduce) {
-  .player-stage[data-viz-active] :is(.track-pills,.cover-frame,.player-control-region,.track-lyrics-region) { transition: none; }
+  .player-stage[data-viz-active] :is(.track-pill,.cover-art,.player-control-region,.track-lyrics-region) { transition: none; }
 }
 .visualization-panel {
+  --viz-panel-opacity: 1;
+  --viz-panel-color: color-mix(in srgb, var(--player-dock) 75%, var(--app-surface));
   position: absolute;
   top: var(--viz-panel-top);
   left: clamp(8px, var(--viz-left, 12px), max(8px, 100vw - 348px));
   width: clamp(min(340px, 100vw - 16px), var(--viz-width, 50vw), calc(100vw - 16px));
   padding: 2px 5px;
   border-radius: 24px;
-  background: color-mix(in srgb, var(--player-dock) 75%, var(--app-surface));
+  /* Fade the tint and toolbar separately so bright cover edges stay blurred. */
+  background: color-mix(in srgb, var(--viz-panel-color) calc(100% * var(--viz-panel-opacity)), transparent);
   backdrop-filter: blur(6px);
   color: var(--player-ink);
-  box-shadow: 0 4px 18px color-mix(in srgb,var(--player-ink) 9%,transparent);
+  box-shadow: 0 4px 18px color-mix(in srgb,var(--player-ink) calc(9% * var(--viz-panel-opacity)),transparent);
   pointer-events: auto;
   -webkit-app-region: no-drag;
   font-size: 13px;
   font-weight: 550;
   overflow: hidden;
 }
+.visualization-layer[data-fullscreen="false"] .visualization-panel[data-expanded="false"] {
+  backdrop-filter: blur(calc(24px * var(--viz-panel-opacity)));
+  /* Match the cover's top arc without shrinking it to fit the toolbar height. */
+  --panel-top-radius: min(30px, calc(var(--player-cover-radius-responsive, 60px) * .5));
+  border-radius: var(--panel-top-radius) var(--panel-top-radius) 20px 20px;
+}
 .visualization-panel[inert] { pointer-events: none; }
+.visualization-toolbar { opacity: var(--viz-panel-opacity); }
 .visualization-panel[data-expanded="true"] { background: color-mix(in srgb,var(--app-surface) 74%,transparent); }
 .visualization-toolbar, .visualization-row, .visualization-search, .visualization-panel button {
   display: flex;

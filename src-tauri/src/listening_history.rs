@@ -10,6 +10,7 @@ use tauri::{State, WebviewWindow};
 
 type Result<T> = std::result::Result<T, String>;
 type Work = Box<dyn FnOnce(&mut Connection) + Send>;
+pub mod listenbrainz;
 pub mod recap;
 
 pub struct History {
@@ -32,7 +33,7 @@ fn open(file: &Path) -> Result<Connection> {
     let version: i64 = db
         .pragma_query_value(None, "user_version", |r| r.get(0))
         .map_err(failure)?;
-    if version > 2 {
+    if version > 4 {
         return Err("历史库版本过高，已停止写入".into());
     }
     db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;")
@@ -53,6 +54,14 @@ fn open(file: &Path) -> Result<Connection> {
             COMMIT;",
         )
         .map_err(failure)?;
+    }
+    if version < 3 {
+        db.execute_batch(include_str!("listening_history/listenbrainz.sql"))
+            .map_err(failure)?;
+    }
+    if version < 4 {
+        db.execute_batch(include_str!("listening_history/listenbrainz/sync.sql"))
+            .map_err(failure)?;
     }
     // Explicit enable/disable and clear operations always advance the epoch.
     db.execute(
@@ -272,6 +281,8 @@ fn commit(db: &mut Connection, epoch: i64, items: Vec<Snapshot>) -> Result<()> {
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Scope {
+    Listenbrainz { enabled: bool },
+    UndoImport { batch: i64 },
     All,
     Track { path: String },
     Range { from: String, to: String },
@@ -279,8 +290,27 @@ pub enum Scope {
 fn clear(db: &mut Connection, epoch: i64, scope: Scope) -> Result<Status> {
     let tx = db.transaction().map_err(failure)?;
     check(&tx, epoch)?;
+    if matches!(
+        scope,
+        Scope::All | Scope::Range { .. } | Scope::UndoImport { .. }
+    ) {
+        tx.execute("UPDATE lb_sync SET paused=1, revision=revision+1, notice='清理后已暂停，恢复同步可能重新导入已删除的记录'",[]).map_err(failure)?;
+    }
     match scope {
+        Scope::Listenbrainz { enabled } => {
+            tx.execute("UPDATE lb_settings SET enabled=?", [enabled])
+                .map_err(failure)?;
+            tx.execute("UPDATE meta SET epoch=epoch+1 WHERE id=1", [])
+                .map_err(failure)?;
+            tx.commit().map_err(failure)?;
+            return status(db);
+        }
+        Scope::UndoImport { batch } => {
+            tx.execute("DELETE FROM lb_batches WHERE id=?", [batch])
+                .map_err(failure)?;
+        }
         Scope::All => {
+            tx.execute("DELETE FROM lb_batches", []).map_err(failure)?;
             tx.execute("DELETE FROM rounds", []).map_err(failure)?;
         }
         Scope::Track { path } => {
@@ -298,6 +328,11 @@ fn clear(db: &mut Connection, epoch: i64, scope: Scope) -> Result<Status> {
             }
             tx.execute("DELETE FROM parts WHERE day BETWEEN ? AND ?", [&from, &to])
                 .map_err(failure)?;
+            tx.execute(
+                "DELETE FROM lb_events WHERE day BETWEEN ? AND ?",
+                [&from, &to],
+            )
+            .map_err(failure)?;
             tx.execute("UPDATE rounds SET qualified_at=NULL,qualified_day=NULL WHERE qualified_day BETWEEN ? AND ?",[&from,&to]).map_err(failure)?;
             tx.execute(
                 "DELETE FROM rounds WHERE NOT EXISTS(SELECT 1 FROM parts WHERE round_id=rounds.id)",
@@ -307,7 +342,10 @@ fn clear(db: &mut Connection, epoch: i64, scope: Scope) -> Result<Status> {
         }
     }
     tx.execute_batch(
-        "DELETE FROM tags WHERE NOT EXISTS(SELECT 1 FROM rounds WHERE tag=tags.id);
+        "DELETE FROM lb_events WHERE NOT EXISTS(SELECT 1 FROM lb_members WHERE event=lb_events.id);
+        DELETE FROM lb_batches WHERE NOT EXISTS(SELECT 1 FROM lb_members WHERE batch=lb_batches.id);
+        DELETE FROM lb_songs WHERE NOT EXISTS(SELECT 1 FROM lb_events WHERE song=lb_songs.id);
+        DELETE FROM tags WHERE NOT EXISTS(SELECT 1 FROM rounds WHERE tag=tags.id);
         DELETE FROM tracks WHERE NOT EXISTS(SELECT 1 FROM rounds WHERE track=tracks.id);
         UPDATE meta SET epoch=epoch+1 WHERE id=1;",
     )

@@ -79,7 +79,7 @@ jpeg-decoder = { version = "0.3.2", default-features = false }
 png = "0.18.1"
 tokio = { version = "1", features = ["time", "sync"] }
 rusqlite = { version = "0.37", features = ["bundled", "backup"] }
-chrono = { version = "0.4", default-features = false, features = ["std"] }
+chrono = { version = "0.4", default-features = false, features = ["std", "clock", "serde"] }
 md5 = "0.8"
 aes = "0.8"
 reqwest = { version = "=0.13.4", default-features = false, features = ["blocking", "rustls", "form"] }

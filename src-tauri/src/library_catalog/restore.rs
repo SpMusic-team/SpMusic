@@ -123,15 +123,30 @@ fn restore_history(db: &mut Connection, source: &Path) -> Result<bool> {
         let tx = db
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
             .map_err(sql)?;
-        let skip: bool = tx
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM main.tracks)
-          OR EXISTS(SELECT 1 FROM main.rounds) OR NOT EXISTS(SELECT 1 FROM saved.rounds)",
+        let has_imports = |schema: &str| -> Result<bool> {
+            let version: i64 = tx
+                .query_row(&format!("PRAGMA {schema}.user_version"), [], |r| r.get(0))
+                .map_err(sql)?;
+            if version < 3 {
+                return Ok(false);
+            }
+            tx.query_row(
+                &format!("SELECT EXISTS(SELECT 1 FROM {schema}.lb_events)"),
                 [],
                 |r| r.get(0),
             )
+            .map_err(sql)
+        };
+        let restore_imports = has_imports("saved")?;
+        let skip: bool = tx
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM main.tracks)
+          OR EXISTS(SELECT 1 FROM main.rounds) OR (NOT ? AND NOT EXISTS(SELECT 1 FROM saved.rounds))",
+                [restore_imports],
+                |r| r.get(0),
+            )
             .map_err(sql)?;
-        if skip {
+        if skip || has_imports("main")? {
             return Ok(false);
         }
         tx.execute_batch(
@@ -143,6 +158,15 @@ fn restore_history(db: &mut Connection, source: &Path) -> Result<bool> {
             UPDATE main.recap_versions SET revision=revision+1;",
         )
         .map_err(sql)?;
+        if restore_imports {
+            tx.execute_batch(
+                "INSERT INTO main.lb_songs SELECT * FROM saved.lb_songs;
+                INSERT INTO main.lb_events SELECT * FROM saved.lb_events;
+                INSERT INTO main.lb_batches SELECT * FROM saved.lb_batches;
+                INSERT INTO main.lb_members SELECT * FROM saved.lb_members;",
+            )
+            .map_err(sql)?;
+        }
         tx.commit().map_err(sql)?;
         Ok(true)
     })();
@@ -244,6 +268,44 @@ mod tests {
         fs::write(backup.join("storage.json"), b"{}").unwrap();
         assert!(restore_files(&dir, &data, &backup).is_err());
         fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn restore_external_only_into_empty_history() {
+        let path =
+            std::env::temp_dir().join(format!("spmusic-lb-restore-{}.db", std::process::id()));
+        let tmp = Temp(path);
+        let source = Connection::open(&tmp.0).unwrap();
+        let mut db = Connection::open_in_memory().unwrap();
+        for connection in [&source, &db] {
+            connection
+                .execute_batch(include_str!("../listening_history.sql"))
+                .unwrap();
+            connection
+                .execute_batch(
+                    "CREATE TABLE recap_versions(year INTEGER PRIMARY KEY,revision INTEGER);",
+                )
+                .unwrap();
+            connection
+                .execute_batch(include_str!("../listening_history/listenbrainz.sql"))
+                .unwrap();
+        }
+        source
+            .execute_batch(
+                "INSERT INTO lb_songs VALUES(1,'id','T','A','',NULL);
+            INSERT INTO lb_batches VALUES(1,'fixture');
+            INSERT INTO lb_events VALUES(1,1,1,1,'2024-01-01');
+            INSERT INTO lb_members VALUES(1,1);",
+            )
+            .unwrap();
+        drop(source);
+        assert!(restore_history(&mut db, &tmp.0).unwrap());
+        assert!(!restore_history(&mut db, &tmp.0).unwrap());
+        assert_eq!(
+            db.query_row("SELECT count(*) FROM lb_members", [], |r| r
+                .get::<_, i64>(0))
+                .unwrap(),
+            1
+        );
     }
     #[test]
     fn history_restore_skips_populated_db_and_preserves_epoch() {

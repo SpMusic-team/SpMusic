@@ -140,7 +140,7 @@ fn backup_history(source: &Path, target: &Path) -> Result<(i64, i64)> {
     let version: i64 = tx
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .map_err(sql)?;
-    if !(1..=2).contains(&version) {
+    if !(1..=4).contains(&version) {
         return Err("不支持的播放历史版本".into());
     }
     let expected = history_totals(&tx)?;

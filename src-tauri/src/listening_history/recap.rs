@@ -121,6 +121,7 @@ struct Share {
 #[derive(Default, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Year {
+    imported: u64,
     year: i32,
     revision: i64,
     coverage_complete: Option<bool>,
@@ -239,7 +240,11 @@ fn read_tag(r: &rusqlite::Row) -> rusqlite::Result<Tag> {
     let path: String = r.get(0)?;
     let album = r.get::<_, String>(3)?.trim().to_owned();
     let directory = path.rsplit_once(['/', '\\']).map_or("", |x| x.0);
-    let album_key = format!("{directory}\0{album}");
+    let album_key = if path.starts_with("listenbrainz:") {
+        format!("listenbrainz:{}\0{album}", r.get::<_, String>(2)?)
+    } else {
+        format!("{directory}\0{album}")
+    };
     Ok(Tag {
         path,
         title: r.get(1)?,
@@ -325,7 +330,7 @@ fn aggregate(
             .ms += ms;
         *out.hours.get_mut(hour).ok_or("无效小时")? += ms;
     }
-    let mut lookup=db.prepare("SELECT t.path,g.title,g.artist,g.album,g.genre FROM tags g JOIN tracks t ON t.id=g.track WHERE g.id=?").map_err(failure)?;
+    let mut lookup=db.prepare("SELECT path,title,artist,album,genre FROM recap_tags WHERE id=abs(?1) AND external=(?1<0)").map_err(failure)?;
     let mut songs = Scores::new();
     let mut artists = Scores::new();
     let mut albums = Scores::new();
@@ -333,7 +338,7 @@ fn aggregate(
     let mut seasonal_songs: [Scores<i64>; 4] = Default::default();
     let mut seasonal_artists: [Scores<String>; 4] = Default::default();
     // rounds_day supplies this order. Adjacent equal keys represent repeats, even across tag revisions.
-    let mut stmt=db.prepare("SELECT qualified_day,track,tag FROM rounds WHERE qualified_day BETWEEN ? AND ? ORDER BY qualified_day,track").map_err(failure)?;
+    let mut stmt=db.prepare("SELECT qualified_day,track,tag FROM recap_rounds WHERE qualified_day BETWEEN ? AND ? ORDER BY qualified_day,track").map_err(failure)?;
     let mut rows = stmt.query([&from, &to]).map_err(failure)?;
     let mut date = String::new();
     let (mut ordinal, mut index, mut last, mut count) = (0, 0, None, 0);
@@ -361,6 +366,9 @@ fn aggregate(
         qualified += 1;
         let track: i64 = r.get(1).map_err(failure)?;
         let tag: i64 = r.get(2).map_err(failure)?;
+        if tag < 0 {
+            out.imported += 1;
+        }
         let t = match tags.entry(tag) {
             std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
             std::collections::hash_map::Entry::Vacant(e) => {
@@ -636,11 +644,12 @@ fn daily(db: &mut Connection, filter: DayFilter) -> Result<DayPage> {
     let mut stmt = tx
         .prepare(
             "WITH counts AS (
-        SELECT track,count(*) n,min(id) first_id FROM rounds WHERE qualified_day=?1
-        AND (?2 IS NULL OR track=(SELECT id FROM tracks WHERE path=?2))
+        SELECT track,count(*) n,tag,min(id) first_id FROM recap_rounds WHERE qualified_day=?1
+        AND (?2 IS NULL OR track=(SELECT id FROM tracks WHERE path=?2)
+            OR (track<0 AND 'listenbrainz:'||(-track)=?2))
         GROUP BY track HAVING n<?3 OR (n=?3 AND track>?4) ORDER BY n DESC,track LIMIT 51)
-        SELECT c.track,c.n,t.path,g.title FROM counts c JOIN tracks t ON c.track=t.id
-        JOIN rounds r ON c.first_id=r.id JOIN tags g ON g.id=r.tag ORDER BY c.n DESC,c.track",
+        SELECT c.track,c.n,(SELECT path FROM recap_tags WHERE id=abs(c.tag) AND external=(c.tag<0)),
+            (SELECT title FROM recap_tags WHERE id=abs(c.tag) AND external=(c.tag<0)) FROM counts c ORDER BY c.n DESC,c.track",
         )
         .map_err(failure)?;
     let mut rows = stmt

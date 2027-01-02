@@ -1,5 +1,40 @@
 use super::*;
 
+#[test]
+fn external_days_rank_without_fabricating_time() {
+    let mut db = db();
+    let reports = Reports::default();
+    let before = report(&reports, &mut db, 2024, 2024);
+    assert_eq!(before.years[0].totals.qualified, 0);
+    db.execute_batch(
+        "UPDATE lb_settings SET enabled=1;
+        INSERT INTO lb_songs VALUES(1,'identity','External','Artist','Album',NULL);
+        INSERT INTO lb_events VALUES(1,10,1,1,'2024-02-29'),(2,10,2,1,'2024-02-29');
+        INSERT INTO recap_versions VALUES(2024,1);",
+    )
+    .unwrap();
+    let y = report(&reports, &mut db, 2024, 2024).years.remove(0);
+    assert_eq!(
+        (y.imported, y.totals.ms, y.active_days, y.totals.qualified),
+        (2, 0, 0, 2)
+    );
+    assert_eq!(y.songs.entries[0].name, "External");
+    assert_eq!(y.artists.entries[0].count, 2);
+    let page = daily(
+        &mut db,
+        DayFilter {
+            date: "2024-02-29".into(),
+            path: None,
+            epoch: 1,
+            revision: Some(y.revision),
+            after: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(page.entries[0].path, "listenbrainz:1");
+    assert_eq!(page.entries[0].count, 2);
+}
+
 fn part(date: &str, hour: u8, ms: i64) -> Part {
     Part {
         day: date.into(),

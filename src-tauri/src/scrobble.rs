@@ -44,13 +44,16 @@ mod vault {
         core::{PCWSTR, PWSTR},
         Win32::{Foundation::ERROR_NOT_FOUND, Security::Credentials::*},
     };
-    fn target(service: Service) -> Vec<u16> {
-        format!("SpMusic/scrobble/{}\0", service.api())
-            .encode_utf16()
-            .collect()
+    fn target(service: Option<Service>) -> Vec<u16> {
+        format!(
+            "SpMusic/scrobble/{}\0",
+            service.map(Service::api).unwrap_or("listenbrainz")
+        )
+        .encode_utf16()
+        .collect()
     }
-    pub(super) fn read(service: Service) -> Result<Option<Credentials>, String> {
-        let target = target(service);
+    pub(super) fn read(service: impl Into<Option<Service>>) -> Result<Option<Credentials>, String> {
+        let target = target(service.into());
         let mut ptr = std::ptr::null_mut();
         // CredRead allocates one native buffer. Deserialize owned strings before freeing it.
         unsafe {
@@ -74,8 +77,11 @@ mod vault {
                 .map_err(|_| "账户信息无效，请断开后重新授权".into())
         }
     }
-    pub(super) fn write(service: Service, value: Option<&Credentials>) -> Result<(), String> {
-        let mut target = target(service);
+    pub(super) fn write(
+        service: impl Into<Option<Service>>,
+        value: Option<&Credentials>,
+    ) -> Result<(), String> {
+        let mut target = target(service.into());
         let Some(value) = value else {
             if let Err(error) =
                 unsafe { CredDeleteW(PCWSTR(target.as_ptr()), CRED_TYPE_GENERIC, 0) }
@@ -105,14 +111,34 @@ mod vault {
 #[cfg(not(windows))]
 mod vault {
     use super::*;
-    static ACCOUNTS: Mutex<[Option<Credentials>; 2]> = Mutex::new([None, None]);
-    pub(super) fn read(service: Service) -> Result<Option<Credentials>, String> {
-        Ok(ACCOUNTS.lock().unwrap()[service.index()].clone())
+    static ACCOUNTS: Mutex<[Option<Credentials>; 3]> = Mutex::new([None, None, None]);
+    pub(super) fn read(service: impl Into<Option<Service>>) -> Result<Option<Credentials>, String> {
+        Ok(ACCOUNTS.lock().unwrap()[service.into().map_or(2, Service::index)].clone())
     }
-    pub(super) fn write(service: Service, value: Option<&Credentials>) -> Result<(), String> {
-        ACCOUNTS.lock().unwrap()[service.index()] = value.cloned();
+    pub(super) fn write(
+        service: impl Into<Option<Service>>,
+        value: Option<&Credentials>,
+    ) -> Result<(), String> {
+        ACCOUNTS.lock().unwrap()[service.into().map_or(2, Service::index)] = value.cloned();
         Ok(())
     }
+}
+
+pub(crate) fn listenbrainz_token(name: &str) -> Result<String, String> {
+    vault::read(None)?
+        .filter(|c| c.name == name)
+        .map(|c| c.session)
+        .ok_or_else(|| "请重新连接 ListenBrainz 账户".into())
+}
+
+pub(crate) fn store_listenbrainz(value: Option<(String, String)>) -> Result<(), String> {
+    let credentials = value.map(|(name, session)| Credentials {
+        name,
+        session,
+        key: String::new(),
+        secret: String::new(),
+    });
+    vault::write(None, credentials.as_ref())
 }
 
 static PENDING: Mutex<[Option<Credentials>; 2]> = Mutex::new([None, None]);

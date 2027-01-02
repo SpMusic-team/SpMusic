@@ -1182,6 +1182,10 @@ pub fn run() {
     builder
         .invoke_handler(tauri::generate_handler![
             listening_history::listening_history_status,
+            listening_history::listenbrainz::listenbrainz_status,
+            listening_history::listenbrainz::listenbrainz_preview,
+            listening_history::listenbrainz::listenbrainz_finish,
+            listening_history::listenbrainz::sync::listenbrainz_sync,
             listening_history::listening_history_set_enabled,
             listening_history::listening_history_commit,
             listening_history::listening_history_query,
@@ -1332,9 +1336,11 @@ pub fn run() {
                 .map(|config| webview_gestures::create_main_window(app, config))
                 .transpose()?;
             let app_paths = AppPaths::prepare_for_app(app.handle())?;
+            app.manage(listening_history::listenbrainz::Pending::default());
             app.manage(listening_history::History::start(
                 app.path().app_local_data_dir()?.join("listening/history.sqlite3"),
             ));
+            listening_history::listenbrainz::sync::start(app.handle().clone());
             tracing::info!(
                 operation = "app.setup",
                 config_dir = %app_paths.config_dir.display(),

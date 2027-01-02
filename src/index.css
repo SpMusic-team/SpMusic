@@ -5,6 +5,13 @@
 
 @custom-variant dark (&:is(.dark *));
 
+/* Keep :has on the named ancestor. Wrapping the descendant wildcard in :is()
+   makes WebView2 restyle entire grids when a single cover image is inserted. */
+@custom-variant field-disabled (:where(.group\/field):has(:disabled) &);
+@custom-variant field-label-focus-visible (:where(.group\/field-label):has(:focus-visible) &);
+@custom-variant field-horizontal (:where(.group\/field):has(:where([data-orientation="horizontal"])) &);
+@custom-variant alert-dialog-with-media (:where(.group\/alert-dialog-content):has([data-slot="alert-dialog-media"]) &);
+
 :root {
   --app-bg: #f7f8f4;
   --app-surface: #ffffff;

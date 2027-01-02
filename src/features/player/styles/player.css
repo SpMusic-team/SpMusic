@@ -28,6 +28,7 @@
 
 @import "./player/dialog-typography.css";
 @import "./player/bottom-sheet.css";
+@import "./player/menu-motion.css";
 
 /* Shared by the player and its portalled dialogs. Keep a single ring on
    composite controls, and leave the dial and checkbox shapes intact. */

@@ -61,31 +61,8 @@
 .media-library-grid[data-layout="列表 - 极小"] .media-library-category-disc { width: 60px; height: 60px; }
 .media-library-grid[data-layout="列表 - 极小"] .media-library-category-label { font-size: 22px; }
 
-.media-library-scrim[data-slot="dialog-overlay"] { background: rgb(0 0 0 / 60%); backdrop-filter: none; }
-.folder-root-menu.media-library-menu[data-slot="dialog-content"] {
-  width: min(490px, calc(100vw - 32px));
-  border-radius: 36px;
-}
-.media-library-menu[data-slot] [data-slot="dialog-title"] { padding: 25px 40px; font-weight: 600; }
-.media-library-menu .folder-root-menu-divider[data-slot] { flex: none; margin-inline: 5%; width: 90%; }
-.media-library-menu .folder-root-menu-action[data-slot] {
-  flex: none;
-  margin-inline: 3%;
-  width: 94%;
-  height: auto;
-  min-height: 74px;
-  padding: 10px 2%;
-  gap: 24px;
-  font-weight: 600;
-}
+.media-library-menu .folder-root-menu-title { flex: none; padding: 25px 27px; }
 .media-library-menu .folder-root-menu-action:disabled[data-slot] { opacity: .5; }
-.media-library-menu .folder-root-menu-action > span {
-  width: 36px;
-  height: 36px;
-  flex: none;
-  mask-size: contain;
-  background: color-mix(in srgb, currentColor 72%, var(--player-dock));
-}
 .media-library-options[data-slot="dialog-content"] {
   display: flex;
   flex-direction: column;

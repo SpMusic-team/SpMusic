@@ -88,6 +88,7 @@ async function open(width=900,height=720) {
     return parseFloat(getComputedStyle(menu).getPropertyValue('--more-leading-height'))>0
   })
   await settleGeometry(page)
+  if(!baseline)assert.deepEqual(await page.locator('.more-actions-menu [data-slot="separator"]').evaluateAll(lines=>lines.map(line=>line.getBoundingClientRect().height)),[1,1])
   return {page,errors}
 }
 async function metrics(page) {

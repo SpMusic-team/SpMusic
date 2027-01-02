@@ -39,7 +39,6 @@
 .playlist-hero-more-info p { display: flex; min-width: 0; align-items: center; gap: 16px; margin: 0; color: var(--app-text); font-size: calc(24px * var(--app-font-scale)); line-height: 32px; }
 .playlist-hero-more-info p > img { flex: 0 0 auto; }
 .playlist-hero-more-info p > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.playlist-hero-more-divider[data-slot='separator'] { flex: 0 0 1.5px; width: calc(100% - 54px); height: 1.5px; margin-inline: 27px; background: var(--player-progress-unplayed); }
 .playlist-hero-more-scroll { display: flex; flex: 0 0 auto; flex-direction: column; gap: 42px; padding: 42px 27px 0; }
 .playlist-hero-more-action[data-slot='button'] { display: flex; flex: 0 0 auto; width: 100%; min-height: 48px; height: 48px; justify-content: start; gap: 18px; padding: 0; border: 0; border-radius: var(--app-radius-sm); color: var(--player-blue-ink); font-size: calc(22px * var(--app-font-scale)); line-height: 28px; font-weight: 500; text-align: left; }
 .playlist-hero-more-action img { flex: 0 0 auto; }

@@ -50,7 +50,7 @@ export function PlaylistHeroMoreMenu({ scope, title, count, totalClock, duration
     {!transferring && (notice ? <DialogContent finalFocus={trigger} className="playlist-hero-more-notice">
       <DialogHeader><DialogTitle>{notice.label}</DialogTitle><DialogDescription>{notice.description}</DialogDescription></DialogHeader>
       <DialogFooter><Button variant="outline" onClick={() => setNotice(null)}>返回更多操作</Button><Button onClick={() => setOpen(false)}>知道了</Button></DialogFooter>
-    </DialogContent> : <DialogContent className="playlist-hero-more-menu" overlayClassName="playlist-hero-more-overlay" showCloseButton={false} aria-describedby={undefined}
+    </DialogContent> : <DialogContent className="playlist-hero-more-menu" overlayClassName="playlist-hero-more-overlay menu-motion-overlay" showCloseButton={false} aria-describedby={undefined}
       initialFocus={() => lastAction.current?.isConnected ? lastAction.current : false}>
       <DialogTitle className="sr-only">{contextLabel}更多操作</DialogTitle>
       <header className="playlist-hero-more-header">

@@ -1,3 +1,4 @@
+import { useMenuHeadingMotion } from './useMenuHeadingMotion'
 import { STREAM_SORTS, validateStreamAddress } from '../model/streams'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { DEFAULT_MOST_PLAYED_OPTIONS, isMostPlayedOptions } from '../model/mostPlayed'
@@ -122,6 +123,7 @@ export function LibraryRootMenu({ categoryId, library, onSort, onListOptions, ro
   const [playlistName, setPlaylistName] = useState('')
   const [playlistError, setPlaylistError] = useState<string | null>(null)
   const trigger = useRef<HTMLButtonElement | null>(null)
+  const menuHeading = useMenuHeadingMotion(trigger)
   const category = mediaLibraryCategories.find(item => item.id === categoryId)!
   const pinned = library.pinnedCategoryIds?.includes(categoryId) ?? false
   const busy = library.isImportPending || library.isFolderRescanPending || library.isPlaylistRescanPending
@@ -272,8 +274,8 @@ export function LibraryRootMenu({ categoryId, library, onSort, onListOptions, ro
     </DialogContent> : notice ? <DialogContent finalFocus={trigger} className="library-root-menu-notice">
       <DialogHeader><DialogTitle>{notice.label}</DialogTitle><DialogDescription>{notice.description}</DialogDescription></DialogHeader>
       <DialogFooter><Button variant="outline" onClick={() => setNotice(null)}>返回更多操作</Button><Button onClick={() => setOpen(false)}>知道了</Button></DialogFooter>
-    </DialogContent> : <DialogContent className="folder-root-menu library-root-menu" overlayClassName="folder-root-menu-overlay" showCloseButton={false} aria-describedby={undefined}>
-      <header className="folder-root-menu-header">
+    </DialogContent> : <DialogContent className="folder-root-menu library-root-menu" overlayClassName="folder-root-menu-overlay menu-motion-overlay" showCloseButton={false} aria-describedby={undefined}>
+      <header ref={menuHeading} className="folder-root-menu-header">
         <span className="folder-root-menu-category" style={{ background: `var(--playlist-category-${categoryId})` } as CSSProperties}><img src={categoryIcons[categoryId]} alt="" /></span>
         <DialogTitle className="folder-root-menu-title">{category.label}</DialogTitle>
       </header>

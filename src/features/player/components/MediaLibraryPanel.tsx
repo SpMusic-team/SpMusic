@@ -145,17 +145,19 @@ function MediaLibraryMenu({ library }: { library: NonNullable<PlayerPlaylistView
           setOpen(false)
         } catch { toast.error('媒体库设置保存失败') }
       }} />
-    </DialogContent> : <DialogContent key="menu" className="folder-root-menu media-library-menu" overlayClassName="media-library-scrim" showCloseButton={false} aria-describedby={undefined}
+    </DialogContent> : <DialogContent key="menu" className="folder-root-menu media-library-menu" overlayClassName="folder-root-menu-overlay menu-motion-overlay" showCloseButton={false} aria-describedby={undefined}
       onKeyDown={event => moveSettingsFocus(event, event.currentTarget)}>
-      <DialogTitle>媒体库</DialogTitle>
+      <DialogTitle className="folder-root-menu-title">媒体库</DialogTitle>
       <Separator className="folder-root-menu-divider" />
-      {actions.map(({ label, icon, run, keepOpen }) => <Button key={label} variant="ghost" className="folder-root-menu-action" disabled={!run} onClick={() => {
-        if (!keepOpen) setOpen(false)
-        run?.()
-      }}>
-        <span aria-hidden="true" className={icon === settingsIcon ? 'folder-root-menu-settings' : undefined} style={{ maskImage: `url("${icon}")` }} />
-        {label}
-      </Button>)}
+      <div className="folder-root-menu-actions">
+        {actions.map(({ label, icon, run, keepOpen }) => <Button key={label} variant="ghost" className="folder-root-menu-action" disabled={!run} onClick={() => {
+          if (!keepOpen) setOpen(false)
+          run?.()
+        }}>
+          <img className={icon === settingsIcon ? 'folder-root-menu-settings' : undefined} src={icon} alt="" />
+          <span>{label}</span>
+        </Button>)}
+      </div>
     </DialogContent>}
   </Dialog>
 }

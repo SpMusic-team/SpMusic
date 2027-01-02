@@ -103,7 +103,7 @@
 .more-feedback-action:focus-visible { outline: 2px solid var(--player-blue-ink); outline-offset: 3px; }
 .more-feedback-action .player-control-icon-frame { width: calc(48 * var(--more-unit)); height: calc(48 * var(--more-unit)); }
 .more-feedback-action .player-control-icon-frame > svg { display: block; width: 100%; height: 100%; }
-.more-actions-menu [data-slot="separator"] { height: calc(2 * var(--more-unit)); margin: 0; background: var(--player-outline-variant); }
+.more-actions-menu [data-slot="separator"] { height: 1px; margin: 0; background: var(--player-outline-variant); }
 .more-action-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--more-row-gap) calc(16 * var(--more-unit)); padding: var(--more-section-gap) 0 calc(20 * var(--more-unit)); }
 .more-action { min-width: 0; min-height: var(--more-row-height); display: flex; align-items: center; gap: calc(9 * var(--more-unit)); padding: 0; border: 0; background: transparent; color: var(--player-blue-ink); text-align: left; }
 .more-action:disabled { opacity: 1; }

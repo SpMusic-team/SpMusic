@@ -180,6 +180,28 @@ try {
 
   const navigation = await open('all-songs')
   await assertView(navigation.page, 'all-songs')
+  await navigation.page.emulateMedia({ reducedMotion: 'no-preference' })
+  const songMore = navigation.page.getByRole('button', { name: '更多列表操作', exact: true })
+  const songMenu = navigation.page.getByRole('dialog', { name: '所有歌曲', exact: true })
+  await navigation.page.waitForFunction(() => parseFloat(getComputedStyle(document.body).getPropertyValue('--app-motion-duration-scale')) > 0)
+  await navigation.page.evaluate(() => {
+    window.menuTransitions = []
+    document.addEventListener('transitionrun', event => {
+      if (event.target.matches('.library-root-menu[data-from-heading]') && event.propertyName === 'transform') {
+        window.menuTransitions.push(event.target.hasAttribute('data-ending-style') ? 'close' : 'open')
+      }
+    })
+  })
+  await songMore.click()
+  await songMenu.waitFor()
+  await navigation.page.waitForFunction(() => window.menuTransitions.includes('open'))
+  await songMenu.evaluate(node => Promise.all(node.getAnimations().map(animation => animation.finished)))
+  await navigation.page.keyboard.press('Escape')
+  await songMenu.waitFor({ state: 'detached' })
+  assert.deepEqual(await navigation.page.evaluate(() => window.menuTransitions), ['open', 'close'])
+  assert(await songMore.evaluate(button => document.activeElement === button))
+  assert.equal(await navigation.page.locator('[data-menu-heading]').count(), 0)
+  await navigation.page.emulateMedia({ reducedMotion: 'reduce' })
   await navigation.page.locator('.search-return-page .playlist-library-category[data-category-id="playlists"]').click()
   await assertView(navigation.page, 'playlists')
   await navigation.page.getByRole('button', { name: '返回媒体库', exact: true }).click()
@@ -208,7 +230,15 @@ try {
   assert(await focused(more))
   await press('Enter')
   const menu = navigation.page.getByRole('dialog', { name: '媒体库', exact: true })
+  assert.equal(await menu.evaluate(node => getComputedStyle(node).transitionDuration), '0s')
   assert.deepEqual(await menu.getByRole('button').allTextContents(), ['选择文件夹', '重新扫描', '列表选项'])
+  const rows = menu.locator('.folder-root-menu-actions .folder-root-menu-action')
+  assert.equal(await menu.locator('img').count(), 3)
+  assert.deepEqual(await rows.evaluateAll(buttons => buttons.map(button => {
+    const style = getComputedStyle(button)
+    const icon = button.querySelector('img')
+    return [style.fontWeight, style.gap, icon?.width, icon?.height]
+  })), Array(3).fill(['500', '18px', 48, 48]))
   assert.ok(await menu.getByRole('button', { name: '重新扫描' }).isDisabled())
   await press('ArrowDown')
   assert(await focused(menu.getByRole('button', { name: '列表选项' })))

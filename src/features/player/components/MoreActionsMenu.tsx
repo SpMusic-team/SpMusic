@@ -229,7 +229,7 @@ export function MoreActionsMenu({
         <TooltipContent>{appCopy.controls.more}</TooltipContent>
       </Tooltip>}
 
-      <DialogContent ref={measureMenu} initialFocus={() => menuFocusRef.current} className="more-actions-menu" overlayClassName="more-actions-overlay" showCloseButton={false}>
+      <DialogContent ref={measureMenu} initialFocus={() => menuFocusRef.current} className="more-actions-menu" overlayClassName="more-actions-overlay menu-motion-overlay" showCloseButton={false}>
         <div className="more-actions-scroll" onScroll={(event) => syncScrollMarker(event.currentTarget)}>
           <DialogTitle className="sr-only">{appCopy.moreMenu.title}</DialogTitle>
           <DialogDescription className="sr-only">{track.title}</DialogDescription>

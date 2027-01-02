@@ -37,6 +37,7 @@ try{
   const {page,errors}=await open(width,height);await trigger(page).click();await menu(page).waitFor()
   assert.deepEqual(await menu(page).locator('.playlist-hero-more-action span').allTextContents(),labels)
   assert.match(await menu(page).innerText(),/80\s*\|\s*4:00:00/)
+  assert.equal(await menu(page).locator('.playlist-hero-more-divider').evaluate(line=>line.getBoundingClientRect().height),1)
   const measured=await geometry(page);assert(measured.height<=height-32,'natural dialog height remains within the viewport')
   assert(measured.scrollHeight<=measured.clientHeight+1,'normal viewport needs no scroll')
   assert(measured.rows.every(row=>row.top>=measured.top&&row.bottom<=measured.bottom&&row.height===48),'all seven actions are visible together')
@@ -48,7 +49,12 @@ try{
   assert.deepEqual(await page.evaluate(()=>window.actions),[]);assert.deepEqual(errors,[]);await page.close()
  }
  for(const height of [420,260]){
-  const {page,errors}=await open(360,height,'?long&duration=1596');await trigger(page).click();await menu(page).waitFor()
+  const {page,errors}=await open(360,height,'?long&duration=1596')
+  // At 260px the playback dock covers the trigger. Exercise keyboard access there.
+  if(height===260)await trigger(page).press('Enter')
+  else await trigger(page).click()
+  await menu(page).waitFor()
+  assert.equal(await menu(page).locator('.playlist-hero-more-divider').evaluate(line=>line.getBoundingClientRect().height),1)
   const measured=await geometry(page);assert(measured.height<=height-32&&measured.top>=0&&measured.bottom<=height)
   assert(measured.scrollHeight>measured.clientHeight,'constrained viewport uses native dialog overflow');assert.equal(measured.overflow,'auto');assert.equal(measured.nestedOverflow,0)
   await menu(page).getByRole('button',{name:'列表选项',exact:true}).focus()

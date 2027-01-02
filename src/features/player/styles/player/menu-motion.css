@@ -1,0 +1,53 @@
+/* The page heading travels with the menu. Other entry points use a shorter lift. */
+:is(.folder-root-menu, .playlist-hero-more-menu, .more-actions-menu)[data-slot="dialog-content"],
+.menu-motion-overlay[data-slot="dialog-overlay"] {
+  --menu-time: var(--app-motion-prototype-smart);
+  --menu-curve: cubic-bezier(.22, .55, .32, 1);
+  animation: none;
+  transition: transform var(--menu-time) var(--menu-curve), opacity var(--menu-time) var(--menu-curve),
+              background-color var(--menu-time) var(--menu-curve), box-shadow var(--menu-time) var(--menu-curve);
+}
+:is(.folder-root-menu, .playlist-hero-more-menu, .more-actions-menu, .menu-motion-overlay)[data-ending-style] {
+  --menu-time: var(--app-motion-fast);
+  --menu-curve: cubic-bezier(.12, .66, .28, 1);
+}
+:is(.folder-root-menu, .playlist-hero-more-menu, .more-actions-menu, .menu-motion-overlay):is([data-starting-style], [data-ending-style]) {
+  opacity: 0;
+}
+:is(.folder-root-menu, .playlist-hero-more-menu, .more-actions-menu):is([data-starting-style], [data-ending-style]) {
+  /* Keep the measured scroll height and the one-pixel dividers unchanged. */
+  transform: translateY(max(-12vh, -96px)) scaleX(1.05);
+}
+
+.playlist-management-heading[data-menu-heading] { visibility: hidden; }
+.playlist-management-heading[data-menu-heading] + .playlist-management-toolbar {
+  transition: filter var(--app-motion-fast) ease-out, translate var(--app-motion-fast) ease-out;
+}
+.playlist-management-heading[data-menu-heading] + .playlist-management-toolbar:has(.playlist-hero-more-button[aria-expanded="true"]) {
+  filter: opacity(0);
+  translate: 0 36px;
+}
+.folder-root-menu[data-from-heading] :is(.folder-root-menu-title, .folder-root-menu-category,
+    .folder-root-menu-actions, .folder-root-menu-divider) {
+  transition: transform var(--menu-time) var(--menu-curve), opacity var(--menu-time) var(--menu-curve);
+}
+.folder-root-menu[data-from-heading] .folder-root-menu-title { transform-origin: left center; }
+.folder-root-menu[data-from-heading]:is([data-starting-style], [data-ending-style]) {
+  transform: translate(var(--menu-x), var(--menu-y));
+  opacity: 1;
+  background-color: transparent;
+  box-shadow: none;
+  & .folder-root-menu-category { transform: scale(var(--menu-icon-scale)); }
+  & .folder-root-menu-title { transform: translateX(var(--menu-title-x)) scale(var(--menu-title-scale)); }
+  & :is(.folder-root-menu-actions, .folder-root-menu-divider) { opacity: 0; }
+}
+/* Measuring the toolbar must not transition from the generic popup origin. */
+.folder-root-menu[data-from-heading][data-starting-style],
+.folder-root-menu[data-from-heading][data-starting-style] :is(.folder-root-menu-title, .folder-root-menu-category,
+    .folder-root-menu-actions, .folder-root-menu-divider) { transition: none; }
+@media (prefers-reduced-motion: reduce) {
+  :is(.folder-root-menu, .playlist-hero-more-menu, .more-actions-menu, .menu-motion-overlay)[data-slot] {
+    transition: none;
+    transform: none;
+  }
+}

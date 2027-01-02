@@ -1,3 +1,4 @@
+import { useMenuHeadingMotion } from './useMenuHeadingMotion'
 import { useRef, useState, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
 import { Button } from '@/components/ui/button'
@@ -28,6 +29,7 @@ export function FolderHierarchyRootMenu({ onSelectFolders, onRescan, onTogglePin
   const [open, setOpen] = useState(false)
   const [transferring, setTransferring] = useState(false)
   const trigger = useRef<HTMLButtonElement | null>(null)
+  const menuHeading = useMenuHeadingMotion(trigger)
   const run = (action?: () => void) => {
     setOpen(false)
     action?.()
@@ -46,8 +48,8 @@ export function FolderHierarchyRootMenu({ onSelectFolders, onRescan, onTogglePin
   }
   return <Dialog open={open} onOpenChange={value => { setTransferring(false); setOpen(value) }}>
     <DialogTrigger render={<Button ref={trigger} className="playlist-hero-icon playlist-hero-more-button" variant="ghost" size="icon" aria-label="更多文件夹操作">{detail ? detail.triggerIcon : rootToolbar ? <img src={yearMoreIcon} alt="" /> : <icons.more aria-hidden="true" />}</Button>} />
-    {!transferring && <DialogContent className={detail ? "folder-root-menu folder-detail-menu" : "folder-root-menu"} overlayClassName="folder-root-menu-overlay" showCloseButton={false} aria-describedby={undefined}>
-      <header className={detail ? "folder-root-menu-header folder-detail-menu-header" : "folder-root-menu-header"}>
+    {!transferring && <DialogContent className={detail ? "folder-root-menu folder-detail-menu" : "folder-root-menu"} overlayClassName="folder-root-menu-overlay menu-motion-overlay" showCloseButton={false} aria-describedby={undefined}>
+      <header ref={menuHeading} className={detail ? "folder-root-menu-header folder-detail-menu-header" : "folder-root-menu-header"}>
         {detail ? <><span className="folder-detail-menu-artwork">{detail.artwork}</span><div className="folder-detail-menu-info"><DialogTitle className="folder-root-menu-title">{detail.title}</DialogTitle><p className="folder-detail-menu-parent">{detail.parent}</p><p className="folder-detail-menu-metadata">{detail.metadata}</p></div></> : <><span className="folder-root-menu-category"><img src={folderIcon} alt="" /></span><DialogTitle className="folder-root-menu-title">文件夹层次结构</DialogTitle></>}
       </header>
       <Separator className="folder-root-menu-divider" />

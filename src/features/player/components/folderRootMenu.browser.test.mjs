@@ -232,10 +232,10 @@ try{
   const style=getComputedStyle(node),header=node.querySelector('.folder-root-menu-header'),title=node.querySelector('.folder-root-menu-title'),actions=node.querySelector('.folder-root-menu-actions'),divider=node.querySelector('.folder-root-menu-divider')
   return {rect:rect(node),radius:style.borderRadius,color:style.color,background:style.backgroundColor,header:rect(header),category:rect(node.querySelector('.folder-root-menu-category')),title:{font:getComputedStyle(title).fontSize,line:getComputedStyle(title).lineHeight},divider:rect(divider),actions:{gap:getComputedStyle(actions).gap,padding:getComputedStyle(actions).padding},rows:[...node.querySelectorAll('.folder-root-menu-action')].map(row=>({rect:rect(row),font:getComputedStyle(row).fontSize,line:getComputedStyle(row).lineHeight,gap:getComputedStyle(row).gap,icon:rect(row.querySelector('img'))})),settingsTransform:getComputedStyle(node.querySelector('.folder-root-menu-settings')).transform,assets:[...node.querySelectorAll('img')].map(img=>new URL(img.src).pathname)}
  })
- assert.equal(metrics.rect.width,564);assert.equal(metrics.rect.height,505.5)
+ assert.equal(metrics.rect.width,564);assert.equal(metrics.rect.height,506)
  assert.equal(metrics.radius,'30px');assert.equal(metrics.color,'rgb(39, 99, 137)');assert.equal(metrics.background,'rgb(247, 249, 255)')
  assert.deepEqual([metrics.category.width,metrics.category.height],[84,84]);assert.deepEqual(metrics.title,{font:'32px',line:'40px'})
- assert.equal(metrics.divider.height,1.5);assert.equal(metrics.divider.x-metrics.rect.x,27);assert.equal(metrics.divider.width,510)
+ assert.equal(metrics.divider.height,1);assert.equal(metrics.divider.x-metrics.rect.x,27);assert.equal(metrics.divider.width,510)
  assert.deepEqual(metrics.actions,{gap:'42px',padding:'42px 27px 24px'})
  assert(metrics.rows.every(row=>row.rect.height===48&&row.icon.width===48&&row.icon.height===48&&row.font==='22px'&&row.line==='28px'&&row.gap==='18px'))
  assert.equal(metrics.settingsTransform,'matrix(1, 0, 0, -1, 0, 0)')

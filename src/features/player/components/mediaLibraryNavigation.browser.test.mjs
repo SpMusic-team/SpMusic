@@ -175,7 +175,11 @@ async function trace(page, mode, width, direction, categoryId = 'playlists') {
     // hold its destination while the painted opacity follows that timeline.
     const opacitySign = Math.sign(last.opacity - first.opacity)
     check(path.slice(1).every((item, index) => opacitySign * (item.parent.opacity - path[index].parent.opacity) >= -.02), name + ': nonselected ' + id + ' opacity does not reverse or restart')
-    check(Math.abs(last.opacity - (direction === 'category' ? 0 : 1)) <= .02, name + ': nonselected ' + id + ' opacity reaches its endpoint')
+    // With motion disabled the last mounted sample can precede the click.
+    // The endpoint in that case is removal, checked against post-click frames below.
+    if (mode === 'normal' || direction === 'overview') {
+      check(Math.abs(last.opacity - (direction === 'category' ? 0 : 1)) <= .02, name + ': nonselected ' + id + ' opacity reaches its endpoint')
+    }
   }
   if (mode === 'normal' && sourceIcon && destination) {
     check(incoming.length > 3, name + ': record enough actual icon motion frames')
@@ -203,7 +207,12 @@ async function trace(page, mode, width, direction, categoryId = 'playlists') {
       }
     }
   }
-  if (mode !== 'normal') check(samples.slice(3).every(sample => sample.roots === 1), name + ': disabled motion releases the old route within two rendered frames')
+  if (mode !== 'normal') {
+    const settled = samples.filter(sample => clickSnapshot && sample.time > clickSnapshot.time).slice(2)
+    check(settled.length > 0 && settled.every(sample => sample.roots === 1 && sample[targetKey] &&
+      (direction === 'category' ? !sample.overviewIcon && !sample.categoryMotion.length : !sample.headingIcon)),
+    name + ': disabled motion releases the old route within two rendered frames')
+  }
   if (direction === 'overview') {
     const retirement = samples.findIndex((sample, index) => index > 0 && sample.roots === 1 && samples[index - 1].roots > 1)
     if (retirement > 0) check(distance(samples[retirement].overviewIcon, samples[retirement - 1].overviewIcon) <= 5, name + ': grid does not jump when the outgoing page is removed')

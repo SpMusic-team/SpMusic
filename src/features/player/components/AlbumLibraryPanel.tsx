@@ -37,6 +37,7 @@ import { useLibraryChromeTransition, LibraryChromeTransitionContext } from '../h
 import { LibraryDockContext, useLibraryDockBinding } from '../hooks/useLibraryDockBinding'
 import { useCollectionHeroMotion, useCollectionHeroVisibility } from '../hooks/useCollectionHeroMotion'
 import { useCollectionLayout } from '../hooks/useCollectionLayout'
+import { useCollectionCardNavigation } from '../hooks/useCollectionCardNavigation'
 import { useAlbumRenderWindow } from '../hooks/useAlbumRenderWindow'
 import { useAllSongsRenderWindow } from '../hooks/useAllSongsRenderWindow'
 import { useIdlePlaylistCollection } from '../hooks/usePlaylistMemoryTarget'
@@ -212,7 +213,12 @@ const AlbumSong = memo(function AlbumSong({ item, store, current, canActivate, s
 export function AlbumLibraryPanel(props: Props) {
   const { playlist, librarySidebarOpen, onLibrarySidebarOpenChange, categoryId = 'album' } = props
   const library = playlist.library!
-  const songs = library.allSongs ?? EMPTY
+  const contributorLocation = contributorNavigation(library, categoryId).location
+  const inDetail = categoryId === 'genre' ? library.genreLocation : categoryId === 'year' ? library.yearLocation
+    : categoryId === 'album' ? library.albumLocation : contributorLocation
+  // The root only displays a loading state while tag batches are arriving.
+  // Detail scenes still need their current group for the hero and return path.
+  const songs = !inDetail && library.allSongsMetadataStatus === 'loading' ? EMPTY : library.allSongs ?? EMPTY
   const allAlbums = useMemo(() => categoryId === 'year' || categoryId === 'album' ? albumEntries(songs) : [], [categoryId, songs])
   const albums = useMemo(() => {
     if (categoryId === 'year') return yearEntries(songs, yearEffectiveYears(songs, allAlbums))
@@ -222,9 +228,8 @@ export function AlbumLibraryPanel(props: Props) {
   }, [songs, categoryId, allAlbums])
   const outerChrome = useContext(LibraryChromeTransitionContext)
   const outerPresent = useIsPresent()
-  const contributorLocation = contributorNavigation(library, categoryId).location
   const route = categoryId === 'genre' ? genreRoute(library.genreLocation ?? null) : categoryId === 'year' ? yearRoute(library.yearLocation ?? null) : categoryId !== 'album' ? artistRoute(contributorLocation ?? null, categoryId as ContributorCategoryId) : library.albumLocation ? `tracks:album:${library.albumLocation}` : 'category:album'
-  const [navigation, setNavigation] = useState({ route, internal: Boolean(categoryId === 'genre' ? library.genreLocation : categoryId === 'year' ? library.yearLocation : categoryId !== 'album' ? contributorLocation : library.albumLocation) })
+  const [navigation, setNavigation] = useState({ route, internal: Boolean(inDetail) })
   const internal = navigation.internal || navigation.route !== route
   if (navigation.route !== route) setNavigation({ route, internal: true })
   const localChrome = useLibraryChromeTransition(route, false, `category:${categoryId}`)
@@ -376,6 +381,8 @@ function AlbumScene({ albums: rootEntries, allAlbums, categoryId = 'album', play
   const folderLayout = FOLDER_CARD_LAYOUTS[layout.level]
   const cardGridStyle = artistRoot && layout.level === 0 ? { ...folderLayout.style, '--folder-card-width': '310px' } : folderLayout.style
   const albumWindow = useAlbumRenderWindow(detail ? 0 : visibleAlbums.length, layout.level, panelRef, albumListRef, albumSpaceRef, { threshold: 24, measureKey: String(!hasHero && categoryId === 'album' && rootOptions.titleOnly) })
+  useCollectionCardNavigation(albumListRef, panelRef, !hasHero && atomicOverview && !appearance.disabled,
+    !loading && albumWindow.measured, present, navigationMotion.transition)
   const renderedAlbums = useMemo(() => visibleAlbums.slice(albumWindow.first, albumWindow.end), [visibleAlbums, albumWindow.first, albumWindow.end])
   const scrollToAlbum = (index: number) => {
     if (panelRef.current && albumSpaceRef.current) panelRef.current.scrollTop += albumSpaceRef.current.getBoundingClientRect().top - panelRef.current.getBoundingClientRect().top + Math.floor(index / albumWindow.columns) * albumWindow.stride
@@ -688,9 +695,8 @@ function AlbumScene({ albums: rootEntries, allAlbums, categoryId = 'album', play
             if (next < 0 || next >= visibleAlbums.length || next >= albumWindow.first && next < albumWindow.end) return
             event.preventDefault(); pendingAlbumFocus.current = visibleAlbums[next].key; scrollToAlbum(next)
           }} className="folder-directory-list album-list" aria-label={`${listLabel}列表`} data-folder-flow={folderLayout.flow} data-folder-level={layout.level} style={{ ...cardGridStyle, ...albumWindow.gridStyle }}>
-            {renderedAlbums.map(item => <motion.div key={item.key} style={{ minWidth: 0, transformOrigin: 'left top' }} variants={navigationMotion.cover}
-              initial={atomicOverview ? 'initial' : false} animate="animate" exit={atomicOverview ? 'exit' : 'animate'} transition={navigationMotion.transition}><AlbumCard album={item} coverItem={entryCovers.get(item.key)!} store={store} level={layout.level} sharedProjection={sharedProjection} projectionKey={projectionKey} transition={returnTransition} selected={selected.has(item.key)} selectMode={selectMode}
-              genre={genreRoot} year={yearRoot} artist={artistRoot} titleOnly={!hasHero && categoryId === 'album' && rootOptions.titleOnly} categoryLabel={categoryLabel} identityPrefix={identityPrefix} onEnterSelectMode={selectionEnabled ? enterSelectMode : undefined} onActivate={handleActivateAlbum} /></motion.div>)}
+            {renderedAlbums.map(item => <div key={item.key} style={{ minWidth: 0, transformOrigin: 'left top' }}><AlbumCard album={item} coverItem={entryCovers.get(item.key)!} store={store} level={layout.level} sharedProjection={sharedProjection} projectionKey={projectionKey} transition={returnTransition} selected={selected.has(item.key)} selectMode={selectMode}
+              genre={genreRoot} year={yearRoot} artist={artistRoot} titleOnly={!hasHero && categoryId === 'album' && rootOptions.titleOnly} categoryLabel={categoryLabel} identityPrefix={identityPrefix} onEnterSelectMode={selectionEnabled ? enterSelectMode : undefined} onActivate={handleActivateAlbum} /></div>)}
           </div></div> : <div ref={spaceRef} className={genreMode || yearMode ? 'album-song-space' : undefined} style={songWindow.spaceStyle}>
             <div ref={songsRef} className="playlist-grid folder-songs album-songs" data-layout-level={layout.level} data-layout-flow={layout.flow} data-layout-columns={layout.columns} style={{ ...layout.style, ...songWindow.gridStyle }} onKeyDown={event => {
               if (!songWindow.enabled || event.key !== 'Tab') return

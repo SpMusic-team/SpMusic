@@ -44,6 +44,7 @@ type Options = {
   measureKey: string
   songs: boolean
   naturalHeight?: boolean
+  prioritizeViewport?: boolean
 }
 
 // All collection grids keep their native scroll panel and a full-height spacer.
@@ -53,7 +54,7 @@ export function useCollectionRenderWindow(
   panelRef: RefObject<HTMLElement | null>,
   listRef: RefObject<HTMLDivElement | null>,
   spaceRef: RefObject<HTMLDivElement | null>,
-  { enabled, count, level, estimatedStride, initialColumns, sampleTiles, loading, measureKey, songs, naturalHeight }: Options,
+  { enabled, count, level, estimatedStride, initialColumns, sampleTiles, loading, measureKey, songs, naturalHeight, prioritizeViewport }: Options,
 ) {
   const [view, setView] = useState<View>({ firstRow: 0, endRow: 0, stride: estimatedStride, columns: initialColumns, level: -1 })
   const measured = view.level === level
@@ -72,6 +73,10 @@ export function useCollectionRenderWindow(
     let tail: number | undefined
     let previous: View | undefined
     let anchor = panel.scrollTop
+    // On a dense top entry the navigation animates the viewport plus one
+    // adjacent row. Let the first ResizeObserver delivery queue the rest of
+    // the six-row buffer after layout. Input always takes precedence.
+    let pendingBuffer = prioritizeViewport && sampleTiles && anchor === 0
     let anchorTime = performance.now()
     let compact = panel.dataset.quickIndexScrubbing === 'true'
     let scrubbing = compact
@@ -109,7 +114,8 @@ export function useCollectionRenderWindow(
     const update = (sync: boolean, commits?: Array<() => void>) => {
       const top = panel.getBoundingClientRect().top - space.getBoundingClientRect().top
       const rows = Math.ceil(count / columnCount)
-      const margin = compact ? rowStride : collectionReadyMargin(rowStride)
+      if (sync) pendingBuffer = false
+      const margin = compact || pendingBuffer ? rowStride : collectionReadyMargin(rowStride)
       // A folder/search panel may contain several independent grids. Clip
       // both edges against this grid before calculating its mounted buffer.
       const start = Math.min(rows - 1, Math.max(0, Math.floor((top - margin) / rowStride)))
@@ -193,6 +199,7 @@ export function useCollectionRenderWindow(
     }
     const prepare = () => {
       wheelUntil = performance.now() + 200
+      if (pendingBuffer && !compact) update(true)
       if (!scrubbing) restore()
     }
     const onQuickIndexScrub = (event: Event) => {
@@ -273,6 +280,8 @@ export function useCollectionRenderWindow(
     }
     measure()
     const observer = new ResizeObserver(() => {
+      const expand = pendingBuffer
+      pendingBuffer = false
       if (
         width !== panel.clientWidth ||
         height !== panel.clientHeight ||
@@ -283,6 +292,7 @@ export function useCollectionRenderWindow(
       } else {
         childCount = list.childElementCount
         listHeight = list.clientHeight
+        if (expand) update(false)
       }
     })
     observer.observe(panel)
@@ -308,7 +318,7 @@ export function useCollectionRenderWindow(
       panel.removeEventListener('spmusic:quick-index-scrub', onQuickIndexScrub)
       document.fonts?.removeEventListener?.('loadingdone', measure)
     }
-  }, [enabled, loading, count, level, estimatedStride, initialColumns, sampleTiles, measureKey, panelRef, listRef, spaceRef, naturalHeight])
+  }, [enabled, loading, count, level, estimatedStride, initialColumns, sampleTiles, measureKey, panelRef, listRef, spaceRef, naturalHeight, prioritizeViewport])
 
   return {
     enabled, measured: !enabled || measured, stride, columns,

@@ -1,6 +1,7 @@
 import { useAppearance, useSystemIcons } from '@/features/appearance/hooks/useAppearance'
 import type { MediaLibraryCategoryId } from '../model/mediaLibraryCategories'
-import type { SystemIconSlot } from '@/icons/svgSanitizer'
+import { memo } from 'react'
+import { CustomSvgGlyph, sanitizeCustomSvg, type SystemIconSlot } from '@/icons/svgSanitizer'
 
 const libraryCategoryIconSlot: Record<MediaLibraryCategoryId, SystemIconSlot> = {
   songs: 'libSongs',
@@ -32,6 +33,15 @@ type CategoryGlyphSource = {
   glyphHeight: number
 }
 
+// The sidebar mounts during the first navigation. Inline the original vector
+// paths so WebView2 need not initialize a separate SVG image for each mask.
+const SidebarGlyph = memo(function SidebarGlyph({ source, size }: { source: string; size: number }) {
+  const data = sanitizeCustomSvg(source)
+  return <span className="playlist-library-category-glyph" data-icon-svg="true" style={{ width: size, height: size }}>
+    {data && <CustomSvgGlyph data={data} width={size} height={size} />}
+  </span>
+})
+
 export function LibraryCategoryGlyph({
   category,
   variant,
@@ -60,9 +70,8 @@ export function LibraryCategoryGlyph({
     )
   }
 
-  const maskUrl = variant === 'sidebar' ? category.icon : category.overviewIcon
-  const width = variant === 'sidebar' ? (category.id === 'songs' ? 24 : 32) : category.glyphWidth
-  const height = variant === 'sidebar' ? (category.id === 'songs' ? 24 : 32) : category.glyphHeight
+  if (variant === 'sidebar') return <SidebarGlyph source={category.icon} size={category.id === 'songs' ? 24 : 32} />
+  const { overviewIcon: maskUrl, glyphWidth: width, glyphHeight: height } = category
   return (
     <span
       className={className}

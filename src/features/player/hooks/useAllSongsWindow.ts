@@ -412,7 +412,7 @@ export function useAllSongsWindow(items: readonly AllSongsCoverItem[], panelRef:
   const directionRef = useRef<{ items: string; layout?: string; top: number; direction: PlaylistArtworkDirection } | null>(null)
   // Lets a rendered-window change update the observed card set without rebuilding
   // the observer; the effect below owns the node map this closes over.
-  const observeRenderedRef = useRef<((renderedItems: readonly AllSongsCoverItem[]) => void) | null>(null)
+  const observeRenderedRef = useRef<(() => void) | null>(null)
   // Keys of the mounted window. Anything else the observer admits came in through
   // its rootMargin overscan, so it must not compete with the rows on screen. Kept
   // in a ref because dispatch runs from effects and async completions that do not
@@ -1347,9 +1347,9 @@ export function useAllSongsWindow(items: readonly AllSongsCoverItem[], panelRef:
     }
     // Reconcile actual mounted owners, including nested virtual grids and hero
     // siblings. Descriptor count never implies a matching direct-children shape.
-    const observeRendered = (nextRendered: readonly AllSongsCoverItem[]) => {
+    const observeRendered = () => {
       if (!observing || !runtime.mounted) return
-      const wanted = new Set(nextRendered.map(item => item.key))
+      const wanted = renderedKeysRef.current
       const mounted = [...list.querySelectorAll<HTMLElement>('[data-cover-key], [data-song-key]')]
         .filter(element => wanted.has(nodeKey(element) ?? ''))
       const current = new Set(mounted)
@@ -1389,7 +1389,6 @@ export function useAllSongsWindow(items: readonly AllSongsCoverItem[], panelRef:
       reorder()
     }
     observeRenderedRef.current = observeRendered
-    observeRendered([...itemsByKeyRef.current.values()].filter(item => renderedKeysRef.current.has(item.key)))
     panel.addEventListener('scroll', onScroll, { passive: true })
     panel.addEventListener('spmusic:collection-fast-scroll', onFastScrollState)
     panel.addEventListener('spmusic:quick-index-scrub', onFastScrollState)
@@ -1417,10 +1416,11 @@ export function useAllSongsWindow(items: readonly AllSongsCoverItem[], panelRef:
   useEffect(() => {
     const runtime = runtimeRef.current
     if (!enabled || !runtime) return
-    const keys = new Set(renderedItems.map(item => item.key))
+    const keys = renderedKeysRef.current
     for (const key of runtime.desired) if (!keys.has(key)) runtime.desired.delete(key)
-    observeRenderedRef.current?.(renderedItems)
-  }, [enabled, renderedItems])
+    observeRenderedRef.current?.()
+    // Reconcile once after either observer replacement or a window update.
+  }, [enabled, renderedItems, itemOrderKey, panelRef, listRef, metadataLoading])
 
   return store
 }

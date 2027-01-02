@@ -36,8 +36,7 @@ import { appCopy } from '@/features/player/model/playerCopy'
 import { useAllSongsRenderWindow } from '@/features/player/hooks/useAllSongsRenderWindow'
 import { useCollectionRenderWindow } from '@/features/player/hooks/useCollectionRenderWindow'
 import { useIdlePlaylistCollection } from '@/features/player/hooks/usePlaylistMemoryTarget'
-import { useAllSongsTileNavigation } from '@/features/player/hooks/useAllSongsTileNavigation'
-import { libraryCoverStart } from '@/features/appearance/model/appearanceMotion'
+import { useCollectionCardNavigation } from '@/features/player/hooks/useCollectionCardNavigation'
 import { usePlaylistSongReorder } from '@/features/player/hooks/usePlaylistSongReorder'
 import { mergeFilteredSongOrder } from '@/features/player/model/manualSongOrderStorage'
 import { useCollectionLayout } from '@/features/player/hooks/useCollectionLayout'
@@ -236,7 +235,8 @@ export function PlaylistLibraryPanel({ ratingMode = 'thumbs', ratingsByTrackId, 
   const rootSongSort = rootOptions.songSort ?? (categoryId === 'recent-played' ? 'last-played' : 'modified')
   const streamSort = library.streamSort ?? 'name'
   const isRootShuffle = hasSongSort && rootSongSort === 'random' || isStreams && streamSort === 'shuffle'
-  const highestSongs = useMemo(() => highestRatedSongs(library.highestRatedSongs ?? [], ratingsByTrackId ?? {}, ratingMode), [library.highestRatedSongs, ratingsByTrackId, ratingMode])
+  const ratedSongs = isHighest ? library.highestRatedSongs : undefined
+  const highestSongs = useMemo(() => highestRatedSongs(ratedSongs ?? [], ratingsByTrackId ?? {}, ratingMode), [ratedSongs, ratingsByTrackId, ratingMode])
   const sourceSongs = isQueue ? library.queueSongs : isLowest ? library.lowestRatedSongs : isHighest ? highestSongs : isStreams ? library.streamSongs : isMost ? library.mostPlayedSongs : isLong ? library.longSongs : isRecentAdded ? library.recentAddedSongs : isRecent ? library.recentSongs : library.allSongs
   const hasDataSource = isSongs || categoryId === 'playlists' || categoryId === 'folder'
   const categoryItems = useMemo(() => categoryId === 'playlists' ? library.items.filter((item) => item.sourceKind !== 'folder') : categoryId === 'folder' ? library.items.filter((item) => item.sourceKind === 'folder') : [], [categoryId, library.items])
@@ -363,7 +363,7 @@ export function PlaylistLibraryPanel({ ratingMode = 'thumbs', ratingsByTrackId, 
     const byKey = new Map(visibleSongs.map(item => [item.key, item]))
     return reorderPreviewKeys.flatMap(key => { const item = byKey.get(key); return item ? [item] : [] })
   }, [visibleSongs, reorderPreviewKeys])
-  const songsWindow = useAllSongsRenderWindow(displayedSongs.length, songsLayout, panelRef, songsListRef, songsSpaceRef, songsLoading, { measureKey: `${categoryId}:${songTitlesOnly}` })
+  const songsWindow = useAllSongsRenderWindow(displayedSongs.length, songsLayout, panelRef, songsListRef, songsSpaceRef, songsLoading, { prioritizeViewport: isMost, threshold: songsLayout.showArtwork ? 24 : 100, measureKey: `${categoryId}:${songTitlesOnly}` })
   const managementWindow = useCollectionRenderWindow(panelRef, gridRef, managementSpaceRef, {
     enabled: !isSongs && visible.length > 100, count: visible.length, level: layout.level,
     estimatedStride: layout.flow === 'tile' ? 240 : 88, initialColumns: 1, sampleTiles: false,
@@ -429,11 +429,8 @@ export function PlaylistLibraryPanel({ ratingMode = 'thumbs', ratingsByTrackId, 
     const target = Array.from(songsListRef.current?.querySelectorAll<HTMLElement>('[data-song-key]') ?? []).find(row => row.dataset.songKey === pendingSongFocus.current)
     if (target) { target.focus({ preventScroll: true }); pendingSongFocus.current = null }
   }, [renderedSongs])
-  const tileInitial = libraryCoverStart()
-  const tileEase = navigationMotion.transition.ease
-  useAllSongsTileNavigation(songsListRef, panelRef, isSongs && songsLayout.flow === 'tile' && atomicOverview && !appearanceMotion.disabled,
-    library.allSongsMetadataStatus !== 'loading', isPresent, `translateX(${tileInitial.x}px) scale(${tileInitial.scale})`, tileInitial.opacity,
-    navigationMotion.transition.duration ?? 0, Array.isArray(tileEase) ? `cubic-bezier(${tileEase.join(',')})` : 'ease')
+  useCollectionCardNavigation(songsListRef, panelRef, isSongs && songsLayout.flow === 'tile' && atomicOverview && !appearanceMotion.disabled,
+    !songsLoading && songsWindowReady, isPresent, navigationMotion.transition)
   const coverStore = useAllSongsWindow(visibleSongs, panelRef, songsListRef,
     isSongs, songsLoading, allSongsCoverStore, songsLayout.showArtwork ? 8 : 0, songsLayout.showArtwork ? renderedSongs : EMPTY_SONG_COVERS)
   const fullReorderKeys = useMemo(() => {

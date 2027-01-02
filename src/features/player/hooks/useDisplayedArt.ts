@@ -7,6 +7,9 @@ import { ArtPaths, useChoice, useHighResolution } from './artChoices'
 export const useArtPreferences = useLibraryPreferences
 const changes = new EventTarget()
 let revision = 0
+const skipChanges = () => () => {}
+const currentRevision = () => revision
+const inactiveRevision = () => 0
 function subscribe(listener: () => void) {
   changes.addEventListener('change', listener)
   return () => changes.removeEventListener('change', listener)
@@ -90,14 +93,16 @@ export function useDisplayedArt(key: string, track?: TrackSummary, artistName?: 
   const manual = useChoice(key)
   const paths = useContext(ArtPaths)
   const prefs = useArtPreferences()
-  const high = useHighResolution()
-  const version = useSyncExternalStore(subscribe, () => revision)
   const force = prefs['专辑封面/强制默认图像'] === true
   const artist = !!artistName && prefs['专辑封面/下载艺术家图像'] === true
   const fallbackChoice = useChoice(!artist && artistName && track ? 'id:' + track.id : '')
   const override = manual === undefined ? fallbackChoice : manual
   const enabled = visible && !force && override === undefined &&
     prefs[artist ? '专辑封面/下载艺术家图像' : '专辑封面/下载专辑封面'] === true
+  // A local or manually chosen image needs neither a storage read per
+  // snapshot nor listeners for automatic download cache invalidation.
+  const high = useHighResolution(enabled)
+  const version = useSyncExternalStore(enabled ? subscribe : skipChanges, enabled ? currentRevision : inactiveRevision)
   const policy = String(prefs['专辑封面/封面自动下载'] ?? '仅非计量网络')
   const fallback = prefs['专辑封面/可按标题/文件名搜索'] !== false
   const prefer = prefs['专辑封面/优先使用已下载的专辑封面'] === true

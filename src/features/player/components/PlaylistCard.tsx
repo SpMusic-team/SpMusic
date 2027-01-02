@@ -291,7 +291,10 @@ export const PlaylistCard = memo(function PlaylistCard({
 
 function PlaylistCardContent({ queued, rating, ratingMode, playCount, track, positionMs, songKey, coverUrl, coverPresentation, artworkVisible, selectMode, showReorderHandle, unavailable, showExtendedMetadata, showAudioFormatOnly, coverState, coverFailed, onCoverFailed }: Pick<PlaylistCardProps, 'queued' | 'rating' | 'ratingMode' | 'playCount' | 'track' | 'positionMs' | 'songKey' | 'coverUrl' | 'coverPresentation' | 'artworkVisible' | 'selectMode' | 'showReorderHandle' | 'unavailable' | 'showExtendedMetadata' | 'showAudioFormatOnly' | 'coverFailed' | 'onCoverFailed'> & { coverState: PlaylistCardCoverState }) {
   const systemIcons = useSystemIcons()
-  const badge = rating !== undefined || playCount !== undefined || queued ? <span className="playlist-card-badges">{rating !== undefined ? <SongRatingBadge rating={rating} mode={ratingMode ?? 'thumbs'} /> : playCount}{queued ? <span className={ratingMode === 'stars' ? 'playlist-card-glyph playlist-card-queue-mark is-stars' : 'playlist-card-glyph playlist-card-queue-mark'} aria-label="队列未播放" style={{ maskImage: `url("${pendingQueueGlyph}")` }} /> : null}</span> : undefined
+  // A tile shows the count only inside the cover. Its grid already centers
+  // the number, so it needs neither the flex wrapper nor a second row badge.
+  const tileCount = playCount !== undefined && !queued && !showExtendedMetadata && !showAudioFormatOnly
+  const badge = tileCount ? playCount : rating !== undefined || playCount !== undefined || queued ? <span className="playlist-card-badges">{rating !== undefined ? <SongRatingBadge rating={rating} mode={ratingMode ?? 'thumbs'} /> : playCount}{queued ? <span className={ratingMode === 'stars' ? 'playlist-card-glyph playlist-card-queue-mark is-stars' : 'playlist-card-glyph playlist-card-queue-mark'} aria-label="队列未播放" style={{ maskImage: `url("${pendingQueueGlyph}")` }} /> : null}</span> : undefined
   const coverSource = coverUrl ?? track.coverImage ?? track.coverImageFallback
   const coverMarkVisible = Boolean(track.stream && coverState !== 'ready') || coverState === 'empty' || coverState === 'error'
   // Empty text means "unknown", so a missing artist/album must not leave an
@@ -303,6 +306,7 @@ function PlaylistCardContent({ queued, rating, ratingMode, playCount, track, pos
     : artistText
   const bitDepth = track.audioFormat?.bitDepth
   const showAudioFormat = showExtendedMetadata || showAudioFormatOnly
+  const formatBadge = showAudioFormat ? badge : undefined
   const formatParts = showAudioFormat ? [formatTrackClock(track.durationSeconds), track.fileExtension?.toLowerCase()].filter((part): part is string => Boolean(part)) : []
   if (positionMs !== undefined) formatParts.unshift(formatTrackClock(positionMs / 1000) ?? '0:00')
   if (showAudioFormat && bitDepth != null && Number.isFinite(bitDepth) && bitDepth >= 24) formatParts.push(`${bitDepth}bit`)
@@ -347,12 +351,12 @@ function PlaylistCardContent({ queued, rating, ratingMode, playCount, track, pos
       </span>
       <span className="playlist-card-copy">
         <span className="playlist-card-title">{track.title}</span>
-        {badge != null ? <span className="playlist-card-play-count playlist-card-compact-play-count" aria-hidden="true">{badge}</span> : null}
+        {!tileCount && badge != null ? <span className="playlist-card-play-count playlist-card-compact-play-count" aria-hidden="true">{badge}</span> : null}
         {track.stream ? <>
           <span className="playlist-card-stream-url" title={artistText || track.stream.url}>{artistText || track.stream.url}</span>
           <span className="playlist-card-stream-source"><systemIcons.music aria-hidden="true" /><span>流</span>{badge != null ? <span className="playlist-card-play-count playlist-card-stream-rating">{badge}</span> : null}</span>
         </> : artistAlbum ? <span className="playlist-card-artist">{artistAlbum}</span> : null}
-        {!track.stream && (formatParts.length || (showExtendedMetadata || queued && showAudioFormatOnly) && badge != null) ? (
+        {!track.stream && (formatParts.length || formatBadge != null) ? (
           <span className="playlist-card-format">
             {formatParts.length ? <systemIcons.music aria-hidden="true" /> : null}
             {formatParts.map((part, index) => (
@@ -361,7 +365,7 @@ function PlaylistCardContent({ queued, rating, ratingMode, playCount, track, pos
                 {part}
               </span>
             ))}
-            {(showExtendedMetadata || queued && showAudioFormatOnly) && badge != null ? <span className="playlist-card-play-count" aria-hidden="true">{badge}</span> : null}
+            {formatBadge != null ? <span className="playlist-card-play-count" aria-hidden="true">{badge}</span> : null}
           </span>
         ) : null}
       </span>

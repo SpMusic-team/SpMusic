@@ -4,6 +4,11 @@
 .player-shell[data-library-open] .window-bar { z-index: 32; }
 .library-navigation-background { position: absolute; inset: 0; z-index: 29; background: var(--player-dock); pointer-events: none; will-change: opacity; }
 .media-library-category[data-navigation-anchor] { position: relative; z-index: 1; }
+/* Rasterize the overview buttons before their first exit, while the destination
+   grid isn't competing for the same frame. Never promote the artwork grid. */
+@media (prefers-reduced-motion: no-preference) {
+  body:not([data-motion="off"]) .media-library-category { will-change: transform; }
+}
 .media-library-heading { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 36px 48px 24px 8px; }
 .media-library-brand { display: flex; align-items: center; gap: 24px; padding: 16px 0 24px 31px; }
 .media-library-brand img { width: 104px; height: 104px; flex-shrink: 0; transform: scaleY(-1); border-radius: var(--app-radius-pill); box-shadow: 0 4px 4px rgb(0 0 0 / 25%); }

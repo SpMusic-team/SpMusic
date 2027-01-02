@@ -1,4 +1,4 @@
-import { useContext, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
 import { motion, useIsPresent } from 'motion/react'
 import { useAppearanceMotion } from '@/features/appearance/hooks/useAppearance'
 import { LibraryChromeTransitionContext, type LibraryNavigationGeometry } from '@/features/player/hooks/useLibraryChromeTransition'
@@ -19,6 +19,10 @@ import { readLibraryLayoutRect } from '@/features/player/model/libraryNavigation
 import type { PlayerPlaylistViewModel } from '@/features/player/model/playerUiViewModel'
 import logo from '@/assets/playlist-library/f8690.png'
 import more from '@/assets/playlist-library/94abf.svg'
+import parentIcon from '@/assets/playlist-library/2d425.svg'
+import shuffleIcon from '@/assets/playlist-library/ce103.svg'
+import playIcon from '@/assets/playlist-library/a31d0.svg'
+import searchIcon from '@/assets/playlist-library/514fd.svg'
 
 const MotionButton = motion.create(Button)
 
@@ -162,10 +166,30 @@ function MediaLibraryMenu({ library }: { library: NonNullable<PlayerPlaylistView
   </Dialog>
 }
 
+// Preload the shared toolbar images only when the overview has idle time.
+const preparedIcons = new Map<string, HTMLImageElement>()
+function usePrepareNavigationIcons(present: boolean) {
+  useEffect(() => {
+    if (!present || !window.requestIdleCallback) return
+    const sources = [parentIcon, shuffleIcon, playIcon, searchIcon]
+    const pending = sources.filter(src => !preparedIcons.has(src))
+    if (!pending.length) return
+    const idle = window.requestIdleCallback(() => {
+      for (const src of pending) {
+        const image = new Image()
+        image.src = src
+        preparedIcons.set(src, image)
+      }
+    })
+    return () => window.cancelIdleCallback(idle)
+  }, [present])
+}
+
 export function MediaLibraryPanel({ playlist }: { playlist: PlayerPlaylistViewModel }) {
   const appearanceMotion = useAppearanceMotion()
   const chromeTransition = useContext(LibraryChromeTransitionContext)
   const isPresent = useIsPresent()
+  usePrepareNavigationIcons(isPresent)
   const overviewRef = useRef<HTMLElement>(null)
   useLayoutEffect(() => {
     const overview = overviewRef.current

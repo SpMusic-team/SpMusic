@@ -17,7 +17,11 @@ function subscribeResolution(listener: () => void) {
   resolutionChanges.addEventListener('change', listener)
   return () => resolutionChanges.removeEventListener('change', listener)
 }
-export const useHighResolution = () => useSyncExternalStore(subscribeResolution, readHighResolution)
+const skipResolution = () => () => {}
+const defaultResolution = () => false
+export const useHighResolution = (enabled = true) => useSyncExternalStore(
+  enabled ? subscribeResolution : skipResolution, enabled ? readHighResolution : defaultResolution,
+)
 export function setHighResolution(high: boolean) {
   localStorage.setItem('spmusic.art.high', high ? '1' : '0')
   resolutionChanges.dispatchEvent(new Event('change'))

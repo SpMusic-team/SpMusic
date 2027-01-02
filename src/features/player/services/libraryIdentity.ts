@@ -7,6 +7,7 @@ import { setIdentityBinder, type LibraryFolderSettings } from './audioCommands'
 import { occurrenceSource } from '../model/playlistOccurrences'
 import { resetPositionCache } from '../model/libraryPreferences'
 import { refreshDuplicates } from './duplicateLibrary'
+import { bindOnlineSources } from './externalLibrary'
 import type { Family } from '../model/duplicates'
 import type { Single } from '../model/audioSimilarity'
 import { relocateStorage, type Move } from '../model/relocation'
@@ -104,7 +105,7 @@ export async function changeIdentity(action: Action) {
     blocked.clear()
     conflicts.clear()
     if (state.enabled) {
-      try { await synchronize() }
+      try { await bindOnlineSources(); await synchronize() }
       catch (error) {
         toast.error('歌曲位置校正未完成，请重新扫描', { description: String(error), duration: 12000 })
       }

@@ -541,7 +541,10 @@ impl AudioRuntime {
 
         let preparation = (|| {
             let is_stream = super::network::is_stream(&path.to_string_lossy());
-            let normalized_path = if is_stream {
+            let progressive = crate::library_sources::progressive::active(&path);
+            let normalized_path = if progressive.is_some() {
+                path.clone()
+            } else if is_stream {
                 PathBuf::from(super::network::canonical_url(&path.to_string_lossy())?)
             } else {
                 let physical = super::virtual_track::physical(&path);
@@ -600,10 +603,13 @@ impl AudioRuntime {
                     prefs,
                 ));
             }
-            let (source, stream_status) = if is_stream {
-                let (source, status) = super::network::open_with_status(&normalized_path, || {
-                    latest_intent.ensure_latest(request_id).is_err()
-                })?;
+            let streaming = is_stream || progressive.is_some();
+            let (source, stream_status) = if streaming {
+                let (source, status) = super::network::open_transfer(
+                    &normalized_path,
+                    || latest_intent.ensure_latest(request_id).is_err(),
+                    progressive,
+                )?;
                 (
                     shared_source(source, &normalized_path, &prefs, true),
                     Some(status),
@@ -634,7 +640,7 @@ impl AudioRuntime {
             );
 
             self.direct = None;
-            let source = if is_stream {
+            let source = if streaming {
                 source
             } else {
                 shared_source(source, &normalized_path, &prefs, false)
@@ -1329,6 +1335,13 @@ impl AudioRuntime {
         &mut self,
         input: AudioSeekInput,
     ) -> Result<AudioPlaybackState, AudioCommandError> {
+        if self.current_path.as_deref().and_then(crate::library_sources::progressive::active).is_some() {
+            return Err(audio_error(
+                AudioErrorCode::UnsupportedOperation,
+                "歌曲正在缓存，完成后可跳转播放位置",
+                true,
+            ));
+        }
         if self
             .current_path
             .as_ref()

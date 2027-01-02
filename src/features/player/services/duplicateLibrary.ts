@@ -4,7 +4,8 @@ import { candidates, restoredPairs, type Profile, type Single } from '../model/a
 import { toast } from 'sonner'
 import { readLibraryAddedTimes } from '../model/allSongsListOptions'
 import { readTrackRatings, TRACK_RATINGS_STORAGE_KEY } from '../model/trackRatingStorage'
-import { decision, decisionKey, preview, readJournal, type Family, type Group, type Journal, type Member } from '../model/duplicates'
+import { combineLocations, decision, decisionKey, preview, readJournal, type Family, type Group, type Journal, type Member } from '../model/duplicates'
+import { songForPath, songForRating } from '../model/songIdentity'
 
 const listeners = new Set<() => void>()
 const subscribe = (listener: () => void) => {
@@ -15,6 +16,14 @@ type State = { groups: Group[], journal: Journal, raw: string | null, error?: st
 const initial: State = { groups: [], journal: readJournal(null), raw:null }
 let state = initial
 let singles:Single[] = []
+let localSnapshot:{families:Family[],files:Single[]}|undefined
+let remote:[string,number,string,string][]=[]
+
+export function refreshExternalDuplicates(rows:typeof remote) {
+  if (!rows.length && !remote.length) return
+  remote=rows
+  if (localSnapshot) refreshDuplicates(localSnapshot.families,localSnapshot.files)
+}
 function publish(next: State) {
   state = next
   for (const listener of listeners) listener()
@@ -52,12 +61,19 @@ function automatic(groups:Group[]) {
 }
 
 export function refreshDuplicates(families?:Family[], files:Single[] = []) {
-  singles = files
-  if (!families) { publish(initial); return }
+  localSnapshot=families ? {families,files} : undefined
+  if (!families) { singles=[]; publish(initial); return }
   try {
+    const verified:Single[]=[]
+    for (const [digest,bytes,path,id] of remote) {
+      const song=songForPath(path)
+      if (song && songForRating(id)===song) verified.push([digest,bytes,[path,song,id]])
+    }
+    const combined=combineLocations(families,files,verified)
+    singles=combined.singles
     const raw = localStorage.getItem(decisionKey)
     const journal = readJournal(raw)
-    const groups = preview([...families,...restoredPairs(files,journal)],journal,checkedRatings(),readLibraryAddedTimes())
+    const groups = preview([...combined.families,...restoredPairs(singles,journal)],journal,checkedRatings(),readLibraryAddedTimes())
     const events = journal.automatic ? automatic(groups) : []
     if (!events.length) { publish({groups,journal,raw}); return }
     const next = { ...journal,revision:journal.revision+1,events:[...journal.events,...events] }

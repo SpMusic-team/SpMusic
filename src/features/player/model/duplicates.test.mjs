@@ -1,6 +1,37 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { collapseSongs,decision,expandOrder,indexGroups,preview,projectPlays,projectRatings,readJournal } from './duplicates.ts'
+import { collapseSongs,combineLocations,decision,expandOrder,indexGroups,preview,projectPlays,projectRatings,readJournal } from './duplicates.ts'
+
+test('phone, WebDAV and local copies preserve ratings, counts, repeated occurrences and split decisions across disconnects',()=>{
+  const phone=['D:/cache/spmusic-source-v1/MTP-1/old.flac','song-phone','phone']
+  const dav=['D:/cache/spmusic-source-v1/WebDAV-2/copy.flac','song-dav','dav']
+  const evidence=m=>['digest',2048,m]
+  const local=[evidence(a)]
+  const sources=[evidence(phone),evidence(dav)]
+  const scores={a:5,phone:3}
+  const records=[a,phone,dav].map(([sourcePath],i)=>({sourcePath,lastPlayedAt:i+1,playCount:[128,36,2][i]}))
+  const queue=[a,phone,dav,phone].map(([sourcePath])=>({sourcePath,available:true}))
+  const before=structuredClone({scores,records,queue})
+  const group=(remote,events=[])=>preview(combineLocations([],local,remote).families,{...journal,events},scores,times)[0]
+  const initial=group(sources)
+  assert.equal(initial.conflict,true)
+  assert.equal(initial.merged,false)
+  const merge=decision(initial,'merge',a)
+  const g=group(sources,[merge])
+  assert.equal(g.external,true)
+  assert.deepEqual(projectRatings(scores,[g]),{a:5,phone:5,dav:5})
+  assert.deepEqual(projectPlays(records,[g]).map(r=>r.playCount),[166,166,166])
+  assert.equal(collapseSongs(queue,indexGroups([g]).byPath).length,1)
+  const offline=group([evidence(dav)],[merge])
+  const auto=decision(offline,'auto')
+  const split=decision(g,'split')
+  assert.equal(group([evidence(dav)],[merge,auto,split]).excluded,true)
+  assert.equal(group([...sources].reverse(),[merge,auto,split]).merged,false)
+  assert.deepEqual({scores,records,queue},before)
+  assert.equal(combineLocations([],local,[['digest',2049,phone]]).families.length,0)
+  assert.equal(combineLocations([family],[],[['content',2048,phone]]).families[0].members.length,3)
+  assert.equal(family.members.length,2)
+})
 
 const a=['D:/a.flac','song-a','a'], b=['F:/b.flac','song-b','b']
 const family={digest:'content',bytes:2048,members:[a,b]}

@@ -114,6 +114,101 @@ fn failed_delta_rolls_back_new_entries_updates_and_revision() {
 }
 
 #[test]
+fn webdav_baseline_move_replacement_and_cache_use_correct_resource() {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    let (_dir, paths, mut source, _) = setup();
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    source.root = format!("http://{}/music/", server.local_addr().unwrap());
+    let worker = std::thread::spawn(move || {
+        for (url, bytes) in [
+            ("/music/old.mp3", "first"),
+            ("/music/album/new.mp3", "first"),
+            ("/music/old.mp3", "other"),
+            ("/music/album/new.mp3", "first"),
+            ("/music/old.mp3", "other"),
+            ("/music/broken.mp3", "bad"),
+        ] {
+            let (mut conn, _) = server.accept().unwrap();
+            conn.set_read_timeout(Some(std::time::Duration::from_secs(4)))
+                .unwrap();
+            let mut buf = [0; 1024];
+            let mut request = Vec::new();
+            while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+                let n = conn.read(&mut buf).unwrap();
+                assert!(n > 0);
+                request.extend_from_slice(&buf[..n]);
+            }
+            assert!(String::from_utf8(request)
+                .unwrap()
+                .starts_with(&format!("GET {url} ")));
+            write!(
+                conn,
+                "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{bytes}",
+                bytes.len()
+            )
+            .unwrap();
+        }
+    });
+    let mut db = Store::open(&paths).unwrap();
+    let item = |name: &str, tag: &str| Item {
+        parts: name.split('/').map(str::to_string).collect(),
+        length: Some(5),
+        version: format!("\"{tag}\""),
+    };
+    let old = [item("old.mp3", "a")];
+    let original = db
+        .commit(&source, 0, &old, None, false)
+        .unwrap()
+        .playlist
+        .unwrap()
+        .tracks
+        .remove(0);
+    let first = db
+        .commit_mode(&source, 1, &old, None, false, Some(true))
+        .unwrap();
+    assert_eq!(
+        first.positions[0].2.as_ref().unwrap().0,
+        blake3::hash(b"first").to_hex().to_string()
+    );
+    assert_eq!(original.id, first.playlist.unwrap().tracks[0].id);
+    let same = db.commit(&source, 2, &old, None, true).unwrap();
+    assert!(same.playlist.is_none());
+    let moved = [item("album/new.mp3", "b"), item("old.mp3", "c")];
+    let next = db.commit(&source, 3, &moved, None, false).unwrap();
+    assert_eq!(next.changes.unwrap().moved, 1);
+    let tracks = next.playlist.unwrap().tracks;
+    assert_eq!(tracks[0].file_name, "new.mp3");
+    assert_eq!(tracks[0].id, original.id);
+    assert_eq!(tracks[0].source_path, original.source_path);
+    assert_ne!(tracks[1].id, original.id);
+    let mut db = Store::open(&paths).unwrap();
+    for (track, bytes) in tracks.iter().zip([b"first", b"other"]) {
+        let path = Path::new(&track.source_path);
+        db.prepare(path).unwrap();
+        assert_eq!(fs::read(path).unwrap(), bytes);
+    }
+    assert!(db
+        .commit(&source, 4, &[item("broken.mp3", "d")], None, false)
+        .is_err());
+    let info = db.list().unwrap().remove(0);
+    assert_eq!((info.revision, info.count, info.recognition), (4, 2, true));
+    let off = db
+        .request(Request::Recognition {
+            id: source.id(),
+            revision: 4,
+            enabled: false,
+        })
+        .unwrap();
+    assert!(!off.sources[0].recognition);
+    assert!(off.playlist.is_none());
+    assert_eq!(off.sources[0].count, 2);
+    db.remove(&source.id(), 5).unwrap();
+    assert!(!db.enabled(&source.id()).unwrap());
+    worker.join().unwrap();
+}
+
+#[test]
 fn read_only_projection_and_remove_during_scan() {
     let (_dir, paths, s, files) = setup();
     let mut db = Store::open(&paths).unwrap();
@@ -275,4 +370,64 @@ fn invalid_or_incomplete_scan_preserves_snapshot() {
     assert!(db.commit(&s, 1, &repeated, None, false).is_err());
     let snapshot = db.list().unwrap();
     assert_eq!((snapshot[0].revision, snapshot[0].count), (1, 1));
+}
+
+#[test]
+fn cancellation_preserves_source_snapshot_and_next_job_can_finish() {
+    let (_dir, paths, source, files) = setup();
+    let mut db = Store::open(&paths).unwrap();
+    db.commit(&source, 0, &files, None, false).unwrap();
+    db.progress.job = 103;
+    db.request(Request::Cancel { job: 103 }).unwrap();
+    assert!(db.commit(&source, 1, &[], None, true).is_err());
+    assert_eq!(db.list().unwrap()[0].revision, 1);
+    db.progress.job = 104;
+    assert_eq!(
+        db.commit(&source, 1, &files, None, false)
+            .unwrap()
+            .changes
+            .unwrap()
+            .unchanged,
+        1
+    );
+}
+
+#[test]
+fn progressive_pcm_is_audible_before_publication_and_failure_is_not_eof() {
+    use std::io::{Read, Write};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("track.wav");
+    let mut temp = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+    let size = 800_000u32;
+    let mut header = b"RIFF".to_vec();
+    header.extend((36 + size).to_le_bytes());
+    header.extend(b"WAVEfmt ");
+    header.extend(16u32.to_le_bytes());
+    header.extend([1, 0, 1, 0]);
+    header.extend(44100u32.to_le_bytes());
+    header.extend(88200u32.to_le_bytes());
+    header.extend([2, 0, 16, 0]);
+    header.extend(b"data");
+    header.extend(size.to_le_bytes());
+    let flight = progressive::Transfer::new(&path);
+    flight.attach(temp.reopen().unwrap());
+    temp.write_all(&header).unwrap();
+    assert!(!flight.buffered());
+    temp.write_all(&vec![17; 400_000]).unwrap();
+    assert!(flight.buffered());
+    let (mut pcm, _) =
+        audio::network::open_transfer(&path, || false, Some(flight.clone())).unwrap();
+    assert!(pcm.by_ref().take(128).any(|s| s != 0));
+    assert!(!path.exists());
+    temp.write_all(&vec![17; 400_000]).unwrap();
+    temp.persist(&path).unwrap();
+    flight.finish(true);
+    assert!(progressive::active(&path).is_none());
+    let failed = progressive::Transfer::new(&path);
+    failed.attach(fs::File::open(&path).unwrap());
+    let status = std::sync::Arc::new(audio::network::StreamStatus::default());
+    let mut reader = failed.reader(status.clone()).unwrap();
+    failed.finish(false);
+    assert!(reader.read(&mut [0u8; 4]).is_err());
+    assert!(status.error().is_some());
 }

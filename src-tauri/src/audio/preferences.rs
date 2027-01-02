@@ -23,6 +23,10 @@ pub(super) fn record(msg: String) {
     log.insert(0, msg);
     log.truncate(24)
 }
+pub(crate) fn direct_enabled() -> bool {
+    current().direct()
+}
+
 pub(super) fn current() -> Settings {
     SETTINGS.lock().unwrap().clone()
 }

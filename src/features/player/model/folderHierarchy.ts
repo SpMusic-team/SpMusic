@@ -3,6 +3,13 @@ import type { AllSongsItem, PlaylistLibraryViewModel } from './playerUiViewModel
 import { folderSelectionPath, isDirectorySelected } from './folderSelection'
 
 const folderCollator = new Intl.Collator('zh-CN', { numeric: true })
+let externalLocations = new Map<string,string>()
+export function setExternalLocations(locations:Map<string,string>) {
+  externalLocations=locations
+}
+export function displayLocation(path:string) {
+  return externalLocations.get(normalizeAudioSourcePath(path)) ?? path
+}
 
 export function sortedFolderSongs(songs: readonly AllSongsItem[], query: string) {
   const matches = query
@@ -17,7 +24,7 @@ export function folderPath(path: string): string {
 }
 
 export function parentFolder(path: string): string {
-  const normalized = folderPath(path)
+  const normalized = folderPath(displayLocation(path))
   const index = normalized.lastIndexOf('/')
   return index <= 0 ? '/' : normalized.slice(0, index)
 }
@@ -29,7 +36,7 @@ export function folderName(path: string): string {
 
 export function insideFolder(path: string, directory: string): boolean {
   const root = folderPath(directory)
-  const normalized = folderPath(path)
+  const normalized = folderPath(displayLocation(path))
   return normalized === root || normalized.startsWith(root === '/' ? '/' : `${root}/`)
 }
 

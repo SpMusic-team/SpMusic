@@ -1,8 +1,36 @@
 import { isTauri } from '@tauri-apps/api/core'
 import { useEffect, useSyncExternalStore } from 'react'
-import { librarySources, type AudioFolderPlaylist, type ExternalSource, type SourceAction, type SourceChanges } from './audioCommands'
+import { librarySources, bindExternalTracks, type AudioFolderPlaylist, type ExternalSource, type SourceAction, type SourceChanges, type ExternalPosition } from './audioCommands'
+import { setExternalLocations } from '../model/folderHierarchy'
+import { refreshExternalDuplicates } from './duplicateLibrary'
+import { cancelSourceScan, sourceProgress, type SourceProgress } from './audioCommands'
+
+const positions = new WeakMap<AudioFolderPlaylist,ExternalPosition[]>()
+export function bindOnlineSources() {
+  return bindExternalTracks(current.folders)
+}
+
+function projectSources(folders:AudioFolderPlaylist[]) {
+  const locations=new Map<string,string>()
+  const verified:[string,number,string,string][]=[]
+  for (const folder of folders) {
+    const entries=positions.get(folder)
+    if (!entries?.length) continue
+    const tracks=new Map(folder.tracks.map(t=>[t.sourcePath,t.id]))
+    for (const [stable,actual,proof] of entries) {
+      const id=tracks.get(stable)
+      if (!id) continue
+      const path=stable.replaceAll('\\','/')
+      if (stable!==actual) locations.set(path,actual.replaceAll('\\','/'))
+      if (proof) verified.push([proof[0],proof[1],path,id])
+    }
+  }
+  setExternalLocations(locations)
+  refreshExternalDuplicates(verified)
+}
 
 type Snapshot = {
+  job?:number, progress?:SourceProgress, stopping?:boolean
   sources:ExternalSource[], folders:AudioFolderPlaylist[], errors:Record<string,string>,
   busy:boolean, failure?:string
   changes:Record<string,SourceChanges>
@@ -14,23 +42,37 @@ function subscribe(callback:()=>void) {
   return () => { listeners.delete(callback) }
 }
 function publish(next:Partial<Snapshot>) {
+  if (next.folders && next.folders!==current.folders) projectSources(next.folders)
   current = {...current,...next}
   for (const callback of listeners) callback()
 }
 export function useSourceSnapshot() {
   return useSyncExternalStore(subscribe,()=>current)
 }
+let sequence=Date.now()
+export async function stopSourceScan() {
+  const job=current.job
+  if (!job || current.stopping) return
+  publish({stopping:true})
+  try { await cancelSourceScan(job) }
+  catch (error) { if (current.job===job) publish({stopping:false,failure:String(error)}) }
+}
 export async function changeSource(input:SourceAction) {
   if (current.busy) throw new Error('音乐来源正在更新，请稍候')
-  publish({busy:true,failure:undefined})
+  const job=(input.action==='scan'||input.action==='webdav'||input.action==='phone'||input.action==='recognition'&&input.enabled) ? ++sequence : undefined
+  publish({busy:true,failure:undefined,job,progress:undefined,stopping:false})
+  let unlisten:(()=>void)|undefined
   try {
+    if (job) unlisten=await sourceProgress(progress=>{
+      if (progress[0]===current.job) publish({progress})
+    }).catch(()=>undefined)
     let request = input
     if (input.action === 'scan') {
       const source = current.sources.find(s=>s.id===input.id && s.revision===input.revision)
       const reuse = !!source && current.folders.some(folder=>folder.sourcePath===source.path)
       request = {...input,reuse}
     }
-    const {sources,playlist,changes:delta} = await librarySources(request)
+    const {sources,playlist,changes:delta,positions:entries} = await librarySources(request,job)
     const changes = {...current.changes}
     if (delta) changes[delta.id] = delta
     for (const id of Object.keys(changes)) if (!sources.some(s=>s.id===id)) delete changes[id]
@@ -38,7 +80,20 @@ export async function changeSource(input:SourceAction) {
     const errors = {...current.errors}
     let folders = current.folders.every(f=>keep.has(f.sourcePath))
       ? current.folders : current.folders.filter(f=>keep.has(f.sourcePath))
+    if (input.action==='recognition' && !input.enabled && !playlist) {
+      const path=sources.find(s=>s.id===input.id)?.path
+      const folder=folders.find(f=>f.sourcePath===path)
+      if (folder) {
+        const aliases:ExternalPosition[]=[]
+        for (const [stable,actual] of positions.get(folder)??[]) {
+          if (stable!==actual) aliases.push([stable,actual,null])
+        }
+        positions.set(folder,aliases)
+        folders=[...folders]
+      }
+    }
     if (playlist && keep.has(playlist.sourcePath)) {
+      positions.set(playlist,entries??[])
       folders = [...folders.filter(f=>f.sourcePath!==playlist.sourcePath),playlist]
       const order = new Map(sources.map((s,i)=>[s.path,i]))
       folders.sort((a,b)=>order.get(a.sourcePath)!-order.get(b.sourcePath)!)
@@ -49,12 +104,14 @@ export async function changeSource(input:SourceAction) {
   } catch (error) {
     const source = (input.action === 'scan' || input.action === 'probe') && current.sources.find(s=>s.id===input.id)
     const message = error instanceof Error ? error.message : String(error)
-    if (source) {
+    if (message.includes('扫描已取消')) {
+      publish({failure:message})
+    } else if (source) {
       publish({folders:current.folders.filter(f=>f.sourcePath!==source.path),
         errors:{...current.errors,[source.path]:message}})
     } else publish({failure:message})
     throw error
-  } finally { publish({busy:false}) }
+  } finally { unlisten?.(); publish({busy:false,job:undefined,progress:undefined,stopping:false}) }
 }
 
 export async function scanSources(reconnect=false) {
@@ -64,7 +121,7 @@ export async function scanSources(reconnect=false) {
     if (!current.sources.some(s=>s.id===source.id && s.revision===source.revision)) continue
     const online = current.folders.some(folder=>folder.sourcePath === source.path)
     try { await changeSource({action:reconnect && online ? 'probe' : 'scan',id:source.id,revision:source.revision}) }
-    catch { /* The source panel retains the error and retry action. */ }
+    catch (error) { if (String(error).includes('扫描已取消')) return }
   }
 }
 

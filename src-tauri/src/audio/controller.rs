@@ -422,7 +422,13 @@ impl AudioController {
                                                 path = %path.display(),
                                                 "audio track details hydration started",
                                             );
-                                            if runtime_parser_tx.send(details_request).is_err() {
+                                            if let Some(transfer) = crate::library_sources::progressive::active(&path) {
+                                                let parser = runtime_parser_tx.clone();
+                                                tauri::async_runtime::spawn_blocking(move || {
+                                                    transfer.wait();
+                                                    let _ = parser.send(details_request);
+                                                });
+                                            } else if runtime_parser_tx.send(details_request).is_err() {
                                                 let error = audio_error(
                                                     AudioErrorCode::InternalError,
                                                     "Audio parser is unavailable",

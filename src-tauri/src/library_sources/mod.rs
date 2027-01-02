@@ -11,8 +11,10 @@ use std::{
     sync::Mutex,
 };
 pub(crate) mod cache;
+mod identity;
 #[cfg(windows)]
 mod phone;
+pub(crate) mod progressive;
 #[cfg(test)]
 mod tests;
 mod vault;
@@ -87,16 +89,16 @@ impl Source {
             vault::get(&self.id())
         }
     }
-    fn scan(&self, provided: Option<&str>) -> Result<Vec<Item>> {
+    fn scan(&self, provided: Option<&str>, progress: &Progress) -> Result<Vec<Item>> {
         if self.phone {
             #[cfg(windows)]
-            return phone::scan(self.root.clone());
+            return phone::scan(self.root.clone(), progress.clone());
             #[cfg(not(windows))]
             return Err("当前平台不支持 MTP".into());
         }
         match provided {
-            Some(p) => webdav::scan(self, p),
-            None => webdav::scan(self, &self.password()?),
+            Some(p) => webdav::scan(self, p, progress),
+            None => webdav::scan(self, &self.password()?, progress),
         }
     }
 }
@@ -118,6 +120,7 @@ fn verify(files: &[Item]) -> Result<()> {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Info {
+    recognition: bool,
     id: String,
     path: String,
     label: String,
@@ -127,12 +130,14 @@ struct Info {
 }
 #[derive(Serialize)]
 pub(crate) struct Snapshot {
+    positions: Vec<identity::Position>,
     sources: Vec<Info>,
     playlist: Option<AudioFolderPlaylist>,
     changes: Option<Changes>,
 }
 #[derive(Default, Serialize)]
 struct Changes {
+    moved: usize,
     id: String,
     added: usize,
     updated: usize,
@@ -142,6 +147,14 @@ struct Changes {
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) enum Request {
+    Cancel {
+        job: u64,
+    },
+    Recognition {
+        id: String,
+        revision: i64,
+        enabled: bool,
+    },
     List,
     Webdav {
         url: String,
@@ -164,7 +177,32 @@ pub(crate) enum Request {
         revision: i64,
     },
 }
+use std::sync::atomic::{AtomicU64, Ordering};
+static CANCELLED: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Default, Clone)]
+struct Progress {
+    job: u64,
+    window: Option<tauri::WebviewWindow>,
+}
+impl Progress {
+    fn check(&self) -> Result<()> {
+        if self.job != 0 && CANCELLED.load(Ordering::Acquire) == self.job {
+            return Err("扫描已取消，原索引已保留".into());
+        }
+        Ok(())
+    }
+    fn report(&self, phase: &str, done: usize, total: usize) -> Result<()> {
+        use tauri::Emitter;
+        self.check()?;
+        if let Some(window) = &self.window {
+            let _ = window.emit("library_source_progress", (self.job, phase, done, total));
+        }
+        Ok(())
+    }
+}
 struct Store {
+    progress: Progress,
     db: Connection,
     base: PathBuf,
 }
@@ -177,9 +215,16 @@ impl Store {
         CREATE TABLE IF NOT EXISTS roots(id TEXT PRIMARY KEY,source TEXT NOT NULL,revision INTEGER NOT NULL,active INTEGER NOT NULL,total INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS tracks(path TEXT PRIMARY KEY,root TEXT NOT NULL,item TEXT NOT NULL);
         CREATE INDEX IF NOT EXISTS track_root ON tracks(root);
+        CREATE TABLE IF NOT EXISTS recognition(root TEXT PRIMARY KEY);
+        CREATE TABLE IF NOT EXISTS evidence(path TEXT PRIMARY KEY,root TEXT NOT NULL,item TEXT NOT NULL,digest TEXT NOT NULL,bytes INTEGER NOT NULL);
+        CREATE INDEX IF NOT EXISTS evidence_root ON evidence(root);
         CREATE TABLE IF NOT EXISTS cached(path TEXT PRIMARY KEY,version TEXT NOT NULL,bytes INTEGER NOT NULL,used INTEGER NOT NULL);").map_err(sql)?;
         let base = paths.cache_dir.canonicalize().map_err(io)?.join(MARKER);
-        Ok(Self { db, base })
+        Ok(Self {
+            db,
+            base,
+            progress: Progress::default(),
+        })
     }
     fn list(&self) -> Result<Vec<Info>> {
         let mut query = self
@@ -204,6 +249,7 @@ impl Store {
             }
             let path = source.folder(&self.base).to_string_lossy().into_owned();
             Ok(Info {
+                recognition: self.enabled(&id)?,
                 id,
                 path,
                 label: source.label,
@@ -247,8 +293,25 @@ impl Store {
         password: Option<&str>,
         reuse: bool,
     ) -> Result<Snapshot> {
+        self.commit_mode(source, revision, files, password, reuse, None)
+    }
+    fn commit_mode(
+        &mut self,
+        source: &Source,
+        revision: i64,
+        files: &[Item],
+        password: Option<&str>,
+        reuse: bool,
+        mode: Option<bool>,
+    ) -> Result<Snapshot> {
         verify(files)?;
         let id = source.id();
+        if self.revision(&id)? != revision {
+            return Err("来源已更改，请重新扫描".into());
+        }
+        let enabled = mode.unwrap_or(self.enabled(&id)?);
+        let mut plan = self.plan(source, files, enabled, password)?;
+        self.progress.report("commit", files.len(), files.len())?;
         let folder = source.folder(&self.base);
         let root = folder.to_string_lossy().into_owned();
         let json = serde_json::to_string(source).map_err(|_| "来源配置无效")?;
@@ -267,6 +330,7 @@ impl Store {
             return Err("扫描期间来源已更改，已丢弃旧结果".into());
         }
         let mut changes = Changes {
+            moved: plan.moved,
             id: id.clone(),
             ..Default::default()
         };
@@ -287,10 +351,18 @@ impl Store {
             let mut update = tx
                 .prepare("UPDATE tracks SET item=? WHERE path=? AND root=?")
                 .map_err(sql)?;
-            for f in files {
-                let path = folder.join(f.parts.iter().collect::<PathBuf>());
-                let native = path.to_str().ok_or("来源路径不可表示")?;
+            if mode == Some(true) {
+                tx.execute("INSERT OR IGNORE INTO recognition VALUES(?)", [&id])
+                    .map_err(sql)?;
+            }
+            let mut evidence=tx.prepare("INSERT INTO evidence VALUES(?1,?2,?3,?4,?5) ON CONFLICT(path) DO UPDATE SET item=excluded.item WHERE evidence.root=excluded.root AND evidence.digest=excluded.digest AND evidence.bytes=excluded.bytes AND evidence.item<>excluded.item").map_err(sql)?;
+            for (f, (native, _, proof)) in files.iter().zip(&plan.positions) {
                 let item = serde_json::to_string(f).map_err(|_| "文件索引无效")?;
+                if let Some((hash, bytes)) = proof {
+                    evidence
+                        .execute(params![native, id, item, hash, bytes])
+                        .map_err(sql)?;
+                }
                 match previous.remove(native) {
                     Some(old) if old == item => changes.unchanged += 1,
                     Some(_) => {
@@ -308,6 +380,7 @@ impl Store {
                 changes.removed += remove.execute(params![path, id]).map_err(sql)?;
             }
         }
+        self.progress.check()?;
         if let Some(p) = password.filter(|_| !source.user.is_empty()) {
             vault::set(&id, Some(p))?;
         }
@@ -317,8 +390,8 @@ impl Store {
         } else {
             let mut tracks = Vec::with_capacity(files.len());
             let mut dirs = std::collections::BTreeSet::from([root.clone()]);
-            for f in files {
-                let path = folder.join(f.parts.iter().collect::<PathBuf>());
+            for (native, actual, _) in &plan.positions {
+                let path = Path::new(actual);
                 for p in path
                     .ancestors()
                     .skip(1)
@@ -326,8 +399,8 @@ impl Store {
                 {
                     dirs.insert(p.to_string_lossy().into_owned());
                 }
-                let native = path.to_str().ok_or("来源路径不可表示")?;
                 let mut track = audio::restore_playlist_track(native);
+                track.file_name = path.file_name().unwrap().to_string_lossy().into_owned();
                 track.available = true;
                 tracks.push(track);
             }
@@ -345,7 +418,11 @@ impl Store {
                 tracks,
             })
         };
+        plan.positions.retain(|(path, actual, proof)| {
+            playlist.is_some() && (path != actual || proof.is_some())
+        });
         Ok(Snapshot {
+            positions: plan.positions,
             sources: self.list()?,
             playlist,
             changes: Some(changes),
@@ -354,6 +431,8 @@ impl Store {
     fn remove(&mut self, id: &str, revision: i64) -> Result<()> {
         let source = self.load(id, revision)?;
         let tx = self.db.transaction().map_err(sql)?;
+        tx.execute("DELETE FROM recognition WHERE root=?", [id])
+            .map_err(sql)?;
         if tx.execute("UPDATE roots SET active=0,revision=revision+1 WHERE id=? AND revision=? AND active=1",params![id,revision]).map_err(sql)?!=1 {
             return Err("来源已变更，请刷新".into())
         }
@@ -364,6 +443,34 @@ impl Store {
     }
     fn request(&mut self, input: Request) -> Result<Snapshot> {
         match input {
+            Request::Cancel { job } => {
+                CANCELLED.store(job, Ordering::Release);
+            }
+            Request::Recognition {
+                id,
+                revision,
+                enabled,
+            } => {
+                let source = self.load(&id, revision)?;
+                // Revoking permission must work without a device, credentials or network.
+                if !enabled {
+                    let tx = self.db.transaction().map_err(sql)?;
+                    if tx.execute("UPDATE roots SET revision=revision+1 WHERE id=? AND revision=? AND active=1", params![id,revision]).map_err(sql)? != 1 {
+                        return Err("来源已更改，请刷新".into());
+                    }
+                    tx.execute("DELETE FROM recognition WHERE root=?", [id])
+                        .map_err(sql)?;
+                    tx.commit().map_err(sql)?;
+                    return Ok(Snapshot {
+                        sources: self.list()?,
+                        positions: Vec::new(),
+                        playlist: None,
+                        changes: None,
+                    });
+                }
+                let files = source.scan(None, &self.progress)?;
+                return self.commit_mode(&source, revision, &files, None, false, Some(enabled));
+            }
             Request::List => {}
             Request::Remove { id, revision } => self.remove(&id, revision)?,
             Request::Probe { id, revision } => {
@@ -383,7 +490,7 @@ impl Store {
                 reuse,
             } => {
                 let s = self.load(&id, revision)?;
-                let files = s.scan(None)?;
+                let files = s.scan(None, &self.progress)?;
                 return self.commit(&s, revision, &files, None, reuse);
             }
             Request::Webdav {
@@ -402,7 +509,7 @@ impl Store {
                     phone: false,
                 };
                 let rev = self.revision(&source.id())?;
-                let files = source.scan(Some(&password))?;
+                let files = source.scan(Some(&password), &self.progress)?;
                 return self.commit(&source, rev, &files, Some(&password), false);
             }
             Request::Phone => {
@@ -415,7 +522,7 @@ impl Store {
                         phone: true,
                     };
                     let rev = self.revision(&source.id())?;
-                    let files = source.scan(None)?;
+                    let files = source.scan(None, &self.progress)?;
                     return self.commit(&source, rev, &files, None, false);
                 }
                 #[cfg(not(windows))]
@@ -423,6 +530,7 @@ impl Store {
             }
         }
         Ok(Snapshot {
+            positions: Vec::new(),
             sources: self.list()?,
             playlist: None,
             changes: None,
@@ -455,12 +563,20 @@ pub(crate) async fn library_sources(
     window: tauri::WebviewWindow,
     paths: tauri::State<'_, AppPaths>,
     input: Request,
+    job: Option<u64>,
 ) -> Result<Snapshot> {
     if window.label() != "main" {
         return Err("仅主窗口可管理音乐来源".into());
     }
     let paths = paths.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || Store::open(&paths)?.request(input))
-        .await
-        .map_err(|_| "来源操作中断")?
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut store = Store::open(&paths)?;
+        store.progress = Progress {
+            job: job.unwrap_or(0),
+            window: Some(window),
+        };
+        store.request(input)
+    })
+    .await
+    .map_err(|_| "来源操作中断")?
 }

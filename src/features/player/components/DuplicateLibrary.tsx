@@ -4,6 +4,7 @@ import { readMostPlayed } from '../model/mostPlayed'
 import { readTrackRatings } from '../model/trackRatingStorage'
 import { compareAudio, decideGroup, setAutomatic, useDuplicates } from '../services/duplicateLibrary'
 import type { Group } from '../model/duplicates'
+import { displayLocation } from '../model/folderHierarchy'
 
 function attempt(action: () => void) {
   try { action() }
@@ -45,13 +46,13 @@ export function DuplicateLibrary({ busy }: { busy:boolean }) {
       const total = g.members.reduce((sum,[path]) => sum + (plays.get(path) ?? 0),0)
       const rating = ratings[g.source[2]]
       return <details key={g.digest}>
-        <summary>{g.similar && '相似版本 · '}{status(g)} · {g.representative[0].split('/').pop()} · {g.members.length} 份</summary>
+        <summary>{g.external && '外部来源 · '}{g.similar && '相似版本 · '}{status(g)} · {displayLocation(g.representative[0]).split('/').pop()} · {g.members.length} 份</summary>
         <p>{g.similar ? '共' : '每份'} {(g.bytes/1048576).toFixed(2)} MB · 合计播放 {total} 次
           {g.merged && (rating ? ' · '+rating+' 星' : ' · 未评分')}</p>
         {g.conflict && !g.merged && <p>请选择合并时显示的评分。拆分后各自恢复，后续新评分留给代表。</p>}
         {g.members.map(m => <div key={m[1]}>
           <strong>{g.representative === m ? '代表 · ' : ''}{ratings[m[2]] ? ratings[m[2]]+' 星' : '未评分'} · 播放 {plays.get(m[0]) ?? 0} 次</strong>
-          <p>{m[0]}</p>
+          <p>{displayLocation(m[0])}</p>
           {g.conflict && !g.merged && ratings[m[2]] && <button disabled={busy}
             onClick={() => attempt(() => decideGroup(g,'merge',m))}>按 {ratings[m[2]]} 星合并</button>}
         </div>)}

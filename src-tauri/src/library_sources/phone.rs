@@ -154,13 +154,14 @@ pub(super) fn probe(root: String) -> Result<()> {
     run(move || open(&root).map(|_| ()))
 }
 
-pub(super) fn scan(root: String) -> Result<Vec<Item>> {
+pub(super) fn scan(root: String, progress: Progress) -> Result<Vec<Item>> {
     run(move || {
         let mut queue = vec![(Vec::new(), open(&root)?)];
         let mut files = Vec::new();
         let mut dirs = 0;
         while let Some((parts, parent)) = queue.pop() {
             dirs += 1;
+            progress.report("directory", dirs, files.len())?;
             if dirs > 4096 || parts.len() > 48 {
                 return Err("手机目录层级过深，请选择更小的目录".into());
             }

@@ -112,13 +112,16 @@ impl StreamStatus {
     pub(crate) fn error(&self) -> Option<AudioCommandError> {
         self.error.lock().unwrap_or_else(|p| p.into_inner()).clone()
     }
-    fn cancelled(&self) -> bool {
+    pub(crate) fn received(&self, bytes: usize) {
+        self.bytes_read.fetch_add(bytes as u64, Ordering::Relaxed);
+    }
+    pub(crate) fn cancelled(&self) -> bool {
         self.cancelled.load(Ordering::Acquire)
     }
     pub(crate) fn cancel(&self) {
         self.cancelled.store(true, Ordering::Release);
     }
-    pub(super) fn fail(&self, message: impl Into<String>) {
+    pub(crate) fn fail(&self, message: impl Into<String>) {
         let mut error = self.error.lock().unwrap_or_else(|p| p.into_inner());
         if error.is_none() && !self.cancelled() {
             *error = Some(audio_error(AudioErrorCode::PlaybackFailed, message, true));
@@ -352,7 +355,29 @@ fn open_configured(
     cancelled: impl Fn() -> bool,
     settings: NetworkSettings,
 ) -> Result<(AudioSource, Arc<StreamStatus>), AudioCommandError> {
-    let url = canonical_url(&path.to_string_lossy())?;
+    open_worker(path, cancelled, settings, None)
+}
+
+pub(crate) fn open_transfer(
+    path: &Path,
+    cancelled: impl Fn() -> bool,
+    transfer: Option<Arc<crate::library_sources::progressive::Transfer>>,
+) -> Result<(AudioSource, Arc<StreamStatus>), AudioCommandError> {
+    let settings = SETTINGS.lock().unwrap_or_else(|p| p.into_inner()).clone();
+    open_worker(path, cancelled, settings, transfer)
+}
+
+fn open_worker(
+    path: &Path,
+    cancelled: impl Fn() -> bool,
+    settings: NetworkSettings,
+    transfer: Option<Arc<crate::library_sources::progressive::Transfer>>,
+) -> Result<(AudioSource, Arc<StreamStatus>), AudioCommandError> {
+    let url = if transfer.is_some() {
+        path.to_string_lossy().into_owned()
+    } else {
+        canonical_url(&path.to_string_lossy())?
+    };
     let status = Arc::new(StreamStatus { settings, ..Default::default() });
     {
         let mut sessions = sessions().lock().unwrap_or_else(|p| p.into_inner());
@@ -365,7 +390,14 @@ fn open_configured(
     thread::Builder::new()
         .name("network-audio-decoder".into())
         .spawn(move || {
-            let result = decode_stream(&url, &worker_status, &ready_tx, &pcm_tx);
+            let result = if let Some(transfer) = transfer {
+                match transfer.reader(worker_status.clone()) {
+                    Some(media) => decode_media(&url, media, Some(0), &worker_status, &ready_tx, &pcm_tx),
+                    None => Err(audio_error(AudioErrorCode::PlaybackFailed, "外部音频已切换", true)),
+                }
+            } else {
+                decode_stream(&url, &worker_status, &ready_tx, &pcm_tx)
+            };
             if let Err(error) = result {
                 if !worker_status.cancelled() {
                     *worker_status
@@ -506,7 +538,19 @@ fn decode_stream(
     } else {
         Box::new(http)
     };
-    let mut decoder = SymphoniaAudioSource::open_stream(Path::new(&hint), media)
+    decode_media(&hint, media, content_length, status, ready, pcm)
+}
+
+fn decode_media(
+    hint: &str,
+    media: Box<dyn MediaSource>,
+    content_length: Option<u64>,
+    status: &Arc<StreamStatus>,
+    ready: &SyncSender<Result<(u16, u32), AudioCommandError>>,
+    pcm: &SyncSender<Vec<i16>>,
+) -> Result<(), AudioCommandError> {
+    let failure = |message: String| audio_error(AudioErrorCode::PlaybackFailed, message, true);
+    let mut decoder = SymphoniaAudioSource::open_stream(Path::new(hint), media)
     .map_err(|error| {
         tracing::warn!(operation = "audio.network.decoder_open", error = ?error, "network audio preparation failed");
         status.error().unwrap_or_else(|| {

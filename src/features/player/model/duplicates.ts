@@ -3,7 +3,31 @@ import type { MostPlayedEntry } from './mostPlayed'
 import type { RecentlyPlayedEntry } from './recentlyPlayed'
 
 export type Member = [path: string, song: string, track: string]
-export type Family = { digest: string, bytes: number, members: Member[], similar?: boolean }
+export type Family = { digest: string, bytes: number, members: Member[], similar?: boolean, external?:boolean }
+type Evidence = [string,number,Member]
+
+// Keep each location independent. Only complete, identical byte streams
+// participate in exact groups. External singles never enter PCM analysis.
+export function combineLocations(local:Family[], singles:Evidence[], external:Evidence[]) {
+  if (!external.length) return {families:local, singles}
+  const groups = new Map<string,Family>()
+  const key = (digest:string,bytes:number) => digest+'/'+bytes
+  for (const f of local) groups.set(key(f.digest,f.bytes),{...f,members:[...f.members]})
+  for (const [digest,bytes,member] of external) {
+    const k=key(digest,bytes)
+    const family=groups.get(k) ?? {digest,bytes,members:[] as Member[]}
+    family.external=true
+    family.members.push(member)
+    groups.set(k,family)
+  }
+  const remaining=singles.filter(([digest,bytes,m])=>{
+    const family=groups.get(key(digest,bytes))
+    if (!family) return true
+    family.members.push(m)
+    return false
+  })
+  return {families:[...groups.values()].filter(g=>g.members.length>1),singles:remaining}
+}
 type Ratings = Readonly<Record<string, TrackRating>>
 type Action = 'auto' | 'merge' | 'split' | 'rate'
 type Decision = {
@@ -63,8 +87,9 @@ export function preview(families: Family[], journal: Journal, ratings: Ratings, 
     const songs = members.map(m => m[1])
     const ids = new Set(songs)
     const last = latest.get(family.digest + signature(songs))
-    const excluded = last ? last.action === 'split' :
-      !!exclusions.get(family.digest)?.some(e => e.songs.filter(s => ids.has(s)).length >= 2)
+    const excluded = last?.action === 'split' ||
+      !!exclusions.get(family.digest)?.some(e => (!last || journal.events.lastIndexOf(e)>journal.events.lastIndexOf(last))
+        && e.songs.filter(s => ids.has(s)).length >= 2)
     const representative = members.find(m => m[1] === last?.representative) ?? members[0]
     const rated = members.filter(m => ratings[m[2]])
     const conflict = new Set(rated.map(m => ratings[m[2]])).size > 1

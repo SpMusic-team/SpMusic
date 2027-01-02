@@ -183,7 +183,7 @@ pub(super) fn probe(source: &Source) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn scan(source: &Source, password: &str) -> Result<Vec<Item>> {
+pub(super) fn scan(source: &Source, password: &str, progress: &Progress) -> Result<Vec<Item>> {
     let client = client()?;
     let mut files = Vec::new();
     let mut queue = vec![Vec::new()];
@@ -191,6 +191,7 @@ pub(super) fn scan(source: &Source, password: &str) -> Result<Vec<Item>> {
     let mut visited = 0;
     while let Some(parts) = queue.pop() {
         visited += 1;
+        progress.report("directory", visited, files.len())?;
         if start.elapsed().as_secs() > 180 || visited > 4096 || parts.len() > 48 {
             return Err("目录过大或扫描超时，请选择更小的目录".into());
         }

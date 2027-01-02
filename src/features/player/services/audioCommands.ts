@@ -378,20 +378,32 @@ export async function probeAudioPlaylistDurations(paths: string[]): Promise<Audi
 
 export const isExternalPath = (path:string) => /[\\/]spmusic-source-v1[\\/]/i.test(path)
 
-export type ExternalSource = { id:string, path:string, phone:boolean, label:string, count:number, revision:number }
-export type SourceChanges = { id:string, added:number, updated:number, removed:number, unchanged:number }
+export type ExternalSource = { id:string, path:string, phone:boolean, label:string, count:number, revision:number, recognition:boolean }
+export type SourceChanges = { id:string, added:number, updated:number, removed:number, unchanged:number, moved:number }
+export type ExternalPosition = [stable:string, actual:string, proof:[string,number]|null]
 export type SourceAction = {action:'list'|'phone'} | {action:'webdav',url:string,user:string,password:string}
   | {action:'remove'|'probe',id:string,revision:number}
   | {action:'scan',id:string,revision:number,reuse?:boolean}
-export async function librarySources(input:SourceAction) {
-  const result = await invoke<{sources:ExternalSource[], playlist:AudioFolderPlaylist|null, changes?:SourceChanges|null}>('library_sources',{input})
+  | {action:'recognition',id:string,revision:number,enabled:boolean}
+export async function bindExternalTracks(folders:AudioFolderPlaylist[]) {
+  for (const folder of folders) await bindTracks?.(folder.tracks)
+}
+export type SourceProgress = [job:number,phase:'directory'|'verify'|'commit',done:number,total:number]
+export function sourceProgress(update:(value:SourceProgress)=>void) {
+  return listen<SourceProgress>('library_source_progress',event=>update(event.payload))
+}
+export function cancelSourceScan(job:number) {
+  return invoke('library_sources',{input:{action:'cancel',job}})
+}
+export async function librarySources(input:SourceAction,job?:number) {
+  const result = await invoke<{sources:ExternalSource[], playlist:AudioFolderPlaylist|null, changes?:SourceChanges|null,positions?:ExternalPosition[]}>('library_sources',{input,job})
   if (result.playlist) await bindTracks?.(result.playlist.tracks)
   return result
 }
 
 let playIntent = 0
-async function prepareSource(path:string, intent:number) {
-  try { await invoke('library_prepare_source',{path}) }
+async function prepareSource(path:string, intent:number, progressive=false) {
+  try { await invoke('library_prepare_source',{path,progressive}) }
   catch (error) { throw {code:'UNREADABLE_FILE',message:String(error),recoverable:true} }
   if (intent !== playIntent) throw {code:'SUPERSEDED',message:'已切换歌曲',recoverable:true}
 }
@@ -545,7 +557,7 @@ export async function preloadAudio(path:string):Promise<void> {
 
 export async function loadAndPlayAudio(input: AudioLoadAndPlayInput): Promise<AudioLoadAndPlayResult> {
   const intent = ++playIntent
-  if (isExternalPath(input.path)) await prepareSource(input.path,intent)
+  if (isExternalPath(input.path)) await prepareSource(input.path,intent,!input.initialPositionMs)
   return invoke<AudioLoadAndPlayResult>('audio_load_and_play', { input })
 }
 

@@ -38,6 +38,7 @@ const fixture = `
 import React from '${dependency('react.js')}';
 import ReactDOM from '${dependency('react-dom_client.js')}';
 import { AppearanceProvider } from '/src/features/appearance/components/AppearanceProvider.tsx';
+import { Choices } from '/src/features/player/hooks/artChoices.ts';
 import { PlaylistPanel } from '${panelPath}';
 import '/src/index.css';
 import '/src/features/player/styles/player.css';
@@ -52,11 +53,15 @@ const tracks=Array.from({length:count},(_,i)=>({id:'track-'+i,title:'Test song '
 window.actions=[];
 window.fixtureWindowReports=[];
 const reportVisibleWindow=parameters.get('pipeline')==='1'?(...args)=>window.fixtureWindowReports.push(args):undefined;
+tracks[0].coverImage=covers[0];
 const playback={track:{...tracks[0],lyrics:[]},isPlaying:false,shuffleMode:'none',repeatMode:'list-loop',isAudioBusy:false,isTransportBusy:false,statusText:'',onOpenAudio:noop,onPrevious:noop,onNext:noop,onPlayToggle:noop,onShuffleCycle:noop,onRepeatCycle:noop};
 const timeline={positionSeconds:0,durationSeconds:180,interaction:'following',onPreviewStart:noop,onPreview:noop,onCommit:noop,onCancelPreview:noop};
 const root=ReactDOM.createRoot(document.getElementById('root'));
 window.unmountFixture=()=>root.unmount();
-window.updateFixtureDuration=(seconds)=>root.render(React.createElement(AppearanceProvider,null,React.createElement(PlaylistPanel,{tracks,currentTrackId:'track-0',totalDurationSeconds:seconds,totalDurationStatus:seconds===undefined?'loading':'ready',shuffleMode:'none',onShuffleCycle:()=>window.actions.push('shuffle'),playback,timeline,visualIsPlaying:false,playbackTransitionPending:false,onPlayToggle:()=>window.actions.push('play'),onTrackSelect:id=>window.actions.push(id),onClose:()=>window.actions.push('close'),onVisibleTrackIdsChange:reportVisibleWindow})));
+const renderPanel=panel=>root.render(parameters.get('chosen')==='1'
+  ? React.createElement(Choices.Provider,{value:new Map([['playlist:undefined',blob]])},panel)
+  : panel);
+window.updateFixtureDuration=(seconds)=>renderPanel(React.createElement(AppearanceProvider,null,React.createElement(PlaylistPanel,{tracks,currentTrackId:'track-0',totalDurationSeconds:seconds,totalDurationStatus:seconds===undefined?'loading':'ready',shuffleMode:'none',onShuffleCycle:()=>window.actions.push('shuffle'),playback,timeline,visualIsPlaying:false,playbackTransitionPending:false,onPlayToggle:()=>window.actions.push('play'),onTrackSelect:id=>window.actions.push(id),onClose:()=>window.actions.push('close'),onVisibleTrackIdsChange:reportVisibleWindow})));
 window.updateFixtureDuration(undefined);
 `
 const html = (await (await fetch(origin)).text()).replace(/src="\/src\/[^\"]+"/, 'src="/__elastic_fixture.js"')
@@ -64,7 +69,7 @@ const browser = await chromium.launch({ headless: true, channel: process.env.SPM
 console.log('BROWSER', browser.version())
 let passed = 0
 
-async function open({ width = 1280, height = 1000, motion = 'no-preference', count = 120, level = 0, pipeline = false, bitmap = false } = {}) {
+async function open({ width = 1280, height = 1000, motion = 'no-preference', count = 120, level = 0, pipeline = false, bitmap = false, chosen = false } = {}) {
   const page = await browser.newPage({ viewport: { width, height }, hasTouch: true, reducedMotion: motion })
   const errors = []
   page.on('pageerror', error => errors.push(error.message))
@@ -86,8 +91,8 @@ async function open({ width = 1280, height = 1000, motion = 'no-preference', cou
   await page.route('**/__elastic_fixture.js', route => route.fulfill({ contentType: 'text/javascript', body: fixture }))
   if (baselineHook) await page.route('**/src/features/player/hooks/usePlaylistOverscroll.ts*', route => route.fulfill({ contentType: 'text/javascript', body: baselineHook }))
   await page.route('**/__elastic_test?*', route => route.fulfill({ contentType: 'text/html', body: html }))
-  await page.goto(origin + '/__elastic_test?count=' + count + '&pipeline=' + Number(pipeline) + '&bitmap=' + Number(bitmap))
-  await page.locator('.playlist-card').first().waitFor()
+  await page.goto(origin + '/__elastic_test?count=' + count + '&pipeline=' + Number(pipeline) + '&bitmap=' + Number(bitmap) + '&chosen=' + Number(chosen))
+  await page.locator('.playlist-card:visible').first().waitFor()
   await page.evaluate(() => document.fonts.ready)
   await page.waitForTimeout(400)
   await page.evaluate(() => { document.querySelector('.playlist-panel').scrollTop = 0 })
@@ -105,11 +110,11 @@ async function geometry(page) {
       return { x: r.x, y: r.y, width: r.width, height: r.height }
     }
     const p = panel.getBoundingClientRect(), h = hero.getBoundingClientRect()
-    const image = document.querySelector('.playlist-hero-image'), imageRect = image.getBoundingClientRect()
+    const image = hero.querySelector('.playlist-hero-artwork img'), imageRect = image.getBoundingClientRect()
     const imageStyle = getComputedStyle(image)
     return {
       panel: box(panel), hero: box(hero), grid: box(document.querySelector('.playlist-grid')),
-      firstCard: box(document.querySelector('.playlist-card')), lastCard: box(document.querySelector('.playlist-card:last-child')),
+      firstCard: box(document.querySelector('.playlist-card:not(.playlist-tile-measure > *)')), lastCard: box(document.querySelector('.playlist-card:last-child')),
       sidebar: box(document.querySelector('.playlist-library-sidebar')),
       dock: box(document.querySelector('.playlist-playback-dock')),
       visibleWidth: Math.max(0, Math.min(h.right, p.right - (panel.offsetWidth - panel.clientWidth)) - Math.max(h.left, p.left)),
@@ -1903,6 +1908,19 @@ try {
     await settled(page, newBefore)
     assert.deepEqual(await page.evaluate(() => window.actions), [], 'touch gestures never activate playback')
   }, { level: 2 })
+  await check('image aspect: pulling a chosen cover reveals more of the source without zooming', async ({ page }) => {
+    await page.locator('.playlist-hero-artwork > .chosen-art').waitFor()
+    const before = await geometry(page), point = await backgroundPoint(page)
+    await page.mouse.down()
+    await page.mouse.move(point.x, point.y + 180, { steps: 8 })
+    const held = await geometry(page)
+    stretched(before, held)
+    near(held.image.width, before.image.width, 'crop keeps the same horizontal image scale')
+    const visibleRows = image => image.height * image.naturalWidth / image.width
+    assert(visibleRows(held.image) > visibleRows(before.image), 'expanded crop shows more source rows')
+    await page.mouse.up()
+    await settled(page, before)
+  }, { chosen: true, width: 2560, height: 1440, count: 32 })
   await check('image aspect, filled expanded area and control geometry remain stable throughout outward/rebound frames', async ({ page }) => {
     const before = await geometry(page)
     await backgroundPoint(page)
@@ -1915,8 +1933,8 @@ try {
         const image = document.querySelector('.playlist-hero-image'), r = image.getBoundingClientRect(), style = getComputedStyle(image)
         window.imageFrames.push({ hero: { x: hero.x, y: hero.y, width: hero.width, height: hero.height },
           image: { x: r.x, y: r.y, width: r.width, height: r.height, scaleX: r.width / Number.parseFloat(style.width), scaleY: r.height / Number.parseFloat(style.height) },
-          cardY: document.querySelector('.playlist-card').getBoundingClientRect().y,
-          controls: [...document.querySelectorAll('.playlist-hero-category, .playlist-hero-title, .playlist-hero-meta, .playlist-hero-actions, .playlist-close')].map(el => { const r = el.getBoundingClientRect(), s = getComputedStyle(el); return { y: r.y, width: r.width, height: r.height, scale: s.scale, transitionProperty: s.transitionProperty } }).filter(r => r.width > 0 && r.height > 0) })
+          cardY: document.querySelector('.playlist-card:not(.playlist-tile-measure > *)').getBoundingClientRect().y,
+          controls: [...document.querySelector('.playlist-hero').querySelectorAll('.playlist-hero-category, .playlist-hero-title, .playlist-hero-meta, .playlist-hero-actions, .playlist-close')].map(el => { const r = el.getBoundingClientRect(), s = getComputedStyle(el); return { y: r.y, width: r.width, height: r.height, scale: s.scale, transitionProperty: s.transitionProperty } }).filter(r => r.width > 0 && r.height > 0) })
         requestAnimationFrame(capture)
       }
       capture()
@@ -1946,7 +1964,7 @@ try {
     console.log('IMAGE_ANIMATION_GEOMETRY', JSON.stringify({ frames: frames.length, expandedFrames: moving.length,
       maxAspectScaleDifference: Math.max(...frames.map(frame => Math.abs(frame.image.scaleX - frame.image.scaleY))),
       minHeight: Math.min(...frames.map(frame => frame.hero.height)), maxHeight: Math.max(...frames.map(frame => frame.hero.height)) }))
-  })
+  }, { count: 12 }) // Keep the last card mounted across the virtual window update.
   for (const width of [1280, 900]) {
     await check(`top mouse drag ${width}: visible height, anchored top, fixed siblings and rebound`, async ({ page }) => {
       const before = await geometry(page), p = await backgroundPoint(page)

@@ -3,7 +3,7 @@ import { useEffect, useRef, type RefObject } from 'react'
 // Playlist input stays on the fixed scrollport. Only its contents move, so an
 // elastic edge cannot move out from under the pointer or affect the sidebar.
 export function usePlaylistOverscroll(panelRef: RefObject<HTMLElement | null>, disabled: boolean, scopeKey: string, options: { rowSelector?: string } = {}) {
-  const rowSelector = options.rowSelector ?? '.playlist-grid > *'
+  const rowSelector = options.rowSelector ?? '.playlist-grid > :not(.playlist-tile-measure)'
   const suppressClickRef = useRef(false)
   useEffect(() => {
     const panel = panelRef.current

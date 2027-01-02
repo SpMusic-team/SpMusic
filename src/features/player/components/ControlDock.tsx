@@ -3,6 +3,7 @@ import { usePlayerEvent } from '../hooks/usePlayerEvent'
 import { playbackControls } from '../model/desktopAppearance'
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent, type PointerEvent, type ReactNode, type SVGProps } from 'react'
 import { AnimatePresence, animate, motion, type Easing } from 'motion/react'
+import { ListMusic } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { VisualizationMenu } from './VisualizationMenu'
 import { Slider } from '@/components/ui/slider'
@@ -48,7 +49,8 @@ type ControlDockProps = Pick<PlayerUiViewModel, 'playback' | 'timeline' | 'volum
   playbackVisualReady: boolean
   onPlayToggle: () => void
   onHoldAction?: (action: string) => void
-  settingsMenu: ReactNode
+  queueOpen: boolean
+  onQueueToggle: () => void
   desktopLyrics: {
     enabled: boolean
     busy: boolean
@@ -570,7 +572,8 @@ export function ControlDock({
   timeline,
   volume,
   desktopLyrics,
-  settingsMenu,
+  queueOpen,
+  onQueueToggle,
   visualIsPlaying,
   playbackTransitionPending,
   playbackVisualReady,
@@ -763,7 +766,16 @@ export function ControlDock({
             disabled={volumeControlDisabled}
             onVolumeChange={volume.onChange}
           />}
-          {settingsMenu}
+          <IconButton
+            className="control-optional"
+            icon={ListMusic}
+            label={appCopy.queue.title}
+            selected={queueOpen}
+            aria-expanded={queueOpen}
+            onClick={onQueueToggle}
+            pressFeedback
+            pressFeedbackTone="surface-variant"
+          />
         </div>
       </div>
     </motion.footer>

@@ -89,6 +89,7 @@ async function assertView(page, view) {
   }, view)
   if (view === 'media-library') {
     await page.getByRole('region', { name: '媒体库总览', includeHidden: true }).waitFor()
+    assert.equal(await page.locator('.window-leading button').count(), 0, '媒体库总览顶栏左侧不显示按钮')
   } else if (view === 'all-songs') {
     await page.locator('.playlist-management-heading h2').filter({ hasText: /^所有歌曲$/ }).waitFor()
     assert.equal(await page.locator('.search-return-page .playlist-library-category[data-category-id="songs"]').getAttribute('aria-current'), 'page')

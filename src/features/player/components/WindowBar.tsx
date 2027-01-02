@@ -16,7 +16,6 @@ type WindowBarProps = {
   onSettingsClick: (trigger: HTMLButtonElement) => void
   onWindowStateChange: (state: WindowLayoutState) => void
   playlistOpen?: boolean
-  libraryOverview?: boolean
   onTogglePlaylist?: () => void
   compactPlaylist?: boolean
   librarySidebarOpen?: boolean
@@ -34,7 +33,6 @@ export function WindowBar({
   onSettingsClick,
   onWindowStateChange,
   playlistOpen = false,
-  libraryOverview = false,
   onTogglePlaylist,
   compactPlaylist = false,
   librarySidebarOpen = false,
@@ -134,7 +132,9 @@ export function WindowBar({
   return (
     <header className="window-bar" data-fullscreen={fullscreen} data-hide-in-fullscreen={hideInFullscreen && !settingsOpen ? 'true' : undefined} data-playlist-open={playlistOpen} data-tauri-drag-region={!fullscreen || undefined} onDoubleClick={fullscreen ? undefined : toggleMaximize} onPointerDown={startWindowDrag}>
       <div className="window-leading" onDoubleClick={(event) => event.stopPropagation()} onPointerDown={(event) => event.stopPropagation()}>
-        {playlistOpen ? compactPlaylist ? (
+        {!playlistOpen ? (
+          <IconButton icon={systemIcons.collapse} label={appCopy.controls.playlistPage} onClick={onTogglePlaylist} />
+        ) : compactPlaylist ? (
           <IconButton
             id="playlist-library-menu"
             icon={systemIcons.queue}
@@ -144,11 +144,7 @@ export function WindowBar({
             aria-haspopup="dialog"
             onClick={onOpenLibrarySidebar}
           />
-        ) : libraryOverview ? (
-          <IconButton icon={systemIcons.collapse} label="返回播放器" onClick={onTogglePlaylist} />
-        ) : null : (
-          <IconButton icon={systemIcons.collapse} label={appCopy.controls.playlistPage} onClick={onTogglePlaylist} />
-        )}
+        ) : null}
       </div>
       <h1 id="app-title" className="sr-only">{appCopy.appTitle}</h1>
       <div className="window-actions" onDoubleClick={(event) => event.stopPropagation()} onPointerDown={(event) => event.stopPropagation()}>

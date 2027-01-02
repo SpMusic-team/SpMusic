@@ -11,7 +11,7 @@ import { useRecentSettings } from './useRecentSettings'
 import { SongRatingContext } from '../hooks/useSongRating'
 import { BookmarksPanel } from './BookmarksPanel'
 import type { PlayerMoreActions } from '@/features/player/model/playerUiViewModel'
-import { PlayerSettings, PlayerSettingsMenu, type SettingsActions } from './PlayerSettings'
+import { PlayerSettings, type SettingsActions } from './PlayerSettings'
 import { SearchPanel } from './SearchPanel'
 import { PlayerDragDiagnosticsPanel } from './PlayerDragDiagnosticsPanel'
 import { isPlayerDragDiagnosticsRecording, playerDragDiagnosticId, playerDragDiagnosticInteractionFacts, recordPlayerDragDiagnostic, registerPlayerDragDiagnosticSnapshot } from '@/features/player/diagnostics/playerDragDiagnostics'
@@ -1721,12 +1721,6 @@ export function PlayerSurface({
   const settingsMenu = useMemo(() => ({
     shortcuts, equalizerOpen:eqOpen, onEqualizer:()=>setEqOpen(open=>!open), onOpen: (label:string,target?:string) => setSettingsEntry({label,target}),
   }), [shortcuts,eqOpen])
-  const openOverview = playlist.library?.onOpenOverview
-  const dockSettings = useMemo(() => (
-    <PlayerSettingsMenu onQueue={queue.onToggle} {...settingsMenu} player searchOpen={false}
-      onHome={openOverview ?? (() => requestPlaylistOpenChange(true))}
-      onSearch={searchChange ? toggleGlobalSearch : undefined} />
-  ), [openOverview, queue.onToggle, requestPlaylistOpenChange, searchChange, settingsMenu, toggleGlobalSearch])
   const sidebarRequested = compactPlaylist && compactSidebarOpen
   const librarySidebarOpen = !blocksUnderlying && !searchOpen && playlist.isOpen && sidebarRequested
   const searchSidebarOpen = (blocksUnderlying || searchOpen) && sidebarRequested
@@ -3872,7 +3866,6 @@ export function PlayerSurface({
                 }}
                 onWindowStateChange={setNativeWindowState}
                 playlistOpen={blocksUnderlying || eqOpen || playlist.isOpen || searchOpen}
-                libraryOverview={!blocksUnderlying && !eqOpen && !searchOpen && playlist.library?.route?.view === 'overview'}
                 compactPlaylist={compactPlaylist && (blocksUnderlying || !eqOpen && (searchOpen || playlist.library?.route?.view !== 'overview'))}
                 librarySidebarOpen={blocksUnderlying || searchOpen ? searchSidebarOpen : librarySidebarOpen}
                 onOpenLibrarySidebar={() => setCompactSidebarOpen(true)}
@@ -4051,7 +4044,8 @@ export function PlayerSurface({
                 timeline={timeline}
                 volume={volume}
                 desktopLyrics={desktopLyrics}
-                settingsMenu={dockSettings}
+                queueOpen={queue.isOpen}
+                onQueueToggle={queue.onToggle}
                 visualIsPlaying={visualPlaybackState === 'playing'}
                 playbackTransitionPending={playbackTransitionPending}
                 playbackVisualReady={currentArtworkReady}

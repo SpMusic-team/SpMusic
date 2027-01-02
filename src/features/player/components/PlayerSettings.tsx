@@ -16,7 +16,7 @@ import { libraryPreferences, saveLibraryPreferences } from '../model/libraryPref
 import { readInsertion, saveInsertion } from '../model/libraryPreferences'
 import { useEffect, useImperativeHandle, type Ref, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { Dialog } from '@base-ui/react/dialog'
-import { EllipsisVertical, Eye, ListMusic, Maximize2, PanelRight } from 'lucide-react'
+import { EllipsisVertical, Eye, Maximize2, PanelRight } from 'lucide-react'
 import { useAppearance, useSystemIcons } from '@/features/appearance/hooks/useAppearance'
 import { animationChoiceFromMotion } from '../model/playerSettingsPreferences'
 import { backgroundPages, coverPages, libraryPages } from './mediaSettingsPages'
@@ -206,20 +206,18 @@ export type SettingsMenuOptions = {
 }
 
 type MenuProps = SettingsMenuOptions & {
-  renderPlaybackRow?: (dismiss: () => void) => ReactNode
-  player?: boolean
-  onQueue?: () => void
+  renderPlaybackRow: (dismiss: () => void) => ReactNode
   onHome?: () => void
   onSearch?: () => void
   searchOpen: boolean
 }
 
 // Let Dialog.Portal own the lifetime of the row, including the last exit frame.
-function MenuPlayback({ render, dismiss }: { render: NonNullable<MenuProps['renderPlaybackRow']>, dismiss: () => void }) {
+function MenuPlayback({ render, dismiss }: { render: MenuProps['renderPlaybackRow'], dismiss: () => void }) {
   return render(dismiss)
 }
 
-export function PlayerSettingsMenu({ onQueue, onEqualizer, equalizerOpen, shortcuts, onOpen, onHome, onSearch, searchOpen, player, renderPlaybackRow }: MenuProps) {
+export function PlayerSettingsMenu({ onEqualizer, equalizerOpen, shortcuts, onOpen, onHome, onSearch, searchOpen, renderPlaybackRow }: MenuProps) {
   const { motion: { disabled } } = useAppearance()
   const systemIcons = useSystemIcons()
   const [phase, setPhase] = useState<'closed' | 'open' | 'closing'>('closed')
@@ -248,7 +246,7 @@ export function PlayerSettingsMenu({ onQueue, onEqualizer, equalizerOpen, shortc
     if (open) setMenuShortcuts(shortcuts.filter(entry=>allPages[entry.page]?.some(row=>row.title===entry.title && row.kind!=='link')))
     setPhase(open ? 'open' : 'closing')
   }}>
-    <Dialog.Trigger render={<IconButton className={player ? "control-optional settings-trigger" : "playlist-playback-nav-button settings-trigger"}
+    <Dialog.Trigger render={<IconButton className="playlist-playback-nav-button settings-trigger"
       icon={systemIcons.menu} label="更多选项" pressFeedback pressFeedbackTone="surface-variant" />} />
     <Dialog.Portal>
       <Dialog.Popup onKeyDown={event=>moveSettingsFocus(event,event.currentTarget)} finalFocus={() => {
@@ -258,12 +256,11 @@ export function PlayerSettingsMenu({ onQueue, onEqualizer, equalizerOpen, shortc
         if (target) return target.matches('button') ? target : firstSetting(target) ?? pane?.querySelector<HTMLElement>('.settings-toolbar button')
         return firstSetting(pane?.querySelector('.settings-scroll') ?? null) ?? true
       }}
-        className="settings-popup" data-recent={menuShortcuts.length>0 || undefined} data-with-playback={!!renderPlaybackRow || undefined} data-closing={phase === 'closing' || undefined} data-still={disabled || undefined} aria-label="更多选项" aria-describedby={undefined}>
+        className="settings-popup" data-recent={menuShortcuts.length>0 || undefined} data-closing={phase === 'closing' || undefined} data-still={disabled || undefined} aria-label="更多选项" aria-describedby={undefined}>
         <div className="settings-popup-clip">
           <div ref={body} className="settings-popup-body">
             <h2>SPMusic</h2>
             <p>v{APP_DISPLAY_VERSION}</p>
-            {onQueue && <button onClick={() => { setPhase('closing'); onQueue() }}><ListMusic />播放队列</button>}
             <button onClick={() => choose('设置')}><Glyph name="menuSettings" />设置</button>
             {menuShortcuts.length>0 && <div className="settings-tags" role="group" aria-label="最近更改的设置">
               {menuShortcuts.map(({page,title}) => <button key={JSON.stringify([page,title])} title={page+' › '+title}
@@ -273,9 +270,9 @@ export function PlayerSettingsMenu({ onQueue, onEqualizer, equalizerOpen, shortc
             <button onClick={() => choose('帮助')}><Glyph name="menuQuestionCircle" />帮助</button>
           </div>
         </div>
-        {renderPlaybackRow && <MenuPlayback render={renderPlaybackRow} dismiss={() => setPhase('closing')} />}
+        <MenuPlayback render={renderPlaybackRow} dismiss={() => setPhase('closing')} />
         <div className="settings-popup-nav" onClick={() => setPhase('closing')}>
-          <PressFeedbackButton className="playlist-playback-nav-button" data-source-active={!player && !equalizerOpen && !searchOpen || undefined}
+          <PressFeedbackButton className="playlist-playback-nav-button" data-source-active={!equalizerOpen && !searchOpen || undefined}
             aria-label={searchOpen ? '返回来源页面' : '打开媒体库'} disabled={!onHome} onClick={onHome}><systemIcons.libraryGrid /></PressFeedbackButton>
           <PressFeedbackButton className="playlist-playback-nav-button" data-source-active={equalizerOpen || undefined}
             aria-label="均衡器" disabled={!onEqualizer} onClick={onEqualizer}><EqualizerIcon size={48} /></PressFeedbackButton>

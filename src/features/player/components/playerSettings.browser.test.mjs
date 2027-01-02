@@ -1054,7 +1054,6 @@ try {
   await button('返回').click()
   assert.equal(await musicSearch.inputValue(), 'spmusic')
   await page.locator('.playlist-playback-nav').getByRole('button', { name: '返回来源页面' }).click()
-  await page.locator('.playlist-playback-track-button:visible').first().click()
   await page.emulateMedia({reducedMotion: 'no-preference'})
   await page.evaluate(() => {
     window.settingsTransitions = []
@@ -1063,10 +1062,10 @@ try {
       const panel = document.querySelector('.settings-popup')
       if (panel) {
         const body = panel.querySelector('.settings-popup-body')
-        const nav = panel.querySelector('.settings-popup-nav')
+        const footer = panel.querySelector('.settings-popup-playback')
         window.menuFrames.push({
           height: panel.offsetHeight, bodyHeight: body.offsetHeight,
-          top: body.getBoundingClientRect().top, bottom: nav.getBoundingClientRect().top,
+          top: body.getBoundingClientRect().top, bottom: footer.getBoundingClientRect().top,
           dim: Number(getComputedStyle(panel, '::before').opacity),
           closing: panel.hasAttribute('data-closing'),
           hasSettings: !!document.querySelector('.player-settings'),
@@ -1082,14 +1081,14 @@ try {
       }
     })
   })
-  await page.locator('.control-dock .settings-trigger').click()
+  await page.locator('.playlist-playback-dock .settings-trigger').click()
   await popup.waitFor()
   await popup.evaluate(async panel => {
     await Promise.allSettled(panel.getAnimations({subtree:true}).map(a => a.finished))
   })
-  assert.equal((await popup.boundingBox()).height,480)
-  assert.equal(await popup.locator('.playlist-playback-track').count(), 0)
-  await shot('player-menu')
+  assert.equal((await popup.boundingBox()).height,616)
+  assert.equal(await popup.locator('.playlist-playback-track').count(), 1)
+  await shot('library-menu')
   await popup.getByText('设置',{exact:true}).click()
   await settings.waitFor()
   await popup.waitFor({state:'detached'})
@@ -1097,11 +1096,11 @@ try {
   const frames = await page.evaluate(() => window.menuFrames)
   assert.ok(frames.length, 'capture the popup during motion')
   for (const [i, frame] of frames.entries()) {
-    assert.equal(frame.height, 480, 'opening and closing must not resize the popup')
-    assert.equal(frame.bodyHeight, 480, 'scroll surface stays fully laid out')
+    assert.equal(frame.height, 616, 'opening and closing must not resize the popup')
+    assert.equal(frame.bodyHeight, 616, 'scroll surface stays fully laid out')
     assert.equal(frame.bottom, frames[0].bottom, 'navigation remains anchored')
     if (frame.closing) assert.ok(frame.hasSettings, 'mount settings before revealing the underlying page')
-    const travel = (frame.bottom - frame.top) / (480 - 64)
+    const travel = (frame.bottom - frame.top) / (616 - 200)
     assert.ok(Math.abs(travel - frame.dim) < .02, 'scrim stays in sync with panel travel')
     if (i) {
       const delta = frame.dim - frames[i - 1].dim

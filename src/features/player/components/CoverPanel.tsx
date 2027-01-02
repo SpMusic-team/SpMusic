@@ -111,6 +111,7 @@ export const CoverPanel = memo(function CoverPanel({
                 </>}
               </div>
               <MoreActionsMenu
+                coverHost={canvasHost}
                 track={track}
                 coverSource={artwork.id === track.id ? coverSource : undefined}
                 likeIcon={likeIcon}

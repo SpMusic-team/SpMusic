@@ -47,11 +47,13 @@ import type { TrackRating } from '../model/playerTypes'
 import type { SystemIcon } from '@/icons/systemIcons'
 import { cn } from '@/lib/utils'
 import { ArtworkCanvas } from './ArtworkCanvas'
+import { connectMenuCover } from './menuCoverMotion'
 
 type MoreActionsMenuProps = {
   actions?: PlayerMoreActions
   track: Track
   coverSource?: ArtworkSourceView
+  coverHost?: HTMLElement
   likeIcon: SystemIcon
   dislikeIcon: SystemIcon
   ratingMode?: RatingMode
@@ -90,6 +92,7 @@ export function MoreActionsMenu({
   actions: suppliedActions,
   track,
   coverSource,
+  coverHost,
   likeIcon: LikeIcon,
   dislikeIcon: DislikeIcon,
   ratingMode = 'thumbs',
@@ -106,7 +109,9 @@ export function MoreActionsMenu({
   const openArtwork = useContext(OpenArtwork)
   const openInfo = useContext(OpenTrackInfo)
   const actions = suppliedActions?.trackId === track.id ? suppliedActions : undefined
-  const showMenuButton = useLibraryPreferences()['手势操作/显示菜单按钮'] !== false
+  const preferences = useLibraryPreferences()
+  const showMenuButton = preferences['手势操作/显示菜单按钮'] !== false
+  const animateCover = preferences['播放器界面/封面弹窗动画'] !== false
   const menuHold = usePlayerHold('长按菜单按钮', track.id, !!actions?.disabled || !showMenuButton, action => {
     if (action === '添加书签' && actions?.onBookmark) actions.onBookmark()
     else if (action === '歌曲信息' && track.sourcePath && openInfo) openInfo({ ...track, path: track.sourcePath })
@@ -196,8 +201,12 @@ export function MoreActionsMenu({
     const observer = new ResizeObserver(updateMeasurements)
     observer.observe(leading)
     observer.observe(scroll)
-    return () => observer.disconnect()
-  }, [])
+    const disconnectCover = animateCover ? connectMenuCover(menu, coverHost) : undefined
+    return () => {
+      disconnectCover?.()
+      observer.disconnect()
+    }
+  }, [animateCover, coverHost])
 
   return (
     <>

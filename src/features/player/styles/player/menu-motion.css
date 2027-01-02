@@ -51,3 +51,79 @@
     transform: none;
   }
 }
+
+/* Motion sets inline opacity on the card. Keep its trigger focusable. */
+.track-card-content[data-menu-source] { opacity: 0 !important; }
+.more-actions-menu:not([data-from-cover]) .more-cover-flight { display: none; }
+.more-actions-menu[data-from-cover][data-slot] {
+  --menu-curve: cubic-bezier(.15, .62, .32, 1);
+  overflow: visible;
+  transform: none;
+  opacity: 1;
+  background: transparent;
+  box-shadow: none;
+
+  &::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    border-radius: inherit;
+    background: var(--player-dock);
+    box-shadow: 0 calc(4 * var(--more-unit)) calc(4 * var(--more-unit)) rgb(0 0 0 / 25%);
+    transform-origin: top left;
+    transition: transform var(--menu-time) var(--menu-curve), opacity var(--menu-time) var(--menu-curve);
+  }
+
+  /* Keep the text column fixed while the clipping edge follows the panel. */
+  & .more-actions-scroll {
+    border-radius: inherit;
+    transition: margin-right var(--menu-time) var(--menu-curve), padding-right var(--menu-time) var(--menu-curve);
+  }
+  & .more-cover-flight {
+    position: absolute;
+    pointer-events: none;
+    transform-origin: top left;
+    visibility: hidden;
+    transition: transform var(--menu-time) var(--menu-curve), border-radius var(--menu-time) var(--menu-curve),
+                visibility 0s var(--menu-time);
+  }
+  & .more-track-summary .more-menu-cover { transition: visibility 0s var(--menu-time); }
+  & :is(.more-track-title, .more-track-byline) {
+    position: relative;
+    z-index: 1;
+    transition: transform var(--menu-time) var(--menu-curve);
+  }
+  & :is(.more-track-meta, .more-feedback-actions, .more-action-grid, [data-slot="separator"]) {
+    transition: opacity calc(.75 * var(--menu-time)) ease-out calc(.25 * var(--menu-time)),
+                transform var(--menu-time) var(--menu-curve);
+  }
+  &:is([data-starting-style], [data-ending-style]):has(.more-cover-flight) {
+    transform: translate(var(--menu-x), var(--menu-y));
+    &::before {
+      transform: scale(var(--panel-width-scale), var(--panel-height-scale));
+      opacity: 0;
+    }
+    & .more-actions-scroll {
+      margin-right: calc(5px - var(--panel-extra));
+      padding-right: calc(27 * var(--more-unit) + var(--panel-extra));
+    }
+    & .more-cover-flight {
+      visibility: visible;
+      transition-delay: 0s;
+      transform: scale(var(--cover-scale));
+      border-radius: var(--cover-radius);
+    }
+    & .more-track-summary .more-menu-cover { visibility: hidden; transition-delay: 0s; }
+    & :is(.more-track-title, .more-track-byline) { transform: translate(var(--label-x), var(--label-y)); }
+    & :is(.more-track-meta, .more-feedback-actions, .more-action-grid, [data-slot="separator"]) {
+      opacity: 0;
+      transform: translateY(var(--actions-y));
+      transition-delay: 0s;
+    }
+  }
+}
+.more-actions-menu[data-from-cover][data-starting-style][data-slot],
+.more-actions-menu[data-from-cover][data-starting-style][data-slot]::before,
+.more-actions-menu[data-from-cover][data-starting-style][data-slot] * { transition: none; }

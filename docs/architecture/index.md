@@ -6,12 +6,16 @@ status: "active"
 owner_agent: "lead"
 version_scope: "project"
 created: "2026-11-20"
-updated: "2027-01-01"
+updated: "2027-01-02"
 source_documents:
   - "docs/README.md"
 ---
 
 # 架构文档索引
+
+## 播放页更多菜单动画
+
+沿用 `spmusic.library.preferences.v1` 保存布尔项 `播放器界面/封面弹窗动画`。缺省或开启时，更多菜单在播放页封面和菜单缩略图之间过渡。关闭时沿用原有的弹窗平移淡入淡出。两种模式都遵循全局动画和系统减少动态效果设置，与切歌时的专辑封面动画独立。
 
 ## 媒体库歌曲身份（规划）
 

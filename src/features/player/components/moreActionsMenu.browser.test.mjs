@@ -234,10 +234,70 @@ try {
         await page.goto(origin+'/demo-player.html')
         await page.locator('.more-button').first().click()
         await page.locator('.more-actions-menu canvas').waitFor()
+        assert.equal(await page.locator('.more-cover-flight').count(),0,'reduced motion skips the cover transition')
         await page.evaluate(()=>document.fonts.ready)
         assertFits(await metrics(page))
         await page.screenshot({path:join(screenshotDirectory,'compact-demo-artwork.png')})
         console.log('PASS real demo menu with dynamic artwork');passed++
+        await page.keyboard.press('Escape')
+        await page.locator('.more-actions-menu').waitFor({state:'detached'})
+        await page.emulateMedia({reducedMotion:'no-preference'})
+        await page.addStyleTag({content:'.more-actions-menu[data-from-cover][data-slot] { --menu-time: 1s }'})
+        const button=page.locator('.more-button').first()
+        const source=page.locator('.cover-art:has(.more-button) .cover-image').first()
+        const start=await source.boundingBox()
+        await button.click()
+        const flight=page.locator('.more-cover-flight')
+        await page.waitForFunction(()=>document.querySelector('.more-cover-flight')?.getAnimations().some(a=>a.transitionProperty==='transform'))
+        const sample=await flight.evaluate(canvas=>{
+          const menu=canvas.closest('.more-actions-menu')
+          const animating=selector=>menu.querySelector(selector).getAnimations().some(a=>a.transitionProperty==='transform')
+          return {
+            width:canvas.getBoundingClientRect().width,
+            end:menu.querySelector('.more-track-summary .more-menu-cover').getBoundingClientRect().width,
+            panel:new DOMMatrix(getComputedStyle(menu,'::before').transform).a,
+            title:animating('.more-track-title'), grid:animating('.more-action-grid'),
+            source:getComputedStyle(document.querySelector('[data-menu-source]')).opacity
+          }
+        })
+        assert(sample.width>sample.end && sample.width<=start.width+1)
+        assert(sample.panel>1 && sample.title && sample.grid && sample.source==='0',JSON.stringify(sample))
+        await flight.waitFor({state:'hidden'})
+        const target=await page.locator('.more-track-summary .more-menu-cover').boundingBox()
+        const landed=await flight.evaluate(el=>el.getBoundingClientRect().toJSON())
+        for(const key of ['x','y','width'])assert(Math.abs(landed[key]-target[key])<1,key)
+        await page.keyboard.press('Escape')
+        await flight.waitFor()
+        await page.waitForFunction(width=>document.querySelector('.more-cover-flight')?.getBoundingClientRect().width>=width-1,start.width)
+        await flight.waitFor({state:'detached'})
+        assert.equal(await page.locator('[data-menu-source]').count(),0)
+        console.log('PASS cover, title and actions travel into the menu and back');passed++
+        const pane=page.locator('.settings-pane[data-active=true]')
+        const menuMotion=pane.getByRole('switch',{name:/封面弹窗动画/})
+        const openOptions=async()=>{
+          await page.locator('.window-settings-trigger').click()
+          await pane.getByText('外观',{exact:true}).click()
+          await pane.getByText('播放器界面',{exact:true}).click()
+          await menuMotion.waitFor()
+        }
+        await openOptions()
+        assert.equal(await menuMotion.getAttribute('aria-checked'),'true')
+        await menuMotion.click()
+        assert.equal(await pane.getByRole('switch',{name:/专辑封面动画/}).getAttribute('aria-checked'),'true')
+        await page.reload()
+        await button.click()
+        await page.locator('.more-actions-menu canvas').waitFor()
+        assert.equal(await page.locator('.more-cover-flight,[data-menu-source]').count(),0)
+        assert.equal(await page.locator('.more-actions-menu').evaluate(el=>getComputedStyle(el).transitionProperty.includes('transform')),true)
+        console.log('PASS saved opt-out keeps the original menu transition');passed++
+        await page.keyboard.press('Escape')
+        await page.locator('.more-actions-menu').waitFor({state:'detached'})
+        await openOptions()
+        assert.equal(await menuMotion.getAttribute('aria-checked'),'false')
+        await pane.getByRole('button',{name:'恢复默认值',exact:true}).click()
+        await page.getByRole('button',{name:'确定',exact:true}).click()
+        assert.equal(await menuMotion.getAttribute('aria-checked'),'true')
+        console.log('PASS reset restores cover motion');passed++
       }finally{await page.close()}
     }
   }

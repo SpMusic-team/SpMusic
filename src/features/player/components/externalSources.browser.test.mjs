@@ -26,6 +26,7 @@ try {
         state:{phase:'playing',currentTrackId:'phone',generation:1,volume:.5,positionMs:0,durationMs:180000,error:null}}
       if(command!=='library_sources')throw new Error(command)
       const input=args.input
+      if(input.action==='scan') (window.reuse??=[]).push(input.reuse)
       const id=input.id ?? input.action
       let folder=null
       if(input.action==='remove') entries.delete(id)
@@ -33,9 +34,10 @@ try {
         if(window.offline)throw new Error('设备离线')
         const path='D:/Cache/spmusic-source-v1/'+id
         entries.set(id,{path,id,label:id,phone:id==='phone',count:1,revision:(input.revision??0)+1})
-        folder=playlist(path,id)
+        if(!input.reuse) folder=playlist(path,id)
       }
-      return {sources:[...entries.values()],playlist:folder}
+      const changes=input.action==='scan'?{id,added:0,updated:0,removed:0,unchanged:1}:null
+      return {sources:[...entries.values()],playlist:folder,changes}
     }
   })
   await page.route('**/src/features/player/services/audioCommands.ts*',async route=>{
@@ -73,12 +75,16 @@ try {
   await page.waitForFunction(()=>window.commands.includes('audio_load_and_play'))
   assert.deepEqual(await page.evaluate(()=>window.commands.filter(c=>['library_prepare_source','audio_load_and_play'].includes(c))),['library_prepare_source','audio_load_and_play'])
   const phone=pane.locator('article').filter({hasText:'phone'})
+  await phone.getByText('重新扫描').click()
+  await phone.getByText(/新增 0 · 更新 0 · 移出索引 0 · 未变 1/).waitFor()
+  await songs('local,phone,webdav')
   await page.evaluate(()=>{window.offline=true})
   await phone.getByText('重新扫描').click()
   await songs('local,webdav')
   await page.evaluate(()=>{window.offline=false})
   await phone.getByText('重新连接').click()
   await songs('local,phone,webdav')
+  assert.deepEqual(await page.evaluate(()=>window.reuse),[true,true,false])
   await phone.getByText('移除来源').click()
   await phone.getByText('确认移除').click()
   await songs('local,webdav')

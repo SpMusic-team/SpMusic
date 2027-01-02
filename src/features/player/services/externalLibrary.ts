@@ -1,12 +1,13 @@
 import { isTauri } from '@tauri-apps/api/core'
 import { useEffect, useSyncExternalStore } from 'react'
-import { librarySources, type AudioFolderPlaylist, type ExternalSource, type SourceAction } from './audioCommands'
+import { librarySources, type AudioFolderPlaylist, type ExternalSource, type SourceAction, type SourceChanges } from './audioCommands'
 
 type Snapshot = {
   sources:ExternalSource[], folders:AudioFolderPlaylist[], errors:Record<string,string>,
   busy:boolean, failure?:string
+  changes:Record<string,SourceChanges>
 }
-let current:Snapshot = {sources:[],folders:[],errors:{},busy:false}
+let current:Snapshot = {sources:[],folders:[],errors:{},changes:{},busy:false}
 const listeners = new Set<() => void>()
 function subscribe(callback:()=>void) {
   listeners.add(callback)
@@ -23,7 +24,16 @@ export async function changeSource(input:SourceAction) {
   if (current.busy) throw new Error('音乐来源正在更新，请稍候')
   publish({busy:true,failure:undefined})
   try {
-    const {sources,playlist} = await librarySources(input)
+    let request = input
+    if (input.action === 'scan') {
+      const source = current.sources.find(s=>s.id===input.id && s.revision===input.revision)
+      const reuse = !!source && current.folders.some(folder=>folder.sourcePath===source.path)
+      request = {...input,reuse}
+    }
+    const {sources,playlist,changes:delta} = await librarySources(request)
+    const changes = {...current.changes}
+    if (delta) changes[delta.id] = delta
+    for (const id of Object.keys(changes)) if (!sources.some(s=>s.id===id)) delete changes[id]
     const keep = new Set(sources.map(s=>s.path))
     const errors = {...current.errors}
     let folders = current.folders.every(f=>keep.has(f.sourcePath))
@@ -35,7 +45,7 @@ export async function changeSource(input:SourceAction) {
       delete errors[playlist.sourcePath]
     }
     for (const path of Object.keys(errors)) if (!keep.has(path)) delete errors[path]
-    publish({sources,folders,errors})
+    publish({sources,folders,errors,changes})
   } catch (error) {
     const source = (input.action === 'scan' || input.action === 'probe') && current.sources.find(s=>s.id===input.id)
     const message = error instanceof Error ? error.message : String(error)

@@ -379,10 +379,12 @@ export async function probeAudioPlaylistDurations(paths: string[]): Promise<Audi
 export const isExternalPath = (path:string) => /[\\/]spmusic-source-v1[\\/]/i.test(path)
 
 export type ExternalSource = { id:string, path:string, phone:boolean, label:string, count:number, revision:number }
+export type SourceChanges = { id:string, added:number, updated:number, removed:number, unchanged:number }
 export type SourceAction = {action:'list'|'phone'} | {action:'webdav',url:string,user:string,password:string}
-  | {action:'remove'|'scan'|'probe',id:string,revision:number}
+  | {action:'remove'|'probe',id:string,revision:number}
+  | {action:'scan',id:string,revision:number,reuse?:boolean}
 export async function librarySources(input:SourceAction) {
-  const result = await invoke<{sources:ExternalSource[], playlist:AudioFolderPlaylist|null}>('library_sources',{input})
+  const result = await invoke<{sources:ExternalSource[], playlist:AudioFolderPlaylist|null, changes?:SourceChanges|null}>('library_sources',{input})
   if (result.playlist) await bindTracks?.(result.playlist.tracks)
   return result
 }

@@ -129,6 +129,15 @@ struct Info {
 pub(crate) struct Snapshot {
     sources: Vec<Info>,
     playlist: Option<AudioFolderPlaylist>,
+    changes: Option<Changes>,
+}
+#[derive(Default, Serialize)]
+struct Changes {
+    id: String,
+    added: usize,
+    updated: usize,
+    removed: usize,
+    unchanged: usize,
 }
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
@@ -147,6 +156,8 @@ pub(crate) enum Request {
     Scan {
         id: String,
         revision: i64,
+        #[serde(default)]
+        reuse: bool,
     },
     Remove {
         id: String,
@@ -234,7 +245,8 @@ impl Store {
         revision: i64,
         files: &[Item],
         password: Option<&str>,
-    ) -> Result<AudioFolderPlaylist> {
+        reuse: bool,
+    ) -> Result<Snapshot> {
         verify(files)?;
         let id = source.id();
         let folder = source.folder(&self.base);
@@ -254,14 +266,57 @@ impl Store {
         if changed != 1 {
             return Err("扫描期间来源已更改，已丢弃旧结果".into());
         }
-        tx.execute("DELETE FROM tracks WHERE root=?", [&id])
-            .map_err(sql)?;
-        let mut tracks = Vec::new();
-        let mut dirs = std::collections::BTreeSet::from([root.clone()]);
+        let mut changes = Changes {
+            id: id.clone(),
+            ..Default::default()
+        };
         {
+            let mut query = tx
+                .prepare("SELECT path,item FROM tracks WHERE root=?")
+                .map_err(sql)?;
+            let mut previous = query
+                .query_map([&id], |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+                })
+                .map_err(sql)?
+                .collect::<rusqlite::Result<std::collections::HashMap<_, _>>>()
+                .map_err(sql)?;
             let mut insert = tx
                 .prepare("INSERT INTO tracks VALUES(?,?,?)")
                 .map_err(sql)?;
+            let mut update = tx
+                .prepare("UPDATE tracks SET item=? WHERE path=? AND root=?")
+                .map_err(sql)?;
+            for f in files {
+                let path = folder.join(f.parts.iter().collect::<PathBuf>());
+                let native = path.to_str().ok_or("来源路径不可表示")?;
+                let item = serde_json::to_string(f).map_err(|_| "文件索引无效")?;
+                match previous.remove(native) {
+                    Some(old) if old == item => changes.unchanged += 1,
+                    Some(_) => {
+                        changes.updated += update.execute(params![item, native, id]).map_err(sql)?
+                    }
+                    None => {
+                        changes.added += insert.execute(params![native, id, item]).map_err(sql)?
+                    }
+                }
+            }
+            let mut remove = tx
+                .prepare("DELETE FROM tracks WHERE path=? AND root=?")
+                .map_err(sql)?;
+            for path in previous.keys() {
+                changes.removed += remove.execute(params![path, id]).map_err(sql)?;
+            }
+        }
+        if let Some(p) = password.filter(|_| !source.user.is_empty()) {
+            vault::set(&id, Some(p))?;
+        }
+        tx.commit().map_err(sql)?;
+        let playlist = if reuse && changes.added + changes.updated + changes.removed == 0 {
+            None
+        } else {
+            let mut tracks = Vec::with_capacity(files.len());
+            let mut dirs = std::collections::BTreeSet::from([root.clone()]);
             for f in files {
                 let path = folder.join(f.parts.iter().collect::<PathBuf>());
                 for p in path
@@ -272,34 +327,28 @@ impl Store {
                     dirs.insert(p.to_string_lossy().into_owned());
                 }
                 let native = path.to_str().ok_or("来源路径不可表示")?;
-                insert
-                    .execute(params![
-                        native,
-                        id,
-                        serde_json::to_string(f).map_err(|_| "文件索引无效")?
-                    ])
-                    .map_err(sql)?;
                 let mut track = audio::restore_playlist_track(native);
                 track.available = true;
                 tracks.push(track);
             }
-        }
-        if let Some(p) = password.filter(|_| !source.user.is_empty()) {
-            vault::set(&id, Some(p))?;
-        }
-        tx.commit().map_err(sql)?;
-        Ok(AudioFolderPlaylist {
-            source_kind: AudioPlaylistSourceKind::Folder,
-            source_path: root.clone(),
-            source_name: source.label.clone(),
-            directory_path: root,
-            directory_name: source.label.clone(),
-            directory_paths: Some(dirs.into_iter().collect()),
-            directory_modified_at_ms: None,
-            library_added_at_ms: None,
-            file_modified_at_ms: None,
-            selected_index: 0,
-            tracks,
+            Some(AudioFolderPlaylist {
+                source_kind: AudioPlaylistSourceKind::Folder,
+                source_path: root.clone(),
+                source_name: source.label.clone(),
+                directory_path: root,
+                directory_name: source.label.clone(),
+                directory_paths: Some(dirs.into_iter().collect()),
+                directory_modified_at_ms: None,
+                library_added_at_ms: None,
+                file_modified_at_ms: None,
+                selected_index: 0,
+                tracks,
+            })
+        };
+        Ok(Snapshot {
+            sources: self.list()?,
+            playlist,
+            changes: Some(changes),
         })
     }
     fn remove(&mut self, id: &str, revision: i64) -> Result<()> {
@@ -314,7 +363,6 @@ impl Store {
         tx.commit().map_err(sql)
     }
     fn request(&mut self, input: Request) -> Result<Snapshot> {
-        let mut playlist = None;
         match input {
             Request::List => {}
             Request::Remove { id, revision } => self.remove(&id, revision)?,
@@ -329,10 +377,14 @@ impl Store {
                     webdav::probe(&s)?;
                 }
             }
-            Request::Scan { id, revision } => {
+            Request::Scan {
+                id,
+                revision,
+                reuse,
+            } => {
                 let s = self.load(&id, revision)?;
                 let files = s.scan(None)?;
-                playlist = Some(self.commit(&s, revision, &files, None)?);
+                return self.commit(&s, revision, &files, None, reuse);
             }
             Request::Webdav {
                 url,
@@ -351,7 +403,7 @@ impl Store {
                 };
                 let rev = self.revision(&source.id())?;
                 let files = source.scan(Some(&password))?;
-                playlist = Some(self.commit(&source, rev, &files, Some(&password))?);
+                return self.commit(&source, rev, &files, Some(&password), false);
             }
             Request::Phone => {
                 #[cfg(windows)]
@@ -364,7 +416,7 @@ impl Store {
                     };
                     let rev = self.revision(&source.id())?;
                     let files = source.scan(None)?;
-                    playlist = Some(self.commit(&source, rev, &files, None)?);
+                    return self.commit(&source, rev, &files, None, false);
                 }
                 #[cfg(not(windows))]
                 return Err("仅 Windows 支持 USB 手机目录".into());
@@ -372,7 +424,8 @@ impl Store {
         }
         Ok(Snapshot {
             sources: self.list()?,
-            playlist,
+            playlist: None,
+            changes: None,
         })
     }
 }

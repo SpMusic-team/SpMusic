@@ -3,7 +3,7 @@ import { changeSource, useSourceSnapshot } from '../services/externalLibrary'
 import type { SourceAction } from '../services/audioCommands'
 
 export function ExternalSources() {
-  const {sources,folders,errors,busy,failure} = useSourceSnapshot()
+  const {sources,folders,errors,changes,busy,failure} = useSourceSnapshot()
   const [confirm,setConfirm] = useState<string>()
   const [web,setWeb] = useState(false)
   async function run(input:SourceAction) {
@@ -42,10 +42,12 @@ export function ExternalSources() {
     {sources.map(source=>{
       const online=folders.some(f=>f.sourcePath===source.path)
       const error=errors[source.path]
+      const delta=changes[source.id]
       const revision={id:source.id,revision:source.revision}
       return <article key={source.id}>
         <strong>{source.label}</strong>
         <p>{online?'已连接':error?'离线':'等待扫描'} · {source.count} 首 · {source.id.slice(0,6)}</p>
+        {online && delta && <p>上次扫描 · 新增 {delta.added} · 更新 {delta.updated} · 移出索引 {delta.removed} · 未变 {delta.unchanged}</p>}
         {error && <p role="alert">{error}</p>}
         {confirm === source.id ? <>
           <p>移除后保留歌曲文件、评分、播放记录和歌单关系。重新添加相同目录可恢复关联。</p>

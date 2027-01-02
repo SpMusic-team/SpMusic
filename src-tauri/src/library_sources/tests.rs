@@ -20,11 +20,108 @@ fn setup() -> (tempfile::TempDir, AppPaths, Source, Vec<Item>) {
     };
     (dir, paths, s, vec![f])
 }
+fn collection(n: usize) -> Vec<Item> {
+    (0..n)
+        .map(|i| Item {
+            parts: vec![format!("album-{}", i / 20), format!("{i}.mp3")],
+            version: "original".into(),
+            length: Some(50),
+        })
+        .collect()
+}
+
+#[test]
+fn reconnect_restores_632_tracks_and_rescans_only_write_differences() {
+    let (_dir, paths, source, _) = setup();
+    let mut db = Store::open(&paths).unwrap();
+    let mut files = collection(632);
+    let first = db.commit(&source, 0, &files, None, false).unwrap();
+    assert_eq!(first.changes.unwrap().added, 632);
+    let old = first.playlist.unwrap();
+    let before = db.db.total_changes();
+    files.reverse();
+    let same = db.commit(&source, 1, &files, None, true).unwrap();
+    assert_eq!(db.db.total_changes() - before, 1); // source revision only
+    assert!(same.playlist.is_none());
+    assert_eq!(same.changes.unwrap().unchanged, 632);
+    files.reverse();
+    let reconnect = db
+        .commit(&source, 2, &files, None, false)
+        .unwrap()
+        .playlist
+        .unwrap();
+    assert_eq!(reconnect.tracks.len(), 632);
+    assert!(old
+        .tracks
+        .iter()
+        .zip(&reconnect.tracks)
+        .all(|(a, b)| a.id == b.id));
+    files[0].version = "new".into();
+    files[1].parts[1] = "replacement.mp3".into();
+    let before = db.db.total_changes();
+    let changed = db.commit(&source, 3, &files, None, true).unwrap();
+    assert_eq!(db.db.total_changes() - before, 4);
+    let c = changed.changes.unwrap();
+    assert_eq!((c.added, c.updated, c.removed, c.unchanged), (1, 1, 1, 630));
+    assert_eq!(changed.playlist.unwrap().tracks.len(), 632);
+    assert!(db.commit(&source, 3, &[], None, true).is_err());
+    assert_eq!(db.list().unwrap()[0].count, 632);
+}
+
+#[test]
+#[ignore = "manual external index scale check"]
+fn external_index_scale() {
+    for n in [10_000, MAX_FILES] {
+        let (_dir, paths, source, _) = setup();
+        let mut db = Store::open(&paths).unwrap();
+        let files = collection(n);
+        let start = std::time::Instant::now();
+        let first = db.commit(&source, 0, &files, None, false).unwrap();
+        let initial = start.elapsed();
+        assert_eq!(first.playlist.unwrap().tracks.len(), n);
+        let before = db.db.total_changes();
+        let start = std::time::Instant::now();
+        let repeat = db.commit(&source, 1, &files, None, true).unwrap();
+        let rescan = start.elapsed();
+        assert!(repeat.playlist.is_none());
+        assert_eq!(repeat.changes.unwrap().unchanged, n);
+        assert_eq!(db.db.total_changes() - before, 1);
+        eprintln!("tracks={n} initial={initial:?} rescan={rescan:?}");
+    }
+}
+
+#[test]
+fn failed_delta_rolls_back_new_entries_updates_and_revision() {
+    let (_dir, paths, source, files) = setup();
+    let mut db = Store::open(&paths).unwrap();
+    let mut original = collection(2);
+    db.commit(&source, 0, &original, None, false).unwrap();
+    db.db.execute_batch("CREATE TEMP TRIGGER fail_delete BEFORE DELETE ON tracks BEGIN SELECT RAISE(ABORT,'interrupted'); END;").unwrap();
+    let mut next = files;
+    next.push(Item {
+        version: "new".into(),
+        ..original[0].clone()
+    });
+    assert!(db.commit(&source, 1, &next, None, true).is_err());
+    db.db.execute_batch("DROP TRIGGER fail_delete").unwrap();
+    let restored = db.commit(&source, 1, &original, None, true).unwrap();
+    assert_eq!(restored.changes.unwrap().unchanged, 2);
+    assert!(restored.playlist.is_none());
+    original.clear();
+    let empty = db.commit(&source, 2, &original, None, true).unwrap();
+    assert_eq!(empty.changes.unwrap().removed, 2);
+    assert!(empty.playlist.unwrap().tracks.is_empty());
+}
+
 #[test]
 fn read_only_projection_and_remove_during_scan() {
     let (_dir, paths, s, files) = setup();
     let mut db = Store::open(&paths).unwrap();
-    let first = db.commit(&s, 0, &files, None).unwrap();
+    let first = db
+        .commit(&s, 0, &files, None, false)
+        .unwrap()
+        .playlist
+        .unwrap();
     let track = &first.tracks[0];
     assert!(track.available);
     assert!(!Path::new(&track.source_path).exists());
@@ -37,12 +134,16 @@ fn read_only_projection_and_remove_during_scan() {
     assert_eq!(db.list().unwrap()[0].count, 1);
     let mut stale = Store::open(&paths).unwrap();
     db.remove(&s.id(), 1).unwrap();
-    assert!(stale.commit(&s, 1, &files, None).is_err());
+    assert!(stale.commit(&s, 1, &files, None, false).is_err());
     assert!(db.list().unwrap().is_empty());
     assert!(registered(&paths, std::slice::from_ref(&track.source_path))
         .unwrap()
         .is_empty());
-    let again = db.commit(&s, 2, &files, None).unwrap();
+    let again = db
+        .commit(&s, 2, &files, None, false)
+        .unwrap()
+        .playlist
+        .unwrap();
     assert_eq!(track.id, again.tracks[0].id);
     assert_eq!(track.source_path, again.tracks[0].source_path);
     assert_eq!(
@@ -116,7 +217,8 @@ fn webdav_scan_stream_cache_and_auth_failure() {
     assert!(db
         .request(Request::Scan {
             id: info.id.clone(),
-            revision: info.revision
+            revision: info.revision,
+            reuse: false
         })
         .is_err());
     assert_eq!(db.list().unwrap()[0].count, 1);
@@ -129,7 +231,11 @@ fn webdav_scan_stream_cache_and_auth_failure() {
 fn account_device_and_root_isolation() {
     let (_dir, paths, s, files) = setup();
     let mut db = Store::open(&paths).unwrap();
-    let a = db.commit(&s, 0, &files, None).unwrap();
+    let a = db
+        .commit(&s, 0, &files, None, false)
+        .unwrap()
+        .playlist
+        .unwrap();
     for other in [
         Source {
             user: "a".into(),
@@ -146,7 +252,11 @@ fn account_device_and_root_isolation() {
             ..s.clone()
         },
     ] {
-        let row = db.commit(&other, 0, &files, None).unwrap();
+        let row = db
+            .commit(&other, 0, &files, None, false)
+            .unwrap()
+            .playlist
+            .unwrap();
         assert_ne!(a.tracks[0].id, row.tracks[0].id);
     }
     assert_eq!(db.list().unwrap().len(), 4);
@@ -155,14 +265,14 @@ fn account_device_and_root_isolation() {
 fn invalid_or_incomplete_scan_preserves_snapshot() {
     let (_dir, paths, s, files) = setup();
     let mut db = Store::open(&paths).unwrap();
-    db.commit(&s, 0, &files, None).unwrap();
+    db.commit(&s, 0, &files, None, false).unwrap();
     for unsafe_part in ["..", "D:", "con", "a\\b", "x/y", "file:stream", ""] {
         let mut invalid = files.clone();
         invalid[0].parts[0] = unsafe_part.into();
-        assert!(db.commit(&s, 1, &invalid, None).is_err());
+        assert!(db.commit(&s, 1, &invalid, None, false).is_err());
     }
     let repeated = [files.clone(), files].concat();
-    assert!(db.commit(&s, 1, &repeated, None).is_err());
+    assert!(db.commit(&s, 1, &repeated, None, false).is_err());
     let snapshot = db.list().unwrap();
     assert_eq!((snapshot[0].revision, snapshot[0].count), (1, 1));
 }

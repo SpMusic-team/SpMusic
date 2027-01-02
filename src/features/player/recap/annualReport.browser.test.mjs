@@ -33,11 +33,11 @@ try{
         if(window.hold)await new Promise(resolve=>window.done=resolve)
         const year=input.toYear
         const date=year+'-01-01'
-        const full=year===now,short=year===now-1
-        const totals={ms:full?7200000:short?12500:0,qualified:full?120:0}
-        const board={total:full?112:0,entries:full?[{key:'offline.wav',name:'本地曲目',count:8,days:3,firstDay:date}]:[],tiedAtCutoff:0}
+        const full=year===now,short=year===now-1,external=year===now-3
+        const totals={ms:full?7200000:short?12500:0,qualified:full?120:external?8:0}
+        const board={total:full?112:external?1:0,entries:full||external?[{key:external?'listenbrainz:1':'offline.wav',name:external?'导入单曲':'本地曲目',count:8,days:3,firstDay:date}]:[],tiedAtCutoff:0}
         const arr=n=>Array(n).fill(0)
-        return {epoch:7,years:[{year,revision:9,totals,calendar:{[date]:totals},activeDays:full?3:0,
+        return {epoch:7,years:[{year,revision:9,imported:external?8:0,totals,calendar:{[date]:totals},activeDays:full?3:0,
           months:[totals,...arr(11).map(()=>({ms:0,qualified:0}))],hours:[totals.ms,...arr(23)],windows:[totals.ms,...arr(11)],
           peakStarts:[0],seasons:arr(4).map((_,i)=>({songs:board,artists:board,totals:i===0?totals:{ms:0,qualified:0}})),
           genres:[],songs:board,albums:board,artists:board,repeat:null,longestRecordedStreak:null}]}
@@ -87,6 +87,16 @@ try{
   assert.equal(await page.locator('.rr-progress button').count(),3)
   await click('展开报告')
   await page.locator('.rr-amount').filter({hasText:'12 秒'}).waitFor()
+  await changeYear(year-3)
+  await click('展开报告')
+  await page.getByText(/次来自 ListenBrainz，时长未知/).waitFor()
+  await click('前往听歌日历')
+  await page.locator('.rr-calendar button[data-level="3"]').first().click()
+  await page.getByText('当天歌曲').waitFor()
+  await click('关闭面板')
+  await click('前往年度单曲')
+  await page.locator('.rr-winner h1').getByText('导入单曲').waitFor()
+  assert.equal(await page.locator('.rr-winner canvas').count(),0)
   await changeYear(year-2)
   await page.getByText(/还没有可回顾/).waitFor()
   await click('退出报告')

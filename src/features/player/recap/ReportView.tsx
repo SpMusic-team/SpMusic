@@ -8,6 +8,13 @@ type Panel='目录'|'阅读设置'|'统计口径'|'当日记录'|'专辑榜'|'�
 const sections=['序章','听歌时长','听歌日历','听歌时段','四季唱片','特别的一天','曲风色谱','年度专辑','年度单曲','年度艺人','历年对照','个人选择','尾声']
 const icon=(n:number)=>n+1<10?'0'+(n+1):String(n+1)
 
+function calendarLevel(d:Day,byCount:boolean){
+  const value=byCount?d.qualified:d.duration
+  if(!value)return d.duration||d.qualified?1:0
+  const thresholds=byCount?[2,5,20,50]:[1,15,60,180]
+  return 1+thresholds.filter(min=>value>=min).length
+}
+
 function Sheet({title,close,children}:{title:string;close:()=>void;children:ReactNode}) {
   const dialog=useRef<HTMLDialogElement>(null)
   useEffect(()=>{
@@ -28,9 +35,9 @@ function Album({children,vinyl=false}:{children:ReactNode;vinyl?:boolean}){
   </div>
 }
 
-function Pages({page,go,pages}:{page:number;go:(n:number)=>void;pages:number[]}){
+function Pages({page,go,pages,chapter}:{page:number;go:(n:number)=>void;pages:number[];chapter:(i:number)=>string}){
   return <div className="rr-progress">{pages.map(i=>
-    <button key={i} aria-label={'前往'+chapters[i]} title={chapters[i]} onClick={()=>go(i)} aria-current={page===i?'step':undefined}><i/></button>)}</div>
+    <button key={i} aria-label={'前往'+chapter(i)} title={chapter(i)} onClick={()=>go(i)} aria-current={page===i?'step':undefined}><i/></button>)}</div>
 }
 
 type ReportProps={
@@ -48,6 +55,11 @@ export function ReportView({years,onExit,preview=false,art,dayContent,toolbar,in
   const [yearIndex,setYear]=useState<number|undefined>(()=>initialYear===undefined?undefined:years.findIndex(item=>item.year===initialYear))
   const index=yearIndex??years.length-1
   const y=years[index]
+  function dayText(d:Day){
+    if(y.imported&&d.qualified)return d.qualified+' 次播放'+(d.duration?' · 本机 '+format(d.duration):'')
+    return d.duration?format(d.duration):d.qualified?d.qualified+' 次播放':'暂无记录'
+  }
+  const chapter=(i:number)=>i===1&&y.imported?'播放总览':chapters[i]
   const pages=visiblePages(y,years.length>1)
   const position=pages.indexOf(page)
   const next=pages[position+1]
@@ -147,6 +159,20 @@ export function ReportView({years,onExit,preview=false,art,dayContent,toolbar,in
           <button className="rr-action primary" onClick={()=>go(1)}>展开报告 <ArrowRight/></button>
         </article></div>
       case 1:{
+        if(y.imported){
+          const counts=sequence(12).map(i=>y.days.reduce((n,d)=>n+(d.month===i?d.qualified:0),0))
+          const selected=month??counts.indexOf(Math.max(...counts))
+          return <div className="rr-chart">
+            {label('这一年，共播放')}
+            <div className="rr-amount"><em>{y.total}</em> 次</div>
+            <p>其中 <b>{y.imported}</b> 次来自 ListenBrainz，时长未知。{y.duration>0&&<>本机实听 <b>{format(y.duration)}</b>。</>}</p>
+            <div className="rr-columns">{counts.map((v,i)=><button key={i} aria-pressed={i===selected} aria-label={months[i]+'月 '+v+' 次'}
+              onClick={()=>{setMonth(i);setAuto(false)}}><i style={{height:v/Math.max(1,...counts)*90+'%'}}/><span>{i+1}月</span></button>)}</div>
+            <button className="rr-link" disabled={!counts[selected]} onClick={()=>{
+              setDay(y.days.findIndex(d=>d.month===selected&&d.qualified));go(2)
+            }}>{months[selected]}月 · {counts[selected]} 次 日历定位 <ArrowRight/></button>
+          </div>
+        }
         const selected=month??y.minutes.indexOf(Math.max(...y.minutes))
         return <div className="rr-chart">
           {label('这一年，你在音乐里度过了')}
@@ -166,7 +192,7 @@ export function ReportView({years,onExit,preview=false,art,dayContent,toolbar,in
         return <div className="rr-chart">
           {label(y.longest?dateText(y.days[y.start].date)+' — '+dateText(y.days[y.end].date):'听歌日历')}
           <h1>{y.longest>1?<>连续 <em>{y.longest}</em> 天，每天都有音乐。</>:'这些天，你打开了音乐。'}</h1>
-          <p>这一年，有 {y.active} 个听满一分钟的日子。</p>
+          <p>{y.imported?'有 '+y.days.filter(d=>d.qualified||d.duration).length+' 天留下播放记录。':'这一年，有 '+y.active+' 个听满一分钟的日子。'}</p>
           <div className="rr-calendar" data-local onKeyDown={e=>{
             const move=({ArrowRight:7,ArrowLeft:-7,ArrowDown:1,ArrowUp:-1} as Record<string,number>)[e.key]
             if(!move)return
@@ -176,14 +202,14 @@ export function ReportView({years,onExit,preview=false,art,dayContent,toolbar,in
           }}>
           <div style={{gridTemplateColumns:'repeat('+weeks+',minmax(0,1fr))'}}>
             {months.map((m,i)=><span key={m} style={{gridRow:1,gridColumn:1+Math.floor((y.days.findIndex(d=>d.month===i)+offset)/7)}}>{i+1}月</span>)}
-            {y.days.map((d,i)=><button key={i} tabIndex={date.index===i?0:-1} onFocus={()=>setDay(i)} title={dateText(d.date)+' · '+(d.duration?format(d.duration):'暂无记录')}
+            {y.days.map((d,i)=><button key={i} tabIndex={date.index===i?0:-1} onFocus={()=>setDay(i)} title={dateText(d.date)+' · '+dayText(d)}
               aria-label={dateText(d.date)} aria-pressed={date.index===i} data-streak={i>=y.start&&i<=y.end}
               style={{gridRow:(i+offset)%7+2,gridColumn:Math.floor((i+offset)/7)+1,animationDelay:d.month*22+'ms'}}
-              data-level={d.duration>=180?5:d.duration>=60?4:d.duration>=15?3:d.duration>=1?2:d.duration?1:0}
+              data-level={calendarLevel(d,!!y.imported)}
               onClick={()=>showDay(i)}/>)}
           </div></div>
-          <div className="rr-between"><button className="rr-link" onClick={()=>showDay(date.index)}>{dateText(date.date)} · {date.duration?format(date.duration):'暂无记录'} <ArrowRight/></button>
-            <small className="rr-key">少 {sequence(5).map(n=><i key={n} data-level={n+1}/>)} 多 描边为最长连续段</small></div>
+          <div className="rr-between"><button className="rr-link" onClick={()=>showDay(date.index)}>{dateText(date.date)} · {dayText(date)} <ArrowRight/></button>
+            <small className="rr-key">{y.imported?'次数少':'少'} {sequence(5).map(n=><i key={n} data-level={n+1}/>)} 多 {y.longest>0&&'描边为最长连续段'}</small></div>
         </div>
       }
       case 3:{
@@ -240,6 +266,8 @@ export function ReportView({years,onExit,preview=false,art,dayContent,toolbar,in
           </article></div>
       }
       case 10:{
+        const useCounts=years.some(r=>r.imported)
+        const value=(r:Year)=>useCounts?r.total:r.duration
         const sets=(r:Year)=>[r.artists,r.albums,r.genres][metric]
         const selected=years[compare??index]??y
         return <div className="rr-chart rr-years">
@@ -247,8 +275,8 @@ export function ReportView({years,onExit,preview=false,art,dayContent,toolbar,in
           <div className="rr-between"><h1>把这几年放在一起。</h1>
             <div className="rr-select">{['艺人','专辑','曲风'].map((m,i)=><button key={m} aria-pressed={metric===i} onClick={()=>{setMetric(i);setAuto(false)}}>{m}</button>)}</div></div>
           {years.map((r,i)=><button className="rr-history" key={i} aria-pressed={i===(compare??index)} onClick={()=>{setCompare(i);setAuto(false)}}>
-            <b>{r.year}</b><span><i style={{width:r.duration/(Math.max(...years.map(z=>z.duration))||1)*100+'%',animationDelay:i*48+'ms'}}/></span>
-            <small>{format(r.duration)}</small><strong>{sets(r)[0]?.name??'暂无记录'}</strong></button>)}
+            <b>{r.year}</b><span><i style={{width:value(r)/(Math.max(...years.map(value))||1)*100+'%',animationDelay:i*48+'ms'}}/></span>
+            <small>{useCounts?r.total+' 次':format(r.duration)}</small><strong>{sets(r)[0]?.name??'暂无记录'}</strong></button>)}
           <div className="rr-between"><p>{sets(selected).slice(0,5).map((v,i)=>v.name+(metric===2?' '+selected.shares[i]+'%':'')).join(' · ')}</p>
             {selected!==y&&<button className="rr-link" onClick={()=>{setReturn(index);changeYear(compare??index)}}>查看 {selected.year} <ArrowRight/></button>}</div>
         </div>
@@ -268,7 +296,7 @@ export function ReportView({years,onExit,preview=false,art,dayContent,toolbar,in
         <Album vinyl>{art(cover,choice?undefined:y.year)}</Album>
         <article>{label(y.year+' · SpMusic 年度听歌报告')}
           <h1>把这一年，<br/>收进唱片架。</h1>
-          <p>{format(y.duration)} / {y.active} 个活跃日</p>
+          <p>{y.imported?y.total+' 次播放 / '+y.songCount+' 首歌':format(y.duration)+' / '+y.active+' 个活跃日'}</p>
           {!!y.songs.length&&<p>{!pages.includes(8)?'听过的歌':choice===leader?'我选的也是播放最多的':'播放最多'} <b>{leader.title}</b></p>}
           {choice&&choice!==leader&&<p>我选的代表作 <b>{choice.title}</b></p>}
           <footer><button className="rr-action primary" onClick={()=>go(0)}><RotateCcw/> 再看一次</button>{pages.includes(11)&&<button className="rr-link" onClick={()=>go(11)}>修改选择</button>}</footer>
@@ -279,18 +307,18 @@ export function ReportView({years,onExit,preview=false,art,dayContent,toolbar,in
   function details(){
     switch(panel){
       case '目录':return pages.map((i,n)=><button className="rr-option" key={i} aria-current={i===page?'page':undefined} onClick={()=>go(i)}>
-        <b>{icon(n)}</b>{chapters[i]}{page===i&&<Check/>}</button>)
+        <b>{icon(n)}</b>{chapter(i)}{page===i&&<Check/>}</button>)
       case '阅读设置':return <>
         <button className="rr-option" role="switch" aria-checked={reduced} disabled={!!systemReduced} onClick={()=>setQuiet(!quiet)}>减少动态效果 {systemReduced?'· 系统已开启':''}<b>{reduced?'开':'关'}</b></button>
         <button className="rr-option" role="switch" aria-checked={wheel} onClick={()=>setWheel(!wheel)}>滚轮翻页<b>{wheel?'开':'关'}</b></button>
         <p>← → 切换页面，Esc 返回。自动阅读每页停留约 7 秒，选歌时暂停。</p>
         <button className="rr-option" onClick={()=>open('统计口径')}>数字怎么算 <ArrowRight/></button></>
       case '统计口径':return <>
-        <p>{preview?'这里展示的是虚构的本地播放记录。不会读取音乐文件，也不会保存选歌结果。':'仅含本机已保存的播放记录。未开启或清除的日期可能缺失。选歌只在本次报告中保留。'}</p>
+        <p>{preview?'这里展示的是虚构的本地播放记录。不会读取音乐文件，也不会保存选歌结果。':y.imported?'含 ListenBrainz 导入的 '+y.imported+' 次播放。月度和日历按次数展示，时长与连续活跃日仅取本机实听。':'仅含本机已保存的播放记录。未开启或清除的日期可能缺失。选歌只在本次报告中保留。'}</p>
         <h3>实听与活跃日</h3><p>按当地日期计算实际听歌时间，听满 1 分钟为一个活跃日。连续天数按已保存记录计算。</p>
         <h3>播放次数</h3><p>达到计数门槛才记一次。{y.year} 年共有 {y.total} 次达标播放。单日重复不代表连续循环。</p>
         <h3>艺人与曲风</h3><p>合作艺人分别记一次参与；多个流派等分一次权重。曲风按所有达标播放计算，百分比取整合计 100%。</p></>
-      case '当日记录':return <><h3>{dateText(date.date)} {date.duration?format(date.duration):'暂无记录'}</h3>
+      case '当日记录':return <><h3>{dateText(date.date)} {dayText(date)}</h3>
         {dayContent(y.year,date,action)}</>
       case '季节榜':return <><h3>{seasons[season]}季歌曲</h3>{board(y.seasonal[season].songs.slice(0,3),true)}
         <h3>参与艺人</h3>{board(y.seasonal[season].artists.slice(0,3))}</>
@@ -304,7 +332,7 @@ export function ReportView({years,onExit,preview=false,art,dayContent,toolbar,in
   return (<div className={'rr '+(dark?'night ':'')+(reduced?'quiet':'')} data-page={page+1}>
     <header className="rr-header">
       <div><button title="退出报告" aria-label="退出报告" onClick={exit}><ArrowLeft/></button>
-        <img src="/icons/spmusic-icon-1024.png" alt=""/><strong>SpMusic</strong><span>{preview?'模拟预览':'本机记录'}</span></div>
+        <img src="/icons/spmusic-icon-1024.png" alt=""/><strong>SpMusic</strong><span>{preview?'模拟预览':y.imported?'含 ListenBrainz':'本机记录'}</span></div>
       <div><button className="rr-link" onClick={()=>open('目录')}><LayoutGrid/> 目录</button>
         <button title={auto?'暂停自动阅读':'自动阅读'} aria-label="自动阅读" aria-pressed={auto} disabled={reduced||page>=11} onClick={()=>setAuto(!auto)}>{auto?<Pause/>:<Play/>}</button>
         <button title="阅读设置" aria-label="阅读设置" onClick={()=>open('阅读设置')}><Settings2/></button></div>
@@ -332,10 +360,10 @@ export function ReportView({years,onExit,preview=false,art,dayContent,toolbar,in
       </div>
     </main>
     <nav className="rr-dock" aria-label="报告翻页">
-      <button className="rr-info" onClick={()=>open('统计口径')}><Disc3/><span>{y.year} · {sections[page]}</span></button>
+      <button className="rr-info" onClick={()=>open('统计口径')}><Disc3/><span>{y.year} · {page===1?chapter(page):sections[page]}</span></button>
       <div className="rr-nav"><button aria-label="上一页" disabled={page===0} onClick={()=>go(previous)}><ChevronLeft/></button>
-        <Pages page={page} go={go} pages={pages}/>
-        <span aria-live="polite" aria-label={chapters[page]}>{icon(position)} <small>/ {pages.length}</small></span>
+        <Pages page={page} go={go} pages={pages} chapter={chapter}/>
+        <span aria-live="polite" aria-label={chapter(page)}>{icon(position)} <small>/ {pages.length}</small></span>
         <button className="rr-next" aria-label="下一页" disabled={page===12} onClick={()=>go(next)}><ChevronRight/></button></div>
       {preview?<button className="rr-player" title="模拟播放，不输出声音" onClick={()=>play(current)}>
         {art(current)}<span><strong>{current.title}</strong><small>{playing?'模拟播放中':'模拟播放'} · 无声</small></span>

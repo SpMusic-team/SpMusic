@@ -4,6 +4,7 @@ import { emptyRegistry, fileLimit, install, parsePack, type AccentPack, type Ins
 import { changePlugins, useAccentPlugins } from '@/features/plugins/useAccentPlugins'
 import { PressFeedbackButton } from './PressFeedbackButton'
 import { PluginConfig } from './PluginConfig'
+import { ListenBrainzPlugin } from './ListenBrainzPlugin'
 import { pluginPages } from './pluginPages'
 import '../styles/player/settings-plugins.css'
 
@@ -75,6 +76,7 @@ export function PluginSettings({ page, packId, navigate, still }: { page: string
 
   const summary = active ? `已启用 ${active.name} · 共 ${packages.length} 个` : `共 ${packages.length} 个，尚未启用`
   const hasExample = packages.some(pack => pack.id === example.id)
+  if (page === 'ListenBrainz') return <ListenBrainzPlugin/>
   return <div className="plugin-settings">
     {error && <div className="appearance-note" role="alert">{error}</div>}
     {!registry ? <>
@@ -133,6 +135,7 @@ export function PluginSettings({ page, packId, navigate, still }: { page: string
         {row('安装插件', '添加本地配色包或试用示例', () => navigate('安装插件'))}
       </>}
       {page === '插件权限' && <>
+        {row('ListenBrainz', '读取所选 ZIP 和本机听歌历史，连接后从 ListenBrainz 拉取记录', () => navigate('ListenBrainz'))}
         <h3>外观访问</h3>
         <div className="appearance-hint"><aside>配色包只能改变强调色，无法执行脚本、联网、读取曲库或控制播放。停用即可撤销效果。</aside></div>
         {packages.map(pack => <div className="appearance-line" key={pack.id}>

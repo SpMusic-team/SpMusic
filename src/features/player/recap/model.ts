@@ -18,6 +18,7 @@ export type Track={id:string|number;title:string;artist?:string;path?:string}
 export type Row={name:string;track:Track;count:number;days:number;first:Date}
 export type Day={date:Date;month:number;duration:number;index:number;qualified:number}
 export type Year={
+  imported?:number
   year:number; days:Day[]; hours:number[]; minutes:number[]; windows:number[]
   seasonal:{songs:Row[];artists:Row[];minutes:number}[]
   genres:{name:string}[]; shares:number[]; genreEligible:boolean
@@ -26,10 +27,11 @@ export type Year={
   longest:number; start:number;end:number;repeat:Day;repeatTrack?:Track; repeatCount:number
 }
 
+function localPath(path:string){return path.startsWith('listenbrainz:')?undefined:path}
 function rows(board:RecapYear['songs'],song=false):Row[]{
   return board.entries.map(r=>({
     name:r.name,count:r.count,days:r.days,first:new Date(r.firstDay),
-    track:{id:r.key,title:r.name,path:song?r.key:undefined}
+    track:{id:r.key,title:r.name,path:song?localPath(r.key):undefined}
   }))
 }
 
@@ -49,7 +51,7 @@ export function fromSnapshot(data:RecapYear):Year {
   const genres=data.genres.filter(g=>g.kind==='genre')
   const unknown=data.genres.find(g=>g.kind==='unknown')?.weight??0
   return {
-    year,days,minutes:data.months.map(m=>minutes(m.ms)),hours:data.hours.map(minutes),
+    year,days,imported:data.imported??0,minutes:data.months.map(m=>minutes(m.ms)),hours:data.hours.map(minutes),
     windows:data.windows.map(minutes),peak:data.peakStarts[0]??0,
     seasonal:data.seasons.map(s=>({songs:rows(s.songs,true),artists:rows(s.artists),minutes:minutes(s.totals.ms)})),
     genres:data.genres.map(g=>({name:g.kind==='genre'?g.name:g.kind==='other'?'其他':'未知'})),
@@ -58,13 +60,13 @@ export function fromSnapshot(data:RecapYear):Year {
     total:data.totals.qualified,duration:minutes(data.totals.ms),active:data.activeDays,
     longest:streak?.days??0,start:streak?indexOf(streak.from):0,end:streak?indexOf(streak.to):-1,
     repeat:data.repeat?days[indexOf(data.repeat.date)]:best,
-    repeatTrack:data.repeat?{id:data.repeat.path,path:data.repeat.path,title:data.repeat.title}:undefined,
+    repeatTrack:data.repeat?{id:data.repeat.path,path:localPath(data.repeat.path),title:data.repeat.title}:undefined,
     repeatCount:data.repeat?.count??0,
   }
 }
 
 export function visiblePages(y:Year,comparison:boolean){
-  if(y.active<3||y.songCount<5)return [0,1,...(y.days.filter(d=>d.duration||d.qualified).length>1||y.repeatCount?[5]:[]),12]
+  if(!y.imported&&(y.active<3||y.songCount<5))return [0,1,...(y.days.filter(d=>d.duration||d.qualified).length>1||y.repeatCount?[5]:[]),12]
   const pages=[0,1,2]
   if(y.duration>=30)pages.push(3)
   if(y.seasonal.filter(s=>s.minutes>0).length>=2)pages.push(4)

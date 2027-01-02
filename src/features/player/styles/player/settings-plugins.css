@@ -53,3 +53,30 @@
 .plugin-color input[type=text] { width: 9ch; padding: 0 .45em; font-family: monospace; }
 .plugin-color .cp-trigger-btn { width: 2.25em; height: 2.25em; justify-content: center; border-radius: 12px; }
 .plugin-settings [role=status]:not(:empty) { margin-top: 14px; }
+.lb-preview .appearance-note { padding-block: 12px; }
+.lb-preview .appearance-title { margin-bottom: 6px; }
+.lb-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9em), 1fr));
+  gap: .6em;
+  margin-top: 1em;
+  font-variant-numeric: tabular-nums;
+}
+.lb-preview .appearance-choice { padding-top: 0; }
+.lb-connect { padding-top: 0; }
+.lb-connect input {
+  display: block;
+  width: 100%;
+  padding: .7em;
+  margin: .6em 0;
+  font-size: var(--settings-label);
+  border: 1px solid var(--player-outline-variant);
+  border-radius: 12px;
+  color: var(--app-text);
+  background: var(--app-surface);
+}
+.plugin-settings .lb-confirm:not(:disabled) {
+  background: var(--ink);
+  color: var(--player-dock);
+  border-color: var(--ink);
+}

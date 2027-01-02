@@ -12,6 +12,7 @@ type Snapshot = Tags & {
   qualifiedDay: string | null; qualifiedAt: number | null
 }
 export type ClearScope = { kind: 'all' } | { kind: 'range'; from: string; to: string } | { kind: 'track'; path: string }
+  | { kind: 'listenbrainz'; enabled: boolean } | { kind: 'undoImport'; batch: number }
 export type HistoryEntry = Tags & {
   songId?: string
   id: number; start: number; ms: number; qualified: boolean; threshold: number; offset: number

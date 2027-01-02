@@ -4,11 +4,14 @@ export const pluginPages: Record<string, Preference[]> = {
   插件: [
     heading('插件管理'),
     link('已安装插件'), link('安装插件', '从本地文件或示例安装配色包'),
+    heading('内置插件'),
+    link('ListenBrainz', '离线导入或在线同步听歌历史，合并到年度报告'),
     heading('访问与功能'),
     link('插件权限', '查看插件可以访问的内容'),
     link('扩展范围', '了解插件与播放器内置功能'),
   ],
   已安装插件: [],
+  ListenBrainz: [],
   安装插件: [],
   插件权限: [],
   扩展范围: [

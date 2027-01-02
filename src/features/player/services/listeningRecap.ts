@@ -10,6 +10,7 @@ type Ranking = {
 type DailySong = { date: string; path: string; title: string; count: number }
 type Season = { totals: Bucket; songs: Ranking; artists: Ranking }
 export type RecapYear = {
+  imported?: number
   year: number
   revision: number
   coverageComplete: boolean | null
